@@ -583,6 +583,8 @@ struct MeetingResultCanvas: View {
                                let note = Self.speakerAccuracyNote(speakerCount: self.session.activeSpeakers.count)
                             {
                                 self.speakerAccuracyNoteView(note, speakerCount: self.session.activeSpeakers.count)
+                                    // Cancels the stack spacing so the note stays attached to the strip, as before pinning.
+                                    .padding(.top, -self.theme.metrics.spacing.xxl)
                             }
                             if let errorMessage = self.playback.errorMessage {
                                 Label(errorMessage, systemImage: "exclamationmark.triangle")
