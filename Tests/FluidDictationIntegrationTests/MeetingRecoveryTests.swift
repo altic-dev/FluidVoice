@@ -4596,7 +4596,11 @@ final class MeetingRecoveryTests: XCTestCase {
             }
             let editor = MeetingAssignSpeakersSheet(
                 speakers: speakers,
-                quotesBySpeaker: Dictionary(uniqueKeysWithValues: speakers.map { ($0.id, ["A short sample of this speaker's words."]) }),
+                quotesBySpeaker: Dictionary(uniqueKeysWithValues: speakers.map {
+                    ($0.id, [MeetingAssignSpeakersQuoteSource.Quote(segmentID: UUID(), text: "A short sample of this speaker's words.")])
+                }),
+                // One variant renders the per-quote play buttons.
+                audioPlayback: variant.count == 3 ? (MeetingSegmentPlayback(), UUID()) : nil,
                 tints: [:],
                 accentColor: FluidBrandColors.blue,
                 onSave: { _ in actions += 1; return nil },
@@ -4747,7 +4751,9 @@ final class MeetingRecoveryTests: XCTestCase {
         ]
 
         let quotes = MeetingAssignSpeakersQuoteSource.sampleQuotes(for: speakerID, in: segments)
-        XCTAssertEqual(quotes, ["First thing said", "Second thing said"])
+        XCTAssertEqual(quotes.map(\.text), ["First thing said", "Second thing said"])
+        // Each quote keeps its source paragraph so the sheet can play that audio.
+        XCTAssertEqual(quotes.map(\.segmentID), [segments[3].id, segments[4].id])
     }
 
     func testSampleQuotesTruncatesLongTextOnAWordBoundary() {
@@ -4758,9 +4764,9 @@ final class MeetingRecoveryTests: XCTestCase {
 
         let quotes = MeetingAssignSpeakersQuoteSource.sampleQuotes(for: speakerID, in: [segment])
         XCTAssertEqual(quotes.count, 1)
-        XCTAssertTrue(quotes[0].hasSuffix("…"))
-        XCTAssertLessThanOrEqual(quotes[0].count, 181)
-        XCTAssertFalse(quotes[0].dropLast().contains(" …"))
+        XCTAssertTrue(quotes[0].text.hasSuffix("…"))
+        XCTAssertLessThanOrEqual(quotes[0].text.count, 181)
+        XCTAssertFalse(quotes[0].text.dropLast().contains(" …"))
     }
 
     // MARK: - Audio retention & delete audio

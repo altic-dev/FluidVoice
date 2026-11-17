@@ -514,6 +514,10 @@ struct MeetingResultCanvas: View {
         MeetingSpeakerPalette.tints(for: self.session.activeSpeakers)
     }
 
+    private var canPlayAudio: Bool {
+        self.session.retention.audioDeletedAt == nil && self.session.hasFinalizedAudio && self.isQuiescent
+    }
+
     private var hasEchoSegments: Bool {
         self.session.transcriptSegments.contains(where: \.isEcho)
     }
@@ -622,7 +626,7 @@ struct MeetingResultCanvas: View {
                                         reassignTargets: activeSpeakers.filter { $0.id != row.segment.speakerID },
                                         isQuiescent: self.isQuiescent,
                                         onReassign: { speakerID in self.onReassignSegment(row.segment.id, speakerID) },
-                                        canPlayAudio: self.session.retention.audioDeletedAt == nil && self.session.hasFinalizedAudio && self.isQuiescent,
+                                        canPlayAudio: self.canPlayAudio,
                                         isAudioExpanded: self.playback.activeSegmentID == row.segment.id,
                                         playback: self.playback,
                                         isLoadingAudio: self.playback.activeSegmentID == row.segment.id && self.playback.isLoading,
@@ -688,6 +692,8 @@ struct MeetingResultCanvas: View {
             // A summary generated right after typing must see the last keystrokes.
             self.notes.flush()
         }
+        // The sheet plays samples through the same player; never leave a row player open behind or after it.
+        .onChange(of: self.isShowingAssignSpeakers) { _, _ in self.playback.stop() }
         .onChange(of: self.showsProbableEchoes) { _, _ in self.playback.stop() }
         .task(id: self.copyRevision) {
             guard self.copied else { return }
@@ -748,6 +754,7 @@ struct MeetingResultCanvas: View {
                 quotesBySpeaker: Dictionary(uniqueKeysWithValues: self.session.activeSpeakers.map {
                     ($0.id, MeetingAssignSpeakersQuoteSource.sampleQuotes(for: $0.id, in: self.session.transcriptSegments))
                 }),
+                audioPlayback: self.canPlayAudio ? (self.playback, self.session.id) : nil,
                 tints: self.speakerTints,
                 accentColor: self.theme.palette.accent,
                 focusedSpeakerID: self.assignSpeakersFocus,
