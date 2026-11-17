@@ -617,6 +617,7 @@ struct MeetingResultCanvas: View {
                                             self.pendingNameUnknownSegmentID = row.segment.id
                                             self.pendingUnknownSpeakerName = ""
                                         },
+                                        onRenameSpeaker: { self.presentAssignSpeakers(focusing: row.segment.speakerID) },
                                         isLocalUser: row.isLocal,
                                         reassignTargets: activeSpeakers.filter { $0.id != row.segment.speakerID },
                                         isQuiescent: self.isQuiescent,
@@ -1270,6 +1271,7 @@ private struct MeetingTranscriptSegmentRow: View {
     let speakerName: String
     let speakerTint: Color?
     let onNameUnknown: () -> Void
+    let onRenameSpeaker: () -> Void
     let isLocalUser: Bool
     let reassignTargets: [MeetingSessionSpeaker]
     let isQuiescent: Bool
@@ -1372,6 +1374,10 @@ private struct MeetingTranscriptSegmentRow: View {
                     }
                     .disabled(!self.isQuiescent)
                 }
+            } else {
+                Divider()
+                Button("Rename \(self.speakerName)…", systemImage: "person.text.rectangle") { self.onRenameSpeaker() }
+                    .disabled(!self.isQuiescent)
             }
         }
         .accessibilityElement(children: .contain)
