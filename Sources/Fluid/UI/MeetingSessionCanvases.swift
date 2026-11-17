@@ -588,78 +588,80 @@ struct MeetingResultCanvas: View {
                     if self.session.hasIncompleteTranscriptCoverage {
                         MeetingAudioTranscriptNotice(text: "Transcription may be incomplete.")
                     }
-                    if !activeSpeakers.isEmpty {
-                        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                            self.speakerStrip(activeSpeakers)
-                            if self.session.state == .completed,
+                    LazyVStack(alignment: .leading, spacing: self.theme.metrics.spacing.xxl, pinnedViews: [.sectionHeaders]) {
+                        Section {
+                            if !activeSpeakers.isEmpty, self.session.state == .completed,
                                let note = Self.speakerAccuracyNote(speakerCount: self.session.activeSpeakers.count)
                             {
                                 self.speakerAccuracyNoteView(note, speakerCount: self.session.activeSpeakers.count)
                             }
-                        }
-                    }
-
-                    if let errorMessage = self.playback.errorMessage {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle")
-                            .font(self.theme.typography.caption)
-                            .foregroundStyle(self.theme.palette.warning)
-                    }
-                    if visibleSegments.isEmpty {
-                        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                            Text("No transcript text")
-                                .font(self.theme.typography.bodyStrong)
-                                .foregroundStyle(self.theme.palette.primaryText)
-                            Text(self.emptyTranscriptDescription)
-                                .font(self.theme.typography.body)
-                                .foregroundStyle(self.theme.palette.secondaryText)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(.vertical, self.theme.metrics.spacing.sm)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        LazyVStack(alignment: .leading, spacing: self.theme.metrics.spacing.xxl) {
-                            ForEach(rows, id: \.segment.id) { row in
-                                MeetingTranscriptSegmentRow(
-                                    segment: row.segment,
-                                    speakerName: MeetingTranscriptExporter.speakerLabel(
-                                        for: row.segment,
-                                        in: self.session,
-                                        speakerNames: speakerNames
-                                    ),
-                                    speakerTint: row.segment.speakerID.flatMap { self.speakerTints[$0] },
-                                    onNameUnknown: {
-                                        self.pendingNameUnknownSegmentID = row.segment.id
-                                        self.pendingUnknownSpeakerName = ""
-                                    },
-                                    isLocalUser: row.isLocal,
-                                    reassignTargets: activeSpeakers.filter { $0.id != row.segment.speakerID },
-                                    isQuiescent: self.isQuiescent,
-                                    onReassign: { speakerID in self.onReassignSegment(row.segment.id, speakerID) },
-                                    canPlayAudio: self.session.retention.audioDeletedAt == nil && self.session.hasFinalizedAudio && self.isQuiescent,
-                                    isAudioExpanded: self.playback.activeSegmentID == row.segment.id,
-                                    playback: self.playback,
-                                    isLoadingAudio: self.playback.activeSegmentID == row.segment.id && self.playback.isLoading,
-                                    onPlayAudio: { self.playback.toggle(sessionID: self.session.id, segmentID: row.segment.id) },
-                                    isEditingText: self.isQuiescent && self.pendingEditedSegment?.id == row.segment.id,
-                                    onEditText: { if self.isQuiescent { self.pendingEditedSegment = row.segment } },
-                                    onSaveText: { text in
-                                        guard let editing = self.pendingEditedSegment, editing.id == row.segment.id else {
-                                            return "This paragraph is no longer being edited."
+                            if let errorMessage = self.playback.errorMessage {
+                                Label(errorMessage, systemImage: "exclamationmark.triangle")
+                                    .font(self.theme.typography.caption)
+                                    .foregroundStyle(self.theme.palette.warning)
+                            }
+                            if visibleSegments.isEmpty {
+                                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                                    Text("No transcript text")
+                                        .font(self.theme.typography.bodyStrong)
+                                        .foregroundStyle(self.theme.palette.primaryText)
+                                    Text(self.emptyTranscriptDescription)
+                                        .font(self.theme.typography.body)
+                                        .foregroundStyle(self.theme.palette.secondaryText)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .padding(.vertical, self.theme.metrics.spacing.sm)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            } else {
+                                ForEach(rows, id: \.segment.id) { row in
+                                    MeetingTranscriptSegmentRow(
+                                        segment: row.segment,
+                                        speakerName: MeetingTranscriptExporter.speakerLabel(
+                                            for: row.segment,
+                                            in: self.session,
+                                            speakerNames: speakerNames
+                                        ),
+                                        speakerTint: row.segment.speakerID.flatMap { self.speakerTints[$0] },
+                                        onNameUnknown: {
+                                            self.pendingNameUnknownSegmentID = row.segment.id
+                                            self.pendingUnknownSpeakerName = ""
+                                        },
+                                        isLocalUser: row.isLocal,
+                                        reassignTargets: activeSpeakers.filter { $0.id != row.segment.speakerID },
+                                        isQuiescent: self.isQuiescent,
+                                        onReassign: { speakerID in self.onReassignSegment(row.segment.id, speakerID) },
+                                        canPlayAudio: self.session.retention.audioDeletedAt == nil && self.session.hasFinalizedAudio && self.isQuiescent,
+                                        isAudioExpanded: self.playback.activeSegmentID == row.segment.id,
+                                        playback: self.playback,
+                                        isLoadingAudio: self.playback.activeSegmentID == row.segment.id && self.playback.isLoading,
+                                        onPlayAudio: { self.playback.toggle(sessionID: self.session.id, segmentID: row.segment.id) },
+                                        isEditingText: self.isQuiescent && self.pendingEditedSegment?.id == row.segment.id,
+                                        onEditText: { if self.isQuiescent { self.pendingEditedSegment = row.segment } },
+                                        onSaveText: { text in
+                                            guard let editing = self.pendingEditedSegment, editing.id == row.segment.id else {
+                                                return "This paragraph is no longer being edited."
+                                            }
+                                            let error = await self.onEditTranscriptSegment(editing.id, text, editing.revision)
+                                            if error == nil, self.pendingEditedSegment?.id == editing.id {
+                                                self.pendingEditedSegment = nil
+                                            }
+                                            return error
+                                        },
+                                        onCancelEditText: {
+                                            if self.pendingEditedSegment?.id == row.segment.id { self.pendingEditedSegment = nil }
                                         }
-                                        let error = await self.onEditTranscriptSegment(editing.id, text, editing.revision)
-                                        if error == nil, self.pendingEditedSegment?.id == editing.id {
-                                            self.pendingEditedSegment = nil
-                                        }
-                                        return error
-                                    },
-                                    onCancelEditText: {
-                                        if self.pendingEditedSegment?.id == row.segment.id { self.pendingEditedSegment = nil }
-                                    }
-                                )
+                                    )
+                                }
+                            }
+                        } header: {
+                            if !activeSpeakers.isEmpty {
+                                self.speakerStrip(activeSpeakers)
+                                    .padding(.vertical, self.theme.metrics.spacing.sm)
+                                    .background(self.theme.palette.windowBackground)
                             }
                         }
-                        .padding(.bottom, self.theme.metrics.spacing.xxl)
                     }
+                    .padding(.bottom, self.theme.metrics.spacing.xxl)
                 }
             }
             .fluidPageContent()
