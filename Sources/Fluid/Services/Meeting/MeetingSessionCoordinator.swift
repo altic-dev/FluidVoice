@@ -119,6 +119,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     @Published private(set) var latestCompletedSession: MeetingSession?
     @Published private(set) var trackHealth: [MeetingAudioTrackKind: MeetingTrackHealth] = [:]
     @Published private(set) var liveTranscript: MeetingLiveTranscriptSnapshot = .empty
+    @Published private(set) var calendarChoices: [MeetingCalendarEvent] = []
     /// When live captions last heard words in the current recording. Nil without live captions.
     private(set) var lastLiveSpeechAt: Date?
 
@@ -205,6 +206,12 @@ final class MeetingSessionCoordinator: ObservableObject {
     private var correctionUndoStacks: [MeetingSessionID: [TranscriptCorrection]] = [:]
     private let validateRecordingModels: @MainActor () async throws -> Void
     private let processingLogger: @MainActor (String) -> Void
+    private let calendarProvider: any MeetingCalendarProviding
+    private let isCalendarEnabled: @MainActor () -> Bool
+    private let readCallLink: @MainActor (MeetingApplicationIdentity) async -> MeetingCallLink?
+    /// Seconds after recording starts to look again when no meeting was found: an invite made
+    /// just before the call may not have synced to this Mac yet.
+    private let calendarRetryDelays: [TimeInterval]
     private static let correctionUndoStackCap = 50
 
     init(
@@ -214,7 +221,11 @@ final class MeetingSessionCoordinator: ObservableObject {
         audioArbiter: any MeetingAudioActivityArbitrating,
         preferredMicrophoneUID: @escaping @MainActor () -> String? = { nil },
         validateRecordingModels: @escaping @MainActor () async throws -> Void = {},
-        processingLogger: @escaping @MainActor (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingSessionCoordinator") }
+        processingLogger: @escaping @MainActor (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingSessionCoordinator") },
+        calendarProvider: any MeetingCalendarProviding = EventKitMeetingCalendarProvider(),
+        isCalendarEnabled: @escaping @MainActor () -> Bool = { SettingsStore.shared.meetingCalendarEnabled },
+        readCallLink: @escaping @MainActor (MeetingApplicationIdentity) async -> MeetingCallLink? = { await MeetingCallLinkReader.read($0) },
+        calendarRetryDelays: [TimeInterval] = [20, 60, 180]
     ) {
         self.store = store
         self.persistence = MeetingSessionPersistenceQueue(store: store)
@@ -224,6 +235,10 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.preferredMicrophoneUID = preferredMicrophoneUID
         self.validateRecordingModels = validateRecordingModels
         self.processingLogger = processingLogger
+        self.calendarProvider = calendarProvider
+        self.isCalendarEnabled = isCalendarEnabled
+        self.readCallLink = readCallLink
+        self.calendarRetryDelays = calendarRetryDelays
     }
 
     var currentSession: MeetingSession? {
@@ -568,6 +583,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 throw CancellationError()
             }
             Task { @MainActor [weak self] in await self?.sweepExpiredAudio() }
+            self.scheduleCalendarMatch(for: session)
             return session
         } catch {
             await self.tearDownLiveTranscription()
@@ -1859,6 +1875,9 @@ final class MeetingSessionCoordinator: ObservableObject {
                     detail: "Some recognized text could not be safely placed on the meeting timeline."
                 ))
             }
+            await self.finalizeCalendarContext(&session)
+            guard self.operationGeneration == generation else { throw CancellationError() }
+            MeetingCalendarSpeakerNamer.applyNames(to: &session)
             session.state = .completed
             session.updatedAt = Date()
             await self.flushQueuedPersistence()
@@ -2526,6 +2545,128 @@ private extension MeetingSessionCoordinator {
             } catch {
                 DebugLogger.shared.log("Meeting \(sessionID): transcription after the meeting app ended did not start: \(error)")
             }
+        }
+    }
+}
+
+extension MeetingSessionCoordinator {
+    private func calendarEvents(start: Date, end: Date?) async -> [MeetingCalendarEvent] {
+        let provider = self.calendarProvider
+        let excluded = SettingsStore.shared.meetingCalendarDisabledIDs
+        let queryEnd = (end ?? start).addingTimeInterval(MeetingCalendarEventMatcher.earlyStart)
+        return await Task.detached(priority: .utility) {
+            provider.events(from: start, to: queryEnd, excludingCalendarIDs: excluded)
+        }.value
+    }
+
+    private func canLinkCalendarEvent(to sessionID: MeetingSessionID) -> Bool {
+        guard let session = self.activeSession, session.id == sessionID, self.isRecording else { return false }
+        return session.calendarLink == nil && session.calendarLinkDeclined != true
+    }
+
+    /// Runs beside capture so a slow calendar read can never delay recording.
+    private func scheduleCalendarMatch(for session: MeetingSession) {
+        self.calendarChoices = []
+        guard self.isCalendarEnabled() else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            var call: MeetingCallLink?
+            if session.mode.capturesComputerAudio, let application = session.capturedApplication {
+                call = await self.readCallLink(application)
+            }
+            var waited: TimeInterval = 0
+            for attempt in 0...self.calendarRetryDelays.count {
+                if attempt > 0 {
+                    let delay = self.calendarRetryDelays[attempt - 1]
+                    try? await Task.sleep(nanoseconds: UInt64(max(0, delay - waited) * 1_000_000_000))
+                    waited = delay
+                }
+                let events = await self.calendarEvents(start: session.startedAt, end: nil)
+                guard self.canLinkCalendarEvent(to: session.id) else { return }
+                let match = MeetingCalendarEventMatcher.match(events: events, recordingStart: session.startedAt, call: call)
+                DebugLogger.shared.log(
+                    "Meeting \(session.id): calendar attempt \(attempt + 1) read \(events.count) events for call \(call?.service.rawValue ?? "none"); \(match.logDescription)",
+                    source: "Calendar"
+                )
+                switch match {
+                case .none:
+                    if attempt == 0 { await self.saveCalendarContext(call: call, event: nil, sessionID: session.id) }
+                case let .matched(event):
+                    await self.saveCalendarContext(call: call, event: event, sessionID: session.id)
+                    return
+                case let .choices(events):
+                    self.calendarChoices = events
+                    await self.saveCalendarContext(call: call, event: nil, sessionID: session.id)
+                    return
+                }
+            }
+        }
+    }
+
+    /// The audio sweep started with recording can hold the mutation gate briefly.
+    /// A link still missed here is retried when processing finishes.
+    private func saveCalendarContext(call: MeetingCallLink?, event: MeetingCalendarEvent?, sessionID: MeetingSessionID) async {
+        guard call != nil || event != nil else { return }
+        for _ in 0..<10 {
+            guard self.canLinkCalendarEvent(to: sessionID) else { return }
+            if !self.isMutatingSession, !self.hasBlockingActivityTask, !self.isDeleting {
+                _ = try? await self.updateRecordingCalendarLink(sessionID: sessionID) {
+                    $0.callLink = call
+                    if let event { $0.linkCalendarEvent(event, source: .automatic) }
+                }
+                return
+            }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+        }
+    }
+
+    @discardableResult
+    func chooseCalendarEvent(_ event: MeetingCalendarEvent, sessionID: MeetingSessionID) async throws -> MeetingSession {
+        let session = try await self.updateRecordingCalendarLink(sessionID: sessionID) {
+            $0.linkCalendarEvent(event, source: .user)
+        }
+        self.calendarChoices = []
+        return session
+    }
+
+    @discardableResult
+    func declineCalendarEvent(sessionID: MeetingSessionID) async throws -> MeetingSession {
+        let previous = self.activeSession?.calendarLink?.event
+        let session = try await self.updateRecordingCalendarLink(sessionID: sessionID) {
+            $0.unlinkCalendarEvent(declined: true)
+        }
+        self.calendarChoices = previous.map { [$0] } ?? []
+        return session
+    }
+
+    /// Follows `renameRecordingSession`: the serialized queue keeps this save behind newer audio state.
+    private func updateRecordingCalendarLink(
+        sessionID: MeetingSessionID,
+        _ update: (inout MeetingSession) -> Void
+    ) async throws -> MeetingSession {
+        guard !self.isMutatingSession, !self.hasBlockingActivityTask, !self.isDeleting,
+              var session = self.activeSession, session.id == sessionID, self.isRecording
+        else { throw MeetingCoordinatorError.activityInProgress }
+        self.isMutatingSession = true
+        defer { self.releaseMutationGate() }
+        update(&session)
+        self.activeSession = session
+        try await self.persistence.save(session)
+        if let current = self.activeSession, current.id == sessionID { return current }
+        return session
+    }
+
+    private func finalizeCalendarContext(_ session: inout MeetingSession) async {
+        self.calendarChoices = []
+        guard session.calendarLink == nil, session.calendarLinkDeclined != true, self.isCalendarEnabled() else { return }
+        let events = await self.calendarEvents(start: session.startedAt, end: session.endedAt)
+        if case let .matched(event) = MeetingCalendarEventMatcher.match(
+            events: events,
+            recordingStart: session.startedAt,
+            recordingEnd: session.endedAt,
+            call: session.callLink
+        ) {
+            session.linkCalendarEvent(event, source: .automatic)
         }
     }
 }

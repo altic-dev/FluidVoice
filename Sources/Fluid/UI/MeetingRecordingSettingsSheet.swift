@@ -22,7 +22,7 @@ enum MeetingSettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .recording: "Choose your audio sources and transcript language."
         case .automation: "Choose when to see a recording prompt and how long to keep audio."
-        case .integrations: "Connect your meeting notes to the AI assistants you already use."
+        case .integrations: "Connect your calendar and the AI assistants you already use."
         }
     }
 }
@@ -464,6 +464,8 @@ struct MeetingRecordingSettingsSheet: View {
 
     private var integrationSettings: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
+            MeetingCalendarSettings()
+
             MeetingAgentIntegrations()
 
             Label("A meeting an agent reads is sent to that agent.", systemImage: "lock.fill")

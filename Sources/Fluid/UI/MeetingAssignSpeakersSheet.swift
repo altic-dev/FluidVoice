@@ -64,6 +64,7 @@ struct MeetingAssignSpeakersSheet: View {
     let tints: [SessionSpeakerID: Color]
     let accentColor: Color
     let focusedSpeakerID: SessionSpeakerID?
+    let session: MeetingSession?
     let onSave: (MeetingSpeakerEdits) async -> String?
     let onCancel: () -> Void
 
@@ -80,6 +81,7 @@ struct MeetingAssignSpeakersSheet: View {
         tints: [SessionSpeakerID: Color],
         accentColor: Color,
         focusedSpeakerID: SessionSpeakerID? = nil,
+        session: MeetingSession? = nil,
         onSave: @escaping (MeetingSpeakerEdits) async -> String?,
         onCancel: @escaping () -> Void
     ) {
@@ -88,6 +90,7 @@ struct MeetingAssignSpeakersSheet: View {
         self.tints = tints
         self.accentColor = accentColor
         self.focusedSpeakerID = focusedSpeakerID
+        self.session = session
         self.onSave = onSave
         self.onCancel = onCancel
         self._edits = State(initialValue: MeetingSpeakerEdits(names: Dictionary(uniqueKeysWithValues: speakers.map { ($0.id, $0.displayName) })))
@@ -184,6 +187,35 @@ struct MeetingAssignSpeakersSheet: View {
     }
 
     @ViewBuilder
+    private func calendarContext(for speaker: MeetingSessionSpeaker) -> some View {
+        if MeetingCalendarSpeakerNamer.isCalendarNamed(speaker) {
+            Text("Name from calendar invite")
+                .font(self.theme.typography.caption)
+                .foregroundStyle(self.theme.palette.secondaryText)
+        }
+    }
+
+    @ViewBuilder
+    private func inviteeMenu(for speaker: MeetingSessionSpeaker) -> some View {
+        if let session = self.session, self.edits.merges[speaker.id] == nil {
+            let invitees = MeetingCalendarSpeakerNamer.suggestions(for: speaker, in: session, draftNames: self.edits.names)
+            if !invitees.isEmpty {
+                Menu("Invitees") {
+                    ForEach(invitees) { attendee in
+                        Button(attendee.isCurrentUser ? "\(attendee.displayName) (you)" : attendee.displayName) {
+                            self.edits.names[speaker.id] = attendee.displayName
+                        }
+                    }
+                }
+                .meetingGlassAction()
+                .fixedSize()
+                .disabled(self.isSaving)
+                .accessibilityLabel("Choose a name for \(speaker.displayName) from the invite")
+            }
+        }
+    }
+
+    @ViewBuilder
     private func row(for speaker: MeetingSessionSpeaker) -> some View {
         let tint = speaker.isLocalUser ? self.accentColor : (self.tints[speaker.id] ?? self.theme.palette.tertiaryText)
         let targets = self.mergeTargets(for: speaker)
@@ -237,6 +269,8 @@ struct MeetingAssignSpeakersSheet: View {
                 .focused(self.$focusedField, equals: speaker.id)
                 .disabled(self.isSaving || self.edits.merges[speaker.id] != nil)
 
+                self.inviteeMenu(for: speaker)
+
                 if self.edits.merges[speaker.id] == nil, !speaker.isLocalUser, !targets.isEmpty {
                     Menu("Merge…") {
                         ForEach(targets) { target in
@@ -251,6 +285,8 @@ struct MeetingAssignSpeakersSheet: View {
                     .accessibilityLabel("Merge \(self.speakerName(speaker.id)) with another speaker")
                 }
             }
+
+            self.calendarContext(for: speaker)
 
             if let target = self.edits.merges[speaker.id] {
                 HStack(spacing: self.theme.metrics.spacing.md) {

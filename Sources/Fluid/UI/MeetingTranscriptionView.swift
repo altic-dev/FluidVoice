@@ -563,6 +563,9 @@ struct MeetingTranscriptionView: View {
             isRetrying: self.isRetrying,
             onCloseSelection: self.closeCanvasAction,
             onOpenIntegrations: self.openMeetingIntegrations,
+            calendarChoices: self.coordinator.calendarChoices,
+            onChooseCalendarEvent: self.chooseCalendarEvent,
+            onDeclineCalendarEvent: self.declineCalendarEvent,
             resumingSummarySessionID: self.resumingSummarySessionID
         )
     }
@@ -1027,6 +1030,30 @@ struct MeetingTranscriptionView: View {
             do {
                 await self.notes.flushAndWait()
                 let saved = try await self.coordinator.renameSession(sessionID: sessionID, to: title)
+                self.historySnapshot.applySavedSession(saved)
+            } catch {
+                self.actionErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func chooseCalendarEvent(sessionID: MeetingSessionID, event: MeetingCalendarEvent) {
+        self.actionErrorMessage = nil
+        Task {
+            do {
+                let saved = try await self.coordinator.chooseCalendarEvent(event, sessionID: sessionID)
+                self.historySnapshot.applySavedSession(saved)
+            } catch {
+                self.actionErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func declineCalendarEvent(sessionID: MeetingSessionID) {
+        self.actionErrorMessage = nil
+        Task {
+            do {
+                let saved = try await self.coordinator.declineCalendarEvent(sessionID: sessionID)
                 self.historySnapshot.applySavedSession(saved)
             } catch {
                 self.actionErrorMessage = error.localizedDescription
@@ -1650,6 +1677,9 @@ struct MeetingTranscriptionCanvas: View {
     let isRetrying: Bool
     let onCloseSelection: (() -> Void)?
     var onOpenIntegrations: (() -> Void)? = nil
+    var calendarChoices: [MeetingCalendarEvent] = []
+    var onChooseCalendarEvent: (MeetingSessionID, MeetingCalendarEvent) -> Void = { _, _ in }
+    var onDeclineCalendarEvent: (MeetingSessionID) -> Void = { _ in }
     var resumingSummarySessionID: MeetingSessionID? = nil
 
     @Environment(\.theme) private var theme
@@ -1701,6 +1731,9 @@ struct MeetingTranscriptionCanvas: View {
                     notes: self.notes,
                     onStop: self.onStop,
                     onRename: isStopping ? nil : { self.onRenameSession(session.id, $0) },
+                    calendarChoices: isStopping ? [] : self.calendarChoices,
+                    onChooseCalendarEvent: { self.onChooseCalendarEvent(session.id, $0) },
+                    onDeclineCalendarEvent: { self.onDeclineCalendarEvent(session.id) },
                     errorMessage: isStopping ? nil : self.errorMessage,
                     notesTabSessionID: self.notesTabSessionID
                 )
