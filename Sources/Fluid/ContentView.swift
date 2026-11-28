@@ -1562,17 +1562,31 @@ struct ContentView: View {
             .frame(maxHeight: .infinity)
             .clipped()
 
-            VStack(spacing: 4) {
-                self.helpEntryButton
-                self.settingsEntryButton
-            }
-            .padding(8)
-            .fixedSize(horizontal: false, vertical: true)
+            self.appSidebarFooter
         }
         .onChange(of: self.appSearch.groups) {
             self.appSearchCursor = nil
             self.appSearchExpanded = []
         }
+    }
+
+    private var appSidebarFooter: some View {
+        let outline = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return VStack(spacing: 4) {
+            self.helpEntryButton
+            self.settingsEntryButton
+        }
+        .padding(.vertical, 4)
+        .background {
+            outline.fill(Color.primary.opacity(0.06))
+        }
+        .overlay {
+            outline.strokeBorder(Color.primary.opacity(0.11), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .padding(8)
+        .frame(width: self.isSidebarCollapsed ? MainSidebarLayout.collapsedWidth : nil)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder
@@ -1605,7 +1619,7 @@ struct ContentView: View {
     }
 
     private var appSidebarSections: some View {
-        ScrollView {
+        FluidScrollView {
             VStack(alignment: .leading, spacing: 4) {
                 Section {
                     self.sidebarNavigationLink(.welcome, title: "Dashboard", systemImage: "house.fill")
@@ -1733,7 +1747,7 @@ struct ContentView: View {
                 .padding(.bottom, 8)
             }
 
-            ScrollView {
+            FluidScrollView {
                 VStack(spacing: 4) {
                     ForEach(self.isSidebarCollapsed ? SettingsSection.allCases : self.filteredSettingsSections) { section in
                         let isSelected = self.settingsNavigation.selectedSection == section

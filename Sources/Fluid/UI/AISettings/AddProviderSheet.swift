@@ -45,7 +45,7 @@ struct AddProviderSheet<Logo: View>: View {
                 if self.isEditing {
                     self.form
                 } else {
-                    ScrollView {
+                    FluidScrollView {
                         VStack(alignment: .leading, spacing: 20) {
                             Text("Choose a provider").font(self.theme.typography.bodyStrong)
                             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
@@ -110,7 +110,7 @@ struct AddProviderSheet<Logo: View>: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-            ScrollView {
+            FluidScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     FluidManagementGroup(title: "Connection details") {
                         if self.draft.providerID.isEmpty {

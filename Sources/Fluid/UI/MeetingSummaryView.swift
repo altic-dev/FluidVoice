@@ -316,6 +316,7 @@ struct MeetingSummaryView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Custom prompt").font(self.theme.typography.caption)
             TextEditor(text: self.$preferences.customPrompt)
+                .fluidSmallScrollbars()
                 .font(self.theme.typography.body)
                 .scrollContentBackground(.hidden)
                 .background(DictationTextTarget())

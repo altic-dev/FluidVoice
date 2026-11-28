@@ -784,6 +784,7 @@ struct DictionaryWordPlayground: View {
                 .font(self.theme.typography.title)
             ZStack(alignment: .topLeading) {
                 TextEditor(text: Binding(get: { self.test.text }, set: { self.test.edit($0) }))
+                    .fluidSmallScrollbars()
                     .font(self.theme.typography.body)
                     .scrollContentBackground(.hidden)
                     .focused(self.$editorFocused)

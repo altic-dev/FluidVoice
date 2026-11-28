@@ -45,7 +45,7 @@ struct FileTranscriptSpeakersSheet: View {
             }
             .padding(self.theme.metrics.spacing.xl)
             Divider()
-            ScrollView {
+            FluidScrollView {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                     ForEach(self.speakers) { speaker in
                         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {

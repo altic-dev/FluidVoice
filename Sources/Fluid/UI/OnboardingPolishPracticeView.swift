@@ -113,6 +113,7 @@ struct OnboardingPolishPracticeView: View {
     private var editor: some View {
         ZStack(alignment: .topLeading) {
             TextEditor(text: self.$finalText)
+                .fluidSmallScrollbars()
                 .font(.fluidSystem(size: 16))
                 .scrollContentBackground(.hidden)
                 .focused(self.$isEditorFocused)

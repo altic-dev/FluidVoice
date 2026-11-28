@@ -16,7 +16,7 @@ struct StatsView: View {
     }
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
+        FluidScrollView(.vertical, showsIndicators: false) {
             if self.statsStore.snapshot == nil {
                 ProgressView("Loading statistics…")
                     .frame(maxWidth: .infinity, minHeight: 240)
@@ -51,7 +51,7 @@ struct StatsView: View {
                     // Reset Button
                     self.resetSection
                 }
-                .fluidPageContent(width: .overview)
+                .fluidPageContent()
             }
         }
         .background(self.theme.palette.contentBackground)

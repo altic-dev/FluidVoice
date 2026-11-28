@@ -69,7 +69,7 @@ struct FluidIntelligenceDemoView: View {
                 ForEach(Self.examples.indices, id: \.self) { index in Text(Self.examples[index].title).tag(index) }
             }
             .pickerStyle(.segmented).disabled(self.busy)
-            ScrollView {
+            FluidScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     self.textPanel("You say", text: Self.examples[self.selected].spoken, accented: false)
                     self.textPanel(self.result.isEmpty ? "Example result" : "Your result", text: self.result.isEmpty ? Self.examples[self.selected].expected : self.result, accented: true)

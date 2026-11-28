@@ -2,24 +2,10 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// Shared page geometry. Pane interiors and readable document columns retain their own layouts.
+/// Shared geometry for content inside the main window panel.
 enum FluidPageLayout {
     static let inset: CGFloat = 20
     static let sectionSpacing: CGFloat = 20
-
-    enum Width {
-        case overview, standard, reading, form, expanding
-
-        var maximum: CGFloat {
-            switch self {
-            case .expanding: .infinity
-            case .overview: 1440
-            case .standard: 1080
-            case .reading: 880
-            case .form: 720
-            }
-        }
-    }
 }
 
 private struct FluidPageToolbarVisibleKey: EnvironmentKey {
@@ -203,10 +189,14 @@ extension View {
             .frame(width: 22, height: 22)
     }
 
-    func fluidPageContent(width: FluidPageLayout.Width = .standard, alignment: Alignment = .leading) -> some View {
-        self.padding(FluidPageLayout.inset)
-            .frame(maxWidth: width.maximum, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: alignment)
+    func fluidPageContent(trailingInset: CGFloat = FluidPageLayout.inset) -> some View {
+        self.frame(maxWidth: .infinity, alignment: .leading)
+            .padding(EdgeInsets(
+                top: FluidPageLayout.inset,
+                leading: FluidPageLayout.inset,
+                bottom: FluidPageLayout.inset,
+                trailing: trailingInset
+            ))
     }
 
     func fluidPageActions<Actions: View>(enabled: Bool = true, @ViewBuilder actions: () -> Actions) -> some View {

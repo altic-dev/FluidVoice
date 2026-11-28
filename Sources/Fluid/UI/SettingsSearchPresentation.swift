@@ -162,6 +162,25 @@ private final class SettingsPersistentScroller: NSScroller {
     }
 }
 
+private final class SettingsScrollDocument: NSHostingView<AnyView> {
+    private lazy var documentHeight = self.heightAnchor.constraint(equalToConstant: 0)
+
+    func setContent(_ content: AnyView) {
+        self.rootView = AnyView(
+            content
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] height in
+                    guard let self, height > 0, self.documentHeight.constant != height else { return }
+                    self.documentHeight.constant = height
+                    self.documentHeight.isActive = true
+                }
+                // Intrinsic height can be measured at a different width than the viewport.
+                // Keep the content at the top while the document adopts its measured height.
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        )
+    }
+}
+
 struct SettingsPersistentScrollView<Content: View>: NSViewRepresentable {
     private let theme: AppTheme
     private let colorScheme: ColorScheme
@@ -207,15 +226,17 @@ struct SettingsPersistentScrollView<Content: View>: NSViewRepresentable {
         scrollView.autohidesScrollers = false
         scrollView.scrollerStyle = .legacy
         scrollView.verticalScroller = SettingsPersistentScroller()
+        scrollView.useFluidScrollbarSize()
         scrollView.verticalScroller?.isHidden = false
         scrollView.verticalScroller?.alphaValue = 1
         scrollView.verticalScrollElasticity = .allowed
         scrollView.horizontalScrollElasticity = .none
 
-        let hostingView = NSHostingView(rootView: self.hostedContent)
+        let hostingView = SettingsScrollDocument(rootView: AnyView(EmptyView()))
+        hostingView.sizingOptions = [.intrinsicContentSize]
         hostingView.translatesAutoresizingMaskIntoConstraints = false
         hostingView.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        hostingView.setContentHuggingPriority(.required, for: .vertical)
+        hostingView.setContent(self.hostedContent)
 
         scrollView.documentView = hostingView
         NSLayoutConstraint.activate([
@@ -230,7 +251,7 @@ struct SettingsPersistentScrollView<Content: View>: NSViewRepresentable {
     }
 
     func updateNSView(_ scrollView: NSScrollView, context _: Context) {
-        (scrollView.documentView as? NSHostingView<AnyView>)?.rootView = self.hostedContent
+        (scrollView.documentView as? SettingsScrollDocument)?.setContent(self.hostedContent)
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
         scrollView.autohidesScrollers = false
@@ -238,6 +259,7 @@ struct SettingsPersistentScrollView<Content: View>: NSViewRepresentable {
         if !(scrollView.verticalScroller is SettingsPersistentScroller) {
             scrollView.verticalScroller = SettingsPersistentScroller()
         }
+        scrollView.useFluidScrollbarSize()
         scrollView.verticalScroller?.isHidden = false
         scrollView.verticalScroller?.alphaValue = 1
         self.updateSearchScrolling(for: scrollView)

@@ -116,7 +116,7 @@ struct SearchableModelPicker: View {
                             .frame(height: 100)
                             .frame(maxWidth: .infinity)
                         } else {
-                            ScrollView {
+                            FluidScrollView {
                                 LazyVStack(alignment: .leading, spacing: 0) {
                                     if self.filteredModels.isEmpty {
                                         Text("No models match '\(self.searchText)'")

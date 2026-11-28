@@ -99,8 +99,6 @@ struct OverlayAppearanceEditor: View {
                     .accessibilityAddTraits(self.settings.overlayMaterial == material ? .isSelected : [])
                 }
             }
-            .frame(maxWidth: 720)
-            .frame(maxWidth: .infinity, alignment: .center)
 
             Text(self.settings.overlayMaterial.detail)
                 .font(self.theme.typography.bodySmall)

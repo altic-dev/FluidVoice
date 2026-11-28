@@ -205,6 +205,8 @@ struct SettingsView: View {
     }
 
     var body: some View {
+        // The persistent scrollbar reserves part of the panel's trailing margin.
+        let scrollbarWidth = NSScroller.scrollerWidth(for: .small, scrollerStyle: .legacy)
         SettingsPersistentScrollView(
             theme: self.theme,
             colorScheme: self.colorScheme,
@@ -212,9 +214,9 @@ struct SettingsView: View {
             searchScrollTarget: self.selectedSectionSearchResults.first?.target,
             searchScrollRequest: self.searchScrollRequest
         ) {
-            VStack(alignment: .leading, spacing: 32) {
+            let standardSections = VStack(alignment: .leading, spacing: 32) {
                 if self.selectedSection == .fluidMeet {
-                    ThemedCard(style: .standard) {
+                    self.settingsSection {
                         VStack(alignment: .leading, spacing: 14) {
                             Label("FluidMeet Settings", systemImage: "person.2")
                                 .font(.fluidSystem(.headline))
@@ -231,13 +233,12 @@ struct SettingsView: View {
                             )
                             .disabled(self.appServices.hasActiveMeetingSessionActivity)
                         }
-                        .padding(16)
                     }
                     .settingsSearchTarget(.fluidMeet)
                 }
 
                 // App Settings Card
-                ThemedCard(style: .standard) {
+                self.settingsSection {
                     VStack(alignment: .leading, spacing: 14) {
                         // Section header
                         Label("App Settings", systemImage: "power")
@@ -362,7 +363,6 @@ struct SettingsView: View {
                             .settingsSearchTarget(.accentColor)
                         }
                     }
-                    .padding(16)
                 }
                 .shownInSettingsSection(.general, selectedSection: self.selectedSection)
 
@@ -371,7 +371,7 @@ struct SettingsView: View {
 
                 if self.asr.micStatus != .authorized {
                     // Only surface microphone permission when the user needs to act.
-                    ThemedCard(style: .standard) {
+                    self.settingsSection {
                         VStack(alignment: .leading, spacing: 14) {
                             Label("Microphone Permission", systemImage: "mic.fill")
                                 .font(.fluidSystem(.headline))
@@ -430,14 +430,13 @@ struct SettingsView: View {
                                 )
                             }
                         }
-                        .padding(16)
                     }
                     .settingsSearchTarget(.microphonePermission)
                     .shownInSettingsSection(.dictation, selectedSection: self.selectedSection)
                 }
 
                 // Shortcuts and dictation behavior
-                ThemedCard(style: .standard) {
+                self.settingsSection {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(spacing: 8) {
                             Label(self.selectedSection == .shortcuts ? "Shortcuts" : "Dictation behavior", systemImage: self.selectedSection == .shortcuts ? "keyboard" : "mic")
@@ -916,96 +915,11 @@ struct SettingsView: View {
                             .settingsSearchTarget(.accessibilityPermission)
                         }
                     }
-                    .padding(16)
                 }
                 .shownInSettingsSection(self.selectedSection == .shortcuts ? .shortcuts : .dictation, selectedSection: self.selectedSection)
 
-                ThemedCard(style: .standard) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Label("Text Formatting", systemImage: "textformat")
-                            .font(.fluidSystem(.headline))
-                            .foregroundStyle(.primary)
-
-                        VStack(spacing: 16) {
-                            self.settingsToggleRow(
-                                title: "Lowercase First Letter",
-                                description: "Start each transcription with a lowercase letter.",
-                                isOn: Binding(
-                                    get: { self.settings.gaavLowercaseFirstLetterEnabled },
-                                    set: { self.settings.gaavLowercaseFirstLetterEnabled = $0 }
-                                )
-                            )
-                            Divider().opacity(0.2)
-
-                            self.settingsToggleRow(
-                                title: "Remove Trailing Period",
-                                description: "Drop a final period from transcriptions.",
-                                isOn: Binding(
-                                    get: { self.settings.gaavRemoveTrailingPeriodEnabled },
-                                    set: { self.settings.gaavRemoveTrailingPeriodEnabled = $0 }
-                                )
-                            )
-                            Divider().opacity(0.2)
-
-                            self.settingsToggleRow(
-                                title: "Slash Commands & @ Formatting",
-                                description: "Convert spoken slash commands and supported @ mentions into symbols.",
-                                isOn: Binding(
-                                    get: { self.settings.literalDictationFormattingEnabled },
-                                    set: { self.settings.literalDictationFormattingEnabled = $0 }
-                                )
-                            )
-                            Divider().opacity(0.2)
-
-                            self.settingsToggleRow(
-                                title: "Space Between Dictations",
-                                description: "Add spacing when consecutive dictations are joined.",
-                                isOn: Binding(
-                                    get: { self.settings.continuousDictationSpacingEnabled },
-                                    set: { self.settings.continuousDictationSpacingEnabled = $0 }
-                                )
-                            )
-                            Divider().opacity(0.2)
-
-                            self.settingsToggleRow(
-                                title: "Smart Capitalization",
-                                description: "Use text before the cursor to choose uppercase or lowercase.",
-                                isOn: Binding(
-                                    get: { self.settings.contextAwareCapitalizationEnabled },
-                                    set: { self.settings.contextAwareCapitalizationEnabled = $0 }
-                                )
-                            )
-                        }
-                    }
-                    .padding(16)
-                }
-                .settingsSearchTarget(.textFormatting)
-                .shownInSettingsSection(.dictationFormatting, selectedSection: self.selectedSection)
-
-                if self.selectedSection == .dictationFormatting {
-                    CustomDictionaryView(formattingOnly: true, revealTarget: .constant(nil))
-                        .settingsSearchTarget(.spokenFormatting)
-                    ThemedCard(style: .standard) {
-                        VStack(alignment: .leading, spacing: 14) {
-                            self.settingsToggleRow(
-                                title: "Remove Filler Words",
-                                description: "Remove filler sounds like ‘um’, ‘uh’, and ‘er’ from transcriptions.",
-                                isOn: Binding(
-                                    get: { self.settings.removeFillerWordsEnabled },
-                                    set: { self.settings.removeFillerWordsEnabled = $0 }
-                                )
-                            )
-                            if self.settings.removeFillerWordsEnabled {
-                                FillerWordsEditor()
-                            }
-                        }
-                        .padding(16)
-                    }
-                    .settingsSearchTarget(.fillerWords)
-                }
-
                 // Notification Settings Card
-                ThemedCard(style: .standard) {
+                self.settingsSection {
                     VStack(alignment: .leading, spacing: 14) {
                         VStack(alignment: .leading, spacing: 12) {
                             self.optionToggleRow(
@@ -1048,12 +962,11 @@ struct SettingsView: View {
                             .settingsSearchTarget(.pasteCheck)
                         }
                     }
-                    .padding(16)
                 }
                 .shownInSettingsSection(.notifications, selectedSection: self.selectedSection)
 
                 // Audio Devices Card
-                ThemedCard(style: .standard) {
+                self.settingsSection {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack {
                             Label("Audio Devices", systemImage: "speaker.wave.2.fill")
@@ -1158,12 +1071,11 @@ struct SettingsView: View {
                             self.microphoneQualityGuidance
                         }
                     }
-                    .padding(16)
                 }
                 .shownInSettingsSection(.audio, selectedSection: self.selectedSection)
 
                 // Overlay Settings Card
-                ThemedCard(style: .standard) {
+                self.settingsSection {
                     VStack(alignment: .leading, spacing: 14) {
                         VStack(alignment: .leading, spacing: 12) {
                             if self.settings.overlayPosition == .bottom {
@@ -1413,20 +1325,18 @@ struct SettingsView: View {
                             }
                         }
                     }
-                    .padding(16)
                 }
                 .shownInSettingsSection(.overlay, selectedSection: self.selectedSection)
 
                 // Backup & Restore Card
-                ThemedCard(style: .standard) {
+                self.settingsSection {
                     self.backupUtilityRow()
-                        .padding(16)
                 }
                 .settingsSearchTarget(.backupAndRestore)
                 .shownInSettingsSection(.dataAndDiagnostics, selectedSection: self.selectedSection)
 
                 // Debug Settings Card
-                ThemedCard(style: .standard) {
+                self.settingsSection {
                     VStack(alignment: .leading, spacing: 14) {
                         Label("Debug Settings", systemImage: "ladybug.fill")
                             .font(.fluidSystem(.headline))
@@ -1465,12 +1375,11 @@ struct SettingsView: View {
                                 .foregroundStyle(self.settingsSecondaryText)
                         }
                     }
-                    .padding(16)
                 }
                 .settingsSearchTarget(.debugLogs)
                 .shownInSettingsSection(.dataAndDiagnostics, selectedSection: self.selectedSection)
 
-                ThemedCard(style: .standard) {
+                self.settingsSection {
                     VStack(alignment: .leading, spacing: 14) {
                         self.returnToStartingFieldToggle
 
@@ -1508,26 +1417,32 @@ struct SettingsView: View {
                         )
                         .settingsSearchTarget(.historyPerformance)
                     }
-                    .padding(16)
                 }
                 .settingsSearchTarget(.fasterLongDictation)
                 .shownInSettingsSection(.experimental, selectedSection: self.selectedSection)
 
                 if PrivateAIProviderFeature.shared.isAvailable {
-                    ThemedCard(style: .standard) {
+                    self.settingsSection {
                         VStack(alignment: .leading, spacing: 16) {
                             Label("Fluid Intelligence", systemImage: "sparkles")
                                 .font(.fluidSystem(.headline))
                             DictationScreenContextSettings(settings: self.settings, isBusy: self.asr.isRunningOrStarting)
                         }
-                        .padding(16)
                     }
                     .settingsSearchTarget(.dictationScreenContext)
                     .shownInSettingsSection(.experimental, selectedSection: self.selectedSection)
                 }
             }
+
+            Group {
+                if self.selectedSection == .dictationFormatting {
+                    self.dictationFormattingSections
+                } else {
+                    standardSections
+                }
+            }
             .padding(.bottom, 28)
-            .fluidPageContent(width: .expanding)
+            .fluidPageContent(trailingInset: max(0, FluidPageLayout.inset - scrollbarWidth))
             .settingsSearchTarget(self.selectedSection.searchTarget)
             .environment(\.settingsSearchPresentation, self.settingsSearchPresentation)
         }
@@ -1559,6 +1474,94 @@ struct SettingsView: View {
         .onChange(of: self.visualizerNoiseThreshold) { _, newValue in
             SettingsStore.shared.visualizerNoiseThreshold = newValue
         }
+    }
+
+    private var dictationFormattingSections: some View {
+        VStack(alignment: .leading, spacing: 32) {
+            self.settingsSection {
+                VStack(alignment: .leading, spacing: 14) {
+                    Label("Text Formatting", systemImage: "textformat")
+                        .font(.fluidSystem(.headline))
+                        .foregroundStyle(.primary)
+
+                    VStack(spacing: 16) {
+                        self.settingsToggleRow(
+                            title: "Lowercase First Letter",
+                            description: "Start each transcription with a lowercase letter.",
+                            isOn: Binding(
+                                get: { self.settings.gaavLowercaseFirstLetterEnabled },
+                                set: { self.settings.gaavLowercaseFirstLetterEnabled = $0 }
+                            )
+                        )
+                        Divider().opacity(0.2)
+
+                        self.settingsToggleRow(
+                            title: "Remove Trailing Period",
+                            description: "Drop a final period from transcriptions.",
+                            isOn: Binding(
+                                get: { self.settings.gaavRemoveTrailingPeriodEnabled },
+                                set: { self.settings.gaavRemoveTrailingPeriodEnabled = $0 }
+                            )
+                        )
+                        Divider().opacity(0.2)
+
+                        self.settingsToggleRow(
+                            title: "Slash Commands & @ Formatting",
+                            description: "Convert spoken slash commands and supported @ mentions into symbols.",
+                            isOn: Binding(
+                                get: { self.settings.literalDictationFormattingEnabled },
+                                set: { self.settings.literalDictationFormattingEnabled = $0 }
+                            )
+                        )
+                        Divider().opacity(0.2)
+
+                        self.settingsToggleRow(
+                            title: "Space Between Dictations",
+                            description: "Add spacing when consecutive dictations are joined.",
+                            isOn: Binding(
+                                get: { self.settings.continuousDictationSpacingEnabled },
+                                set: { self.settings.continuousDictationSpacingEnabled = $0 }
+                            )
+                        )
+                        Divider().opacity(0.2)
+
+                        self.settingsToggleRow(
+                            title: "Smart Capitalization",
+                            description: "Use text before the cursor to choose uppercase or lowercase.",
+                            isOn: Binding(
+                                get: { self.settings.contextAwareCapitalizationEnabled },
+                                set: { self.settings.contextAwareCapitalizationEnabled = $0 }
+                            )
+                        )
+                    }
+                }
+            }
+            .settingsSearchTarget(.textFormatting)
+
+            CustomDictionaryView(formattingOnly: true, revealTarget: .constant(nil))
+                .settingsSearchTarget(.spokenFormatting)
+            self.settingsSection {
+                VStack(alignment: .leading, spacing: 14) {
+                    self.settingsToggleRow(
+                        title: "Remove Filler Words",
+                        description: "Remove filler sounds like ‘um’, ‘uh’, and ‘er’ from transcriptions.",
+                        isOn: Binding(
+                            get: { self.settings.removeFillerWordsEnabled },
+                            set: { self.settings.removeFillerWordsEnabled = $0 }
+                        )
+                    )
+                    if self.settings.removeFillerWordsEnabled {
+                        FillerWordsEditor()
+                    }
+                }
+            }
+            .settingsSearchTarget(.fillerWords)
+        }
+    }
+
+    private func settingsSection<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func openIssueReportingPage() {
@@ -3145,7 +3148,7 @@ private extension SettingsView {
 
 private extension SettingsView {
     private var updateSettingsCard: some View {
-        ThemedCard(style: .standard) {
+        self.settingsSection {
             VStack(alignment: .leading, spacing: 14) {
                 Label("Updates", systemImage: "arrow.triangle.2.circlepath")
                     .font(.fluidSystem(.headline))
@@ -3199,7 +3202,6 @@ private extension SettingsView {
                 self.rollbackControls
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
         }
         .settingsSearchTarget(.automaticUpdates)
     }

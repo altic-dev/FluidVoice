@@ -18,6 +18,7 @@ struct MeetingMarkdownEditor: NSViewRepresentable {
         scrollView.borderType = .noBorder
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
+        scrollView.useFluidScrollbarSize()
         scrollView.autohidesScrollers = true
         guard let textView = scrollView.documentView as? MeetingNotesTextView else { return scrollView }
         textView.isRichText = false

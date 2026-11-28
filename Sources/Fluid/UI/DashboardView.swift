@@ -6,12 +6,11 @@ import SwiftUI
 struct DashboardLayout {
     static let inset = FluidPageLayout.inset
     static let gap: CGFloat = 28
-    static let maximumWidth: CGFloat = 1440
     static let actionWidth: CGFloat = 300
     let contentWidth: CGFloat
 
     init(width: CGFloat) {
-        self.contentWidth = max(0, min(width, Self.maximumWidth) - Self.inset * 2)
+        self.contentWidth = max(0, width - Self.inset * 2)
     }
 
     var hasActionColumn: Bool {
@@ -120,7 +119,7 @@ struct DashboardView: View {
         GeometryReader { geometry in
             let layout = DashboardLayout(width: geometry.size.width)
             Group {
-                ScrollView {
+                FluidScrollView {
                     VStack(alignment: .leading, spacing: 28) {
                         self.header
                         self.finishSetup()
@@ -136,9 +135,7 @@ struct DashboardView: View {
                             self.actionColumn(horizontal: layout.hasHorizontalActions)
                         }
                     }
-                    .padding(DashboardLayout.inset)
-                    .frame(maxWidth: DashboardLayout.maximumWidth, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fluidPageContent()
                 }
             }
         }

@@ -231,7 +231,7 @@ struct TranscriptionHistoryView: View {
 
     private var entryListView: some View {
         ScrollViewReader { proxy in
-            ScrollView {
+            FluidScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(self.filteredEntries) { entry in
                         self.entryRow(entry)
@@ -563,7 +563,7 @@ struct TranscriptionHistoryView: View {
     // MARK: - Entry Detail View
 
     private func entryDetailView(_ entry: TranscriptionHistoryEntry) -> some View {
-        ScrollView {
+        FluidScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 16) {
@@ -932,6 +932,7 @@ private struct TranscriptionFeedbackReportSheet: View {
                 .textCase(.uppercase)
 
             TextEditor(text: text)
+                .fluidSmallScrollbars()
                 .font(.fluidSystem(size: 13))
                 .scrollContentBackground(.hidden)
                 .padding(8)

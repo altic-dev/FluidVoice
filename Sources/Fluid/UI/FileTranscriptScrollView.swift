@@ -17,6 +17,7 @@ final class FileTranscriptScrollView: NSScrollView {
 
     private func configure() {
         self.hasVerticalScroller = true
+        self.useFluidScrollbarSize()
         self.autohidesScrollers = true
         self.drawsBackground = false
         self.borderType = .noBorder

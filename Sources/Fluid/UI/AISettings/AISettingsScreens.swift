@@ -21,7 +21,7 @@ struct VoiceEngineSettingsScreen: View {
             settings: self.viewModel.settings,
             theme: self.theme
         )
-        .fluidPageContent(width: .expanding)
+        .fluidPageContent()
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
@@ -63,7 +63,7 @@ struct AIEnhancementSettingsScreen: View {
     }
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
+        FluidScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: FluidPageLayout.sectionSpacing) {
                 AIEnhancementSettingsView(
                     viewModel: self.viewModel,
@@ -76,7 +76,7 @@ struct AIEnhancementSettingsScreen: View {
                     shortcutRecordingMessage: self.$shortcutRecordingMessage
                 )
             }
-            .fluidPageContent(width: .expanding)
+            .fluidPageContent()
         }
         .task(id: self.revealTarget) {
             guard case let .prompt(id) = self.revealTarget,

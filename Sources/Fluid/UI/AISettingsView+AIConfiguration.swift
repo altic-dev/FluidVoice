@@ -409,7 +409,7 @@ extension AIEnhancementSettingsView {
             )
 
             ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
+                FluidScrollView(.vertical, showsIndicators: false) {
                     LazyVStack(spacing: 6) {
                         ForEach(filteredItems) { item in
                             self.providerCard(item)

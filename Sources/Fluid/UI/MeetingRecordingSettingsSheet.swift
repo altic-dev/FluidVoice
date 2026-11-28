@@ -127,7 +127,7 @@ struct MeetingRecordingSettingsSheet: View {
             HStack(spacing: 0) {
                 self.sectionRail
                 Divider()
-                ScrollView {
+                FluidScrollView {
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                         self.sectionHeading
                         switch self.selectedSection {

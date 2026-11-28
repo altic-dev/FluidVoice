@@ -96,7 +96,7 @@ struct CommandMessageView: View {
         VStack(alignment: .leading, spacing: 10) {
             self.disclosure(title: "Reasoning", symbol: "text.bubble", expanded: self.$thinkingExpanded)
             if self.thinkingExpanded {
-                ScrollView {
+                FluidScrollView {
                     Text(verbatim: text)
                         .font(self.theme.typography.bodySmall)
                         .foregroundStyle(self.theme.palette.secondaryText)
