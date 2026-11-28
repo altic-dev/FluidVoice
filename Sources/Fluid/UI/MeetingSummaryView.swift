@@ -303,7 +303,7 @@ struct MeetingSummaryView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Toggle("Think first", isOn: self.$preferences.thinksFirst)
                 .labelsHidden()
-                .toggleStyle(.switch)
+                .fluidSwitch()
                 .accessibilityLabel("Think before summarizing")
         }
     }

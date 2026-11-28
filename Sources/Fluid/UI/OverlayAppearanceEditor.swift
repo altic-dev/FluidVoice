@@ -151,7 +151,7 @@ struct OverlayAppearanceEditor: View {
                     Text("Show edge light").font(self.theme.typography.bodySmall)
                     Spacer()
                     Toggle("Show edge light", isOn: self.$settings.overlayEdgeLightEnabled)
-                        .toggleStyle(.switch)
+                        .fluidSwitch()
                         .tint(self.theme.palette.accent)
                         .labelsHidden()
                 }

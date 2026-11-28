@@ -405,7 +405,14 @@ struct InlineButtonStyle: ButtonStyle {
     }
 }
 
-// MARK: - Glass Toggle Style (now uses native switch for consistency)
+// MARK: - Switches
+
+extension View {
+    func fluidSwitch() -> some View {
+        self.toggleStyle(.switch)
+            .controlSize(.small)
+    }
+}
 
 struct GlassToggleStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -424,7 +431,7 @@ struct GlassToggleStyle: ToggleStyle {
                 Spacer()
 
                 Toggle("", isOn: self.configuration.$isOn)
-                    .toggleStyle(.switch)
+                    .fluidSwitch()
                     .tint(self.theme.palette.accent)
                     .labelsHidden()
             }

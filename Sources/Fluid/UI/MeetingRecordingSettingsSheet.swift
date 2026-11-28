@@ -398,7 +398,7 @@ struct MeetingRecordingSettingsSheet: View {
                     ) {
                         Toggle("Detect meetings automatically", isOn: self.$draft.autoDetectEnabled)
                             .labelsHidden()
-                            .toggleStyle(.switch)
+                            .fluidSwitch()
                             .meetingHoverFeedback()
                             .accessibilityLabel("Detect meetings automatically")
                     }
@@ -412,7 +412,7 @@ struct MeetingRecordingSettingsSheet: View {
                         ) {
                             Toggle("Include browser meetings", isOn: self.$draft.browserDetectionEnabled)
                                 .labelsHidden()
-                                .toggleStyle(.switch)
+                                .fluidSwitch()
                                 .meetingHoverFeedback()
                                 .accessibilityLabel("Also check browser tabs")
                         }

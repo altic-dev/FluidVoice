@@ -1,9 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The sidebar and the title-bar strip share one behind-window material. The page
-/// sits in an opaque rounded panel inset from that glass, the same relationship
-/// as a card floating on the window chrome.
+/// Shared sidebar and title-bar chrome with an inset content panel.
 enum MainWindowChrome {
     static let margin: CGFloat = 10
     static let cornerRadius: CGFloat = 12
@@ -56,9 +54,7 @@ struct MainWindowBehindMaterial: NSViewRepresentable {
     }
 }
 
-/// Lets the shared chrome material show through the title bar, including the
-/// toolbar strip, and removes the hard title-bar separator. Onboarding keeps
-/// the standard opaque title bar.
+/// Blends the title bar into the window chrome outside onboarding.
 struct MainWindowChromeConfigurator: NSViewRepresentable {
     var enabled: Bool
     var reduceTransparency: Bool

@@ -1877,7 +1877,7 @@ extension AIEnhancementSettingsView {
                                 Text("Test prompt · \(hotkeyDisplay)")
                                     .font(.fluidSystem(.caption))
                             }
-                            .toggleStyle(.switch)
+                            .fluidSwitch()
                             .disabled(!canTest)
 
                             if !canTest {

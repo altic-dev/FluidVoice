@@ -18,6 +18,11 @@ struct SettingsView: View {
         let description: String
     }
 
+    private struct SearchScrollRequest: Equatable {
+        let target: SettingsSearchTarget?
+        let id: Int
+    }
+
     @EnvironmentObject var appServices: AppServices
     private var asr: ASRService {
         self.appServices.asr
@@ -205,15 +210,8 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        // The persistent scrollbar reserves part of the panel's trailing margin.
-        let scrollbarWidth = NSScroller.scrollerWidth(for: .small, scrollerStyle: .legacy)
-        SettingsPersistentScrollView(
-            theme: self.theme,
-            colorScheme: self.colorScheme,
-            searchScrollCoordinator: self.searchScrollCoordinator,
-            searchScrollTarget: self.selectedSectionSearchResults.first?.target,
-            searchScrollRequest: self.searchScrollRequest
-        ) {
+        let searchRequest = SearchScrollRequest(target: self.selectedSectionSearchResults.first?.target, id: self.searchScrollRequest)
+        FluidScrollView {
             let standardSections = VStack(alignment: .leading, spacing: 32) {
                 if self.selectedSection == .fluidMeet {
                     self.settingsSection {
@@ -1159,6 +1157,7 @@ struct SettingsView: View {
                                 Spacer()
 
                                 Toggle("", isOn: self.$enableStreamingPreview)
+                                    .fluidSwitch()
                                     .labelsHidden()
                                     .onChange(of: self.enableStreamingPreview) { _, newValue in
                                         SettingsStore.shared.enableStreamingPreview = newValue
@@ -1441,12 +1440,14 @@ struct SettingsView: View {
                     standardSections
                 }
             }
-            .padding(.bottom, 28)
-            .fluidPageContent(trailingInset: max(0, FluidPageLayout.inset - scrollbarWidth))
+            .fluidPageContent()
             .settingsSearchTarget(self.selectedSection.searchTarget)
             .environment(\.settingsSearchPresentation, self.settingsSearchPresentation)
         }
         .id(self.selectedSection)
+        .onChange(of: searchRequest, initial: true) { _, request in
+            self.searchScrollCoordinator.requestScroll(to: request.target, requestID: request.id)
+        }
         .sheet(isPresented: self.$showAnalyticsPrivacy) {
             AnalyticsPrivacyView()
                 .frame(minWidth: 520, minHeight: 520)
@@ -1796,7 +1797,7 @@ struct SettingsView: View {
                 Spacer()
 
                 Toggle(title, isOn: isOn)
-                    .toggleStyle(.switch)
+                    .fluidSwitch()
                     .tint(self.theme.palette.accent)
                     .labelsHidden()
                     .accessibilityLabel(title)
@@ -1956,7 +1957,7 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Toggle("", isOn: isOn)
-                .toggleStyle(.switch)
+                .fluidSwitch()
                 .tint(self.theme.palette.accent)
                 .labelsHidden()
         }
@@ -2141,9 +2142,8 @@ struct SettingsView: View {
             get: { self.settings.autoSendEnabled(for: shortcut) },
             set: { self.settings.setAutoSendEnabled($0, for: shortcut) }
         ))
-        .toggleStyle(.switch)
+        .fluidSwitch()
         .tint(self.theme.palette.accent)
-        .controlSize(.small)
         .font(self.theme.typography.bodySmall)
         .fixedSize()
         .disabled(self.isRecordingAnyShortcut)
@@ -2997,7 +2997,7 @@ private struct DictionarySuggestionsSettingsRow: View {
                         }
                     }
                 ))
-                .toggleStyle(.switch)
+                .fluidSwitch()
                 .tint(self.theme.palette.accent)
                 .labelsHidden()
             }

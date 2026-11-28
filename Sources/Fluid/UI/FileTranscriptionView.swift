@@ -325,8 +325,7 @@ struct FileTranscriptionView: View {
                         Divider()
                         HStack(spacing: self.theme.metrics.spacing.md) {
                             Toggle("Label speakers", isOn: self.$settings.fileTranscriptionSpeakerLabelsEnabled)
-                                .toggleStyle(.switch)
-                                .controlSize(.small)
+                                .fluidSwitch()
                                 .help("Identify who said what. Speaker models download on first use.")
                             Spacer(minLength: 0)
                             if self.settings.fileTranscriptionSpeakerLabelsEnabled {

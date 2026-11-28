@@ -203,8 +203,7 @@ struct FeedbackView: View {
                         .foregroundStyle(self.theme.palette.tertiaryText)
                 }
             }
-            .toggleStyle(.switch)
-            .controlSize(.small)
+            .fluidSwitch()
             if self.includeDetails {
                 Text(FeedbackSubmission.appDetails)
                     .font(self.theme.typography.codeCaption)

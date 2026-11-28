@@ -435,6 +435,7 @@ struct CustomDictionaryView: View {
         ) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
                 Toggle("Custom Words Boosting", isOn: self.$vocabBoostingEnabled)
+                    .fluidSwitch()
                     .onChange(of: self.vocabBoostingEnabled) { _, enabled in
                         SettingsStore.shared.vocabularyBoostingEnabled = enabled
                     }
@@ -1080,7 +1081,7 @@ struct CustomDictionaryView: View {
     private var punctuationDictionaryToggle: some View {
         Toggle("Spoken Formatting", isOn: self.$punctuationAutoConvertEnabled)
             .labelsHidden()
-            .toggleStyle(.switch)
+            .fluidSwitch()
             .onChange(of: self.punctuationAutoConvertEnabled) { _, newValue in
                 SettingsStore.shared.autoConvertPunctuationEnabled = newValue
             }
@@ -1232,7 +1233,7 @@ struct CustomDictionaryView: View {
     private var customWordsBoostingToggle: some View {
         Toggle("Custom Words Boosting", isOn: self.$vocabBoostingEnabled)
             .labelsHidden()
-            .toggleStyle(.switch)
+            .fluidSwitch()
             .onChange(of: self.vocabBoostingEnabled) { _, newValue in
                 SettingsStore.shared.vocabularyBoostingEnabled = newValue
             }
@@ -1538,7 +1539,7 @@ struct CustomDictionaryView: View {
 
             Toggle("Spoken Formatting", isOn: self.$punctuationAutoConvertEnabled)
                 .labelsHidden()
-                .toggleStyle(.switch)
+                .fluidSwitch()
                 .tint(self.theme.palette.accent)
                 .accessibilityLabel("Spoken Formatting")
                 .onChange(of: self.punctuationAutoConvertEnabled) { _, newValue in
@@ -1654,7 +1655,7 @@ struct CustomDictionaryView: View {
 
             Toggle(action.title, isOn: self.formattingActionEnabledBinding(for: action))
                 .labelsHidden()
-                .toggleStyle(.switch)
+                .fluidSwitch()
                 .tint(self.theme.palette.accent)
                 .disabled(rule.aliases.isEmpty)
                 .help(rule.aliases.isEmpty ? "Add a spoken phrase before enabling this action." : "Enable \(action.title)")
@@ -4294,8 +4295,7 @@ private struct DictionaryCaseMatchingToggle: View {
             Spacer()
             Toggle("Match case", isOn: self.$isOn)
                 .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
+                .fluidSwitch()
                 .help("Only replace text with the same capitalization as the trigger. For example, AM will not match am.")
         }
     }

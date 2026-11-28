@@ -189,14 +189,9 @@ extension View {
             .frame(width: 22, height: 22)
     }
 
-    func fluidPageContent(trailingInset: CGFloat = FluidPageLayout.inset) -> some View {
+    func fluidPageContent() -> some View {
         self.frame(maxWidth: .infinity, alignment: .leading)
-            .padding(EdgeInsets(
-                top: FluidPageLayout.inset,
-                leading: FluidPageLayout.inset,
-                bottom: FluidPageLayout.inset,
-                trailing: trailingInset
-            ))
+            .padding(FluidPageLayout.inset)
     }
 
     func fluidPageActions<Actions: View>(enabled: Bool = true, @ViewBuilder actions: () -> Actions) -> some View {

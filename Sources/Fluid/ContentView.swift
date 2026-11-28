@@ -1826,7 +1826,7 @@ struct ContentView: View {
         } label: {
             MainSidebarLabel(title: "Settings", systemImage: "gearshape", isCollapsed: self.isSidebarCollapsed)
         }
-        .buttonStyle(MainSidebarButtonStyle())
+        .buttonStyle(MainSidebarButtonStyle(highlightInset: 3))
         .help("Settings")
         .accessibilityLabel("Settings")
     }
@@ -1851,7 +1851,7 @@ struct ContentView: View {
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
-        .buttonStyle(MainSidebarButtonStyle())
+        .buttonStyle(MainSidebarButtonStyle(highlightInset: 3))
         .help("Open FluidVoice Help")
         .accessibilityLabel("Help")
         .accessibilityHint("What’s new, documentation, Fluid Intelligence demo, and replay onboarding")
