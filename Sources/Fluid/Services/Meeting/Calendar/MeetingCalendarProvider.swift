@@ -9,6 +9,14 @@ nonisolated struct MeetingCalendarSource: Equatable, Identifiable {
     var id: String
     var title: String
     var accountTitle: String
+
+    /// Calendars the user ranked come first, in their order; the rest keep their default order.
+    static func ranked(_ calendars: [Self], order: [String]) -> [Self] {
+        let positions = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+        return calendars.enumerated()
+            .sorted { (positions[$0.element.id] ?? order.count, $0.offset) < (positions[$1.element.id] ?? order.count, $1.offset) }
+            .map(\.element)
+    }
 }
 
 nonisolated protocol MeetingCalendarProviding: Sendable {

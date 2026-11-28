@@ -2255,6 +2255,15 @@ final class SettingsStore: ObservableObject {
         }
     }
 
+    /// Calendar IDs the user ranked, most preferred first. Unranked calendars follow in default order.
+    var meetingCalendarOrder: [String] {
+        get { self.defaults.stringArray(forKey: Keys.meetingCalendarOrder) ?? [] }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue, forKey: Keys.meetingCalendarOrder)
+        }
+    }
+
     var preferredOutputDeviceUID: String? {
         get { self.defaults.string(forKey: Keys.preferredOutputDeviceUID) }
         set { self.defaults.set(newValue, forKey: Keys.preferredOutputDeviceUID) }
@@ -6230,6 +6239,7 @@ private extension SettingsStore {
         static let meetingCalendarEnabled = "MeetingCalendarEnabled"
         static let meetingCalendarDisabledIDs = "MeetingCalendarDisabledIDs"
         static let meetingCalendarPromptDismissed = "MeetingCalendarPromptDismissed"
+        static let meetingCalendarOrder = "MeetingCalendarOrder"
         static let microphoneSelectionMode = "MicrophoneSelectionMode"
         // Keep the original persisted key so existing installs migrate in place.
         static let microphoneSelectionMigrationVersion = "AppOnlyMicrophoneSelectionMigrationVersion"

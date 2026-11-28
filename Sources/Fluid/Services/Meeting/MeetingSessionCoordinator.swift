@@ -2550,12 +2550,16 @@ private extension MeetingSessionCoordinator {
 }
 
 extension MeetingSessionCoordinator {
-    private func calendarEvents(start: Date, end: Date?) async -> [MeetingCalendarEvent] {
+    /// `order` is the full list Settings shows, so ties follow it even before the user reorders.
+    private func calendarEvents(start: Date, end: Date?) async -> (events: [MeetingCalendarEvent], order: [String]) {
         let provider = self.calendarProvider
         let excluded = SettingsStore.shared.meetingCalendarDisabledIDs
+        let savedOrder = SettingsStore.shared.meetingCalendarOrder
         let queryEnd = (end ?? start).addingTimeInterval(MeetingCalendarEventMatcher.earlyStart)
         return await Task.detached(priority: .utility) {
-            provider.events(from: start, to: queryEnd, excludingCalendarIDs: excluded)
+            let events = provider.events(from: start, to: queryEnd, excludingCalendarIDs: excluded)
+            let order = MeetingCalendarSource.ranked(provider.calendars(), order: savedOrder).map(\.id)
+            return (events, order)
         }.value
     }
 
@@ -2581,9 +2585,14 @@ extension MeetingSessionCoordinator {
                     try? await Task.sleep(nanoseconds: UInt64(max(0, delay - waited) * 1_000_000_000))
                     waited = delay
                 }
-                let events = await self.calendarEvents(start: session.startedAt, end: nil)
+                let (events, order) = await self.calendarEvents(start: session.startedAt, end: nil)
                 guard self.canLinkCalendarEvent(to: session.id) else { return }
-                let match = MeetingCalendarEventMatcher.match(events: events, recordingStart: session.startedAt, call: call)
+                let match = MeetingCalendarEventMatcher.match(
+                    events: events,
+                    recordingStart: session.startedAt,
+                    call: call,
+                    calendarOrder: order
+                )
                 DebugLogger.shared.log(
                     "Meeting \(session.id): calendar attempt \(attempt + 1) read \(events.count) events for call \(call?.service.rawValue ?? "none"); \(match.logDescription)",
                     source: "Calendar"
@@ -2659,12 +2668,13 @@ extension MeetingSessionCoordinator {
     private func finalizeCalendarContext(_ session: inout MeetingSession) async {
         self.calendarChoices = []
         guard session.calendarLink == nil, session.calendarLinkDeclined != true, self.isCalendarEnabled() else { return }
-        let events = await self.calendarEvents(start: session.startedAt, end: session.endedAt)
+        let (events, order) = await self.calendarEvents(start: session.startedAt, end: session.endedAt)
         if case let .matched(event) = MeetingCalendarEventMatcher.match(
             events: events,
             recordingStart: session.startedAt,
             recordingEnd: session.endedAt,
-            call: session.callLink
+            call: session.callLink,
+            calendarOrder: order
         ) {
             session.linkCalendarEvent(event, source: .automatic)
         }

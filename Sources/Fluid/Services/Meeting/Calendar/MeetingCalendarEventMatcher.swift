@@ -17,6 +17,7 @@ nonisolated enum MeetingCalendarMatch: Equatable {
 
 /// Links a recording only to the meeting the call itself shows was joined: the same room link,
 /// or for a desktop app that hides its room, the only invite on that app's service.
+/// Calendar order only settles a tie between meetings that equally match the call.
 nonisolated enum MeetingCalendarEventMatcher {
     static let earlyStart: TimeInterval = 5 * 60
     static let minimumOverlap: TimeInterval = 5 * 60
@@ -26,12 +27,17 @@ nonisolated enum MeetingCalendarEventMatcher {
         events: [MeetingCalendarEvent],
         recordingStart: Date,
         recordingEnd: Date? = nil,
-        call: MeetingCallLink?
+        call: MeetingCallLink?,
+        calendarOrder: [String] = []
     ) -> MeetingCalendarMatch {
-        let eligible = events
-            .filter { !$0.isDeclinedByCurrentUser && $0.end > $0.start }
-            .filter { self.isEligible($0, start: recordingStart, end: recordingEnd) }
-            .sorted { ($0.start, $0.id) < ($1.start, $1.id) }
+        let positions = Dictionary(calendarOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+        let rank: (MeetingCalendarEvent) -> Int = { positions[$0.calendarID] ?? positions.count }
+        let eligible = self.withoutCopies(
+            events
+                .filter { !$0.isDeclinedByCurrentUser && $0.end > $0.start }
+                .filter { self.isEligible($0, start: recordingStart, end: recordingEnd) }
+                .sorted { (rank($0), $0.start, $0.id) < (rank($1), $1.start, $1.id) }
+        )
         guard !eligible.isEmpty else { return .none }
         guard let call else { return .choices(eligible) }
 
@@ -41,11 +47,38 @@ nonisolated enum MeetingCalendarEventMatcher {
             if let recordingEnd, let dominant = self.dominant(joined, start: recordingStart, end: recordingEnd) {
                 return .matched(dominant)
             }
+            if !positions.isEmpty, let preferred = self.onlyBest(joined, rank: rank) {
+                return .matched(preferred)
+            }
             return .choices(joined)
         }
         // Nothing proves which meeting was joined, so every meeting underway stays offered.
         let possible = eligible.filter { self.mightBeJoined($0, call: call) }
         return .choices(possible.isEmpty ? eligible : possible)
+    }
+
+    /// The same invite often shows up on several calendars; `events` is best-ranked first, so that copy is kept.
+    private static func withoutCopies(_ events: [MeetingCalendarEvent]) -> [MeetingCalendarEvent] {
+        var kept: [MeetingCalendarEvent] = []
+        for event in events where !kept.contains(where: { self.isSameMeeting($0, event) }) {
+            kept.append(event)
+        }
+        return kept
+    }
+
+    private static func isSameMeeting(_ lhs: MeetingCalendarEvent, _ rhs: MeetingCalendarEvent) -> Bool {
+        lhs.start == rhs.start && lhs.end == rhs.end
+            && lhs.title.caseInsensitiveCompare(rhs.title) == .orderedSame
+            && (lhs.callLinks ?? []) == (rhs.callLinks ?? [])
+    }
+
+    private static func onlyBest(
+        _ events: [MeetingCalendarEvent],
+        rank: (MeetingCalendarEvent) -> Int
+    ) -> MeetingCalendarEvent? {
+        guard let best = events.map(rank).min() else { return nil }
+        let top = events.filter { rank($0) == best }
+        return top.count == 1 ? top[0] : nil
     }
 
     private static func isJoined(_ event: MeetingCalendarEvent, call: MeetingCallLink) -> Bool {

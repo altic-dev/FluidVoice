@@ -16,6 +16,8 @@ final class MeetingCalendarConnection: ObservableObject {
     init(provider: any MeetingCalendarProviding = EventKitMeetingCalendarProvider(), settings: SettingsStore = .shared) {
         self.provider = provider
         self.settings = settings
+        // Reading the status is instant; waiting for `refresh` would show the switch off first.
+        self.access = provider.access()
     }
 
     var isConnected: Bool {
@@ -31,8 +33,15 @@ final class MeetingCalendarConnection: ObservableObject {
         await self.refresh()
     }
 
+    /// The user turned calendar matching on, but macOS no longer allows reading the calendar.
+    var isBlockedByPermission: Bool {
+        self.settings.meetingCalendarEnabled && self.access == .denied
+    }
+
+    /// Brings back the home page warning, even if it was dismissed before.
     func disconnect() {
         self.settings.meetingCalendarEnabled = false
+        self.settings.meetingCalendarPromptDismissed = false
         self.objectWillChange.send()
     }
 
@@ -52,14 +61,16 @@ final class MeetingCalendarConnection: ObservableObject {
     }
 }
 
-/// Shown under Start recording until Apple Calendar is connected or the user dismisses it.
+/// Shown while Apple Calendar is off or blocked. Dismissing lasts until the user next turns it off;
+/// a calendar the user turned on but macOS blocks can't be dismissed.
 struct MeetingCalendarConnectBanner: View {
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject var connection: MeetingCalendarConnection
     @Environment(\.theme) private var theme
 
     static func isShown(connection: MeetingCalendarConnection, settings: SettingsStore = .shared) -> Bool {
-        connection.hasLoaded && !connection.isConnected && !settings.meetingCalendarPromptDismissed
+        connection.hasLoaded && !connection.isConnected
+            && (!settings.meetingCalendarPromptDismissed || connection.isBlockedByPermission)
     }
 
     var body: some View {
@@ -89,15 +100,17 @@ struct MeetingCalendarConnectBanner: View {
                     }
                 }
                 Spacer(minLength: 0)
-                Button {
-                    self.settings.meetingCalendarPromptDismissed = true
-                } label: {
-                    Image(systemName: "xmark")
+                if !self.connection.isBlockedByPermission {
+                    Button {
+                        self.settings.meetingCalendarPromptDismissed = true
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .meetingHoverFeedback()
+                    .accessibilityLabel("Dismiss calendar prompt")
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .meetingHoverFeedback()
-                .accessibilityLabel("Dismiss calendar prompt")
             }
             .padding(self.theme.metrics.spacing.md)
             .fluidDropdownSurface()
