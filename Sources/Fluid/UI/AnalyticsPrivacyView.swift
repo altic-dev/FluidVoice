@@ -27,7 +27,7 @@ struct AnalyticsPrivacyView: View {
 
             Divider().opacity(0.4)
 
-            ScrollView {
+            FluidScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     self.sectionTitle("Always collected")
                     self.bullet("A random installation ID, app version, the operating-system label macOS, and basic hardware info.")

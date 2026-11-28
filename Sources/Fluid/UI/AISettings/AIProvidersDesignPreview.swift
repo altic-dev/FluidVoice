@@ -92,7 +92,7 @@ private struct AIProvidersPresentation: View {
 
     var body: some View {
         ZStack(alignment: .trailing) {
-            ScrollView {
+            FluidScrollView {
                 VStack(alignment: .leading, spacing: self.spacing.xl) {
                     self.intelligence
                     self.externalProviders

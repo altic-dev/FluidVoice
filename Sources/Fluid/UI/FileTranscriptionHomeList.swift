@@ -64,7 +64,7 @@ struct FileTranscriptionHomeList: View {
     }
 
     private var library: some View {
-        ScrollView {
+        FluidScrollView {
             LazyVStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
                 ForEach(self.sections) { section in
                     Section {
@@ -83,11 +83,8 @@ struct FileTranscriptionHomeList: View {
                     }
                 }
             }
-            // Match FluidMeet's text column, letting hover surfaces extend past its edges.
-            .frame(maxWidth: 720 + self.theme.metrics.spacing.md * 2)
-            .padding(.horizontal, self.theme.metrics.spacing.lg * 2 - self.theme.metrics.spacing.md)
-            .padding(.bottom, self.theme.metrics.spacing.lg)
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, FluidPageLayout.inset - self.theme.metrics.spacing.md)
+            .padding(.bottom, FluidPageLayout.inset)
         }
         .scrollIndicators(.visible, axes: .vertical)
     }

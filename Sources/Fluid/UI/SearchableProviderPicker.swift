@@ -92,7 +92,7 @@ struct SearchableProviderPicker: View {
                 Divider()
 
                 // Provider list
-                ScrollView {
+                FluidScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         // Built-in section
                         let builtIns = self.filteredProviders.filter { $0.isBuiltIn }

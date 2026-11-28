@@ -30,12 +30,7 @@ struct MeetingHomeList: View {
 
     @Environment(\.theme) private var theme
 
-    private let columnWidth: CGFloat = 720
-    private var pageInset: CGFloat {
-        self.theme.metrics.spacing.lg * 2
-    }
-
-    /// Row highlights extend past the column so row text lines up with the header.
+    /// Row highlights extend past the text so it lines up with the header.
     private var rowOutset: CGFloat {
         self.theme.metrics.spacing.md
     }
@@ -113,9 +108,9 @@ struct MeetingHomeList: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .frame(maxWidth: self.columnWidth)
-        .padding(.horizontal, self.pageInset)
-        .padding(.top, self.pageInset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, FluidPageLayout.inset)
+        .padding(.top, FluidPageLayout.inset)
         .padding(.bottom, self.theme.metrics.spacing.md)
     }
 
@@ -193,7 +188,7 @@ struct MeetingHomeList: View {
     }
 
     private var sessionList: some View {
-        ScrollView {
+        FluidScrollView {
             MeetingSessionStack(isShort: self.filteredSessions.count <= 40) {
                 ForEach(self.groupedSessions, id: \.key) { group in
                     Section {
@@ -209,10 +204,8 @@ struct MeetingHomeList: View {
                     }
                 }
             }
-            .frame(maxWidth: self.columnWidth + self.rowOutset * 2)
-            .padding(.horizontal, self.pageInset - self.rowOutset)
-            .padding(.bottom, self.pageInset)
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, FluidPageLayout.inset - self.rowOutset)
+            .padding(.bottom, FluidPageLayout.inset)
         }
     }
 

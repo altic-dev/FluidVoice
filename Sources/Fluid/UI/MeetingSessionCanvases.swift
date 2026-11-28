@@ -549,7 +549,7 @@ struct MeetingResultCanvas: View {
         let activeSpeakers = self.session.activeSpeakers.filter { visibleSpeakerIDs.contains($0.id) }
         let rows = self.rows(for: visibleSegments)
         // One scroller preserves a readable document at short window heights.
-        ScrollView {
+        FluidScrollView {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xxl) {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                     self.documentHeader(hasText: !visibleSegments.isEmpty)
@@ -648,9 +648,7 @@ struct MeetingResultCanvas: View {
                     }
                 }
             }
-            .frame(maxWidth: 760, alignment: .leading)
-            .padding(self.theme.metrics.spacing.lg * 2)
-            .frame(maxWidth: .infinity, alignment: .center)
+            .fluidPageContent()
         }
         .id(self.session.id)
         .onAppear { self.refreshUndoRegistration() }
@@ -810,7 +808,7 @@ struct MeetingResultCanvas: View {
                 .fluidGlassAction()
                 .disabled(!self.isQuiescent)
             }
-            ScrollView(.horizontal, showsIndicators: false) {
+            FluidScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: self.theme.metrics.spacing.lg) {
                     ForEach(speakers) { speaker in
                         MeetingSpeakerChip(

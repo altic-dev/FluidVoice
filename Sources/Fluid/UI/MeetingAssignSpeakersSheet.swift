@@ -100,7 +100,7 @@ struct MeetingAssignSpeakersSheet: View {
             Divider()
 
             ScrollViewReader { proxy in
-                ScrollView {
+                FluidScrollView {
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                         ForEach(self.speakers) { speaker in
                             self.row(for: speaker).id(speaker.id)

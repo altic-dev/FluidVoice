@@ -105,6 +105,5 @@ import Foundation
         }
         self.check(CommandWorkspaceLayout.showsDockedHistory(width: threshold, preferred: true), "A previous hidden-width query does not change future visibility")
         self.check(CommandWorkspaceLayout.sidebarWidth > 0 && CommandWorkspaceLayout.sidebarWidth < threshold, "The docked sidebar leaves positive width for the conversation")
-        self.check(CommandWorkspaceLayout.conversationMaximumWidth > 0, "The conversation has a finite readable width limit")
     }
 }

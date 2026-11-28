@@ -13,7 +13,7 @@ struct DictionaryMatcherExperimentSettings: View {
                 get: { self.enabled },
                 set: { DictionaryMatcherExperiment.setEnabled($0) }
             ))
-            .toggleStyle(.switch)
+            .fluidSwitch()
             .tint(self.theme.palette.accent)
             .labelsHidden()
             .accessibilityLabel("Learn from your pronunciation")

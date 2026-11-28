@@ -435,6 +435,7 @@ struct CustomDictionaryView: View {
         ) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
                 Toggle("Custom Words Boosting", isOn: self.$vocabBoostingEnabled)
+                    .fluidSwitch()
                     .onChange(of: self.vocabBoostingEnabled) { _, enabled in
                         SettingsStore.shared.vocabularyBoostingEnabled = enabled
                     }
@@ -445,7 +446,7 @@ struct CustomDictionaryView: View {
     }
 
     private var addWordPage: some View {
-        ScrollView(.vertical, showsIndicators: false) {
+        FluidScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
                 Button(action: self.closeAddWord) {
                     Label("Dictionary", systemImage: "chevron.left")
@@ -455,7 +456,7 @@ struct CustomDictionaryView: View {
                 .help(self.isTrainingBusy ? "Pause learning before leaving" : "Back to your words")
                 self.trainReplacementSection
             }
-            .fluidPageContent(width: .reading, alignment: .center)
+            .fluidPageContent()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -1035,26 +1036,24 @@ struct CustomDictionaryView: View {
     }
 
     private var punctuationDictionarySection: some View {
-        ThemedCard(style: .standard, hoverEffect: false) {
-            HStack(alignment: .center, spacing: self.theme.metrics.spacing.md) {
-                self.settingsIconTile(systemName: "textformat")
+        HStack(alignment: .center, spacing: self.theme.metrics.spacing.md) {
+            self.settingsIconTile(systemName: "textformat")
 
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text("Spoken Formatting")
-                            .font(self.theme.typography.sectionTitle)
-                        Text("\(SettingsStore.SpokenFormattingAction.allCases.count) actions · \(self.punctuationRules.count) punctuation")
-                            .font(self.theme.typography.captionSmall)
-                            .foregroundStyle(self.theme.palette.tertiaryText)
-                    }
-                    Text("Use a start word to safely insert formatting actions, punctuation, and symbols.")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.secondaryText)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text("Spoken Formatting")
+                        .font(self.theme.typography.sectionTitle)
+                    Text("\(SettingsStore.SpokenFormattingAction.allCases.count) actions · \(self.punctuationRules.count) punctuation")
+                        .font(self.theme.typography.captionSmall)
+                        .foregroundStyle(self.theme.palette.tertiaryText)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                self.punctuationDictionaryControls
+                Text("Use a start word to safely insert formatting actions, punctuation, and symbols.")
+                    .font(self.theme.typography.caption)
+                    .foregroundStyle(self.theme.palette.secondaryText)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            self.punctuationDictionaryControls
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1082,7 +1081,7 @@ struct CustomDictionaryView: View {
     private var punctuationDictionaryToggle: some View {
         Toggle("Spoken Formatting", isOn: self.$punctuationAutoConvertEnabled)
             .labelsHidden()
-            .toggleStyle(.switch)
+            .fluidSwitch()
             .onChange(of: self.punctuationAutoConvertEnabled) { _, newValue in
                 SettingsStore.shared.autoConvertPunctuationEnabled = newValue
             }
@@ -1149,7 +1148,7 @@ struct CustomDictionaryView: View {
                         detail: "Add your first word using the guided steps."
                     )
                 } else {
-                    ScrollView(.vertical, showsIndicators: true) {
+                    FluidScrollView(.vertical, showsIndicators: true) {
                         self.entriesListView
                     }
                     .frame(maxHeight: 235)
@@ -1234,7 +1233,7 @@ struct CustomDictionaryView: View {
     private var customWordsBoostingToggle: some View {
         Toggle("Custom Words Boosting", isOn: self.$vocabBoostingEnabled)
             .labelsHidden()
-            .toggleStyle(.switch)
+            .fluidSwitch()
             .onChange(of: self.vocabBoostingEnabled) { _, newValue in
                 SettingsStore.shared.vocabularyBoostingEnabled = newValue
             }
@@ -1307,7 +1306,7 @@ struct CustomDictionaryView: View {
                         detail: "Add a name or term that needs a little extra recognition help."
                     )
                 } else {
-                    ScrollView(.vertical, showsIndicators: true) {
+                    FluidScrollView(.vertical, showsIndicators: true) {
                         VStack(spacing: self.theme.metrics.spacing.sm) {
                             ForEach(Array(self.boostTerms.enumerated()), id: \.offset) { index, term in
                                 BoostTermRow(
@@ -1450,7 +1449,7 @@ struct CustomDictionaryView: View {
             .padding(.top, self.theme.metrics.spacing.lg)
             .padding(.bottom, self.theme.metrics.spacing.md)
 
-            ScrollView(.vertical, showsIndicators: true) {
+            FluidScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
                     self.spokenFormattingStatusRow
 
@@ -1540,7 +1539,7 @@ struct CustomDictionaryView: View {
 
             Toggle("Spoken Formatting", isOn: self.$punctuationAutoConvertEnabled)
                 .labelsHidden()
-                .toggleStyle(.switch)
+                .fluidSwitch()
                 .tint(self.theme.palette.accent)
                 .accessibilityLabel("Spoken Formatting")
                 .onChange(of: self.punctuationAutoConvertEnabled) { _, newValue in
@@ -1656,7 +1655,7 @@ struct CustomDictionaryView: View {
 
             Toggle(action.title, isOn: self.formattingActionEnabledBinding(for: action))
                 .labelsHidden()
-                .toggleStyle(.switch)
+                .fluidSwitch()
                 .tint(self.theme.palette.accent)
                 .disabled(rule.aliases.isEmpty)
                 .help(rule.aliases.isEmpty ? "Add a spoken phrase before enabling this action." : "Enable \(action.title)")
@@ -1682,6 +1681,7 @@ struct CustomDictionaryView: View {
                 .foregroundStyle(self.theme.palette.secondaryText)
 
             TextEditor(text: self.$formattingActionAliasesText)
+                .fluidSmallScrollbars()
                 .font(self.theme.typography.bodySmall)
                 .frame(minHeight: 68, maxHeight: 92)
                 .scrollContentBackground(.hidden)
@@ -1830,6 +1830,7 @@ struct CustomDictionaryView: View {
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.secondaryText)
             TextEditor(text: self.$punctuationAliasesText)
+                .fluidSmallScrollbars()
                 .font(self.theme.typography.bodySmall)
                 .frame(minHeight: 64, maxHeight: 86)
                 .scrollContentBackground(.hidden)
@@ -3909,7 +3910,7 @@ struct AddDictionaryEntrySheet: View {
 
             Divider()
 
-            ScrollView {
+            FluidScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     // Triggers input
                     VStack(alignment: .leading, spacing: 6) {
@@ -3919,6 +3920,7 @@ struct AddDictionaryEntrySheet: View {
                             .font(.fluidSystem(.caption))
                             .foregroundStyle(.secondary)
                         TextEditor(text: self.$triggersText)
+                            .fluidSmallScrollbars()
                             .font(.fluidSystem(.body))
                             .frame(minHeight: 54, maxHeight: 76)
                             .scrollContentBackground(.hidden)
@@ -4103,7 +4105,7 @@ struct EditDictionaryEntrySheet: View {
             Divider()
 
             ScrollViewReader { scroll in
-                ScrollView {
+                FluidScrollView {
                     VStack(alignment: .leading, spacing: 20) {
                         // Triggers input
                         VStack(alignment: .leading, spacing: 6) {
@@ -4113,6 +4115,7 @@ struct EditDictionaryEntrySheet: View {
                                 .font(.fluidSystem(.caption))
                                 .foregroundStyle(.secondary)
                             TextEditor(text: self.$triggersText)
+                                .fluidSmallScrollbars()
                                 .font(.fluidSystem(.body))
                                 .frame(minHeight: 54, maxHeight: 76)
                                 .scrollContentBackground(.hidden)
@@ -4292,8 +4295,7 @@ private struct DictionaryCaseMatchingToggle: View {
             Spacer()
             Toggle("Match case", isOn: self.$isOn)
                 .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
+                .fluidSwitch()
                 .help("Only replace text with the same capitalization as the trigger. For example, AM will not match am.")
         }
     }

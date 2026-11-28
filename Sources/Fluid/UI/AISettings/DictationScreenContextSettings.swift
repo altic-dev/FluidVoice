@@ -22,7 +22,7 @@ struct DictationScreenContextSettings: View {
                 detail: "Off by default. Supported models process screen context on your device. Research preview: review your text before sending; context may cause inaccurate changes."
             ) {
                 Toggle("Use my active screen to improve dictation accuracy", isOn: self.enabledBinding)
-                    .toggleStyle(.switch)
+                    .fluidSwitch()
                     .labelsHidden()
                     .disabled(self.isBusy)
             }

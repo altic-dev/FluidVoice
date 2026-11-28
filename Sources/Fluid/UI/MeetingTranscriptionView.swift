@@ -1662,15 +1662,12 @@ struct MeetingTranscriptionCanvas: View {
             case .recording, .stopping:
                 // The live transcript owns its scroller and fills the remaining height.
                 self.canvasContent
-                    .frame(maxWidth: 820)
-                    .padding(self.theme.metrics.spacing.lg * 2)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(FluidPageLayout.inset)
             default:
-                ScrollView {
+                FluidScrollView {
                     self.canvasContent
-                        .frame(maxWidth: 720)
-                        .padding(self.theme.metrics.spacing.lg * 2)
-                        .frame(maxWidth: .infinity)
+                        .fluidPageContent()
                 }
             }
         }
@@ -1716,10 +1713,9 @@ struct MeetingTranscriptionCanvas: View {
                             .font(self.theme.typography.bodySmall)
                             .foregroundStyle(self.theme.palette.warning)
                             .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: 760, alignment: .leading)
-                            .padding(.horizontal, self.theme.metrics.spacing.lg * 2)
-                            .padding(.top, self.theme.metrics.spacing.lg * 2)
-                            .frame(maxWidth: .infinity, alignment: .center)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, FluidPageLayout.inset)
+                            .padding(.top, FluidPageLayout.inset)
                             .accessibilityIdentifier("meeting-result-action-error")
                     }
                     MeetingResultCanvas(

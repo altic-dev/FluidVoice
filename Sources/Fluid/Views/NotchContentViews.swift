@@ -884,7 +884,7 @@ struct NotchExpandedView: View {
                 .padding(.top, 2)
                 .padding(.bottom, 3)
 
-            ScrollView(.vertical, showsIndicators: true) {
+            FluidScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: 2) {
                     let defaultAvailable = promptMode.normalized != .dictate
                         || DictationProviderRoute.isDictationDefaultAvailable(settings: self.settings, appBundleID: self.promptResolutionBundleID)
@@ -1743,7 +1743,7 @@ struct NotchCommandOutputExpandedView: View {
 
     private var conversationArea: some View {
         ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: true) {
+            FluidScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     ForEach(self.contentState.commandConversationHistory) { message in
                         self.messageView(for: message)

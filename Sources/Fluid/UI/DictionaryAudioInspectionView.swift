@@ -128,7 +128,7 @@ struct DictionaryAudioInspectionView: View {
                 Text("Keep audio with new training examples").font(self.theme.typography.bodySmall)
                 Spacer(minLength: self.theme.metrics.spacing.md)
                 Toggle("Keep audio with new training examples", isOn: self.$retainTrainingAudio)
-                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    .labelsHidden().fluidSwitch()
             }
             Text("Stored locally with up to 10 examples per word, up to 15 seconds each. Turning this off affects future examples.")
                 .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)

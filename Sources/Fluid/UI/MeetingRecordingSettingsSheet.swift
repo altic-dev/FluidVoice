@@ -127,7 +127,7 @@ struct MeetingRecordingSettingsSheet: View {
             HStack(spacing: 0) {
                 self.sectionRail
                 Divider()
-                ScrollView {
+                FluidScrollView {
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                         self.sectionHeading
                         switch self.selectedSection {
@@ -398,7 +398,7 @@ struct MeetingRecordingSettingsSheet: View {
                     ) {
                         Toggle("Detect meetings automatically", isOn: self.$draft.autoDetectEnabled)
                             .labelsHidden()
-                            .toggleStyle(.switch)
+                            .fluidSwitch()
                             .meetingHoverFeedback()
                             .accessibilityLabel("Detect meetings automatically")
                     }
@@ -412,7 +412,7 @@ struct MeetingRecordingSettingsSheet: View {
                         ) {
                             Toggle("Include browser meetings", isOn: self.$draft.browserDetectionEnabled)
                                 .labelsHidden()
-                                .toggleStyle(.switch)
+                                .fluidSwitch()
                                 .meetingHoverFeedback()
                                 .accessibilityLabel("Also check browser tabs")
                         }

@@ -121,7 +121,7 @@ struct CommandModelPicker: View {
         let headingCount = rows.count - modelCount
         let height = min(340, max(96, CGFloat(modelCount) * 44 + CGFloat(headingCount) * 28 + 12))
         return ScrollViewReader { proxy in
-            ScrollView {
+            FluidScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(rows) { row in
                         switch row {

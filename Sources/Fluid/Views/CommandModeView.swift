@@ -172,13 +172,13 @@ struct CommandModeView: View {
             self.chatArea
             if let pending = self.service.pendingCommand {
                 self.pendingCommandView(pending)
-                    .frame(maxWidth: CommandWorkspaceLayout.conversationMaximumWidth)
-                    .padding(.horizontal, 20)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, FluidPageLayout.inset)
                     .padding(.bottom, 12)
             }
             self.inputArea
-                .frame(maxWidth: CommandWorkspaceLayout.conversationMaximumWidth)
-                .padding(.horizontal, 20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, FluidPageLayout.inset)
                 .padding(.bottom, 16)
                 .padding(.top, 8)
         }
@@ -217,13 +217,12 @@ struct CommandModeView: View {
 
     private var chatArea: some View {
         ScrollViewReader { proxy in
-            ScrollView {
+            FluidScrollView {
                 if self.service.conversationHistory.isEmpty && !self.service.isProcessing {
                     self.emptyState
-                        .frame(maxWidth: CommandWorkspaceLayout.conversationMaximumWidth)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 56)
-                        .padding(.horizontal, 20)
+                        .padding(.horizontal, FluidPageLayout.inset)
                 } else {
                     LazyVStack(alignment: .leading, spacing: 24) {
                         if let session = self.chatStore.currentSession {
@@ -242,9 +241,8 @@ struct CommandModeView: View {
                         }
                         Color.clear.frame(height: 1).id("bottom")
                     }
-                    .frame(maxWidth: CommandWorkspaceLayout.conversationMaximumWidth, alignment: .leading)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 20)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, FluidPageLayout.inset)
                     .padding(.vertical, 24)
                 }
             }
@@ -336,7 +334,7 @@ struct CommandModeView: View {
             .foregroundStyle(self.theme.palette.secondaryText)
             if self.settings.showThinkingTokens, !self.service.streamingThinkingText.isEmpty {
                 DisclosureGroup("Thinking", isExpanded: self.$isThinkingExpanded) {
-                    ScrollView {
+                    FluidScrollView {
                         Text(self.service.streamingThinkingText)
                             .font(self.theme.typography.bodySmall)
                             .foregroundStyle(self.theme.palette.secondaryText)
@@ -380,7 +378,7 @@ struct CommandModeView: View {
             if let purpose = pending.purpose {
                 Text(purpose).font(self.theme.typography.bodySmall).foregroundStyle(self.theme.palette.secondaryText)
             }
-            ScrollView {
+            FluidScrollView {
                 Text(pending.command)
                     .font(.fluidSystem(size: 13, design: .monospaced))
                     .textSelection(.enabled)
