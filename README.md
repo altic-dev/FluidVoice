@@ -105,6 +105,30 @@ Record online or in-person meetings, with audio and transcription kept on your M
 
 [More about FluidMeet](https://fluidvoice.com/fluid/blog/fluidmeet).
 
+### FluidVoice CLI on macOS
+
+The bundled `fluidvoice` CLI lets you list and search saved FluidMeet meetings, read transcripts, and retrieve saved summaries from your terminal. FluidVoice can be closed while you run these commands.
+
+To run `fluidvoice` from any directory, link the bundled executable into `~/.local/bin`. If you installed the app somewhere else, use its actual path in the `ln` command.
+
+```bash
+mkdir -p "$HOME/.local/bin"
+ln -s "/Applications/FluidVoice.app/Contents/Helpers/fluidvoice" "$HOME/.local/bin/fluidvoice"
+```
+
+If `~/.local/bin` is missing from your `PATH`, run `export PATH="$HOME/.local/bin:$PATH"` in your current terminal and add that line to `~/.zshrc` for future zsh sessions.
+
+To enable access to saved meetings, open **FluidMeet settings → Integrations** in FluidVoice and add a coding agent skill or select **Other agents → Copy instructions**. Use `fluidvoice status` to check whether access is on.
+
+```bash
+fluidvoice status
+fluidvoice meet list --since 7d
+fluidvoice meet show latest
+fluidvoice meet summary latest
+fluidvoice meet search "next steps"
+fluidvoice --help
+```
+
 ## Fluid Intelligence demos
 
 <table>
