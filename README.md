@@ -15,11 +15,7 @@
 
 This repository is the **macOS app**, open source under GPLv3. FluidVoice is also available on other devices through the betas below.
 
-[Website](https://fluidvoice.com) · [Speech models](https://huggingface.co/FluidVoice-Labs) · [What’s new](https://github.com/altic-dev/FluidVoice/releases/tag/v1.6.13) · [iPhone beta](https://fluidvoice.com/fluid/ios)
-
-**Install with Homebrew:** `brew install --cask fluidvoice`
-
-**Manual download:** [latest release](https://github.com/altic-dev/FluidVoice/releases/latest)
+[Website](https://fluidvoice.com) · [Speech models](https://huggingface.co/FluidVoice-Labs) · [What’s new](https://github.com/altic-dev/FluidVoice/releases/tag/v1.6.13) · [iPhone beta](https://fluidvoice.com/ios)
 
 > [!WARNING]
 > **fluidvoice.org is not affiliated with, operated by, or endorsed by FluidVoice or Altic.** Its claims to be our official website are unauthorized.
@@ -34,16 +30,27 @@ This repository is the **macOS app**, open source under GPLv3. FluidVoice is als
 
 | Platform | Status | Download or join |
 | --- | --- | --- |
-| macOS | Available · macOS 15+ | [Latest release](https://github.com/altic-dev/FluidVoice/releases/latest) · `brew install --cask fluidvoice` |
-| iOS | TestFlight beta | [Join the iPhone beta](https://fluidvoice.com/fluid/ios) |
-| Windows | Beta | [Get the Windows beta](https://fluidvoice.com/fluid/download/windows) |
-| Linux | Early beta | [Get the Linux beta](https://fluidvoice.com/fluid/download/linux) |
+| Mac | Available · macOS 15+ | [Download for Mac](https://fluidvoice.com/fluid/get) |
+| iPhone | TestFlight beta | [Join the iPhone beta](https://fluidvoice.com/ios) |
+| Windows | Beta | [Get the Windows beta](https://fluidvoice.com/windows) |
+| Linux | Early beta | [Get the Linux beta](https://fluidvoice.com/linux) |
 | Android | In progress | [Join the waitlist](https://fluidvoice.com/fluid/waitlist) |
+
+### Mac installation and setup
+
+Install with Homebrew (`brew install --cask fluidvoice`) or download the latest Mac installer from [GitHub Releases](https://github.com/altic-dev/FluidVoice/releases/latest).
+
+- **macOS 15 (Sequoia) or later.**
+- **Microphone and Accessibility permissions.** Grant microphone access to dictate and Accessibility access to insert text into other apps.
+- **Speech and cleanup models.** Use Whisper on Intel Macs. Apple Speech availability depends on macOS and language. Fluid Speech and local Fluid Intelligence cleanup require Apple Silicon.
+- **Disk space.** Allow space for your chosen speech model and extra room for installation. See [speech model sizes](#supported-models) and [local cleanup model sizes](#fluid-intelligence).
+
+Dictation with a local speech model works offline after the first model download.
 
 Features and available models vary by platform. The features below describe the Mac app.
 
 > [!IMPORTANT]
-> This project is free and open source under GPLv3. If FluidVoice is useful to you, please star the repository — it helps visibility and keeps development going.
+> If FluidVoice is useful to you, please star the repository. It helps more people find the app.
 
 ---
 
@@ -59,7 +66,7 @@ If FluidVoice helps you, you can support continued development, model training, 
 - **Fluid 1.1 Ripple and Splash** — updated on-device text cleanup, with Ripple offering a smaller, faster option for lighter Macs. Both are research previews.
 - **Edit Mode (Beta)** — a dedicated local Edit 1.1 model, with its own settings and support for your own AI providers.
 - **Qwen3 ASR 1.7B** — another local speech option on Apple Silicon, with automatic detection of 30 languages.
-- **Better FluidMeet** — improved call detection, app and microphone selection, Pro-powered transcripts, and the option to redo a saved meeting in another supported language.
+- **[FluidVoice Meetings (FluidMeet)](https://fluidvoice.com/meet)** — improved call detection, app and microphone selection, Pro-powered transcripts, and the option to redo a saved meeting in another supported language.
 - **Everyday improvements** — model recommendations on Dashboard, more reliable text delivery and downloads, improved spoken number formatting, custom accent colors, and shortcuts that distinguish left and right modifier keys.
 
 [Read the full 1.6.13 release notes](https://github.com/altic-dev/FluidVoice/releases/tag/v1.6.13).
@@ -86,24 +93,18 @@ Ripple is almost twice as fast as Splash, with slightly lower accuracy. It can m
 
 On a smaller Apple Silicon Mac, **Fluid Speech Mini + Fluid 1.1 Ripple** is a good starting point. Choose speech and cleanup models separately in the app; Dashboard also recommends models for your Mac. Ripple and Splash are research previews, so review their changes before sending. Optional screen context is off by default.
 
-The macOS app is open source under GPLv3. **Fluid Intelligence is a separate, privately maintained local AI runtime** included in official downloads; it is not part of this repository's source build. The app also works with supported speech models and optional cloud AI providers without Fluid Intelligence.
-
-We're keeping Fluid Intelligence private for now so we can sustainably offer the core dictation experience for free. This may change in the future.
-
 ---
 
-## FluidMeet
+## FluidVoice Meetings (FluidMeet)
 
-Record online or in-person meetings, with audio and transcription kept on your Mac.
+Record online or in-person meetings without a bot on an Apple Silicon Mac running macOS 15 or later. Recording, transcription, and automatic speaker labeling run locally.
 
 - **Live captions and speaker labels** — follow the conversation and see who said what.
 - **Local playback and editing** — replay individual segments, correct text, rename speakers, and merge speaker labels.
-- **Summaries** — generate a summary on your Mac or with an AI provider you choose, then revisit it after restarting the app.
+- **Summaries** — generate a summary on your Mac or with a cloud AI provider you choose, then revisit it after restarting the app.
 - **Meeting detection** — choose the meeting app and microphone, with start/end prompts and a cancellable stop countdown.
 - **Redo and export** — transcribe saved audio again in another supported language, or export Markdown, text, and JSON with timestamps and speaker names.
 - **Assistant integrations** — let Claude Code, Codex, and other local tools read meeting transcripts through FluidMeet's integration settings and local API.
-
-[More about FluidMeet](https://fluidvoice.com/fluid/blog/fluidmeet).
 
 ### FluidVoice CLI on macOS
 
@@ -199,12 +200,12 @@ https://github.com/user-attachments/assets/c57ef6d5-f0a1-4a3f-a121-637533442c24
 
 ## Supported Models
 
-These are **speech-to-text models**, separate from the cleanup models above. Downloads below reflect the Mac app's model catalog; sizes can change with model updates.
+These are **speech-to-text models** available in the Mac app. Sizes are approximate and can change with model updates.
 
-| Model | Best for | Language support | Approximate download | Hardware |
+| Model | Best for | Language support | Approximate size | Hardware |
 | --- | --- | --- | --- | --- |
 | [Fluid Speech Pro](https://fluidvoice.com/fluid/blog/fluidspeech-pro) | Our most accurate dictation model | [25 languages](#fluid-speech-and-parakeet-tdt-v3-languages) | 622 MiB | Apple Silicon |
-| [Fluid Speech Mini](https://fluidvoice.com/labs/fluid-speech-mini) | Small download, clear dictation in noisy places | [25 languages](#fluid-speech-and-parakeet-tdt-v3-languages) | 242 MiB | Apple Silicon |
+| [Fluid Speech Mini](https://fluidvoice.com/labs/fluid-speech-mini) | Clear dictation in noisy places | [25 languages](#fluid-speech-and-parakeet-tdt-v3-languages) | 650 MB | Apple Silicon |
 | Fluid Speech Pico | Smallest Fluid Speech model | [25 languages](#fluid-speech-and-parakeet-tdt-v3-languages) | 154 MiB | Apple Silicon |
 | Nemotron Speech 3.5 — Ultra Fast Low Latency | Streaming-capable multilingual dictation | ~40 languages | 668 MiB | Apple Silicon |
 | Nemotron 3.5 Multilingual | Multilingual dictation | ~40 languages | 531 MiB | Apple Silicon |
@@ -216,7 +217,9 @@ These are **speech-to-text models**, separate from the cleanup models above. Dow
 | Apple Speech | Native macOS speech recognition | [System-dependent](#apple-speech-languages) | Built-in; system language assets may be needed | Apple Silicon + Intel |
 | Whisper Tiny / Base / Small / Medium / Large Turbo / Large | Broad language coverage and Intel support | [Up to 99 languages](#whisper-language-support) | 44 MiB–1.55 GiB | Apple Silicon + Intel |
 
-**About the models:** Fluid Speech Pro is a 0.63B-parameter model with open weights under CC BY 4.0. At its November 2026 launch, it ranked first among open models under 1B parameters on the Open ASR Leaderboard. See the [Pro model card and benchmarks](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro) and [Mini's measurements and limitations](https://fluidvoice.com/labs/fluid-speech-mini). The Mini article describes the earlier English release; the Mac app's 1.6.13 Mini and Pico models support the 25 languages below.
+Fluid Speech Pro is a 0.63B-parameter model. At its November 2026 launch, it ranked first among open models under 1B parameters on the Open ASR Leaderboard. [Pro model card and benchmarks](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro)
+
+The **253 MB** figure and the published Mini benchmarks describe the original October 2026 English research release. The Mac app's Mini and Pico models support the 25 languages below. [Mini research release and benchmarks](https://fluidvoice.com/labs/fluid-speech-mini)
 
 ### Fluid Speech and Parakeet TDT v3 Languages
 
@@ -242,38 +245,20 @@ Whisper supports up to 99 languages, depending on the model size you choose.
 
 ## Quick Start
 
-1. **Install** with Homebrew:
-   ```bash
-   brew install --cask fluidvoice
-   ```
-   Or download the [latest release](https://github.com/altic-dev/FluidVoice/releases/latest).
+1. **Install FluidVoice and grant permissions** using the [Mac installation and setup instructions](#mac-installation-and-setup).
 
-2. **Grant permissions** — FluidVoice will ask for microphone and accessibility access. Both are required for dictation and typing into other apps.
-
-3. **Set your hotkey** — pick a global hotkey in settings that triggers voice capture from anywhere.
+2. **Set your hotkey** — pick a global hotkey in settings that triggers voice capture from anywhere.
    See [Hotkey troubleshooting](docs/HOTKEY_TROUBLESHOOTING.md) for mouse buttons and F13–F19.
 
-4. **Go through onboarding** — choose your voice model based on your language and latency needs. Start with Fluid Speech Pro for accuracy, Mini or Pico for a smaller download, or Whisper on Intel. Other models cover additional languages.
+3. **Go through onboarding** — choose your voice model based on your language and latency needs. Start with Fluid Speech Pro for accuracy, Mini for dictation in noisy places, Pico for the smallest Fluid Speech download, or Whisper on Intel. Other models cover additional languages.
 
-5. **(Optional) Enable Fluid Intelligence** — choose Ripple or Splash for on-device text cleanup. No cloud account or API key is needed.
+4. **(Optional) Enable Fluid Intelligence** — choose Ripple or Splash for on-device text cleanup. Allow about **1.25 GB** for Fluid Speech Mini + Fluid 1.1 Ripple. Local cleanup needs no cloud account or API key.
 
-6. **(Optional) Bring your own AI provider** — add an OpenAI, Groq, or custom provider API key for cloud-based enhancement. Keys are stored securely in macOS Keychain. Select "Always allow" for key access.
+5. **(Optional) Bring your own AI provider** — add an OpenAI, Groq, or custom provider API key for cloud-based enhancement. Keys are stored securely in macOS Keychain. Select "Always allow" for key access.
 
-7. **(Optional) Opt in to beta builds** — `Settings → Automatic Updates → Beta Releases` for early access to new features.
+6. **(Optional) Opt in to beta builds** — `Settings → Automatic Updates → Beta Releases` for early access to new features.
 
 To pause listening without ending a hands-free dictation, enable **Settings → Dictation → Hold Space to Mute**. Start dictation with your usual shortcut, hold Space to mute, and release it to resume. The overlay shows a muted microphone. A quick tap (up to 250 ms) types one space on release; a longer hold types nothing. Muting starts immediately in both cases. Your normal shortcut still finishes the recording. Muted audio is excluded from live transcription, the final transcript, and saved audio history. Space works normally outside dictation; modifier-plus-Space and configured Space shortcuts keep their existing behavior. The option is off by default and applies to Dictation mode.
-
----
-
-## Requirements
-
-- macOS 15.0 (Sequoia) or later
-- Apple Silicon for Fluid Speech, Parakeet, Nemotron, Qwen3 ASR, Cohere, and the local Edit 1.1 model
-- Intel Macs supported via Whisper; Apple Speech availability depends on macOS and language
-- Disk space for your chosen speech model: approximately 44 MiB to 2.03 GiB; allow extra space for installation
-- Optional local cleanup: about 600 MB for Ripple or 750 MB for Splash; available models depend on your Mac
-- Microphone access
-- Accessibility permissions for typing
 
 ---
 
@@ -285,7 +270,7 @@ cd FluidVoice
 open Fluid.xcodeproj
 ```
 
-Build and run in Xcode. All dependencies are managed via Swift Package Manager.
+Build and run in Xcode. Swift Package Manager resolves the public dependencies. For signing in Xcode, select your team under **FluidVoice → Signing & Capabilities → Automatically manage signing**. A Personal Team works.
 
 Run a signed Debug build using the script:
 
@@ -297,6 +282,8 @@ The signed build is written to `DerivedData/Build/Products/Debug/FluidVoice Debu
 Keep launching that product after each rebuild so macOS can preserve its Accessibility
 authorization.
 
+If you have certificates for multiple teams, run `FLUIDVOICE_DEVELOPMENT_TEAM=YOUR_TEAM_ID ./build.sh` to select a team for the build.
+
 For CI or contributors who do not have a signing identity, use the explicit unsigned
 fallback:
 
@@ -306,6 +293,8 @@ fallback:
 
 Unsigned builds are tied to a specific executable version and may require Accessibility,
 Screen Recording, and microphone permissions to be removed and granted again after rebuilding.
+
+To enable the pre-commit hook that blocks accidental team ID commits and formats staged Swift files, run `git config core.hooksPath .githooks`.
 
 ---
 
@@ -317,16 +306,6 @@ Contributions are welcome! Read the [contribution guidelines](CONTRIBUTING.md) b
 - **Major features and UI or UX changes need maintainer or moderator approval before implementation.** Open an issue and wait for explicit agreement on the scope.
 - **Major feature requests start in [Discussions](https://github.com/altic-dev/FluidVoice/discussions/new?category=ideas).** After approval, create or link a tracking issue and reference both in the PR.
 - **Keep PRs focused and verifiable.** Include a screenshot, image, or video, clear reproduction or verification steps, and testing results. Show before and after for UI or UX changes.
-
-### Development Setup
-
-1. Clone and open in Xcode as above.
-2. **Signing:** `FluidVoice → Signing & Capabilities → Automatically manage signing → pick your Team` (Personal Team is fine). If you have certificates for multiple teams, select one without changing the project by running `FLUIDVOICE_DEVELOPMENT_TEAM=YOUR_TEAM_ID ./build.sh`.
-3. Build and run — SPM handles dependencies.
-4. **Pre-commit hook** to block accidental team ID commits and format staged Swift files:
-   ```bash
-   git config core.hooksPath .githooks
-   ```
 
 ### Pull Request Guidelines
 
@@ -394,6 +373,6 @@ Follow development on X: [@fluidvoiceapp](https://x.com/fluidvoiceapp)
 
 ## License
 
-From 2026-02-23 onward, this project is licensed under the [GNU General Public License, Version 3.0 (GPLv3)](LICENSE).
+The **FluidVoice Mac app** is licensed under the [GNU General Public License, Version 3.0 (GPLv3)](LICENSE) as of February 23, 2026. Earlier Mac app releases used Apache License 2.0.
 
-Versions published before this date were licensed under Apache License 2.0.
+The **Fluid Speech Pro weights** are licensed under [Creative Commons Attribution 4.0 (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/).
