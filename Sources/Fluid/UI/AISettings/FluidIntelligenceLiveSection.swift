@@ -60,8 +60,6 @@ struct FluidIntelligenceLiveSection<Management: View>: View {
                 self.cardControls(model)
             }
         }
-        .padding(20)
-        .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: AppTheme.Metrics.Showcase.cardRadius))
         .task {
             let recommendation = await PrivateAIHardwareRecommendation.current()
             guard !Task.isCancelled else { return }
