@@ -783,3 +783,35 @@ final class CustomSpeechModelMeetingTests: CustomSpeechModelSettingsTestCase {
         XCTAssertTrue(text.contains("ofiste"), "the dictionary rule still applies: \(text)")
     }
 }
+
+@MainActor
+final class CustomSpeechModelMeetingLanguageTests: CustomSpeechModelSettingsTestCase {
+    func testRetranscriptionOffersTurkishWhenCapableCustomModelInstalled() {
+        SettingsStore.shared.customSpeechModels = [self.makeModel(languages: ["tr"], granularity: .token)]
+        XCTAssertEqual(MeetingRetranscriptionLanguage.canonicalCode(" tr "), "tr")
+        XCTAssertTrue(MeetingRetranscriptionLanguage.choices.contains { $0.id == "tr" })
+        XCTAssertTrue(MeetingRetranscriptionLanguage.choices.contains { $0.id == "de" }, "Parakeet languages stay")
+    }
+
+    func testRetranscriptionHidesTurkishWithoutCapableModel() {
+        SettingsStore.shared.customSpeechModels = []
+        XCTAssertNil(MeetingRetranscriptionLanguage.canonicalCode("tr"))
+        SettingsStore.shared.customSpeechModels = [self.makeModel(languages: ["tr"], granularity: .segment)]
+        XCTAssertNil(MeetingRetranscriptionLanguage.canonicalCode("tr"))
+        XCTAssertFalse(MeetingRetranscriptionLanguage.choices.contains { $0.id == "tr" })
+    }
+
+    func testDisplayNameWorksAfterModelRemoval() {
+        SettingsStore.shared.customSpeechModels = []
+        XCTAssertEqual(MeetingRetranscriptionLanguage.displayName(for: "tr"), "Turkish")
+    }
+
+    func testSelectableLanguagesAreSortedByName() {
+        let languages = MeetingLanguageSupport.selectableLanguages(
+            customModels: [self.makeModel(languages: ["tr"], granularity: .token)]
+        )
+        XCTAssertTrue(languages.contains { $0.id == "tr" })
+        XCTAssertEqual(languages.map(\.displayName), languages.map(\.displayName).sorted())
+        XCTAssertEqual(Set(languages.map(\.id)), VoiceEngineLanguageCatalog.parakeetV3LanguageIDs.union(["tr"]))
+    }
+}

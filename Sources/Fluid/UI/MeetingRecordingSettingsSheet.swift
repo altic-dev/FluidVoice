@@ -99,7 +99,9 @@ struct MeetingRecordingSettingsSheet: View {
     }
 
     private var canSave: Bool {
-        guard VoiceEngineLanguageCatalog.parakeetV3LanguageIDs.contains(self.draft.languageCode) else { return false }
+        guard MeetingLanguageSupport.selectableLanguageIDs(customModels: SettingsStore.shared.customSpeechModels)
+            .contains(self.draft.languageCode)
+        else { return false }
         guard self.microphones.contains(where: { $0.id == self.draft.selectedMicrophoneID }) else { return false }
         return self.draft.mode == .systemAudio
             || self.draft.usesAutomaticApplication
@@ -286,17 +288,17 @@ struct MeetingRecordingSettingsSheet: View {
             FluidManagementGroup(title: "Transcript language") {
                 MeetingAdaptiveSetupRow(
                     title: "Language",
-                    detail: "Final transcripts support 25 languages. Live captions are English-only."
+                    detail: "Final transcripts support Parakeet's 25 languages plus any language your custom voice engines handle with word timings. Live captions are English-only."
                 ) {
                     Menu {
                         Picker("Meeting language", selection: self.$draft.languageCode) {
-                            ForEach(VoiceEngineLanguageCatalog.allLanguages(availableModels: [.parakeetTDT])) { language in
+                            ForEach(MeetingLanguageSupport.selectableLanguages(customModels: SettingsStore.shared.customSpeechModels)) { language in
                                 Text(language.displayName).tag(language.id)
                             }
                         }
                         .pickerStyle(.inline)
                     } label: {
-                        Text(VoiceEngineLanguageCatalog.language(id: self.draft.languageCode, availableModels: [.parakeetTDT])?.displayName ?? "Choose language…")
+                        Text(self.draft.languageCode.isEmpty ? "Choose language…" : VoiceEngineLanguageCatalog.displayName(forLanguageID: self.draft.languageCode))
                     }
                     .fluidDropdownStyle(fillsWidth: true)
                     .accessibilityLabel("Meeting transcript language")

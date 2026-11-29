@@ -17,4 +17,10 @@ nonisolated enum MeetingLanguageSupport {
         }
         return ids
     }
+
+    /// `selectableLanguageIDs` as catalog entries sorted by display name, for pickers.
+    static func selectableLanguages(customModels: [CustomSpeechModel]) -> [VoiceEngineLanguage] {
+        VoiceEngineLanguageCatalog.languages(withIDs: self.selectableLanguageIDs(customModels: customModels))
+            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+    }
 }

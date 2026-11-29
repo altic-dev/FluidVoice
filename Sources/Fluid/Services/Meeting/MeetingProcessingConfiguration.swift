@@ -100,22 +100,24 @@ nonisolated struct MeetingFinalProcessingConfiguration: Equatable {
     }
 }
 
-/// Languages a finished meeting can be transcribed in again. Final meeting transcription uses
-/// Pro or its multilingual Parakeet fallback, so the choice is their language set, not the dictation model
-/// currently selected for live typing.
+/// Languages a finished meeting can be transcribed in again: Parakeet's set plus those of
+/// installed custom models that return word timings. Which engine runs is decided per attempt.
 enum MeetingRetranscriptionLanguage {
     static func canonicalCode(_ raw: String) -> String? {
         let code = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard VoiceEngineLanguageCatalog.parakeetV3LanguageIDs.contains(code) else { return nil }
+        guard MeetingLanguageSupport.selectableLanguageIDs(customModels: SettingsStore.shared.customSpeechModels)
+            .contains(code)
+        else { return nil }
         return code
     }
 
     static var choices: [VoiceEngineLanguage] {
-        VoiceEngineLanguageCatalog.allLanguages(availableModels: [.parakeetTDT])
+        MeetingLanguageSupport.selectableLanguages(customModels: SettingsStore.shared.customSpeechModels)
     }
 
+    /// Works for any saved language, including one whose custom model was removed.
     static func displayName(for languageCode: String) -> String {
-        self.choices.first { $0.id == languageCode }?.displayName ?? languageCode
+        VoiceEngineLanguageCatalog.displayName(forLanguageID: languageCode)
     }
 
     /// Explicit redo can refresh saved replacements in the same language. Recovery suggestions

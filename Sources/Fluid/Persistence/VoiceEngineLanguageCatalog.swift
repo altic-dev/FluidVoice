@@ -75,6 +75,11 @@ enum VoiceEngineLanguageCatalog {
     /// Every language the catalog knows, independent of which engines are installed.
     nonisolated static let allLanguageIDs: Set<String> = Set(languageDefinitions.map(\.id))
 
+    /// Catalog entries for the given codes, in catalog order; unknown codes are skipped.
+    nonisolated static func languages(withIDs ids: Set<String>) -> [VoiceEngineLanguage] {
+        self.languageDefinitions.filter { ids.contains($0.id) }
+    }
+
     /// Display name for any language code, including ones only a custom model declares.
     static func displayName(forLanguageID id: String) -> String {
         self.languageDefinitions.first { $0.id == id }?.displayName
