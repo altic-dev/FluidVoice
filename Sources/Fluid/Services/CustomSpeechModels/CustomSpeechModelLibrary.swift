@@ -37,7 +37,7 @@ nonisolated enum CustomSpeechModelFileStatus: Equatable, Sendable {
 @MainActor
 final class CustomSpeechModelLibrary {
     /// Application Support, not Caches: macOS may purge Caches and silently remove a model.
-    static let defaultDirectory: URL = FileManager.default
+    nonisolated static let defaultDirectory: URL = FileManager.default
         .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("FluidVoice/CustomSpeechModels", isDirectory: true)
 
@@ -47,11 +47,11 @@ final class CustomSpeechModelLibrary {
 
     init(
         directory: URL = CustomSpeechModelLibrary.defaultDirectory,
-        settings: SettingsStore = .shared,
+        settings: SettingsStore? = nil,
         inspect: @escaping (URL) throws -> CustomSpeechModelInspection = CustomSpeechModelInspector.inspect
     ) {
         self.directory = directory
-        self.settings = settings
+        self.settings = settings ?? .shared
         self.inspect = inspect
     }
 
@@ -63,7 +63,10 @@ final class CustomSpeechModelLibrary {
         for model: CustomSpeechModel,
         in directory: URL = defaultDirectory
     ) -> CustomSpeechModelFileStatus {
-        let url = self.fileURL(for: model, in: directory)
+        self.fileStatus(of: model, at: self.fileURL(for: model, in: directory))
+    }
+
+    nonisolated static func fileStatus(of model: CustomSpeechModel, at url: URL) -> CustomSpeechModelFileStatus {
         guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber else {
             return .missing
         }

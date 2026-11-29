@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 @testable import FluidVoice_Debug
 import Foundation
 import XCTest
@@ -259,5 +260,98 @@ final class CustomSpeechModelLibraryTests: CustomSpeechModelSettingsTestCase {
             CustomSpeechModelError.fileDamaged(name: "Turkish").errorDescription,
             "“Turkish” model file is damaged. Re-download it or remove it in Settings → Voice Engine."
         )
+    }
+}
+
+@MainActor
+final class CustomGGUFProviderTests: CustomSpeechModelSettingsTestCase {
+    func testWordTimingsConvertMillisecondsAndDropEmptyText() {
+        let out = CustomGGUFProvider.wordTimings([(" Merhaba", 80, 480), ("", 500, 600), ("arkadaşlar,", 720, 1760)])
+        XCTAssertEqual(out.map(\.text), ["Merhaba", "arkadaşlar,"])
+        XCTAssertEqual(out[0].start, 0.08, accuracy: 1e-9)
+        XCTAssertEqual(out[0].end, 0.48, accuracy: 1e-9)
+        XCTAssertEqual(out[1].end, 1.76, accuracy: 1e-9)
+    }
+
+    func testPrepareFailsClearlyWhenFileMissing() async {
+        let model = self.makeModel(name: "Turkish")
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("absent-\(UUID().uuidString).gguf")
+        let provider = CustomGGUFProvider(model: model, fileURL: missing)
+        do {
+            try await provider.prepare(progressHandler: nil)
+            XCTFail("expected fileMissing")
+        } catch let error as CustomSpeechModelError {
+            XCTAssertEqual(error, .fileMissing(name: "Turkish"))
+            XCTAssertTrue(error.localizedDescription.contains("Settings → Voice Engine"))
+        } catch {
+            XCTFail("unexpected \(error)")
+        }
+        XCTAssertFalse(provider.modelsExistOnDisk())
+    }
+
+    func testPrepareFailsClearlyWhenFileDamaged() async throws {
+        let model = self.makeModel(name: "Turkish", byteCount: 999)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("short-\(UUID().uuidString).gguf")
+        try Data("GGUF".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let provider = CustomGGUFProvider(model: model, fileURL: url)
+        do {
+            try await provider.prepare(progressHandler: nil)
+            XCTFail("expected fileDamaged")
+        } catch let error as CustomSpeechModelError {
+            XCTAssertEqual(error, .fileDamaged(name: "Turkish"))
+        }
+    }
+
+    func testProviderIgnoresSettingsChanges() {
+        let first = self.makeModel(name: "A")
+        let second = self.makeModel(name: "B")
+        SettingsStore.shared.customSpeechModels = [first, second]
+        SettingsStore.shared.selectedSpeechModel = .customGGUF
+        SettingsStore.shared.selectedCustomSpeechModelID = first.id
+        let provider = CustomGGUFProvider(model: first, fileURL: URL(fileURLWithPath: "/dev/null"))
+        SettingsStore.shared.selectedCustomSpeechModelID = second.id
+        XCTAssertEqual(provider.model.id, first.id)
+        XCTAssertEqual(provider.name, "A")
+    }
+
+    func testSupportsWordTimingsFollowsModel() {
+        XCTAssertTrue(CustomGGUFProvider(model: self.makeModel(granularity: .token), fileURL: URL(fileURLWithPath: "/dev/null")).supportsWordTimings)
+        XCTAssertFalse(CustomGGUFProvider(model: self.makeModel(granularity: .segment), fileURL: URL(fileURLWithPath: "/dev/null")).supportsWordTimings)
+    }
+
+    /// Opt-in: TEST_RUNNER_FLUID_CUSTOM_GGUF_TEST_MODEL=<.gguf> TEST_RUNNER_FLUID_CUSTOM_GGUF_TEST_AUDIO=<wav>
+    /// Audio: `say -v Yelda --data-format=LEF32@16000 -o tr.wav "Merhaba arkadaşlar, bugünkü toplantımızda üçüncü çeyrek bütçesini konuşacağız."`
+    func testRealTurkishModelReturnsWordTimings() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let modelPath = environment["FLUID_CUSTOM_GGUF_TEST_MODEL"],
+              let audioPath = environment["FLUID_CUSTOM_GGUF_TEST_AUDIO"]
+        else { throw XCTSkip("set FLUID_CUSTOM_GGUF_TEST_MODEL and FLUID_CUSTOM_GGUF_TEST_AUDIO to run") }
+        let modelURL = URL(fileURLWithPath: modelPath)
+        let inspection = try CustomSpeechModelInspector.inspect(modelURL)
+        XCTAssertEqual(inspection.languageCodes, ["tr"])
+        XCTAssertEqual(inspection.timestampGranularity, .token)
+        let size = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: modelPath)[.size] as? NSNumber).int64Value
+        let model = CustomSpeechModel(
+            id: UUID(), displayName: "Turkish", fileName: modelURL.lastPathComponent, sourceURL: nil, license: nil,
+            architecture: inspection.architecture, languageCodes: inspection.languageCodes,
+            supportsLanguageDetection: inspection.supportsLanguageDetection,
+            timestampGranularity: inspection.timestampGranularity, byteCount: size
+        )
+        let file = try AVAudioFile(forReading: URL(fileURLWithPath: audioPath))
+        let format = file.processingFormat
+        guard format.sampleRate == 16_000, format.channelCount == 1 else { throw XCTSkip("audio must be 16 kHz mono") }
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(file.length)))
+        try file.read(into: buffer)
+        let samples = Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
+
+        let provider = CustomGGUFProvider(model: model, fileURL: modelURL)
+        try await provider.prepare(progressHandler: nil)
+        let (result, words) = try await provider.transcribeWithWordTimings(samples)
+        XCTAssertTrue(result.text.contains("toplantımızda"), result.text)
+        XCTAssertGreaterThanOrEqual(words.count, 8)
+        XCTAssertEqual(words.first?.text, "Merhaba")
+        XCTAssertEqual(zip(words, words.dropFirst()).allSatisfy { $0.start <= $1.start }, true)
+        try await provider.clearCache()
     }
 }
