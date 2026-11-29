@@ -8,6 +8,7 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
     private let appServices: AppServices
     private var cancellables = Set<AnyCancellable>()
     let installations = SpeechModelInstallationSnapshot.shared
+    let customModels: CustomSpeechModelsController
 
     var asr: ASRService {
         self.appServices.asr
@@ -54,6 +55,15 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
         self.appServices = appServices
         self.previewSpeechModel = settings.selectedSpeechModel
         self.selectedSpeechProvider = settings.selectedSpeechModel.provider
+        let library = CustomSpeechModelLibrary(settings: settings)
+        self.customModels = CustomSpeechModelsController(
+            settings: settings,
+            library: library,
+            downloader: CustomSpeechModelDownloader(library: library),
+            activateSelectedEngine: { [weak appServices] in
+                appServices?.asr.activateSelectedEngineFromSettings()
+            }
+        )
         appServices.objectWillChange
             .sink { [weak self] _ in
                 Task { @MainActor in
@@ -158,19 +168,7 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
             self.previewSpeechModel = model
             self.setSelectedSpeechProvider(model.provider)
         }
-        self.asr.resetTranscriptionProvider()
-        Task {
-            do {
-                try await self.asr.ensureAsrReady(source: .settings)
-            } catch is CancellationError {
-                DebugLogger.shared.info("Model activation cancelled: \(model.displayName)", source: "AISettingsView")
-            } catch {
-                DebugLogger.shared.error("Failed to prepare model after activation: \(error)", source: "AISettingsView")
-                self.asr.errorTitle = "Model Activation Failed"
-                self.asr.errorMessage = error.localizedDescription
-                self.asr.showError = true
-            }
-        }
+        self.asr.activateSelectedEngineFromSettings()
     }
 
     /// The analyzer provider binds its locale during preparation, so a new locale needs a
@@ -313,5 +311,27 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
     func openExternalModelSource(for model: SettingsStore.SpeechModel) {
         guard let url = model.externalCoreMLSpec?.sourceURL else { return }
         NSWorkspace.shared.open(url)
+    }
+}
+
+extension ASRService {
+    /// Resets the provider and loads the newly selected engine, reporting failures (such as a
+    /// missing custom model file) in the app's error alert. Shared by built-in and custom selection.
+    func activateSelectedEngineFromSettings() {
+        let name = SettingsStore.shared.selectedCustomSpeechModel.map(\.displayName)
+            ?? SettingsStore.shared.selectedSpeechModel.displayName
+        self.resetTranscriptionProvider()
+        Task {
+            do {
+                try await self.ensureAsrReady(source: .settings)
+            } catch is CancellationError {
+                DebugLogger.shared.info("Model activation cancelled: \(name)", source: "AISettingsView")
+            } catch {
+                DebugLogger.shared.error("Failed to prepare model after activation: \(error)", source: "AISettingsView")
+                self.errorTitle = "Model Activation Failed"
+                self.errorMessage = error.localizedDescription
+                self.showError = true
+            }
+        }
     }
 }

@@ -10,9 +10,23 @@ nonisolated struct HuggingFaceGGUFListing: Equatable, Sendable {
     let license: String?
 }
 
+/// The downloader surface the settings controller needs; a protocol so tests avoid the network.
+@MainActor
+protocol CustomSpeechModelDownloading: AnyObject {
+    func listGGUFFiles(repo: String) async throws -> HuggingFaceGGUFListing
+    func download(
+        repo: String, revision: String, path: String, license: String?,
+        progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> CustomSpeechModel
+    func fetchFile(
+        repo: String, revision: String, path: String,
+        progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> (temporaryURL: URL, sourceURL: URL)
+}
+
 /// Downloads `.gguf` files from Hugging Face into `CustomSpeechModelLibrary`.
 @MainActor
-final class CustomSpeechModelDownloader {
+final class CustomSpeechModelDownloader: CustomSpeechModelDownloading {
     private let library: CustomSpeechModelLibrary
     private let configuration: URLSessionConfiguration
 
@@ -43,6 +57,26 @@ final class CustomSpeechModelDownloader {
         license: String?,
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> CustomSpeechModel {
+        let (temporaryURL, sourceURL) = try await self.fetchFile(repo: repo, revision: revision, path: path, progress: progress)
+        defer { try? FileManager.default.removeItem(at: temporaryURL) }
+        let name = (path as NSString).lastPathComponent
+        // The library's GGUF magic check rejects HTML error pages served with 200.
+        return try await self.library.importFile(
+            at: temporaryURL,
+            displayName: (name as NSString).deletingPathExtension,
+            sourceURL: sourceURL,
+            license: license,
+            moveInsteadOfCopy: true
+        )
+    }
+
+    /// Downloads one file to a temporary location the caller owns, plus the URL it came from.
+    func fetchFile(
+        repo: String,
+        revision: String,
+        path: String,
+        progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> (temporaryURL: URL, sourceURL: URL) {
         let reference = HuggingFaceGGUFReference.file(repo: repo, revision: revision, path: path)
         // Re-validate through the parser so callers cannot bypass the host/segment checks.
         guard let url = reference.fileDownloadURL,
@@ -55,23 +89,15 @@ final class CustomSpeechModelDownloader {
             guard expected > 0 else { return }
             progress(Double(written) / Double(expected))
         }
-        defer { try? FileManager.default.removeItem(at: temporaryURL) }
         if let http = response as? HTTPURLResponse, !(200 ..< 300).contains(http.statusCode) {
+            try? FileManager.default.removeItem(at: temporaryURL)
             throw NSError(
                 domain: "CustomSpeechModelDownloader",
                 code: http.statusCode,
                 userInfo: [NSLocalizedDescriptionKey: "Hugging Face returned HTTP \(http.statusCode) for \(path)."]
             )
         }
-        let name = (path as NSString).lastPathComponent
-        // The library's GGUF magic check rejects HTML error pages served with 200.
-        return try await self.library.importFile(
-            at: temporaryURL,
-            displayName: (name as NSString).deletingPathExtension,
-            sourceURL: url,
-            license: license,
-            moveInsteadOfCopy: true
-        )
+        return (temporaryURL, url)
     }
 
     nonisolated static func decodeListing(_ data: Data) throws -> HuggingFaceGGUFListing {

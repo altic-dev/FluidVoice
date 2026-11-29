@@ -72,6 +72,13 @@ enum VoiceEngineLanguageCatalog {
             .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
     }
 
+    /// Display name for any language code, including ones only a custom model declares.
+    static func displayName(forLanguageID id: String) -> String {
+        self.languageDefinitions.first { $0.id == id }?.displayName
+            ?? Locale.current.localizedString(forLanguageCode: id)
+            ?? id
+    }
+
     static func allLanguages(
         availableModels: [SettingsStore.SpeechModel] = SettingsStore.SpeechModel.availableModels
     ) -> [VoiceEngineLanguage] {

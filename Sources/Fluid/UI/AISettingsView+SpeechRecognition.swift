@@ -12,7 +12,9 @@ extension VoiceEngineSettingsView {
 
     var speechRecognitionCard: some View {
         let selectedModel = self.settings.selectedSpeechModel
-        let activeModel = self.viewModel.isSpeechModelInstalled(selectedModel) ? selectedModel : nil
+        let activeCustomModel = selectedModel == .customGGUF ? self.settings.selectedCustomSpeechModel : nil
+        // A custom engine is shown in the Custom Models section, not as a built-in card.
+        let activeModel = activeCustomModel == nil && self.viewModel.isSpeechModelInstalled(selectedModel) ? selectedModel : nil
         let hasActiveModel = activeModel != nil
         let otherModels = self.viewModel.filteredSpeechModels.filter { model in
             guard let activeModel else { return true }
@@ -86,8 +88,9 @@ extension VoiceEngineSettingsView {
                                         .font(self.theme.typography.sectionTitle)
                                         .foregroundStyle(self.voiceEngineTitleText)
                                     Label(
-                                        self.viewModel.installations.isChecking ? "Checking downloaded models…"
-                                            : (self.viewModel.installations.state == .failed ? "Couldn't check downloaded models. Try again." : "No active model yet. Download and activate one below."),
+                                        activeCustomModel.map { "Using custom model “\($0.displayName)”. Manage it under Custom Models below." }
+                                            ?? (self.viewModel.installations.isChecking ? "Checking downloaded models…"
+                                            : (self.viewModel.installations.state == .failed ? "Couldn't check downloaded models. Try again." : "No active model yet. Download and activate one below.")),
                                         systemImage: self.viewModel.installations.canUseModelActions ? "arrow.down.circle" : "info.circle"
                                     )
                                     .font(self.theme.typography.bodySmall)
@@ -111,6 +114,16 @@ extension VoiceEngineSettingsView {
                                     }
                                 }
                             }
+
+                            Divider().padding(.vertical, 2)
+
+                            CustomSpeechModelsSection(
+                                controller: self.viewModel.customModels,
+                                settings: self.settings,
+                                theme: self.theme,
+                                titleColor: self.voiceEngineTitleText,
+                                secondaryColor: self.voiceEngineSecondaryText
+                            )
                         }
                         .padding(12)
                         .background(

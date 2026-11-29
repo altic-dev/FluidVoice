@@ -489,3 +489,161 @@ final class HuggingFaceGGUFReferenceTests: XCTestCase {
         XCTAssertNil(listing.license)
     }
 }
+
+@MainActor
+private final class StubGGUFDownloader: CustomSpeechModelDownloading {
+    var listing = HuggingFaceGGUFListing(files: [], license: nil)
+    var downloaded: [(repo: String, revision: String, path: String)] = []
+    var result: CustomSpeechModel?
+
+    func listGGUFFiles(repo: String) async throws -> HuggingFaceGGUFListing { self.listing }
+
+    func download(
+        repo: String, revision: String, path: String, license: String?,
+        progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> CustomSpeechModel {
+        self.downloaded.append((repo, revision, path))
+        progress(1)
+        return try XCTUnwrap(self.result)
+    }
+
+    var fetchedFile: URL?
+
+    func fetchFile(
+        repo: String, revision: String, path: String,
+        progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> (temporaryURL: URL, sourceURL: URL) {
+        self.downloaded.append((repo, revision, path))
+        return (try XCTUnwrap(self.fetchedFile), try XCTUnwrap(HuggingFaceGGUFReference.file(repo: repo, revision: revision, path: path).fileDownloadURL))
+    }
+}
+
+@MainActor
+final class CustomSpeechModelsControllerTests: CustomSpeechModelSettingsTestCase {
+    private var root: URL!
+    private var activations = 0
+    private let stub = StubGGUFDownloader()
+
+    override func setUp() async throws {
+        try await super.setUp()
+        self.root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CustomSpeechModelsControllerTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: self.root, withIntermediateDirectories: true)
+        SettingsStore.shared.customSpeechModels = []
+        SettingsStore.shared.selectedCustomSpeechModelID = nil
+        SettingsStore.shared.selectedSpeechModel = .parakeetTDT
+        self.activations = 0
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: self.root)
+        try await super.tearDown()
+    }
+
+    private var directory: URL { self.root.appendingPathComponent("library", isDirectory: true) }
+
+    private func makeController() -> CustomSpeechModelsController {
+        let library = CustomSpeechModelLibrary(directory: self.directory) { _ in
+            CustomSpeechModelInspection(architecture: "parakeet", languageCodes: ["tr"], supportsLanguageDetection: false, timestampGranularity: .token)
+        }
+        return CustomSpeechModelsController(
+            library: library,
+            downloader: self.stub,
+            directory: self.directory,
+            activateSelectedEngine: { [unowned self] in self.activations += 1 }
+        )
+    }
+
+    private func importModel(_ controller: CustomSpeechModelsController, name: String = "turkish.gguf") async throws -> CustomSpeechModel {
+        let url = self.root.appendingPathComponent(name)
+        try Data("GGUFpayload".utf8).write(to: url)
+        await controller.addLocalFile(url)
+        return try XCTUnwrap(SettingsStore.shared.customSpeechModels.last)
+    }
+
+    func testUseSelectsCustomEngine() async throws {
+        let controller = self.makeController()
+        let model = try await self.importModel(controller)
+        controller.use(model.id)
+        XCTAssertEqual(SettingsStore.shared.selectedSpeechModel, .customGGUF)
+        XCTAssertEqual(SettingsStore.shared.selectedCustomSpeechModelID, model.id)
+        XCTAssertEqual(self.activations, 1, "selecting must reset and load the engine like built-in activation")
+        XCTAssertTrue(controller.isActive(model))
+    }
+
+    func testUseSwitchesBetweenCustomModels() async throws {
+        let controller = self.makeController()
+        let first = try await self.importModel(controller, name: "a.gguf")
+        let second = try await self.importModel(controller, name: "b.gguf")
+        controller.use(first.id)
+        controller.use(second.id)
+        XCTAssertEqual(SettingsStore.shared.selectedVoiceEngineID, SettingsStore.customVoiceEngineID(second.id))
+        XCTAssertEqual(self.activations, 2)
+        XCTAssertFalse(controller.isActive(first))
+    }
+
+    func testRemoveSelectedFallsBackToDefault() async throws {
+        let controller = self.makeController()
+        let model = try await self.importModel(controller)
+        controller.use(model.id)
+        controller.remove(model.id)
+        XCTAssertEqual(SettingsStore.shared.customSpeechModels, [])
+        XCTAssertNotEqual(SettingsStore.shared.selectedSpeechModel, .customGGUF)
+        XCTAssertEqual(self.activations, 2, "removing the active model must drop its loaded provider")
+    }
+
+    func testRemoveInactiveDoesNotResetEngine() async throws {
+        let controller = self.makeController()
+        let model = try await self.importModel(controller)
+        controller.remove(model.id)
+        XCTAssertEqual(self.activations, 0)
+    }
+
+    func testRepositoryWithSeveralFilesAsksToChoose() async {
+        let files = [HuggingFaceGGUFFile(path: "m-Q8_0.gguf", byteCount: 1), HuggingFaceGGUFFile(path: "m-F16.gguf", byteCount: 2)]
+        self.stub.listing = HuggingFaceGGUFListing(files: files, license: "cc-by-nc-4.0")
+        let controller = self.makeController()
+        await controller.resolveHuggingFaceInput("owner/repo")
+        XCTAssertEqual(controller.operation, .choosingFile(repo: "owner/repo", files: files, license: "cc-by-nc-4.0"))
+        XCTAssertTrue(self.stub.downloaded.isEmpty)
+    }
+
+    func testRepositoryWithOneFileDownloadsIt() async {
+        self.stub.listing = HuggingFaceGGUFListing(files: [HuggingFaceGGUFFile(path: "m.gguf", byteCount: 1)], license: nil)
+        self.stub.result = self.makeModel()
+        let controller = self.makeController()
+        await controller.resolveHuggingFaceInput("owner/repo")
+        XCTAssertEqual(self.stub.downloaded.map(\.path), ["m.gguf"])
+        XCTAssertEqual(controller.operation, .idle)
+    }
+
+    func testInvalidInputSurfacesMessage() async {
+        let controller = self.makeController()
+        await controller.resolveHuggingFaceInput("https://evil.example/a/b")
+        XCTAssertEqual(controller.operation, .failed(CustomSpeechModelError.invalidReference.errorDescription ?? ""))
+    }
+
+    func testImportErrorSurfacesMessage() async throws {
+        let url = self.root.appendingPathComponent("page.gguf")
+        try Data("<html>".utf8).write(to: url)
+        let controller = self.makeController()
+        await controller.addLocalFile(url)
+        XCTAssertEqual(controller.operation, .failed(CustomSpeechModelError.notGGUF.errorDescription ?? ""))
+    }
+
+    func testMissingFileRowOffersRecovery() async throws {
+        let controller = self.makeController()
+        let model = try await self.importModel(controller)
+        controller.use(model.id)
+        try FileManager.default.removeItem(at: CustomSpeechModelLibrary.fileURL(for: model, in: self.directory))
+        XCTAssertEqual(controller.fileStatus(model), .missing)
+
+        let replacement = self.root.appendingPathComponent("again.gguf")
+        try Data("GGUFpayload".utf8).write(to: replacement)
+        await controller.restoreFromFile(model.id, url: replacement)
+        let restored = try XCTUnwrap(SettingsStore.shared.customSpeechModels.first)
+        XCTAssertEqual(controller.fileStatus(restored), .present)
+        XCTAssertEqual(SettingsStore.shared.selectedCustomSpeechModelID, model.id)
+        XCTAssertEqual(self.activations, 2, "restoring the active model reloads it")
+    }
+}
