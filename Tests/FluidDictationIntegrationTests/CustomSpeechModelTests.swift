@@ -355,3 +355,60 @@ final class CustomGGUFProviderTests: CustomSpeechModelSettingsTestCase {
         try await provider.clearCache()
     }
 }
+
+@MainActor
+final class CustomSpeechModelASRServiceTests: CustomSpeechModelSettingsTestCase {
+    private func select(_ model: CustomSpeechModel) {
+        SettingsStore.shared.selectedSpeechModel = .customGGUF
+        SettingsStore.shared.selectedCustomSpeechModelID = model.id
+    }
+
+    func testCustomSelectionRoutesToCustomProvider() throws {
+        let model = self.makeModel(name: "A")
+        SettingsStore.shared.customSpeechModels = [model]
+        self.select(model)
+        let provider = try XCTUnwrap(ASRService().fileTranscriptionProvider as? CustomGGUFProvider)
+        XCTAssertEqual(provider.model.id, model.id)
+    }
+
+    func testSwitchingCustomModelsReloadsProvider() throws {
+        let first = self.makeModel(name: "A")
+        let second = self.makeModel(name: "B")
+        SettingsStore.shared.customSpeechModels = [first, second]
+        let asr = ASRService()
+        self.select(first)
+        XCTAssertEqual((asr.fileTranscriptionProvider as? CustomGGUFProvider)?.model.id, first.id)
+        self.select(second)
+        asr.resetTranscriptionProvider()
+        let provider = try XCTUnwrap(asr.fileTranscriptionProvider as? CustomGGUFProvider)
+        XCTAssertEqual(provider.model.id, second.id)
+    }
+
+    func testCachedCustomProviderNotReusedForOtherEntry() throws {
+        let first = self.makeModel(name: "A")
+        let second = self.makeModel(name: "B")
+        SettingsStore.shared.customSpeechModels = [first, second]
+        let asr = ASRService()
+        self.select(first)
+        let cached = try XCTUnwrap(asr.fileTranscriptionProvider as? CustomGGUFProvider)
+        XCTAssertTrue(asr.fileTranscriptionProvider as AnyObject === cached, "same entry reuses the loaded provider")
+        SettingsStore.shared.selectedCustomSpeechModelID = second.id
+        let provider = try XCTUnwrap(asr.fileTranscriptionProvider as? CustomGGUFProvider)
+        XCTAssertEqual(provider.model.id, second.id)
+    }
+
+    func testProviderKeyDiffersPerCustomModel() {
+        let first = self.makeModel(name: "Same")
+        let second = self.makeModel(name: "Same")
+        let url = URL(fileURLWithPath: "/dev/null")
+        let firstKey = ASRService.providerKey(
+            voiceEngineID: SettingsStore.customVoiceEngineID(first.id),
+            provider: CustomGGUFProvider(model: first, fileURL: url)
+        )
+        let secondKey = ASRService.providerKey(
+            voiceEngineID: SettingsStore.customVoiceEngineID(second.id),
+            provider: CustomGGUFProvider(model: second, fileURL: url)
+        )
+        XCTAssertNotEqual(firstKey, secondKey, "two custom models with the same name must not share an ensure-ready key")
+    }
+}

@@ -6000,6 +6000,9 @@ final class SettingsStore: ObservableObject {
             switch self {
             case .appleSpeech, .appleSpeechAnalyzer:
                 return true
+            case .customGGUF:
+                return SettingsStore.shared.selectedCustomSpeechModel
+                    .map { CustomSpeechModelLibrary.fileStatus(for: $0) == .present } ?? false
             case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro:
                 #if canImport(FluidAudio)
                 guard let descriptor = self.parakeetDescriptor else { return false }
