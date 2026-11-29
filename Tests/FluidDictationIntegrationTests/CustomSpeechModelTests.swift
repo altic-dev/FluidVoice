@@ -117,3 +117,147 @@ final class CustomSpeechModelSettingsTests: CustomSpeechModelSettingsTestCase {
         XCTAssertEqual(settings.selectedVoiceEngineID, SettingsStore.SpeechModel.parakeetTDT.id)
     }
 }
+
+@MainActor
+final class CustomSpeechModelLibraryTests: CustomSpeechModelSettingsTestCase {
+    private var root: URL!
+    private var libraryDirectory: URL { self.root.appendingPathComponent("library", isDirectory: true) }
+    private let turkish = CustomSpeechModelInspection(
+        architecture: "parakeet",
+        languageCodes: ["tr"],
+        supportsLanguageDetection: false,
+        timestampGranularity: .token
+    )
+
+    override func setUp() async throws {
+        try await super.setUp()
+        self.root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CustomSpeechModelLibraryTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: self.root, withIntermediateDirectories: true)
+        SettingsStore.shared.customSpeechModels = []
+        SettingsStore.shared.selectedCustomSpeechModelID = nil
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: self.root)
+        try await super.tearDown()
+    }
+
+    private func library(inspect: @escaping (URL) throws -> CustomSpeechModelInspection) -> CustomSpeechModelLibrary {
+        CustomSpeechModelLibrary(directory: self.libraryDirectory, settings: .shared, inspect: inspect)
+    }
+
+    private func writeSource(name: String = "parakeet-tdt-0.6b-tr-Q8_0.gguf", bytes: [UInt8] = Array("GGUFpayload".utf8)) throws -> URL {
+        let url = self.root.appendingPathComponent(name)
+        try Data(bytes).write(to: url)
+        return url
+    }
+
+    func testImportCopiesFileAndStoresInspectedCapabilities() async throws {
+        let source = try self.writeSource()
+        let model = try await self.library { _ in self.turkish }.importFile(at: source)
+        XCTAssertEqual(model.languageCodes, ["tr"])
+        XCTAssertEqual(model.timestampGranularity, .token)
+        XCTAssertEqual(model.architecture, "parakeet")
+        XCTAssertEqual(model.byteCount, 11)
+        XCTAssertEqual(model.fileName, "\(model.id.uuidString).gguf")
+        let stored = CustomSpeechModelLibrary.fileURL(for: model, in: self.libraryDirectory)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: stored.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path), "a local import copies, never moves")
+        XCTAssertEqual(SettingsStore.shared.customSpeechModels, [model])
+    }
+
+    func testImportRejectsNonGGUFFile() async throws {
+        let source = try self.writeSource(name: "page.gguf", bytes: Array("<html>".utf8))
+        do {
+            _ = try await self.library { _ in self.turkish }.importFile(at: source)
+            XCTFail("expected notGGUF")
+        } catch let error as CustomSpeechModelError {
+            XCTAssertEqual(error, .notGGUF)
+        }
+        XCTAssertEqual(SettingsStore.shared.customSpeechModels, [])
+        let leftovers = (try? FileManager.default.contentsOfDirectory(atPath: self.libraryDirectory.path)) ?? []
+        XCTAssertEqual(leftovers, [])
+    }
+
+    func testImportCleansUpWhenInspectionFails() async throws {
+        let source = try self.writeSource()
+        struct Broken: Error {}
+        do {
+            _ = try await self.library { _ in throw Broken() }.importFile(at: source)
+            XCTFail("expected inspection failure")
+        } catch is Broken {}
+        XCTAssertEqual(SettingsStore.shared.customSpeechModels, [])
+        let leftovers = (try? FileManager.default.contentsOfDirectory(atPath: self.libraryDirectory.path)) ?? []
+        XCTAssertEqual(leftovers, [])
+    }
+
+    func testRemoveDeletesFileAndClearsSelection() async throws {
+        let library = self.library { _ in self.turkish }
+        let model = try await library.importFile(at: self.writeSource())
+        SettingsStore.shared.selectedSpeechModel = .customGGUF
+        SettingsStore.shared.selectedCustomSpeechModelID = model.id
+        try library.remove(model.id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: CustomSpeechModelLibrary.fileURL(for: model, in: self.libraryDirectory).path))
+        XCTAssertEqual(SettingsStore.shared.customSpeechModels, [])
+        XCTAssertNil(SettingsStore.shared.selectedCustomSpeechModelID)
+        XCTAssertNotEqual(SettingsStore.shared.selectedSpeechModel, .customGGUF)
+    }
+
+    func testRemoveToleratesAlreadyMissingFile() async throws {
+        let library = self.library { _ in self.turkish }
+        let model = try await library.importFile(at: self.writeSource())
+        try FileManager.default.removeItem(at: CustomSpeechModelLibrary.fileURL(for: model, in: self.libraryDirectory))
+        XCTAssertNoThrow(try library.remove(model.id))
+        XCTAssertEqual(SettingsStore.shared.customSpeechModels, [])
+    }
+
+    func testDefaultNameIsFileNameWithoutExtension() async throws {
+        let model = try await self.library { _ in self.turkish }.importFile(at: self.writeSource())
+        XCTAssertEqual(model.displayName, "parakeet-tdt-0.6b-tr-Q8_0")
+    }
+
+    func testDefaultDirectoryIsApplicationSupport() {
+        XCTAssertTrue(
+            CustomSpeechModelLibrary.defaultDirectory.path.hasSuffix("Application Support/FluidVoice/CustomSpeechModels"),
+            CustomSpeechModelLibrary.defaultDirectory.path
+        )
+    }
+
+    func testFileStatusReportsMissingAndDamaged() async throws {
+        let model = try await self.library { _ in self.turkish }.importFile(at: self.writeSource())
+        let stored = CustomSpeechModelLibrary.fileURL(for: model, in: self.libraryDirectory)
+        XCTAssertEqual(CustomSpeechModelLibrary.fileStatus(for: model, in: self.libraryDirectory), .present)
+        try Data("GGUF".utf8).write(to: stored)
+        XCTAssertEqual(CustomSpeechModelLibrary.fileStatus(for: model, in: self.libraryDirectory), .damaged)
+        try FileManager.default.removeItem(at: stored)
+        XCTAssertEqual(CustomSpeechModelLibrary.fileStatus(for: model, in: self.libraryDirectory), .missing)
+    }
+
+    func testRestoreFileKeepsIDAndSelection() async throws {
+        let library = self.library { _ in self.turkish }
+        let model = try await library.importFile(at: self.writeSource())
+        SettingsStore.shared.selectedSpeechModel = .customGGUF
+        SettingsStore.shared.selectedCustomSpeechModelID = model.id
+        try FileManager.default.removeItem(at: CustomSpeechModelLibrary.fileURL(for: model, in: self.libraryDirectory))
+
+        let restored = try await library.restoreFile(for: model.id, from: self.writeSource(name: "again.gguf"))
+        XCTAssertEqual(restored.id, model.id)
+        XCTAssertEqual(restored.displayName, model.displayName, "restoring keeps the user-visible name")
+        XCTAssertEqual(SettingsStore.shared.selectedCustomSpeechModelID, model.id)
+        XCTAssertEqual(SettingsStore.shared.selectedSpeechModel, .customGGUF)
+        XCTAssertEqual(SettingsStore.shared.customSpeechModels.map(\.id), [model.id])
+        XCTAssertEqual(CustomSpeechModelLibrary.fileStatus(for: restored, in: self.libraryDirectory), .present)
+    }
+
+    func testMissingAndDamagedErrorsNameTheModelAndTheFix() {
+        XCTAssertEqual(
+            CustomSpeechModelError.fileMissing(name: "Turkish").errorDescription,
+            "“Turkish” model file is missing. Re-download it or remove it in Settings → Voice Engine."
+        )
+        XCTAssertEqual(
+            CustomSpeechModelError.fileDamaged(name: "Turkish").errorDescription,
+            "“Turkish” model file is damaged. Re-download it or remove it in Settings → Voice Engine."
+        )
+    }
+}
