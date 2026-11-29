@@ -5447,6 +5447,11 @@ final class SettingsStore: ObservableObject {
 
         case qwen3Asr17B = "qwen3-asr-1.7b"
 
+        // MARK: - User-added GGUF models
+
+        /// A user-added GGUF model; which one is `SettingsStore.selectedCustomSpeechModelID`.
+        case customGGUF = "custom-gguf"
+
         var parakeetDescriptor: ParakeetSpeechModelCatalog.Descriptor? {
             ParakeetSpeechModelCatalog.descriptor(forModelID: self.rawValue)
         }
@@ -5465,6 +5470,8 @@ final class SettingsStore: ObservableObject {
 
         var displayName: String {
             switch self {
+            case .customGGUF:
+                return "Custom model"
             case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro: return self.parakeetDescriptor?.displayName ?? self.rawValue
             case .parakeetRealtime: return "Parakeet Flash (Beta)"
             case .qwen3Asr: return "Qwen3 ASR (Beta)"
@@ -5486,6 +5493,8 @@ final class SettingsStore: ObservableObject {
 
         var languageSupport: String {
             switch self {
+            case .customGGUF:
+                return "Languages declared by the model"
             case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro: return self.parakeetDescriptor?.languageSupport ?? "English Only"
             case .parakeetRealtime: return "English Only (Live Streaming)"
             case .qwen3Asr, .qwen3Asr17B: return "30 Languages"
@@ -5500,6 +5509,8 @@ final class SettingsStore: ObservableObject {
 
         var downloadSize: String {
             switch self {
+            case .customGGUF:
+                return ""
             case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro: return self.parakeetDescriptor?.downloadSize ?? ""
             case .parakeetRealtime: return "~428.4 MiB"
             case .qwen3Asr: return "~2.0 GiB"
@@ -5521,6 +5532,8 @@ final class SettingsStore: ObservableObject {
 
         var expectedDownloadBytes: Int64 {
             switch self {
+            case .customGGUF:
+                return 0
             case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro: return self.parakeetDescriptor?.expectedDownloadBytes ?? 0
             case .parakeetRealtime: return 449_190_189
             case .qwen3Asr: return 2000 * 1024 * 1024
@@ -5622,6 +5635,10 @@ final class SettingsStore: ObservableObject {
         /// Returns models available for the current Mac's architecture and OS
         static var availableModels: [SpeechModel] {
             allCases.filter { model in
+                // Custom models are listed from `customSpeechModels`, not as one built-in card.
+                if model == .customGGUF {
+                    return false
+                }
                 if model == .whisperLargeTurbo, !CPUArchitecture.isAppleSilicon {
                     return false
                 }
@@ -5664,6 +5681,8 @@ final class SettingsStore: ObservableObject {
         /// Human-readable marketing name for the card UI
         var humanReadableName: String {
             switch self {
+            case .customGGUF:
+                return "Custom model"
             case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro: return self.parakeetDescriptor?.humanReadableName ?? self.rawValue
             case .parakeetRealtime: return "Flash Dictation"
             case .qwen3Asr: return "Qwen3 - Multilingual"
@@ -5686,6 +5705,8 @@ final class SettingsStore: ObservableObject {
         /// One-line description for the card UI
         var cardDescription: String {
             switch self {
+            case .customGGUF:
+                return "A GGUF speech model you added."
             case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro:
                 return self.parakeetDescriptor?.cardDescription ?? ""
             case .parakeetRealtime:
@@ -5724,6 +5745,8 @@ final class SettingsStore: ObservableObject {
         /// Minimum recommended RAM in GB for this model to run safely
         var requiredMemoryGB: Double {
             switch self {
+            case .customGGUF:
+                return 4.0
             case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro, .parakeetRealtime:
                 return 4.0
             case .qwen3Asr:
@@ -5770,6 +5793,8 @@ final class SettingsStore: ObservableObject {
         /// Speed rating (1-5, higher is faster)
         var speedRating: Int {
             switch self {
+            case .customGGUF:
+                return 0
             case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro: return self.parakeetDescriptor?.performanceRatings?.speedRating ?? 0
             case .parakeetRealtime: return 5
             case .qwen3Asr: return 3
@@ -5791,6 +5816,8 @@ final class SettingsStore: ObservableObject {
         /// Accuracy rating (1-5, higher is more accurate)
         var accuracyRating: Int {
             switch self {
+            case .customGGUF:
+                return 0
             case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro: return self.parakeetDescriptor?.performanceRatings?.accuracyRating ?? 0
             case .parakeetRealtime: return 4
             case .qwen3Asr: return 4
@@ -5812,6 +5839,8 @@ final class SettingsStore: ObservableObject {
         /// Exact speed percentage (0.0 - 1.0) for the liquid bars
         var speedPercent: Double {
             switch self {
+            case .customGGUF:
+                return 0
             case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro: return self.parakeetDescriptor?.performanceRatings?.speedPercent ?? 0
             case .parakeetRealtime: return 1.0
             case .qwen3Asr: return 0.45
@@ -5833,6 +5862,8 @@ final class SettingsStore: ObservableObject {
         /// Exact accuracy percentage (0.0 - 1.0) for the liquid bars
         var accuracyPercent: Double {
             switch self {
+            case .customGGUF:
+                return 0
             case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro: return self.parakeetDescriptor?.performanceRatings?.accuracyPercent ?? 0
             case .parakeetRealtime: return 0.75
             case .qwen3Asr: return 0.90
@@ -5938,11 +5969,14 @@ final class SettingsStore: ObservableObject {
             case openai = "OpenAI"
             case qwen = "Qwen"
             case cohere = "Cohere"
+            case custom = "Custom"
         }
 
         /// Which provider this model belongs to
         var provider: Provider {
             switch self {
+            case .customGGUF:
+                return .custom
             case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro, .parakeetRealtime, .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
                 return .nvidia
             case .appleSpeech, .appleSpeechAnalyzer:
@@ -6055,6 +6089,8 @@ final class SettingsStore: ObservableObject {
         /// Brand/provider name for the model (NVIDIA, Apple, OpenAI)
         var brandName: String {
             switch self {
+            case .customGGUF:
+                return "Custom"
             case .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro:
                 return "FluidVoice"
             case .parakeetTDT, .parakeetTDTv2, .parakeetRealtime, .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
@@ -6081,6 +6117,8 @@ final class SettingsStore: ObservableObject {
         /// Brand color for the provider badge
         var brandColorHex: String {
             switch self {
+            case .customGGUF:
+                return "#8E8E93"
             case .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro:
                 return "#1A75FF" // FluidBrandColors.blue
             case .parakeetTDT, .parakeetTDTv2, .parakeetRealtime, .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
@@ -6199,6 +6237,8 @@ private extension SettingsStore {
         static let meetingRecentApplication = "MeetingRecentApplication"
         static let meetingAudioRetentionPolicy = "MeetingAudioRetentionPolicy"
         static let meetingTranscriptionBackendID = "MeetingTranscriptionBackendID"
+        static let customSpeechModels = "CustomSpeechModels"
+        static let selectedCustomSpeechModelID = "SelectedCustomSpeechModelID"
         static let fluidMeetEnabled = "FluidMeetEnabled"
         static let meetingAutoDetectEnabled = "MeetingAutoDetectEnabled"
         static let meetingAutoDetectBrowserEnabled = "MeetingAutoDetectBrowserEnabled"
@@ -6688,6 +6728,9 @@ extension SettingsStore {
                 if model == .nemotronStreaming320 {
                     return .nemotronStreaming
                 }
+                if model == .customGGUF, self.selectedCustomSpeechModel == nil {
+                    return SpeechModel.defaultModel
+                }
                 let requiresAppleSiliconWhisper = model == .whisperLargeTurbo || model == .whisperLarge
                 if requiresAppleSiliconWhisper, !CPUArchitecture.isAppleSilicon {
                     return .whisperBase
@@ -6713,6 +6756,51 @@ extension SettingsStore {
             let model = newValue == .nemotronStreaming320 ? SpeechModel.nemotronStreaming : newValue
             self.defaults.set(model.rawValue, forKey: Keys.selectedSpeechModel)
         }
+    }
+
+    /// User-added GGUF speech models, in the order they were added.
+    var customSpeechModels: [CustomSpeechModel] {
+        get {
+            guard let data = self.defaults.data(forKey: Keys.customSpeechModels),
+                  let decoded = try? JSONDecoder().decode([CustomSpeechModel].self, from: data)
+            else { return [] }
+            return decoded
+        }
+        set {
+            objectWillChange.send()
+            if let encoded = try? JSONEncoder().encode(newValue) {
+                self.defaults.set(encoded, forKey: Keys.customSpeechModels)
+            }
+        }
+    }
+
+    /// Which custom model `SpeechModel.customGGUF` means.
+    var selectedCustomSpeechModelID: UUID? {
+        get { self.defaults.string(forKey: Keys.selectedCustomSpeechModelID).flatMap(UUID.init(uuidString:)) }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue?.uuidString, forKey: Keys.selectedCustomSpeechModelID)
+        }
+    }
+
+    var selectedCustomSpeechModel: CustomSpeechModel? {
+        guard let id = self.selectedCustomSpeechModelID else { return nil }
+        return self.customSpeechModels.first { $0.id == id }
+    }
+
+    /// The one identity for "which engine is active". Every custom model shares `.customGGUF`,
+    /// so `SpeechModel` equality cannot tell two of them apart; decisions about keeping a
+    /// specific model loaded must compare this instead.
+    var selectedVoiceEngineID: String {
+        let model = self.selectedSpeechModel
+        if model == .customGGUF, let id = self.selectedCustomSpeechModelID {
+            return Self.customVoiceEngineID(id)
+        }
+        return model.id
+    }
+
+    static func customVoiceEngineID(_ id: UUID) -> String {
+        "custom-gguf:\(id.uuidString)"
     }
 
     /// The language Whisper should transcribe, or `nil` to detect it from each recording.
