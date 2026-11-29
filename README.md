@@ -105,6 +105,16 @@ Record online or in-person meetings, with audio and transcription kept on your M
 
 [More about FluidMeet](https://fluidvoice.com/fluid/blog/fluidmeet).
 
+### Install the FluidMeet skill from Terminal
+
+With FluidVoice installed on your Mac, run this command to add the skill to Claude Code and Codex. The `-g` flag makes it available across projects.
+
+```bash
+npx skills add altic-dev/FluidVoice --skill fluidmeet -g -a claude-code codex -y
+```
+
+Open **FluidMeet settings → Integrations** and choose **Allow meeting access** if access is off. Then ask your agent to use the FluidMeet skill to list your recent meetings. On builds without the **Allow meeting access** button, choose **Other agents → Copy instructions** to grant access.
+
 ### FluidVoice CLI on macOS
 
 The bundled `fluidvoice` CLI lets you list and search saved FluidMeet meetings, read transcripts, and retrieve saved summaries from your terminal. FluidVoice can be closed while you run these commands.

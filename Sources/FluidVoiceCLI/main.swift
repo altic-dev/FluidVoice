@@ -15,11 +15,11 @@ func realExecutableURL() -> URL {
 }
 
 let executable = realExecutableURL()
+let contents = executable.deletingLastPathComponent().deletingLastPathComponent()
 
 /// The bundle identifier of the app this copy shipped in, so Debug and release builds each read their own switch.
 func enclosingAppBundleIdentifier() -> String {
-    let infoPlist = executable.deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("Info.plist", isDirectory: false)
+    let infoPlist = contents.appendingPathComponent("Info.plist", isDirectory: false)
     if let info = NSDictionary(contentsOf: infoPlist), let identifier = info["CFBundleIdentifier"] as? String {
         return identifier
     }
@@ -31,7 +31,8 @@ let result = FluidServeCommand.run(
     arguments: Array(CommandLine.arguments.dropFirst()),
     root: FluidServeMeetings.defaultRoot(),
     accessEnabled: FluidServeMeetings.isAccessEnabled(bundleIdentifier: bundleIdentifier),
-    toolPath: executable.path
+    toolPath: executable.path,
+    skillBundle: Bundle(url: contents.deletingLastPathComponent())
 )
 let stream = result.exitCode == 0 ? FileHandle.standardOutput : FileHandle.standardError
 stream.write(Data((result.output + "\n").utf8))

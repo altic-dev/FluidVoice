@@ -116,7 +116,7 @@ final class FluidServeTests: XCTestCase {
         XCTAssertTrue(object["access"] is NSNull)
         XCTAssertEqual(object["meetings"] as? Int, 0)
         XCTAssertEqual(FluidServeSelfCheck.outcome(fromStatusJSON: data), .failed(FluidServeMeetings.ReadError.accessUnavailable.localizedDescription))
-        let skill = FluidServeSkill.document(toolPath: "/fixture/fluidvoice")
+        let skill = try XCTUnwrap(FluidServeSkill.document(toolPath: "/fixture/fluidvoice"))
         XCTAssertTrue(skill.contains("normal permission-approval flow"))
         XCTAssertTrue(skill.contains("Do not disable the sandbox"))
     }
@@ -416,13 +416,62 @@ final class FluidServeTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), theirs)
     }
 
+    func testTerminalSkillsAreRecognizedAndLeftForTheSkillsCLIToManage() throws {
+        let shared = self.home.appendingPathComponent(".agents/skills/fluidmeet")
+        let claude = FluidServeSkillInstaller.skillFile(for: .claudeCode, home: self.home).deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: claude.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let file = shared.appendingPathComponent("SKILL.md")
+        let published = "---\nname: fluidmeet\n---\n\(FluidServeSkill.publishedMarker)\n"
+        try Data(published.utf8).write(to: file)
+        try FileManager.default.createSymbolicLink(at: claude, withDestinationURL: shared)
+
+        let tool = "/fixture/fluidvoice"
+        for agent in FluidServeSkillInstaller.Agent.allCases {
+            XCTAssertEqual(FluidServeSkillInstaller.status(for: agent, toolPath: tool, home: self.home), .installedExternally)
+            XCTAssertThrowsError(try FluidServeSkillInstaller.install(for: agent, toolPath: tool, home: self.home))
+            if agent == .claudeCode {
+                XCTAssertThrowsError(try FluidServeSkillInstaller.remove(for: agent, home: self.home))
+            }
+        }
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), published)
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: claude.path), shared.path)
+    }
+
+    func testTerminalCopyAndDetectionNeedAnExplicitAccessGrant() async throws {
+        let file = self.home.appendingPathComponent(".agents/skills/fluidmeet/SKILL.md")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(FluidServeSkill.publishedMarker.utf8).write(to: file)
+        var clipboard: String?
+        let model = self.model(tool: URL(fileURLWithPath: "/fixture/fluidvoice"), copy: {
+            clipboard = $0
+            return true
+        })
+        await model.refresh()
+        XCTAssertEqual(model.statuses[.codex], .installedExternally)
+        model.copyInstallCommand()
+        XCTAssertEqual(clipboard, FluidServeSkill.installCommand)
+        XCTAssertTrue(model.copiedInstallCommand)
+        XCTAssertFalse(self.sharing.value)
+
+        await model.allowExternalAgentAccess()
+        XCTAssertTrue(model.meetingAccessIsOn)
+        XCTAssertTrue(model.sharedOnlyWithOtherAgents)
+        XCTAssertEqual(model.check, .working(meetings: 0))
+
+        await model.stopSharingWithOtherAgents()
+        XCTAssertFalse(model.meetingAccessIsOn)
+        XCTAssertFalse(self.sharing.value)
+        XCTAssertEqual(model.statuses[.codex], .installedExternally)
+    }
+
     func testSkillCommandPrintsExactlyWhatTheAppInstallsEvenWithAccessOff() throws {
         let tool = "/Applications/FluidVoice.app/Contents/Helpers/fluidvoice"
         try self.save(self.session(title: "Private planning"))
         let printed = FluidServeCommand.run(arguments: ["skill"], root: self.root, accessEnabled: false, toolPath: tool)
 
         XCTAssertEqual(printed.exitCode, 0)
-        XCTAssertEqual(printed.output + "\n", FluidServeSkillInstaller.skillDocument(toolPath: tool), "Saved to a file, it is the same skill the buttons install")
+        XCTAssertEqual(printed.output + "\n", FluidServeSkill.document(toolPath: tool), "Saved to a file, it is the same skill the buttons install")
         XCTAssertFalse(printed.output.contains("Private planning"), "The skill text carries no meeting data")
 
         // Saved by an agent into a skills folder, the app recognises it as its own and up to date.
@@ -468,7 +517,7 @@ final class FluidServeTests: XCTestCase {
         // Every single quote in the path is closed, escaped and reopened, so nothing sits outside quotes.
         XCTAssertEqual(quoted.components(separatedBy: "'\\''").joined().filter { $0 == "'" }.count, 2)
         XCTAssertTrue(FluidServeSkill.agentInstructions(toolPath: nasty).contains(quoted + " skill"))
-        XCTAssertTrue(FluidServeSkill.document(toolPath: nasty).contains(quoted + " meet list"))
+        XCTAssertEqual(FluidServeSkill.document(toolPath: nasty)?.contains(quoted + " meet list"), true)
     }
 
     func testOneRowsSuccessDoesNotWipeAnotherRowsError() async throws {
@@ -702,7 +751,7 @@ final class FluidServeTests: XCTestCase {
     }
 
     func testEachStateHasItsOwnWordAndNeverReadsLikeAButton() {
-        let statuses: [FluidServeSkillInstaller.Status?] = [nil, .agentNotFound, .notInstalled, .installed, .needsUpdate, .foreign]
+        let statuses: [FluidServeSkillInstaller.Status?] = [nil, .agentNotFound, .notInstalled, .installed, .installedExternally, .needsUpdate, .foreign]
         let titles = statuses.map { MeetingAgentIntegrations.state(for: $0).title }
         XCTAssertEqual(Set(titles).count, titles.count)
         XCTAssertEqual(MeetingAgentIntegrations.state(for: .installed).title, "Skill added")
@@ -752,7 +801,7 @@ final class FluidServeTests: XCTestCase {
 
         // The real program reports its own real location, which is what a pasted command must contain.
         let printed = try self.output(of: tool, ["skill"])
-        XCTAssertEqual(printed, FluidServeSkillInstaller.skillDocument(toolPath: tool.resolvingSymlinksInPath().path))
+        XCTAssertEqual(printed, FluidServeSkill.document(toolPath: tool.resolvingSymlinksInPath().path))
 
         // Skills and pasted instructions from before the rename call the old name.
         let alias = tool.deletingLastPathComponent().appendingPathComponent(FluidServeSkillInstaller.legacyToolName)

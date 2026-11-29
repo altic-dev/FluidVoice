@@ -233,6 +233,7 @@ builds/
 *.md
 !README.md
 !CONTRIBUTING.md
+!skills/*/SKILL.md
 !.github/pull_request_template.md
 
 # Local Claude Code settings and worktrees

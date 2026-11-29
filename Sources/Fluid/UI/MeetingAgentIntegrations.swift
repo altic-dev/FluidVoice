@@ -3,11 +3,8 @@ import Combine
 import SwiftUI
 
 /// Tracks which coding agents have the `fluidmeet` skill and whether the meeting reader answers.
-/// File checks, writes and the command run happen off the main thread, and only when the page
-/// appears or the user presses a button; nothing polls.
-///
-/// There is no separate switch. Meetings are shared while Claude Code or Codex has the skill, or
-/// while the user has copied instructions for another agent and not stopped that since.
+/// File checks and the reader run off the main thread. In-app installs grant access when added.
+/// Terminal installs can be detected independently of the user's choice to grant access.
 @MainActor
 final class FluidServeSettingsModel: ObservableObject {
     /// Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
@@ -36,6 +33,8 @@ final class FluidServeSettingsModel: ObservableObject {
     private var issueAgent: Agent?
     /// True once the instructions for another agent are on the clipboard, so the row can say so.
     @Published private(set) var copiedAgentInstructions = false
+    @Published private(set) var copiedInstallCommand = false
+    @Published private(set) var meetingAccessIsOn: Bool
     /// Whether meetings are shared with agents FluidVoice cannot see. Those agents keep their own
     /// copy of the skill, so only the user can say when this ends.
     @Published private(set) var otherAgentsShared = false
@@ -84,6 +83,36 @@ final class FluidServeSettingsModel: ObservableObject {
         self.isOtherAgentsShared = isOtherAgentsShared
         self.setOtherAgentsShared = setOtherAgentsShared
         self.otherAgentsShared = isOtherAgentsShared()
+        self.meetingAccessIsOn = isSharing()
+    }
+
+    func copyInstallCommand() {
+        self.copiedInstallCommand = self.copyToClipboard(FluidServeSkill.installCommand)
+        if !self.copiedInstallCommand {
+            self.issueAgent = nil
+            self.issue = "Could not copy to the clipboard."
+        } else if self.issueAgent == nil {
+            self.issue = nil
+        }
+    }
+
+    func allowExternalAgentAccess() async {
+        await self.inTurn {
+            guard self.toolURL() != nil else { return }
+            self.startSharingWithOtherAgents()
+            await self.refresh()
+        }
+    }
+
+    private func startSharingWithOtherAgents() {
+        self.setOtherAgentsShared(true)
+        self.otherAgentsShared = true
+        self.setMeetingAccess(true)
+    }
+
+    private func setMeetingAccess(_ enabled: Bool) {
+        if self.isSharing() != enabled { self.setSharing(enabled) }
+        self.meetingAccessIsOn = enabled
     }
 
     /// Puts a short message on the clipboard for any coding agent the page has no row for, and
@@ -101,14 +130,11 @@ final class FluidServeSettingsModel: ObservableObject {
             return
         }
         if self.issueAgent == nil { self.issue = nil }
-        self.setOtherAgentsShared(true)
-        self.otherAgentsShared = true
-        self.setSharing(true)
+        self.startSharingWithOtherAgents()
         Task { await self.refresh() }
     }
 
-    /// Ends sharing with agents set up from copied instructions. The page offers this only when
-    /// no Claude Code or Codex skill is left, so it turns meeting access off for every agent.
+    /// Revokes the explicit grant for agents installed outside the app.
     func stopSharingWithOtherAgents() async {
         await self.inTurn {
             self.adoptedStateFoundOnDisk = true
@@ -136,7 +162,7 @@ final class FluidServeSettingsModel: ObservableObject {
     private func applySharing(for statuses: [Agent: Status]) {
         let anySkill = statuses.values.contains { $0 == .installed || $0 == .needsUpdate }
         let shouldShare = anySkill || self.isOtherAgentsShared()
-        if self.isSharing() != shouldShare { self.setSharing(shouldShare) }
+        self.setMeetingAccess(shouldShare)
     }
 
     /// Returns what it read from disk, so a caller can confirm its own change even when a newer
@@ -170,6 +196,7 @@ final class FluidServeSettingsModel: ObservableObject {
         }
         self.otherAgentsShared = self.isOtherAgentsShared()
         self.statuses = found.0
+        self.meetingAccessIsOn = self.isSharing()
         self.codexAppIsInstalled = found.1
         self.check = found.2
         self.isChecking = false
@@ -233,7 +260,8 @@ final class FluidServeSettingsModel: ObservableObject {
             }
         }
         var onDisk = await self.refresh()
-        let succeeded = failure == nil && onDisk[agent] == expected
+        let revealedOtherSkill = notice == .removed && (onDisk[agent] == .installedExternally || onDisk[agent] == .foreign)
+        let succeeded = failure == nil && (onDisk[agent] == expected || revealedOtherSkill)
         if succeeded {
             let wasSharing = self.isSharing()
             self.applySharing(for: onDisk)
@@ -268,12 +296,15 @@ struct MeetingAgentIntegrations: View {
                         Divider()
                         self.agentRow(.codex, assetName: "Provider_OpenAI")
                         Divider()
+                        self.terminalInstallRow
+                        Divider()
                         self.otherAgentsRow
                     } else {
                         self.statusLabel("This build of FluidVoice cannot share meetings with coding agents.", symbol: "exclamationmark.circle.fill", color: .orange)
                     }
                 }
             }
+            if self.model.toolIsBundled { self.meetingAccessRow }
             self.checkLine
             if let issue = self.model.issue {
                 self.statusLabel(issue, symbol: "exclamationmark.circle.fill", color: .orange)
@@ -281,6 +312,9 @@ struct MeetingAgentIntegrations: View {
             }
         }
         .task { await self.model.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await self.model.refresh() }
+        }
     }
 
     /// The real command is run behind the scenes; the page only speaks up when it is not working.
@@ -288,7 +322,7 @@ struct MeetingAgentIntegrations: View {
     private var checkLine: some View {
         switch self.model.check {
         case .accessOff:
-            self.statusLabel("Meetings are not reaching your agents yet. Remove the skill and add it again.", symbol: "exclamationmark.circle.fill", color: .orange)
+            self.statusLabel("The meeting reader could not verify access. Reopen FluidVoice and check Integrations.", symbol: "exclamationmark.circle.fill", color: .orange)
         case let .failed(reason):
             self.statusLabel(reason, symbol: "exclamationmark.circle.fill", color: .orange)
         case .working, nil:
@@ -347,9 +381,43 @@ struct MeetingAgentIntegrations: View {
                 }
                 Button("Remove skill") { Task { await self.model.remove(agent) } }
                     .meetingGlassAction()
+            case .installedExternally:
+                if agent == .codex, self.model.codexAppIsInstalled, self.model.meetingAccessIsOn {
+                    Button("Open Codex") { self.model.openCodexChat() }
+                        .meetingGlassAction()
+                }
             case .agentNotFound, .foreign, nil:
                 EmptyView()
             }
+        }
+        .padding(.vertical, self.theme.metrics.spacing.sm)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var terminalInstallRow: some View {
+        HStack(spacing: self.theme.metrics.spacing.md) {
+            self.tile {
+                Image(systemName: "terminal")
+                    .font(.fluidSystem(size: 20, weight: .medium))
+                    .foregroundStyle(Color.black)
+            }
+            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
+                Text("Install from Terminal")
+                    .font(self.theme.typography.bodyStrong)
+                    .foregroundStyle(self.theme.palette.primaryText)
+                if self.model.copiedInstallCommand {
+                    Label("Copied. Paste into Terminal.", systemImage: "checkmark.circle.fill")
+                        .font(self.theme.typography.caption)
+                        .foregroundStyle(Color.fluidGreen)
+                } else {
+                    Text("Use npx skills for Claude Code and Codex.")
+                        .font(self.theme.typography.caption)
+                        .foregroundStyle(self.theme.palette.secondaryText)
+                }
+            }
+            Spacer(minLength: self.theme.metrics.spacing.md)
+            Button("Copy install command") { self.model.copyInstallCommand() }
+                .meetingGlassAction()
         }
         .padding(.vertical, self.theme.metrics.spacing.sm)
         .accessibilityElement(children: .contain)
@@ -359,7 +427,7 @@ struct MeetingAgentIntegrations: View {
     private var otherAgentsRow: some View {
         HStack(spacing: self.theme.metrics.spacing.md) {
             self.tile {
-                Image(systemName: "terminal")
+                Image(systemName: "person.crop.circle.badge.plus")
                     .font(.fluidSystem(size: 20, weight: .medium))
                     .foregroundStyle(Color.black)
             }
@@ -372,11 +440,6 @@ struct MeetingAgentIntegrations: View {
                         .font(self.theme.typography.caption)
                         .foregroundStyle(Color.fluidGreen)
                         .lineLimit(1)
-                } else if self.model.sharedOnlyWithOtherAgents {
-                    Label("Sharing is on", systemImage: "checkmark.circle.fill")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(Color.fluidGreen)
-                        .lineLimit(1)
                 } else {
                     Text("Cursor, Gemini and others")
                         .font(self.theme.typography.caption)
@@ -386,14 +449,26 @@ struct MeetingAgentIntegrations: View {
             Spacer(minLength: self.theme.metrics.spacing.md)
             Button("Copy instructions") { self.model.copyAgentInstructions() }
                 .meetingGlassAction()
-            if self.model.sharedOnlyWithOtherAgents {
-                Button("Stop sharing") { Task { await self.model.stopSharingWithOtherAgents() } }
-                    .meetingGlassAction()
-                    .help("No agent can read your meetings until you add one again.")
-            }
         }
         .padding(.vertical, self.theme.metrics.spacing.sm)
         .accessibilityElement(children: .contain)
+    }
+
+    private var meetingAccessRow: some View {
+        HStack(spacing: self.theme.metrics.spacing.md) {
+            Text(self.model.meetingAccessIsOn ? "Meeting access is on" : "Meeting access is off")
+                .font(self.theme.typography.caption)
+                .foregroundStyle(self.theme.palette.secondaryText)
+            Spacer(minLength: self.theme.metrics.spacing.md)
+            if self.model.sharedOnlyWithOtherAgents {
+                Button("Stop sharing") { Task { await self.model.stopSharingWithOtherAgents() } }
+                    .meetingGlassAction()
+            } else if !self.model.meetingAccessIsOn {
+                Button("Allow meeting access") { Task { await self.model.allowExternalAgentAccess() } }
+                    .meetingGlassAction()
+                    .help("Lets terminal-installed skills and other local agents read saved meetings.")
+            }
+        }
     }
 
     private func color(for tone: Tone) -> Color {
@@ -417,6 +492,7 @@ struct MeetingAgentIntegrations: View {
         case .agentNotFound: return ("Not on this Mac", "minus.circle", .neutral)
         case .notInstalled: return ("Not added", "circle", .neutral)
         case .installed: return ("Skill added", "checkmark.circle.fill", .good)
+        case .installedExternally: return ("Installed with npx skills", "checkmark.circle.fill", .good)
         case .needsUpdate: return ("Needs update", "exclamationmark.circle.fill", .attention)
         case .foreign: return ("Another fluidmeet skill is already there", "exclamationmark.circle.fill", .attention)
         }

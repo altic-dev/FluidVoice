@@ -30,6 +30,7 @@ nonisolated enum FluidServeCommand {
         root: URL,
         accessEnabled: Bool?,
         toolPath: String = FluidServeMeetings.toolName,
+        skillBundle: Bundle? = .main,
         now: Date = Date(),
         timeZone: TimeZone = .current,
         fileManager: FileManager = .default
@@ -42,7 +43,10 @@ nonisolated enum FluidServeCommand {
             return Result(output: self.usage, exitCode: 0)
         case "skill":
             // Instructions only, no meeting data, so it answers whatever the switch says.
-            return Result(output: FluidServeSkill.document(toolPath: toolPath).trimmingCharacters(in: .newlines), exitCode: 0)
+            guard let document = FluidServeSkill.document(toolPath: toolPath, bundle: skillBundle) else {
+                return .failure("The FluidMeet skill is missing from this FluidVoice build.")
+            }
+            return Result(output: document.trimmingCharacters(in: .newlines), exitCode: 0)
         case "status":
             guard let accessEnabled else {
                 let message = FluidServeMeetings.ReadError.accessUnavailable.localizedDescription

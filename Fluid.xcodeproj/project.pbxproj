@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F5E000000000000000000031 /* fluidmeet in Resources */ = {isa = PBXBuildFile; fileRef = F5E000000000000000000030 /* fluidmeet */; };
 		F1E2026102900000000000002 /* FileExportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E2026102900000000000001 /* FileExportTests.swift */; };
 		AD1130000000000000000004 /* OverlayCaptionPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD1130000000000000000003 /* OverlayCaptionPresentationTests.swift */; };
 		AD1030000000000000000004 /* HoldToMutePresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD1030000000000000000003 /* HoldToMutePresentationTests.swift */; };
@@ -215,6 +216,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		F5E000000000000000000030 /* fluidmeet */ = {isa = PBXFileReference; lastKnownFileType = folder; name = fluidmeet; path = skills/fluidmeet; sourceTree = "<group>"; };
 		F1E2026102900000000000001 /* FileExportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileExportTests.swift; sourceTree = "<group>"; };
 		AD1130000000000000000003 /* OverlayCaptionPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverlayCaptionPresentationTests.swift; sourceTree = "<group>"; };
 		AD1030000000000000000003 /* HoldToMutePresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HoldToMutePresentationTests.swift; sourceTree = "<group>"; };
@@ -452,6 +454,7 @@
 				7C078D912E3B339200FB7CAC /* Sources/Fluid */,
 				F5E000000000000000000010 /* Sources/FluidVoiceCLI */,
 				AEC3C0000000000000000001 /* WebRTCAEC3Notices */,
+				F5E000000000000000000030 /* fluidmeet */,
 				7CDB0A242F3C4D5600FB7CAD /* Tests */,
 				7CDB0A282F3C4D5600FB7CAD /* Frameworks */,
 			);
@@ -847,6 +850,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AEC3C0000000000000000002 /* WebRTCAEC3Notices in Resources */,
+				F5E000000000000000000031 /* fluidmeet in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
