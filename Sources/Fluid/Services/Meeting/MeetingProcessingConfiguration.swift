@@ -28,6 +28,9 @@ nonisolated struct MeetingFinalProcessingConfiguration: Equatable {
     static let defaultPipelineVersion = MeetingProcessingPipeline.pipelineVersion
 
     let asrModel: String
+    /// Frozen custom entry when the attempt runs on a custom GGUF model, so resolving and building
+    /// the provider never read live settings.
+    let customSpeechModel: CustomSpeechModel?
     let languageCode: String
     let vocabularyBoostingEnabled: Bool
     let pronunciationMatchingEnabled: Bool
@@ -41,6 +44,7 @@ nonisolated struct MeetingFinalProcessingConfiguration: Equatable {
     init(
         asrModel: String? = nil,
         preferredASRModel: SettingsStore.SpeechModel? = nil,
+        customSpeechModel: CustomSpeechModel? = nil,
         languageCode: String = Self.defaultLanguageCode,
         vocabularyBoostingEnabled: Bool = false,
         pronunciationMatchingEnabled: Bool = false,
@@ -50,7 +54,16 @@ nonisolated struct MeetingFinalProcessingConfiguration: Equatable {
         diarizationFingerprint: String = MeetingProcessingCheckpoint.currentDiarizationFingerprint,
         pipelineVersion: Int = Self.defaultPipelineVersion
     ) {
-        self.asrModel = asrModel ?? MeetingProviderOptions.preferredModel(for: languageCode, selected: preferredASRModel).rawValue
+        if let asrModel {
+            self.asrModel = asrModel
+            self.customSpeechModel = customSpeechModel
+        } else if let customSpeechModel, MeetingProviderOptions.isMeetingCapable(customSpeechModel, languageCode: languageCode) {
+            self.asrModel = MeetingProviderOptions.customASRModelPrefix + customSpeechModel.id.uuidString
+            self.customSpeechModel = customSpeechModel
+        } else {
+            self.asrModel = MeetingProviderOptions.preferredModel(for: languageCode, selected: preferredASRModel).rawValue
+            self.customSpeechModel = nil
+        }
         self.languageCode = languageCode
         self.vocabularyBoostingEnabled = vocabularyBoostingEnabled
         self.pronunciationMatchingEnabled = pronunciationMatchingEnabled
@@ -72,7 +85,9 @@ nonisolated struct MeetingFinalProcessingConfiguration: Equatable {
     /// enforced these options; resumability may rely on it only once processing fully applies them.
     var identityFingerprint: String {
         MeetingConfigFingerprintEncoding.encode([
-            ("asr", self.asrModel),
+            // A file restored into the same custom entry may hold different weights. Built-in
+            // models keep their exact previous fingerprint so saved checkpoints still resume.
+            ("asr", self.customSpeechModel.map { "\(self.asrModel)@\($0.byteCount)" } ?? self.asrModel),
             ("lang", self.languageCode),
             ("vocabBoost", String(self.vocabularyBoostingEnabled)),
             ("pronunciationMatch", String(self.pronunciationMatchingEnabled)),

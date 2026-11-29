@@ -4263,7 +4263,14 @@ final class ASRService: ObservableObject {
             },
             makeProvider: { configuration in
                 // The frozen request selects the model; preparation never rereads dictation settings.
-                try FluidAudioProvider(meetingConfiguration: configuration)
+                if let custom = configuration.customSpeechModel {
+                    return CustomGGUFProvider(
+                        model: custom,
+                        fileURL: CustomSpeechModelLibrary.fileURL(for: custom),
+                        languageCodeOverride: configuration.languageCode
+                    )
+                }
+                return try FluidAudioProvider(meetingConfiguration: configuration)
             },
             prepareProvider: { provider, _, progress in
                 try await provider.prepare(progressHandler: progress)

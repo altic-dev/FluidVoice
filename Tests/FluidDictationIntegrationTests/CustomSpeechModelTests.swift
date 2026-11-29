@@ -647,3 +647,139 @@ final class CustomSpeechModelsControllerTests: CustomSpeechModelSettingsTestCase
         XCTAssertEqual(self.activations, 2, "restoring the active model reloads it")
     }
 }
+
+@MainActor
+final class CustomSpeechModelMeetingTests: CustomSpeechModelSettingsTestCase {
+    func testCapableCustomEngineWinsForItsLanguage() throws {
+        let turkish = self.makeModel(languages: ["tr"], granularity: .token)
+        let configuration = MeetingFinalProcessingConfiguration(
+            preferredASRModel: .fluidParakeetPro, customSpeechModel: turkish, languageCode: "tr"
+        )
+        XCTAssertEqual(configuration.asrModel, "custom-gguf:\(turkish.id.uuidString)")
+        XCTAssertEqual(configuration.customSpeechModel, turkish)
+        let options = try MeetingProviderOptions.resolve(configuration)
+        XCTAssertEqual(options.model, .customGGUF)
+        XCTAssertEqual(options.customModel?.id, turkish.id)
+    }
+
+    func testCustomWithoutWordTimingsFallsBackToParakeet() throws {
+        let german = self.makeModel(languages: ["de"], granularity: .segment)
+        let configuration = MeetingFinalProcessingConfiguration(
+            preferredASRModel: .fluidParakeetPro, customSpeechModel: german, languageCode: "de"
+        )
+        XCTAssertNil(configuration.customSpeechModel)
+        let options = try MeetingProviderOptions.resolve(configuration)
+        XCTAssertEqual(options.model, .fluidParakeetPro)
+        XCTAssertNil(options.customModel)
+    }
+
+    func testCustomForAnotherLanguageFallsBackToParakeet() throws {
+        let turkish = self.makeModel(languages: ["tr"], granularity: .token)
+        let configuration = MeetingFinalProcessingConfiguration(customSpeechModel: turkish, languageCode: "de")
+        XCTAssertEqual(try MeetingProviderOptions.resolve(configuration).model, .fluidParakeetPro)
+    }
+
+    func testCustomEnglishModelUsedForEnglishWhenSelected() throws {
+        let english = self.makeModel(languages: ["en"], granularity: .token)
+        let configuration = MeetingFinalProcessingConfiguration(customSpeechModel: english, languageCode: "en")
+        XCTAssertEqual(try MeetingProviderOptions.resolve(configuration).model, .customGGUF)
+    }
+
+    func testUnsupportedLanguageHasNoEngine() {
+        XCTAssertFalse(MeetingProviderOptions.canTranscribe(languageCode: "tr", customModel: nil))
+        XCTAssertFalse(MeetingProviderOptions.canTranscribe(
+            languageCode: "tr", customModel: self.makeModel(languages: ["tr"], granularity: .segment)
+        ))
+        XCTAssertTrue(MeetingProviderOptions.canTranscribe(
+            languageCode: "tr", customModel: self.makeModel(languages: ["tr"], granularity: .token)
+        ))
+        XCTAssertTrue(MeetingProviderOptions.canTranscribe(languageCode: "de", customModel: nil))
+        XCTAssertThrowsError(try MeetingProviderOptions.resolve(MeetingFinalProcessingConfiguration(languageCode: "tr")))
+    }
+
+    func testResolveRejectsCustomThatLostCapability() {
+        let segmentOnly = self.makeModel(languages: ["tr"], granularity: .segment)
+        let configuration = MeetingFinalProcessingConfiguration(
+            asrModel: "custom-gguf:\(segmentOnly.id.uuidString)", customSpeechModel: segmentOnly, languageCode: "tr"
+        )
+        XCTAssertThrowsError(try MeetingProviderOptions.resolve(configuration))
+    }
+
+    func testResolveRejectsCustomIdentityWithoutSnapshot() {
+        let configuration = MeetingFinalProcessingConfiguration(asrModel: "custom-gguf:\(UUID().uuidString)", languageCode: "tr")
+        XCTAssertThrowsError(try MeetingProviderOptions.resolve(configuration))
+    }
+
+    func testFingerprintDiffersPerCustomModel() {
+        let first = MeetingFinalProcessingConfiguration(customSpeechModel: self.makeModel(), languageCode: "tr")
+        let second = MeetingFinalProcessingConfiguration(customSpeechModel: self.makeModel(), languageCode: "tr")
+        XCTAssertNotEqual(first.identityFingerprint, second.identityFingerprint)
+    }
+
+    func testSavedMeetingWithCustomLanguageStaysValidAfterModelRemoval() throws {
+        SettingsStore.shared.customSpeechModels = []
+        let capture = MeetingCaptureConfiguration(
+            mode: .inRoom,
+            title: "Turkish meeting",
+            languageCode: "tr",
+            microphone: .init(captureDeviceID: "fixture", displayName: "Fixture")
+        )
+        XCTAssertNoThrow(try capture.validate())
+        let session = MeetingSession(
+            configuration: capture,
+            timebase: .init(startedHostTime: 1, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil)
+        )
+        XCTAssertNoThrow(try session.validateForPersistence())
+        let restored = try JSONDecoder().decode(MeetingSession.self, from: JSONEncoder().encode(session))
+        XCTAssertEqual(restored.languageCode, "tr")
+    }
+
+    func testPersistableLanguagesIncludeEveryCatalogLanguage() {
+        XCTAssertTrue(MeetingLanguageSupport.persistableLanguageIDs.contains("tr"))
+        XCTAssertTrue(MeetingLanguageSupport.persistableLanguageIDs.isSuperset(of: VoiceEngineLanguageCatalog.parakeetV3LanguageIDs))
+        XCTAssertFalse(MeetingLanguageSupport.persistableLanguageIDs.contains("not-a-language"))
+    }
+
+    func testSelectableLanguagesAddOnlyCapableCustomModels() {
+        let parakeet = VoiceEngineLanguageCatalog.parakeetV3LanguageIDs
+        XCTAssertEqual(MeetingLanguageSupport.selectableLanguageIDs(customModels: []), parakeet)
+        XCTAssertEqual(
+            MeetingLanguageSupport.selectableLanguageIDs(customModels: [self.makeModel(languages: ["tr"], granularity: .segment)]),
+            parakeet
+        )
+        XCTAssertEqual(
+            MeetingLanguageSupport.selectableLanguageIDs(customModels: [self.makeModel(languages: ["tr"], granularity: .token)]),
+            parakeet.union(["tr"])
+        )
+        XCTAssertEqual(
+            MeetingLanguageSupport.selectableLanguageIDs(customModels: [self.makeModel(languages: [], granularity: .token)]),
+            MeetingLanguageSupport.persistableLanguageIDs
+        )
+    }
+
+    func testBackendAcceptsCustomLanguages() {
+        XCTAssertTrue(MeetingParakeetNemotronBackend.descriptor.supportedLanguageCodes.contains("tr"))
+    }
+
+    func testNormalizerPreservesTurkishDottedAndDotlessI() async throws {
+        let segment = MeetingTranscriptSegment(
+            id: UUID(),
+            start: MeetingMediaTime(value: 0, timescale: 1000),
+            end: MeetingMediaTime(value: 5000, timescale: 1000),
+            sourceTrackID: UUID(),
+            speakerID: nil,
+            text: "İstanbul ofisinde ışık IŞIK sorunu var",
+            revision: 0,
+            status: .final,
+            overlap: .none,
+            completeness: .complete
+        )
+        let entry = SettingsStore.CustomDictionaryEntry(triggers: ["ofisinde"], replacement: "ofiste")
+        let normalized = try await MeetingTranscriptNormalizer.normalize([segment], languageCode: "tr", dictionaryEntries: [entry])
+        let text = try XCTUnwrap(normalized.first?.text)
+        for word in ["İstanbul", "ışık", "IŞIK"] {
+            XCTAssertTrue(text.contains(word), "\(word) must survive byte-for-byte: \(text)")
+        }
+        XCTAssertTrue(text.contains("ofiste"), "the dictionary rule still applies: \(text)")
+    }
+}

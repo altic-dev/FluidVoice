@@ -1331,6 +1331,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
     private let backendIDProvider: @MainActor (String) -> MeetingBackendID
     private let dictionaryEntriesProvider: @MainActor () -> [SettingsStore.CustomDictionaryEntry]
     private let preferredASRModelProvider: @MainActor () async throws -> SettingsStore.SpeechModel
+    private let customSpeechModelProvider: @MainActor () -> CustomSpeechModel?
     /// Canonical path only: observes chunk files for the analysis manifest. `nil` uses the real
     /// filesystem observer; tests inject fixture observations instead of writing audio.
     private let chunkObserver: (any MeetingChunkAudioObserving)?
@@ -1362,10 +1363,12 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         prepareDiarizationModel: @escaping @MainActor () async throws -> Void = {},
         canonicalSidecarVerifiedProbe: ((MeetingResultSidecarReference) -> Void)? = nil,
         dictionaryEntriesProvider: @escaping @MainActor () -> [SettingsStore.CustomDictionaryEntry] = { SettingsStore.shared.customDictionaryEntries },
-        preferredASRModelProvider: @escaping @MainActor () async throws -> SettingsStore.SpeechModel = MeetingProcessingPipeline.defaultPreferredASRModel
+        preferredASRModelProvider: @escaping @MainActor () async throws -> SettingsStore.SpeechModel = MeetingProcessingPipeline.defaultPreferredASRModel,
+        customSpeechModelProvider: @escaping @MainActor () -> CustomSpeechModel? = MeetingProcessingPipeline.defaultCustomSpeechModel
     ) {
         self.asrServiceProvider = asrServiceProvider
         self.preferredASRModelProvider = preferredASRModelProvider
+        self.customSpeechModelProvider = customSpeechModelProvider
         self.dictionaryEntriesProvider = dictionaryEntriesProvider
         self.managesModelResidency = managesModelResidency
         self.serializationGate = serializationGate
@@ -1410,12 +1413,21 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         return MeetingProviderOptions.defaultModel(installedModelIDs: installed)
     }
 
+    /// The selected voice engine when it is a custom model. Its file is not checked here: a missing
+    /// file fails preparation with a message naming the model instead of silently switching engines.
+    static func defaultCustomSpeechModel() -> CustomSpeechModel? {
+        let settings = SettingsStore.shared
+        return settings.selectedSpeechModel == .customGGUF ? settings.selectedCustomSpeechModel : nil
+    }
+
     func process(
         session: MeetingSession,
         sessionDirectory: URL,
         progress: @escaping @MainActor (MeetingProcessingStage) -> Void
     ) async throws -> MeetingProcessingResult {
-        guard VoiceEngineLanguageCatalog.parakeetV3LanguageIDs.contains(session.languageCode) else {
+        // Read once; every later decision in this attempt uses this snapshot.
+        let customModel = self.customSpeechModelProvider()
+        guard MeetingProviderOptions.canTranscribe(languageCode: session.languageCode, customModel: customModel) else {
             throw MeetingProcessingError.unsupportedLanguage
         }
         guard session.audioTracks.contains(where: { !$0.chunks.isEmpty }) else {
@@ -1446,6 +1458,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
             sessionDirectory: sessionDirectory,
             configuration: MeetingFinalProcessingConfiguration(
                 preferredASRModel: preferredModel,
+                customSpeechModel: backendID == .parakeetNemotron ? customModel : nil,
                 languageCode: session.languageCode,
                 customDictionaryRewritingEnabled: !dictionaryEntries.isEmpty,
                 customDictionaryEntries: dictionaryEntries
@@ -3247,7 +3260,7 @@ nonisolated enum MeetingProcessingError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unsupportedLanguage:
-            return "Choose a supported meeting language from Recording settings."
+            return "This meeting's language needs a voice engine that supports it with word timings. Choose one in Settings → Voice Engine."
         case .noRecoverableAudio:
             return "No finalized meeting audio is available to transcribe."
         case .dictationActive:
