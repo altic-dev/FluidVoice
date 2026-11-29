@@ -22,6 +22,9 @@ nonisolated struct CustomSpeechModel: Codable, Equatable, Identifiable, Sendable
     let supportsLanguageDetection: Bool
     let timestampGranularity: CustomSpeechModelTimestampGranularity
     let byteCount: Int64
+    /// Longest audio one run accepts; nil or 0 means no limit. Optional so entries saved before
+    /// this field existed still decode.
+    var maxAudioMilliseconds: Int64? = nil
 
     /// Word-level timings are what meeting speaker attribution needs.
     var providesWordTimings: Bool {

@@ -6242,6 +6242,7 @@ private extension SettingsStore {
         static let meetingTranscriptionBackendID = "MeetingTranscriptionBackendID"
         static let customSpeechModels = "CustomSpeechModels"
         static let selectedCustomSpeechModelID = "SelectedCustomSpeechModelID"
+        static let lastBuiltInSpeechModel = "LastBuiltInSpeechModel"
         static let fluidMeetEnabled = "FluidMeetEnabled"
         static let meetingAutoDetectEnabled = "MeetingAutoDetectEnabled"
         static let meetingAutoDetectBrowserEnabled = "MeetingAutoDetectBrowserEnabled"
@@ -6732,7 +6733,7 @@ extension SettingsStore {
                     return .nemotronStreaming
                 }
                 if model == .customGGUF, self.selectedCustomSpeechModel == nil {
-                    return SpeechModel.defaultModel
+                    return self.lastBuiltInSpeechModel
                 }
                 let requiresAppleSiliconWhisper = model == .whisperLargeTurbo || model == .whisperLarge
                 if requiresAppleSiliconWhisper, !CPUArchitecture.isAppleSilicon {
@@ -6758,7 +6759,21 @@ extension SettingsStore {
             objectWillChange.send()
             let model = newValue == .nemotronStreaming320 ? SpeechModel.nemotronStreaming : newValue
             self.defaults.set(model.rawValue, forKey: Keys.selectedSpeechModel)
+            if model != .customGGUF {
+                self.defaults.set(model.rawValue, forKey: Keys.lastBuiltInSpeechModel)
+            }
         }
+    }
+
+    /// The built-in engine to return to when the selected custom model goes away, so removing it
+    /// never silently switches to (and downloads) the default model.
+    var lastBuiltInSpeechModel: SpeechModel {
+        guard let raw = self.defaults.string(forKey: Keys.lastBuiltInSpeechModel),
+              let model = SpeechModel(rawValue: raw),
+              model != .customGGUF,
+              SpeechModel.availableModels.contains(model)
+        else { return SpeechModel.defaultModel }
+        return model
     }
 
     /// User-added GGUF speech models, in the order they were added.

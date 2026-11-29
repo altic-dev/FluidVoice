@@ -1331,7 +1331,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
     private let backendIDProvider: @MainActor (String) -> MeetingBackendID
     private let dictionaryEntriesProvider: @MainActor () -> [SettingsStore.CustomDictionaryEntry]
     private let preferredASRModelProvider: @MainActor () async throws -> SettingsStore.SpeechModel
-    private let customSpeechModelProvider: @MainActor () -> CustomSpeechModel?
+    private let customSpeechModelProvider: @MainActor (String) -> CustomSpeechModel?
     /// Canonical path only: observes chunk files for the analysis manifest. `nil` uses the real
     /// filesystem observer; tests inject fixture observations instead of writing audio.
     private let chunkObserver: (any MeetingChunkAudioObserving)?
@@ -1364,7 +1364,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         canonicalSidecarVerifiedProbe: ((MeetingResultSidecarReference) -> Void)? = nil,
         dictionaryEntriesProvider: @escaping @MainActor () -> [SettingsStore.CustomDictionaryEntry] = { SettingsStore.shared.customDictionaryEntries },
         preferredASRModelProvider: @escaping @MainActor () async throws -> SettingsStore.SpeechModel = MeetingProcessingPipeline.defaultPreferredASRModel,
-        customSpeechModelProvider: @escaping @MainActor () -> CustomSpeechModel? = MeetingProcessingPipeline.defaultCustomSpeechModel
+        customSpeechModelProvider: @escaping @MainActor (String) -> CustomSpeechModel? = MeetingProcessingPipeline.defaultCustomSpeechModel(for:)
     ) {
         self.asrServiceProvider = asrServiceProvider
         self.preferredASRModelProvider = preferredASRModelProvider
@@ -1413,11 +1413,33 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         return MeetingProviderOptions.defaultModel(installedModelIDs: installed)
     }
 
-    /// The selected voice engine when it is a custom model. Its file is not checked here: a missing
-    /// file fails preparation with a message naming the model instead of silently switching engines.
-    static func defaultCustomSpeechModel() -> CustomSpeechModel? {
+    static func defaultCustomSpeechModel(for languageCode: String) -> CustomSpeechModel? {
         let settings = SettingsStore.shared
-        return settings.selectedSpeechModel == .customGGUF ? settings.selectedCustomSpeechModel : nil
+        return Self.meetingCustomModel(
+            languageCode: languageCode,
+            selected: settings.selectedSpeechModel == .customGGUF ? settings.selectedCustomSpeechModel : nil,
+            installed: settings.customSpeechModels,
+            isPresent: { CustomSpeechModelLibrary.fileStatus(for: $0) == .present }
+        )
+    }
+
+    /// Which custom model, if any, transcribes a meeting in this language:
+    /// 1. the selected voice engine when it handles the language with word timings (its file is
+    ///    not checked, so a missing file fails with a message naming it instead of switching);
+    /// 2. otherwise Parakeet for its own languages (nil);
+    /// 3. otherwise the first installed custom model that handles the language and whose file is present,
+    ///    so a Turkish meeting works without making the Turkish model the dictation engine.
+    static func meetingCustomModel(
+        languageCode: String,
+        selected: CustomSpeechModel?,
+        installed: [CustomSpeechModel],
+        isPresent: (CustomSpeechModel) -> Bool
+    ) -> CustomSpeechModel? {
+        if let selected, MeetingProviderOptions.isMeetingCapable(selected, languageCode: languageCode) {
+            return selected
+        }
+        if VoiceEngineLanguageCatalog.parakeetV3LanguageIDs.contains(languageCode) { return nil }
+        return installed.first { MeetingProviderOptions.isMeetingCapable($0, languageCode: languageCode) && isPresent($0) }
     }
 
     func process(
@@ -1426,7 +1448,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         progress: @escaping @MainActor (MeetingProcessingStage) -> Void
     ) async throws -> MeetingProcessingResult {
         // Read once; every later decision in this attempt uses this snapshot.
-        let customModel = self.customSpeechModelProvider()
+        let customModel = self.customSpeechModelProvider(session.languageCode)
         guard MeetingProviderOptions.canTranscribe(languageCode: session.languageCode, customModel: customModel) else {
             throw MeetingProcessingError.unsupportedLanguage
         }

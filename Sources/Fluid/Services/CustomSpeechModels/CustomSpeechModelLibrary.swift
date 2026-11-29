@@ -93,7 +93,8 @@ final class CustomSpeechModelLibrary {
             languageCodes: inspection.languageCodes,
             supportsLanguageDetection: inspection.supportsLanguageDetection,
             timestampGranularity: inspection.timestampGranularity,
-            byteCount: byteCount
+            byteCount: byteCount,
+            maxAudioMilliseconds: inspection.maxAudioMilliseconds > 0 ? inspection.maxAudioMilliseconds : nil
         )
         self.settings.customSpeechModels.append(model)
         return model
@@ -115,7 +116,8 @@ final class CustomSpeechModelLibrary {
             languageCodes: inspection.languageCodes,
             supportsLanguageDetection: inspection.supportsLanguageDetection,
             timestampGranularity: inspection.timestampGranularity,
-            byteCount: byteCount
+            byteCount: byteCount,
+            maxAudioMilliseconds: inspection.maxAudioMilliseconds > 0 ? inspection.maxAudioMilliseconds : nil
         )
         var models = self.settings.customSpeechModels
         if let index = models.firstIndex(where: { $0.id == id }) {

@@ -60,8 +60,13 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
             settings: settings,
             library: library,
             downloader: CustomSpeechModelDownloader(library: library),
-            activateSelectedEngine: { [weak appServices] in
-                appServices?.asr.activateSelectedEngineFromSettings()
+            activateSelectedEngine: { [weak appServices] load in
+                guard let asr = appServices?.asr else { return }
+                if load {
+                    asr.activateSelectedEngineFromSettings()
+                } else {
+                    asr.resetTranscriptionProvider()
+                }
             }
         )
         appServices.objectWillChange

@@ -7,6 +7,7 @@ nonisolated struct CustomSpeechModelInspection: Equatable, Sendable {
     let languageCodes: [String]
     let supportsLanguageDetection: Bool
     let timestampGranularity: CustomSpeechModelTimestampGranularity
+    var maxAudioMilliseconds: Int64 = 0
 }
 
 nonisolated enum CustomSpeechModelInspector {
@@ -20,7 +21,8 @@ nonisolated enum CustomSpeechModelInspector {
             architecture: model.arch,
             languageCodes: capabilities.languages,
             supportsLanguageDetection: capabilities.supportsLanguageDetect,
-            timestampGranularity: Self.granularity(capabilities.maxTimestampKind)
+            timestampGranularity: Self.granularity(capabilities.maxTimestampKind),
+            maxAudioMilliseconds: capabilities.maxAudioMs
         )
     }
 

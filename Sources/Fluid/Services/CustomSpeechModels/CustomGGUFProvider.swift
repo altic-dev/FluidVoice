@@ -81,17 +81,42 @@ final class CustomGGUFProvider: TranscriptionProvider {
     }
 
     func transcribe(_ samples: [Float]) async throws -> ASRTranscriptionResult {
-        let transcript = try await self.run(samples, timestamps: .none)
-        return ASRTranscriptionResult(text: transcript.text.trimmingCharacters(in: .whitespacesAndNewlines))
+        let (text, _) = try await self.runChunked(samples, timestamps: .none)
+        return ASRTranscriptionResult(text: text)
     }
 
     func transcribeWithWordTimings(_ samples: [Float]) async throws -> (result: ASRTranscriptionResult, words: [ASRWordTiming]) {
         guard self.supportsWordTimings else {
             return (try await self.transcribe(samples), [])
         }
-        let transcript = try await self.run(samples, timestamps: self.model.timestampGranularity == .word ? .word : .token)
-        let words = Self.wordTimings(transcript.words.map { (text: $0.text, t0Ms: $0.t0Ms, t1Ms: $0.t1Ms) })
-        return (ASRTranscriptionResult(text: transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)), words)
+        let (text, words) = try await self.runChunked(
+            samples, timestamps: self.model.timestampGranularity == .word ? .word : .token
+        )
+        return (ASRTranscriptionResult(text: text), words)
+    }
+
+    /// Consecutive windows no longer than `maxSamples` (0 = one window for everything).
+    static func chunkRanges(sampleCount: Int, maxSamples: Int) -> [Range<Int>] {
+        guard maxSamples > 0, sampleCount > maxSamples else { return [0 ..< sampleCount] }
+        return stride(from: 0, to: sampleCount, by: maxSamples).map { $0 ..< min($0 + maxSamples, sampleCount) }
+    }
+
+    /// Splits audio at the model's declared length limit, then joins text and shifts word times
+    /// back onto the caller's timeline.
+    private func runChunked(_ samples: [Float], timestamps: TimestampKind) async throws -> (String, [ASRWordTiming]) {
+        let maxSamples = Int((self.model.maxAudioMilliseconds ?? 0) * 16) // 16 kHz input
+        var texts: [String] = []
+        var words: [ASRWordTiming] = []
+        for range in Self.chunkRanges(sampleCount: samples.count, maxSamples: maxSamples) {
+            try Task.checkCancellation()
+            let transcript = try await self.run(Array(samples[range]), timestamps: timestamps)
+            let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { texts.append(text) }
+            let offset = Double(range.lowerBound) / 16_000
+            words += Self.wordTimings(transcript.words.map { (text: $0.text, t0Ms: $0.t0Ms, t1Ms: $0.t1Ms) })
+                .map { ASRWordTiming(text: $0.text, start: $0.start + offset, end: $0.end + offset) }
+        }
+        return (texts.joined(separator: " "), words)
     }
 
     static func wordTimings(_ words: [(text: String, t0Ms: Int64, t1Ms: Int64)]) -> [ASRWordTiming] {

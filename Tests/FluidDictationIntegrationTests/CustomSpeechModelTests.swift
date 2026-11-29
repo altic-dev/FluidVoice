@@ -60,9 +60,10 @@ final class CustomSpeechModelSettingsTests: CustomSpeechModelSettingsTestCase {
     func testSelectedSpeechModelFallsBackWhenCustomEntryMissing() {
         let settings = SettingsStore.shared
         settings.customSpeechModels = [self.makeModel()]
+        settings.selectedSpeechModel = .whisperBase
         settings.selectedSpeechModel = .customGGUF
         settings.selectedCustomSpeechModelID = UUID()
-        XCTAssertEqual(settings.selectedSpeechModel, SettingsStore.SpeechModel.defaultModel)
+        XCTAssertEqual(settings.selectedSpeechModel, .whisperBase, "falls back to the previous built-in engine")
         XCTAssertNil(settings.selectedCustomSpeechModel)
     }
 
@@ -522,6 +523,7 @@ private final class StubGGUFDownloader: CustomSpeechModelDownloading {
 final class CustomSpeechModelsControllerTests: CustomSpeechModelSettingsTestCase {
     private var root: URL!
     private var activations = 0
+    private var loadRequests: [Bool] = []
     private let stub = StubGGUFDownloader()
 
     override func setUp() async throws {
@@ -550,7 +552,10 @@ final class CustomSpeechModelsControllerTests: CustomSpeechModelSettingsTestCase
             library: library,
             downloader: self.stub,
             directory: self.directory,
-            activateSelectedEngine: { [unowned self] in self.activations += 1 }
+            activateSelectedEngine: { [unowned self] load in
+                self.activations += 1
+                self.loadRequests.append(load)
+            }
         )
     }
 
@@ -590,6 +595,17 @@ final class CustomSpeechModelsControllerTests: CustomSpeechModelSettingsTestCase
         XCTAssertEqual(SettingsStore.shared.customSpeechModels, [])
         XCTAssertNotEqual(SettingsStore.shared.selectedSpeechModel, .customGGUF)
         XCTAssertEqual(self.activations, 2, "removing the active model must drop its loaded provider")
+    }
+
+    func testRemoveActiveRestoresPreviousBuiltInAndLoadsOnlyIfInstalled() async throws {
+        SettingsStore.shared.selectedSpeechModel = .whisperMedium
+        let controller = self.makeController()
+        let model = try await self.importModel(controller)
+        controller.use(model.id)
+        controller.remove(model.id)
+        XCTAssertEqual(SettingsStore.shared.selectedSpeechModel, .whisperMedium)
+        XCTAssertEqual(self.loadRequests.last, SettingsStore.SpeechModel.whisperMedium.isInstalled,
+                       "an uninstalled fallback is selected but never downloaded automatically")
     }
 
     func testRemoveInactiveDoesNotResetEngine() async throws {
@@ -813,5 +829,87 @@ final class CustomSpeechModelMeetingLanguageTests: CustomSpeechModelSettingsTest
         XCTAssertTrue(languages.contains { $0.id == "tr" })
         XCTAssertEqual(languages.map(\.displayName), languages.map(\.displayName).sorted())
         XCTAssertEqual(Set(languages.map(\.id)), VoiceEngineLanguageCatalog.parakeetV3LanguageIDs.union(["tr"]))
+    }
+}
+
+@MainActor
+final class CustomSpeechModelReviewFixTests: CustomSpeechModelSettingsTestCase {
+    // Important #1: an installed capable model serves its language even when another engine is selected.
+    func testMeetingUsesSelectedCapableCustomModelFirst() {
+        let selected = self.makeModel(name: "selected", languages: ["tr"], granularity: .token)
+        let other = self.makeModel(name: "other", languages: ["tr"], granularity: .token)
+        let chosen = MeetingProcessingPipeline.meetingCustomModel(
+            languageCode: "tr", selected: selected, installed: [other, selected], isPresent: { _ in true }
+        )
+        XCTAssertEqual(chosen?.id, selected.id)
+    }
+
+    func testMeetingFallsBackToInstalledCapableModelWhenSelectionCannot() {
+        let turkish = self.makeModel(name: "turkish", languages: ["tr"], granularity: .token)
+        let untimed = self.makeModel(name: "untimed", languages: ["tr"], granularity: .segment)
+        XCTAssertEqual(
+            MeetingProcessingPipeline.meetingCustomModel(
+                languageCode: "tr", selected: nil, installed: [untimed, turkish], isPresent: { _ in true }
+            )?.id,
+            turkish.id
+        )
+    }
+
+    func testMeetingPrefersParakeetOverUnselectedCustomModel() {
+        let german = self.makeModel(languages: ["de"], granularity: .token)
+        XCTAssertNil(MeetingProcessingPipeline.meetingCustomModel(
+            languageCode: "de", selected: nil, installed: [german], isPresent: { _ in true }
+        ))
+    }
+
+    func testMeetingFallbackSkipsModelsWithMissingFiles() {
+        let missing = self.makeModel(name: "missing", languages: ["tr"], granularity: .token)
+        let present = self.makeModel(name: "present", languages: ["tr"], granularity: .token)
+        XCTAssertEqual(
+            MeetingProcessingPipeline.meetingCustomModel(
+                languageCode: "tr", selected: nil, installed: [missing, present], isPresent: { $0.id == present.id }
+            )?.id,
+            present.id
+        )
+    }
+
+    func testSelectedModelWithMissingFileIsStillChosenSoTheErrorNamesIt() {
+        let selected = self.makeModel(name: "selected", languages: ["tr"], granularity: .token)
+        XCTAssertEqual(
+            MeetingProcessingPipeline.meetingCustomModel(
+                languageCode: "tr", selected: selected, installed: [selected], isPresent: { _ in false }
+            )?.id,
+            selected.id
+        )
+    }
+
+    // Important #2: removing the active custom model restores the previous built-in engine.
+    func testSelectionFallsBackToLastBuiltInEngine() {
+        let settings = SettingsStore.shared
+        let model = self.makeModel()
+        settings.customSpeechModels = [model]
+        settings.selectedSpeechModel = .whisperSmall
+        settings.selectedSpeechModel = .customGGUF
+        settings.selectedCustomSpeechModelID = model.id
+        XCTAssertEqual(settings.lastBuiltInSpeechModel, .whisperSmall)
+        settings.customSpeechModels = []
+        XCTAssertEqual(settings.selectedSpeechModel, .whisperSmall)
+    }
+
+    // Important #3: models that declare an audio-length limit get chunked runs.
+    func testChunkRangesCoverAudioWithoutOverlap() {
+        XCTAssertEqual(CustomGGUFProvider.chunkRanges(sampleCount: 10, maxSamples: 0), [0 ..< 10])
+        XCTAssertEqual(CustomGGUFProvider.chunkRanges(sampleCount: 10, maxSamples: 20), [0 ..< 10])
+        XCTAssertEqual(CustomGGUFProvider.chunkRanges(sampleCount: 10, maxSamples: 4), [0 ..< 4, 4 ..< 8, 8 ..< 10])
+        XCTAssertEqual(CustomGGUFProvider.chunkRanges(sampleCount: 0, maxSamples: 4), [0 ..< 0])
+    }
+
+    func testInspectionStoresMaxAudioLimit() {
+        XCTAssertNil(self.makeModel().maxAudioMilliseconds, "entries saved before the field existed decode as unlimited")
+        let decoded = try? JSONDecoder().decode(
+            CustomSpeechModel.self,
+            from: JSONEncoder().encode(self.makeModel())
+        )
+        XCTAssertNil(decoded?.maxAudioMilliseconds)
     }
 }

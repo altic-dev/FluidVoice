@@ -18,8 +18,9 @@ final class CustomSpeechModelsController: ObservableObject {
     private let library: CustomSpeechModelLibrary
     private let downloader: any CustomSpeechModelDownloading
     private let directory: URL
-    /// Resets the transcription provider and loads the selected engine, like built-in activation.
-    private let activateSelectedEngine: @MainActor () -> Void
+    /// Resets the transcription provider; `true` also loads the selected engine like built-in
+    /// activation, `false` only resets (used when the fallback engine is not installed).
+    private let activateSelectedEngine: @MainActor (_ load: Bool) -> Void
     private var task: Task<Void, Never>?
 
     init(
@@ -27,7 +28,7 @@ final class CustomSpeechModelsController: ObservableObject {
         library: CustomSpeechModelLibrary,
         downloader: any CustomSpeechModelDownloading,
         directory: URL = CustomSpeechModelLibrary.defaultDirectory,
-        activateSelectedEngine: @escaping @MainActor () -> Void
+        activateSelectedEngine: @escaping @MainActor (_ load: Bool) -> Void
     ) {
         self.settings = settings ?? .shared
         self.library = library
@@ -95,15 +96,16 @@ final class CustomSpeechModelsController: ObservableObject {
         guard let model = self.models.first(where: { $0.id == id }), self.fileStatus(model) == .present else { return }
         self.settings.selectedSpeechModel = .customGGUF
         self.settings.selectedCustomSpeechModelID = id
-        self.activateSelectedEngine()
+        self.activateSelectedEngine(true)
     }
 
     func remove(_ id: UUID) {
         let wasActive = self.models.first(where: { $0.id == id }).map(self.isActive) ?? false
         do {
             try self.library.remove(id)
-            // The loaded provider still holds the removed model; drop it and load the fallback.
-            if wasActive { self.activateSelectedEngine() }
+            // The loaded provider still holds the removed model. The selection falls back to the
+            // previous built-in engine; load it only if installed so removal never starts a download.
+            if wasActive { self.activateSelectedEngine(self.settings.selectedSpeechModel.isInstalled) }
         } catch {
             self.operation = .failed(error.localizedDescription)
         }
@@ -154,7 +156,7 @@ final class CustomSpeechModelsController: ObservableObject {
 
     private func reloadIfActive(_ id: UUID) {
         if self.settings.selectedVoiceEngineID == SettingsStore.customVoiceEngineID(id) {
-            self.activateSelectedEngine()
+            self.activateSelectedEngine(true)
         }
     }
 
