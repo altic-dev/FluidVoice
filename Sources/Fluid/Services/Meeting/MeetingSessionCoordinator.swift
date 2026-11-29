@@ -2604,28 +2604,23 @@ extension MeetingSessionCoordinator {
                     await self.saveCalendarContext(call: call, event: event, sessionID: session.id)
                     return
                 case let .choices(events):
-                    self.calendarChoices = events
                     await self.saveCalendarContext(call: call, event: nil, sessionID: session.id)
+                    guard self.canLinkCalendarEvent(to: session.id) else { return }
+                    self.calendarChoices = events
                     return
                 }
             }
         }
     }
 
-    /// The audio sweep started with recording can hold the mutation gate briefly.
-    /// A link still missed here is retried when processing finishes.
+    /// A link missed here is retried when processing finishes.
     private func saveCalendarContext(call: MeetingCallLink?, event: MeetingCalendarEvent?, sessionID: MeetingSessionID) async {
-        guard call != nil || event != nil else { return }
-        for _ in 0..<10 {
-            guard self.canLinkCalendarEvent(to: sessionID) else { return }
-            if !self.isMutatingSession, !self.hasBlockingActivityTask, !self.isDeleting {
-                _ = try? await self.updateRecordingCalendarLink(sessionID: sessionID) {
-                    $0.callLink = call
-                    if let event { $0.linkCalendarEvent(event, source: .automatic) }
-                }
-                return
+        guard call != nil || event != nil, self.canLinkCalendarEvent(to: sessionID) else { return }
+        _ = try? await self.updateRecordingCalendarLink(sessionID: sessionID) {
+            $0.callLink = call
+            if let event, $0.calendarLink == nil, $0.calendarLinkDeclined != true {
+                $0.linkCalendarEvent(event, source: .automatic)
             }
-            try? await Task.sleep(nanoseconds: 200_000_000)
         }
     }
 
@@ -2653,6 +2648,12 @@ extension MeetingSessionCoordinator {
         sessionID: MeetingSessionID,
         _ update: (inout MeetingSession) -> Void
     ) async throws -> MeetingSession {
+        // The audio sweep started with recording, or another calendar save, can hold the gate briefly.
+        for _ in 0..<10 {
+            guard self.activeSession?.id == sessionID, self.isRecording else { break }
+            if !self.isMutatingSession, !self.hasBlockingActivityTask, !self.isDeleting { break }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+        }
         guard !self.isMutatingSession, !self.hasBlockingActivityTask, !self.isDeleting,
               var session = self.activeSession, session.id == sessionID, self.isRecording
         else { throw MeetingCoordinatorError.activityInProgress }
