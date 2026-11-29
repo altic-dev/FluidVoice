@@ -412,3 +412,80 @@ final class CustomSpeechModelASRServiceTests: CustomSpeechModelSettingsTestCase 
         XCTAssertNotEqual(firstKey, secondKey, "two custom models with the same name must not share an ensure-ready key")
     }
 }
+
+final class HuggingFaceGGUFReferenceTests: XCTestCase {
+    private func parse(_ input: String) -> HuggingFaceGGUFReference? {
+        HuggingFaceGGUFReference.parse(input)
+    }
+
+    func testParsesRepositoryForms() {
+        let expected = HuggingFaceGGUFReference.repository(repo: "velifurkan/parakeet-tdt-0.6b-tr-gguf")
+        XCTAssertEqual(self.parse("velifurkan/parakeet-tdt-0.6b-tr-gguf"), expected)
+        XCTAssertEqual(self.parse("  velifurkan/parakeet-tdt-0.6b-tr-gguf\n"), expected)
+        XCTAssertEqual(self.parse("https://huggingface.co/velifurkan/parakeet-tdt-0.6b-tr-gguf"), expected)
+        XCTAssertEqual(self.parse("https://huggingface.co/velifurkan/parakeet-tdt-0.6b-tr-gguf/"), expected)
+        XCTAssertEqual(self.parse("https://huggingface.co/velifurkan/parakeet-tdt-0.6b-tr-gguf/tree/main"), expected)
+    }
+
+    func testParsesFileForms() {
+        let expected = HuggingFaceGGUFReference.file(
+            repo: "velifurkan/parakeet-tdt-0.6b-tr-gguf",
+            revision: "main",
+            path: "parakeet-tdt-0.6b-tr-Q8_0.gguf"
+        )
+        XCTAssertEqual(self.parse("https://huggingface.co/velifurkan/parakeet-tdt-0.6b-tr-gguf/resolve/main/parakeet-tdt-0.6b-tr-Q8_0.gguf?download=true"), expected)
+        XCTAssertEqual(self.parse("https://huggingface.co/velifurkan/parakeet-tdt-0.6b-tr-gguf/blob/main/parakeet-tdt-0.6b-tr-Q8_0.gguf"), expected)
+        XCTAssertEqual(
+            self.parse("https://huggingface.co/a/b/resolve/v1/sub/dir/m.gguf"),
+            .file(repo: "a/b", revision: "v1", path: "sub/dir/m.gguf")
+        )
+    }
+
+    func testFileDownloadURL() {
+        let reference = HuggingFaceGGUFReference.file(repo: "a/b", revision: "main", path: "sub/m.gguf")
+        XCTAssertEqual(reference.fileDownloadURL?.absoluteString, "https://huggingface.co/a/b/resolve/main/sub/m.gguf")
+        XCTAssertNil(HuggingFaceGGUFReference.repository(repo: "a/b").fileDownloadURL)
+    }
+
+    func testRejectsUntrustedInputs() {
+        for bad in [
+            "http://huggingface.co/a/b",
+            "https://evil.example/a/b",
+            "https://huggingface.co.evil.example/a/b",
+            "https://user@huggingface.co/a/b",
+            "https://huggingface.co:8443/a/b",
+            "https://huggingface.co/a/b/resolve/main/../x.gguf",
+            "https://huggingface.co/a/b/resolve/main/./x.gguf",
+            "https://huggingface.co/a/b/resolve/main/model.bin",
+            "https://huggingface.co/a/b/resolve/main/",
+            "../b",
+            "a/..",
+            "a",
+            "a/b/c",
+            "a b/c",
+            "",
+        ] {
+            XCTAssertNil(self.parse(bad), bad)
+        }
+    }
+
+    func testListingKeepsOnlyGGUFAndLicense() throws {
+        let json = """
+        {"siblings":[{"rfilename":".gitattributes","size":1586},{"rfilename":"README.md","size":1422},
+        {"rfilename":"parakeet-tdt-0.6b-tr-Q8_0.gguf","size":729577248},{"rfilename":"f16/model-F16.gguf"}],
+        "cardData":{"license":"cc-by-4.0"}}
+        """
+        let listing = try CustomSpeechModelDownloader.decodeListing(Data(json.utf8))
+        XCTAssertEqual(listing.files, [
+            HuggingFaceGGUFFile(path: "parakeet-tdt-0.6b-tr-Q8_0.gguf", byteCount: 729_577_248),
+            HuggingFaceGGUFFile(path: "f16/model-F16.gguf", byteCount: nil),
+        ])
+        XCTAssertEqual(listing.license, "cc-by-4.0")
+    }
+
+    func testListingWithoutLicense() throws {
+        let listing = try CustomSpeechModelDownloader.decodeListing(Data(#"{"siblings":[]}"#.utf8))
+        XCTAssertEqual(listing.files, [])
+        XCTAssertNil(listing.license)
+    }
+}
