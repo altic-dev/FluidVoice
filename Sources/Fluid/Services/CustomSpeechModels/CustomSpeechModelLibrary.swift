@@ -29,7 +29,7 @@ nonisolated enum CustomSpeechModelError: LocalizedError, Equatable {
     }
 }
 
-nonisolated enum CustomSpeechModelFileStatus: Equatable, Sendable {
+nonisolated enum CustomSpeechModelFileStatus: Equatable {
     case present, missing, damaged
 }
 
@@ -161,7 +161,7 @@ final class CustomSpeechModelLibrary {
             }
             do {
                 let inspection = try inspect(staged)
-                let size = ((try manager.attributesOfItem(atPath: staged.path))[.size] as? NSNumber)?.int64Value ?? 0
+                let size = try ((manager.attributesOfItem(atPath: staged.path))[.size] as? NSNumber)?.int64Value ?? 0
                 if manager.fileExists(atPath: destination.path) {
                     _ = try manager.replaceItemAt(destination, withItemAt: staged)
                 } else {

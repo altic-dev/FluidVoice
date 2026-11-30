@@ -175,8 +175,8 @@ nonisolated struct MeetingProviderOptions: Equatable {
     static func resolve(
         _ configuration: MeetingFinalProcessingConfiguration
     ) throws -> MeetingProviderOptions {
-        if configuration.asrModel.hasPrefix(Self.customASRModelPrefix) {
-            return try Self.resolveCustom(configuration)
+        if configuration.asrModel.hasPrefix(self.customASRModelPrefix) {
+            return try self.resolveCustom(configuration)
         }
         guard let model = SettingsStore.SpeechModel(rawValue: configuration.asrModel),
               self.supportedModels.contains(model)

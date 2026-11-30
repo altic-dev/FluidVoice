@@ -89,8 +89,10 @@ extension VoiceEngineSettingsView {
                                         .foregroundStyle(self.voiceEngineTitleText)
                                     Label(
                                         activeCustomModel.map { "Using custom model “\($0.displayName)”. Manage it under Custom Models below." }
-                                            ?? (self.viewModel.installations.isChecking ? "Checking downloaded models…"
-                                            : (self.viewModel.installations.state == .failed ? "Couldn't check downloaded models. Try again." : "No active model yet. Download and activate one below.")),
+                                            ?? (
+                                                self.viewModel.installations.isChecking ? "Checking downloaded models…"
+                                                    : (self.viewModel.installations.state == .failed ? "Couldn't check downloaded models. Try again." : "No active model yet. Download and activate one below.")
+                                            ),
                                         systemImage: self.viewModel.installations.canUseModelActions ? "arrow.down.circle" : "info.circle"
                                     )
                                     .font(self.theme.typography.bodySmall)

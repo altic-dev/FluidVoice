@@ -1,13 +1,13 @@
 import Foundation
 
 /// The finest timestamp a custom model returns, read from the GGUF file at import.
-nonisolated enum CustomSpeechModelTimestampGranularity: String, Codable, Sendable {
+nonisolated enum CustomSpeechModelTimestampGranularity: String, Codable {
     case none, segment, word, token
 }
 
 /// A user-added GGUF speech model run by the bundled transcribe.cpp. Capabilities are read from
 /// the file once at import, so selection and meeting routing never need to load the model.
-nonisolated struct CustomSpeechModel: Codable, Equatable, Identifiable, Sendable {
+nonisolated struct CustomSpeechModel: Codable, Equatable, Identifiable {
     let id: UUID
     var displayName: String
     /// File name inside `CustomSpeechModelLibrary.defaultDirectory`.

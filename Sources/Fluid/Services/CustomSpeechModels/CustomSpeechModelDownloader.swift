@@ -1,11 +1,11 @@
 import Foundation
 
-nonisolated struct HuggingFaceGGUFFile: Equatable, Hashable, Sendable {
+nonisolated struct HuggingFaceGGUFFile: Equatable, Hashable {
     let path: String
     let byteCount: Int64?
 }
 
-nonisolated struct HuggingFaceGGUFListing: Equatable, Sendable {
+nonisolated struct HuggingFaceGGUFListing: Equatable {
     let files: [HuggingFaceGGUFFile]
     let license: String?
 }
@@ -40,7 +40,7 @@ final class CustomSpeechModelDownloader: CustomSpeechModelDownloading {
               let url = URL(string: "https://\(HuggingFaceGGUFReference.host)/api/models/\(repo)?blobs=true")
         else { throw CustomSpeechModelError.invalidReference }
         let (data, response) = try await URLSession(configuration: self.configuration).data(from: url)
-        if let http = response as? HTTPURLResponse, !(200 ..< 300).contains(http.statusCode) {
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw NSError(
                 domain: "CustomSpeechModelDownloader",
                 code: http.statusCode,
@@ -89,7 +89,7 @@ final class CustomSpeechModelDownloader: CustomSpeechModelDownloading {
             guard expected > 0 else { return }
             progress(Double(written) / Double(expected))
         }
-        if let http = response as? HTTPURLResponse, !(200 ..< 300).contains(http.statusCode) {
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             try? FileManager.default.removeItem(at: temporaryURL)
             throw NSError(
                 domain: "CustomSpeechModelDownloader",
@@ -111,7 +111,8 @@ final class CustomSpeechModelDownloader: CustomSpeechModelDownloading {
                 let license: String?
             }
 
-            let siblings: [Sibling]?
+            // swiftlint:disable:next discouraged_optional_collection
+            let siblings: [Sibling]? // Hugging Face omits the key for empty repos.
             let cardData: CardData?
         }
         let payload = try JSONDecoder().decode(Payload.self, from: data)

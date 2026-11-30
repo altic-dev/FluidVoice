@@ -334,17 +334,23 @@ final class CustomGGUFProviderTests: CustomSpeechModelSettingsTestCase {
         XCTAssertEqual(inspection.timestampGranularity, .token)
         let size = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: modelPath)[.size] as? NSNumber).int64Value
         let model = CustomSpeechModel(
-            id: UUID(), displayName: "Turkish", fileName: modelURL.lastPathComponent, sourceURL: nil, license: nil,
-            architecture: inspection.architecture, languageCodes: inspection.languageCodes,
+            id: UUID(),
+            displayName: "Turkish",
+            fileName: modelURL.lastPathComponent,
+            sourceURL: nil,
+            license: nil,
+            architecture: inspection.architecture,
+            languageCodes: inspection.languageCodes,
             supportsLanguageDetection: inspection.supportsLanguageDetection,
-            timestampGranularity: inspection.timestampGranularity, byteCount: size
+            timestampGranularity: inspection.timestampGranularity,
+            byteCount: size
         )
         let file = try AVAudioFile(forReading: URL(fileURLWithPath: audioPath))
         let format = file.processingFormat
         guard format.sampleRate == 16_000, format.channelCount == 1 else { throw XCTSkip("audio must be 16 kHz mono") }
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(file.length)))
         try file.read(into: buffer)
-        let samples = Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
+        let samples = try Array(UnsafeBufferPointer(start: XCTUnwrap(buffer.floatChannelData)[0], count: Int(buffer.frameLength)))
 
         let provider = CustomGGUFProvider(model: model, fileURL: modelURL)
         try await provider.prepare(progressHandler: nil)
@@ -604,8 +610,11 @@ final class CustomSpeechModelsControllerTests: CustomSpeechModelSettingsTestCase
         controller.use(model.id)
         controller.remove(model.id)
         XCTAssertEqual(SettingsStore.shared.selectedSpeechModel, .whisperMedium)
-        XCTAssertEqual(self.loadRequests.last, SettingsStore.SpeechModel.whisperMedium.isInstalled,
-                       "an uninstalled fallback is selected but never downloaded automatically")
+        XCTAssertEqual(
+            self.loadRequests.last,
+            SettingsStore.SpeechModel.whisperMedium.isInstalled,
+            "an uninstalled fallback is selected but never downloaded automatically"
+        )
     }
 
     func testRemoveInactiveDoesNotResetEngine() async throws {

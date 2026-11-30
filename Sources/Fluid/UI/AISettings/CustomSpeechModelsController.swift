@@ -37,7 +37,9 @@ final class CustomSpeechModelsController: ObservableObject {
         self.activateSelectedEngine = activateSelectedEngine
     }
 
-    var models: [CustomSpeechModel] { self.settings.customSpeechModels }
+    var models: [CustomSpeechModel] {
+        self.settings.customSpeechModels
+    }
 
     var isBusy: Bool {
         switch self.operation {

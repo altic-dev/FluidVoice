@@ -3,7 +3,7 @@ import Foundation
 import Speech
 #endif
 
-nonisolated struct VoiceEngineLanguage: Identifiable, Equatable, Sendable {
+nonisolated struct VoiceEngineLanguage: Identifiable, Equatable {
     let id: String
     let displayName: String
     let aliases: [String]
@@ -262,7 +262,7 @@ enum VoiceEngineLanguageCatalog {
         return preferredLocales.first { supportedLocales.contains($0) }
     }
 
-    nonisolated private static let popularLanguageIDs: Set<String> = [
+    private nonisolated static let popularLanguageIDs: Set<String> = [
         "en",
         "es",
         "fr",
@@ -415,7 +415,7 @@ enum VoiceEngineLanguageCatalog {
         "tr", "tt", "uk", "ur", "uz", "vi", "yi", "yo", "zh",
     ]
 
-    nonisolated private static let languageDefinitions: [VoiceEngineLanguage] = [
+    private nonisolated static let languageDefinitions: [VoiceEngineLanguage] = [
         Self.language("af", "Afrikaans"),
         Self.language("am", "Amharic"),
         Self.language("ar", "Arabic", aliases: ["Arab"]),
@@ -517,7 +517,7 @@ enum VoiceEngineLanguageCatalog {
         Self.language("zh", "Mandarin Chinese", aliases: ["Chinese", "Mandarin"]),
     ]
 
-    nonisolated private static func language(
+    private nonisolated static func language(
         _ id: String,
         _ displayName: String,
         aliases: [String] = []

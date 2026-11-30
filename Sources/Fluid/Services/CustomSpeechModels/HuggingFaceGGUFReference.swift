@@ -3,7 +3,7 @@ import Foundation
 /// A user-entered Hugging Face repository or `.gguf` file. Parsing is the trust boundary for
 /// downloads: only `https://huggingface.co` with plain path segments is accepted, so a pasted
 /// link can never point the downloader at another host or outside the repository.
-nonisolated enum HuggingFaceGGUFReference: Equatable, Sendable {
+nonisolated enum HuggingFaceGGUFReference: Equatable {
     case repository(repo: String)
     case file(repo: String, revision: String, path: String)
 

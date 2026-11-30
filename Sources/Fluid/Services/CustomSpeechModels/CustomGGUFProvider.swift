@@ -22,7 +22,9 @@ final class CustomGGUFProvider: TranscriptionProvider {
         self.unloadModel()
     }
 
-    var name: String { self.model.displayName }
+    var name: String {
+        self.model.displayName
+    }
 
     var isAvailable: Bool {
         guard (try? Transcribe.initBackends()) != nil else { return false }
@@ -35,7 +37,9 @@ final class CustomGGUFProvider: TranscriptionProvider {
         return self.session != nil
     }
 
-    var supportsWordTimings: Bool { self.model.providesWordTimings }
+    var supportsWordTimings: Bool {
+        self.model.providesWordTimings
+    }
 
     private var backend: Backend {
         CPUArchitecture.isAppleSilicon ? .metal : .cpu
@@ -87,7 +91,7 @@ final class CustomGGUFProvider: TranscriptionProvider {
 
     func transcribeWithWordTimings(_ samples: [Float]) async throws -> (result: ASRTranscriptionResult, words: [ASRWordTiming]) {
         guard self.supportsWordTimings else {
-            return (try await self.transcribe(samples), [])
+            return try (await self.transcribe(samples), [])
         }
         let (text, words) = try await self.runChunked(
             samples, timestamps: self.model.timestampGranularity == .word ? .word : .token
@@ -97,8 +101,8 @@ final class CustomGGUFProvider: TranscriptionProvider {
 
     /// Consecutive windows no longer than `maxSamples` (0 = one window for everything).
     static func chunkRanges(sampleCount: Int, maxSamples: Int) -> [Range<Int>] {
-        guard maxSamples > 0, sampleCount > maxSamples else { return [0 ..< sampleCount] }
-        return stride(from: 0, to: sampleCount, by: maxSamples).map { $0 ..< min($0 + maxSamples, sampleCount) }
+        guard maxSamples > 0, sampleCount > maxSamples else { return [0..<sampleCount] }
+        return stride(from: 0, to: sampleCount, by: maxSamples).map { $0..<min($0 + maxSamples, sampleCount) }
     }
 
     /// Splits audio at the model's declared length limit, then joins text and shifts word times
@@ -136,7 +140,9 @@ final class CustomGGUFProvider: TranscriptionProvider {
         self.unloadModel()
     }
 
-    var shouldClearCacheAfterCancellation: Bool { false }
+    var shouldClearCacheAfterCancellation: Bool {
+        false
+    }
 
     private func run(_ samples: [Float], timestamps: TimestampKind) async throws -> Transcript {
         guard let session = self.currentSession() else {

@@ -2,7 +2,7 @@ import Foundation
 import TranscribeCpp
 
 /// What a GGUF speech model declares about itself, read once at import.
-nonisolated struct CustomSpeechModelInspection: Equatable, Sendable {
+nonisolated struct CustomSpeechModelInspection: Equatable {
     let architecture: String
     let languageCodes: [String]
     let supportsLanguageDetection: Bool
