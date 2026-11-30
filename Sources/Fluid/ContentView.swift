@@ -267,6 +267,7 @@ struct ContentView: View {
     @State private var requestedMeetingRoute: MeetingRoute?
     @State private var meetingSummaryToResume: MeetingSessionID?
     @StateObject private var mouseTracker = MousePositionTracker()
+    @StateObject private var popupPresence = FluidPopupPresence()
     @StateObject private var commandModeService = CommandModeService()
     @StateObject private var rewriteModeService = RewriteModeService()
     @EnvironmentObject private var menuBarManager: MenuBarManager
@@ -428,6 +429,7 @@ struct ContentView: View {
     @State private var savedProviders: [SettingsStore.SavedProvider] = []
     @State private var selectedProviderID: String = SettingsStore.shared.selectedProviderID
     @State private var isSidebarCollapsed = false
+    @State private var pendingFeedbackDraft: FeedbackDraft?
     #if DEBUG
     private var dictationModeSwitchASRForTesting: ASRService?
     private var dictationModeSwitchOnReadyForTesting: ((ContentView) -> Void)?
@@ -502,12 +504,20 @@ struct ContentView: View {
                         MainWindowChromeBackground(reduceTransparency: self.accessibilityReduceTransparency)
                             .ignoresSafeArea()
                     }
+                    .fluidPopup(isPresented: Binding(
+                        get: { self.settingsNavigation.isPresented },
+                        set: { presented in if !presented, self.settingsNavigation.isPresented { self.closeSettings() } }
+                    )) {
+                        self.settingsPopup
+                    }
                 }
             }
         )
 
         let tracked = layout.withMouseTracking(self.mouseTracker)
-        let env = tracked.environmentObject(self.mouseTracker)
+        let env = tracked
+            .environmentObject(self.mouseTracker)
+            .environment(\.fluidPopupPresence, self.popupPresence)
         let nav = env.onChange(of: self.menuBarManager.requestedNavigationDestination) { _, destination in
             self.handleMenuBarNavigation(destination)
         }
@@ -1292,11 +1302,7 @@ struct ContentView: View {
             self.clearShortcutRecordingMode()
         }
         self.settingsNavigation.selectedSection = section
-        if self.isSidebarCollapsed {
-            self.resetSettingsSearch()
-        } else {
-            self.settingsSearchScrollRequest += 1
-        }
+        self.settingsSearchScrollRequest += 1
     }
 
     private func resetSettingsSearch() {
@@ -1517,30 +1523,9 @@ struct ContentView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 8)
 
-            self.sidebarNavigationContent
-        }
-        .clipped()
-    }
-
-    private var sidebarNavigationContent: some View {
-        ZStack {
-            // Keep both sidebars mounted so navigation feedback never waits on view construction.
             self.appSidebarView
-                .opacity(self.settingsNavigation.isPresented ? 0 : 1)
-                .offset(x: self.settingsNavigation.isPresented ? -self.sidebarTransitionDistance : 0)
-                .allowsHitTesting(!self.settingsNavigation.isPresented)
-                .accessibilityHidden(self.settingsNavigation.isPresented)
-
-            // No flat backdrop: the settings sidebar shows the same system material as the app one.
-            self.settingsSidebarView
-                .opacity(self.settingsNavigation.isPresented ? 1 : 0)
-                .offset(x: self.settingsNavigation.isPresented ? 0 : self.sidebarTransitionDistance)
-                .allowsHitTesting(self.settingsNavigation.isPresented)
-                .accessibilityHidden(!self.settingsNavigation.isPresented)
         }
         .clipped()
-        .tint(self.theme.palette.accent)
-        .animation(self.modeTransitionAnimation, value: self.settingsNavigation.isPresented)
     }
 
     private var appSidebarView: some View {
@@ -1630,6 +1615,7 @@ struct ContentView: View {
                 }
 
                 Section {
+                    self.sidebarNavigationLink(.models, title: "Models", systemImage: "square.stack.3d.up")
                     self.sidebarNavigationLink(.voiceEngine, title: "Voice Engine", systemImage: "waveform")
                     self.sidebarNavigationLink(.aiEnhancements, title: "AI Settings", systemImage: "cpu")
                     self.sidebarNavigationLink(.cleanupStyles, title: "Cleanup Styles", systemImage: "wand.and.stars")
@@ -1715,63 +1701,60 @@ struct ContentView: View {
 
     private var settingsSidebarView: some View {
         VStack(spacing: 0) {
-            Button(action: self.closeSettings) {
-                MainSidebarLabel(title: "Back to app", systemImage: "chevron.left", isCollapsed: self.isSidebarCollapsed)
-            }
-            .buttonStyle(MainSidebarButtonStyle())
-            .help("Back to FluidVoice")
-            .accessibilityLabel("Back to FluidVoice")
-            .padding(.horizontal, 8)
-            .padding(.bottom, 8)
+            Text("Settings")
+                .fluidText(.sheetTitle)
+                .foregroundStyle(self.theme.look.text)
+                .padding(.horizontal, self.theme.metrics.spacing.md + 4)
+                .padding(.top, self.theme.metrics.spacing.md)
+                .padding(.bottom, self.theme.metrics.spacing.xs)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
 
-            if self.isSidebarCollapsed {
-                Button(action: self.expandSidebarForSearch) {
-                    MainSidebarLabel(title: "Search Settings", systemImage: "magnifyingglass", isCollapsed: true)
+            SidebarSearchField(
+                text: Binding(
+                    get: { self.settingsSearchQuery },
+                    set: { self.updateSettingsSearchQuery($0) }
+                ),
+                placeholder: "Search Settings",
+                isActive: self.settingsNavigation.isPresented,
+                onCommand: { command in
+                    // The search box has focus when Settings opens, so Escape arrives here first.
+                    guard command == #selector(NSResponder.cancelOperation(_:)) else { return false }
+                    self.closeSettings()
+                    return true
                 }
-                .buttonStyle(MainSidebarButtonStyle())
-                .help("Search Settings")
-                .accessibilityLabel("Search Settings")
-                .padding(.horizontal, 8)
-                .padding(.bottom, 8)
-            } else {
-                SidebarSearchField(
-                    text: Binding(
-                        get: { self.settingsSearchQuery },
-                        set: { self.updateSettingsSearchQuery($0) }
-                    ),
-                    placeholder: "Search Settings",
-                    isActive: self.settingsNavigation.isPresented
-                )
-                .frame(height: 34)
-                .padding(.horizontal, self.theme.metrics.spacing.md)
-                .padding(.bottom, 8)
-            }
+            )
+            .padding(.horizontal, self.theme.metrics.spacing.md)
+            .padding(.top, self.theme.metrics.spacing.xs)
+            .padding(.bottom, self.theme.metrics.spacing.sm)
 
-            FluidScrollView {
-                VStack(spacing: 4) {
-                    ForEach(self.isSidebarCollapsed ? SettingsSection.allCases : self.filteredSettingsSections) { section in
-                        let isSelected = self.settingsNavigation.selectedSection == section
-                        Button {
-                            self.selectSettingsSection(section)
-                        } label: {
-                            MainSidebarLabel(
-                                title: section.title,
-                                systemImage: section.systemImage,
-                                isCollapsed: self.isSidebarCollapsed,
-                                isSelected: isSelected
-                            )
+            List {
+                ForEach(self.filteredSettingsSections) { section in
+                    let isSelected = self.settingsNavigation.selectedSection == section
+                    Button {
+                        self.selectSettingsSection(section)
+                    } label: {
+                        HStack(spacing: self.theme.metrics.spacing.sm) {
+                            Image(systemName: section.systemImage)
+                                .symbolRenderingMode(.hierarchical)
+                                .foregroundStyle(isSelected ? self.theme.look.text : self.theme.look.secondaryText)
+                                .frame(width: 18)
+
+                            Text(section.title)
+                                .foregroundStyle(self.theme.look.text)
                         }
-                        .buttonStyle(MainSidebarButtonStyle(isSelected: isSelected))
-                        .help(section.title)
-                        .accessibilityLabel(section.title)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        .fluidText(.rowTitle)
+                        .sidebarOptionHover(
+                            isSelected: isSelected,
+                            reduceMotion: self.accessibilityReduceMotion
+                        )
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 8)
             }
-            .scrollIndicators(self.isSidebarCollapsed ? .hidden : .automatic)
-            .scrollContentBackground(.hidden)
+            .listStyle(.sidebar)
+            .accentColor(self.theme.look.selection)
             .animation(nil, value: self.settingsNavigation.selectedSection)
         }
     }
@@ -1857,17 +1840,6 @@ struct ContentView: View {
         .accessibilityHint("What’s new, documentation, Fluid Intelligence demo, and replay onboarding")
     }
 
-    private var modeTransitionAnimation: Animation {
-        let duration = self.settingsNavigation.isPresented ? 0.16 : 0.1
-        return self.accessibilityReduceMotion
-            ? .easeOut(duration: 0.08)
-            : .snappy(duration: duration, extraBounce: 0)
-    }
-
-    private var sidebarTransitionDistance: CGFloat {
-        self.accessibilityReduceMotion ? 0 : 8
-    }
-
     @ViewBuilder
     private func sidebarSectionHeader(_ title: String) -> some View {
         if self.isSidebarCollapsed {
@@ -1901,39 +1873,69 @@ struct ContentView: View {
     }
 
     private var detailView: some View {
-        ZStack {
-            // Preserve the app destination so Back never waits on expensive detail initialization.
-            AppPageHost(
-                page: self.selectedSidebarItem ?? .welcome,
-                inputs: AppPageInputs(
-                    colorScheme: self.colorScheme,
-                    accentColor: self.settings.accentColorOption,
-                    accessibilityEnabled: self.accessibilityEnabled,
-                    isSettingsPresented: self.settingsNavigation.isPresented
-                ),
-                prewarmPages: SidebarItem.prewarmedPages,
-                canPrewarm: { !self.asr.isRunningOrStarting },
-                content: self.pageContent(for:prewarmState:)
-            )
+        AppPageHost(
+            page: self.selectedSidebarItem ?? .welcome,
+            inputs: AppPageInputs(
+                colorScheme: self.colorScheme,
+                accentColor: self.settings.accentColorOption,
+                customAccentColorHex: self.settings.customAccentColorHex,
+                accessibilityEnabled: self.accessibilityEnabled,
+                isSettingsPresented: self.settingsNavigation.isPresented
+            ),
+            prewarmPages: SidebarItem.prewarmedPages,
+            canPrewarm: { !self.asr.isRunningOrStarting },
+            content: self.pageContent(for:prewarmState:)
+        )
+        .navigationTitle((self.selectedSidebarItem ?? .welcome).title)
+    }
 
-            if self.settingsNavigation.isPresented {
+    /// Settings open over the app at the shared pop-up size, so every settings page has one known width.
+    private var settingsPopup: some View {
+        HStack(spacing: 0) {
+            self.settingsSidebarView
+                .scrollContentBackground(.hidden)
+                .frame(width: SettingsPopupLayout.sidebarWidth)
+                .tint(self.theme.look.text)
+
+            FluidHairline(axis: .vertical)
+
+            VStack(spacing: 0) {
+                HStack {
+                    Text((self.settingsNavigation.selectedSection ?? .general).title)
+                        .fluidText(.detailTitle)
+                        .foregroundStyle(self.theme.look.text)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    Button {
+                        self.closeSettings()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.fluidSystem(size: 12, weight: .semibold))
+                            .frame(width: 22, height: 22)
+                    }
+                    .buttonStyle(FluidHoverIconButtonStyle())
+                    .focusable(false)
+                    // Escape belongs to shortcut recording while a shortcut is being captured.
+                    .keyboardShortcut(self.activeShortcutRecordingTarget == nil ? .cancelAction : nil)
+                    .help("Close Settings")
+                    .accessibilityLabel("Close Settings")
+                }
+                // Same column as the page below: the title lines up with the cards' leading edge and
+                // the close button with their trailing edge, at every popup width.
+                .padding(.horizontal, FluidPageLayout.inset)
+                .frame(maxWidth: FluidPageLayout.Width.form.maximum)
+                .frame(maxWidth: .infinity)
+                .frame(height: 56)
+
+                // A page must never push the popup wider than its fixed size.
                 self.preferencesView
-                    .transition(self.settingsDetailTransition)
+                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
             }
         }
-        .animation(self.modeTransitionAnimation, value: self.settingsNavigation.isPresented)
-        .navigationTitle(self.pagePresentation.title)
-    }
-
-    private var pagePresentation: AppPagePresentation {
-        AppPagePresentation(destination: self.selectedSidebarItem, settings: self.settingsNavigation)
-    }
-
-    private var settingsDetailTransition: AnyTransition {
-        if self.accessibilityReduceMotion {
-            return .opacity
-        }
-        return .offset(x: 8).combined(with: .opacity)
+        // One flat sheet, like the model pop-ups: no light, no grain.
+        .background(self.theme.look.sheet)
+        .appTheme(self.theme)
     }
 
     /// Pages get their own hosting view, which inherits none of the window's custom environment.
@@ -1944,7 +1946,8 @@ struct ContentView: View {
                 .environmentObject(self.appServices)
                 .environmentObject(self.menuBarManager)
                 .environmentObject(self.mouseTracker)
-                .environment(\.fluidPageToolbarVisible, self.pagePresentation.showsPageActions)
+                .environment(\.fluidPopupPresence, self.popupPresence)
+                .environment(\.fluidPageToolbarVisible, !self.settingsNavigation.isPresented)
                 .environment(\.fluidPageToolbarStore, self.pageToolbarStore)
                 .environment(\.fluidPageToolbarPage, page)
                 .environment(\.fluidPagePrewarmState, prewarmState)
@@ -1955,6 +1958,15 @@ struct ContentView: View {
         switch page {
         case .welcome:
             return AnyView(self.welcomeView)
+        case .models:
+            return AnyView(ModelsScreen(
+                appServices: self.appServices,
+                menuBarManager: self.menuBarManager,
+                openFeedback: { draft in
+                    self.pendingFeedbackDraft = draft
+                    self.navigateToApp(.feedback)
+                }
+            ))
         case .voiceEngine:
             return AnyView(VoiceEngineSettingsScreen(
                 appServices: self.appServices,
@@ -1978,7 +1990,7 @@ struct ContentView: View {
         case .stats:
             return AnyView(self.statsView)
         case .feedback:
-            return AnyView(FeedbackView())
+            return AnyView(FeedbackView(pendingDraft: self.$pendingFeedbackDraft))
         case .changelog:
             return AnyView(ChangelogView())
         case .commandMode:
@@ -2145,7 +2157,12 @@ struct ContentView: View {
         }
         // Let SwiftUI and the screen choose the upper size; a hard cap can
         // fight the hosting view's content bounds while switching pages.
-        return .minimum(width: window.mainMinWidth, height: window.mainMinHeight)
+        guard self.popupPresence.isAnyOpen else {
+            return .minimum(width: window.mainMinWidth, height: window.mainMinHeight)
+        }
+        // A pop-up sits on this window, so the window may not get smaller than the pop-up.
+        let popup = FluidPopupLayout.minimumWindowSize
+        return .minimum(width: max(window.mainMinWidth, popup.width), height: max(window.mainMinHeight, popup.height))
     }
 
     @ViewBuilder

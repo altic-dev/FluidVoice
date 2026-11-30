@@ -78,8 +78,6 @@ struct AppSearchResultsView: View {
                 }
             }
             .listStyle(.sidebar)
-            .fluidSmallScrollbars()
-            .scrollContentBackground(.hidden)
             .accentColor(self.theme.palette.accent)
             .onChange(of: self.cursor) { _, target in
                 target.map { proxy.scrollTo($0) }
@@ -133,11 +131,11 @@ struct AppSearchResultsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(hit.title)
                     .font(self.theme.typography.sidebarItem)
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(self.theme.look.text)
                     .lineLimit(1)
                 Text(hit.snippet)
                     .font(.caption)
-                    .foregroundStyle(Color.secondary)
+                    .foregroundStyle(isSelected ? self.theme.look.text : self.theme.look.secondaryText)
                     .lineLimit(2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

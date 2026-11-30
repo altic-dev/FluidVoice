@@ -277,20 +277,21 @@ struct AppTheme {
     let typography: Typography
     let metrics: Metrics
     let materials: Materials
+    var look: Look = .dark
 
-    static func adaptive(accent: Color, colorScheme: ColorScheme) -> AppTheme {
+    static func adaptive(accent: Color, colorScheme: ColorScheme, tint: FluidLookTint = .fluid) -> AppTheme {
         switch colorScheme {
         case .light:
-            return .light(accent: accent)
+            return .light(accent: accent, tint: tint)
         case .dark:
-            return .dark(accent: accent)
+            return .dark(accent: accent, tint: tint)
         @unknown default:
-            return .dark(accent: accent)
+            return .dark(accent: accent, tint: tint)
         }
     }
 
     /// Light theme using system colors so macOS accessibility contrast settings stay in control.
-    static func light(accent: Color) -> AppTheme {
+    static func light(accent: Color, tint: FluidLookTint = .fluid) -> AppTheme {
         AppTheme(
             palette: Palette(
                 windowBackground: Color(nsColor: .windowBackgroundColor),
@@ -328,12 +329,13 @@ struct AppTheme {
                 elevatedCard: .regularMaterial,
                 formRow: .ultraThinMaterial,
                 toolbar: .ultraThinMaterial
-            )
+            ),
+            look: .light(tint: tint)
         )
     }
 
     /// Default dark-forward theme tuned for macOS Sonoma / Sequoia aesthetics.
-    static func dark(accent: Color) -> AppTheme {
+    static func dark(accent: Color, tint: FluidLookTint = .fluid) -> AppTheme {
         AppTheme(
             palette: Palette(
                 windowBackground: Color(red: 0.07, green: 0.07, blue: 0.07),
@@ -371,7 +373,8 @@ struct AppTheme {
                 elevatedCard: .regularMaterial,
                 formRow: .ultraThinMaterial,
                 toolbar: .ultraThinMaterial
-            )
+            ),
+            look: .dark(tint: tint)
         )
     }
 

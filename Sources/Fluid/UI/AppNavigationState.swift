@@ -5,10 +5,12 @@
 //  Navigation state shared by the main app and settings sidebars.
 //
 
+import CoreGraphics
 import Foundation
 
-enum SidebarItem: Hashable {
+enum SidebarItem: Hashable, CaseIterable {
     case welcome
+    case models
     case voiceEngine
     case aiEnhancements
     case cleanupStyles
@@ -30,6 +32,7 @@ enum SidebarItem: Hashable {
     var title: String {
         switch self {
         case .welcome: "Dashboard"
+        case .models: "Models"
         case .voiceEngine: "Voice Engine"
         case .aiEnhancements: "AI Settings"
         case .cleanupStyles: "Cleanup Styles"
@@ -43,17 +46,6 @@ enum SidebarItem: Hashable {
         case .commandMode: "Command Mode"
         case .rewriteMode: "Edit Mode"
         }
-    }
-}
-
-/// Read-only projection; changing chrome cannot navigate or alter a page's state.
-struct AppPagePresentation: Equatable {
-    let title: String
-    let showsPageActions: Bool
-
-    init(destination: SidebarItem?, settings: SettingsNavigationState) {
-        self.title = settings.selectedSection?.title ?? (destination ?? .welcome).title
-        self.showsPageActions = !settings.isPresented
     }
 }
 
@@ -131,4 +123,9 @@ struct SettingsNavigationState: Equatable {
     mutating func leaveForApp() {
         self.selectedSection = nil
     }
+}
+
+/// Settings' own column inside the shared pop-up size (`FluidPopupLayout`).
+enum SettingsPopupLayout {
+    static let sidebarWidth: CGFloat = 220
 }
