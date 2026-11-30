@@ -19,7 +19,7 @@ struct StatsTodayHero: View {
 
     var body: some View {
         let spacing = self.theme.metrics.spacing
-        FluidSurfaceCard(padding: spacing.xxl, leads: true) {
+        FluidSurfaceCard(padding: spacing.xxl) {
             VStack(alignment: .leading, spacing: spacing.xl) {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .center, spacing: 40) {
@@ -82,7 +82,7 @@ struct StatsTodayHero: View {
                     StatsStreakDay(
                         date: day.date,
                         words: day.words,
-                        ink: look.aura.color(at: Double(index) / Double(max(1, self.activity.count - 1))),
+                        ink: look.data,
                         tooltipAlignment: index < 2 ? .topLeading : (index > 4 ? .topTrailing : .top)
                     )
                 }
@@ -107,7 +107,7 @@ struct StatsTodayHero: View {
                     .foregroundStyle(look.text)
                     .monospacedDigit()
             }
-            FluidAuraBar(fraction: self.progress)
+            FluidProgressBar(fraction: self.progress)
                 .accessibilityLabel("Today's word milestone")
                 .accessibilityValue("\(Int(self.progress * 100)) percent")
             Text("\(self.sessions.formatted()) dictations")

@@ -2464,7 +2464,7 @@ private extension SettingsView {
                 )
                 .settingsSearchTarget(.dockVisibility)
 
-                FluidSettingsRow(title: "Accent Color", description: "Tints the soft light at the top of each page.") {
+                FluidSettingsRow(title: "Accent Color", description: "Changes the color of highlights and controls.") {
                     self.accentColorSwatches
                 }
                 .settingsSearchTarget(.accentColor)
@@ -2483,7 +2483,7 @@ private extension SettingsView {
                     self.settings.accentColorOption = option
                 } label: {
                     self.accentSwatch(
-                        Circle().fill(LinearGradient(colors: FluidLookTint.preset(option).colors, startPoint: .topLeading, endPoint: .bottomTrailing)),
+                        Circle().fill(Color(hex: option.hex) ?? self.theme.look.quietFill),
                         isSelected: isSelected
                     )
                 }

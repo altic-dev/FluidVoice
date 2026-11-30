@@ -311,13 +311,10 @@ struct FeedbackView: View {
 
     // MARK: - Surfaces
 
-    /// The shared card with the aura: the form (or the thank-you after sending) is the one card
-    /// this page leads with.
     private var surface: some View {
         Color.clear.fluidLit(
             self.theme.look.card,
-            in: RoundedRectangle(cornerRadius: FluidSurfaceCard<EmptyView>.cornerRadius, style: .continuous),
-            aura: self.theme.look.aura
+            in: RoundedRectangle(cornerRadius: FluidSurfaceCard<EmptyView>.cornerRadius, style: .continuous)
         )
     }
 

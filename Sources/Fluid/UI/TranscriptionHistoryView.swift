@@ -927,8 +927,6 @@ private struct HistoryHoverRow<Content: View>: View {
                 FluidInteractionVisuals.fill(self.theme.palette, isSelected: self.isSelected, isHovered: self.isHovered),
                 in: shape
             )
-            // The selected entry is where the eye goes, so it alone gets the aura line.
-            .fluidAuraEdge(shape, isOn: self.isSelected)
             .onHover { self.isHovered = $0 }
             .animation(self.reduceMotion ? nil : .easeOut(duration: 0.12), value: self.isHovered)
     }
