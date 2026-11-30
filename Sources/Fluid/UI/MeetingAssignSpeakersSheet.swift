@@ -128,6 +128,10 @@ struct MeetingAssignSpeakersSheet: View {
                 }
             }
 
+            if let audioPlayback = self.audioPlayback {
+                MeetingSamplePlaybackError(playback: audioPlayback.player)
+            }
+
             if let errorMessage {
                 Divider()
                 Label(errorMessage, systemImage: "exclamationmark.circle")
@@ -261,6 +265,7 @@ struct MeetingAssignSpeakersSheet: View {
                             if let audioPlayback = self.audioPlayback {
                                 MeetingQuotePlayButton(
                                     playback: audioPlayback.player,
+                                    progress: audioPlayback.player.progress,
                                     sessionID: audioPlayback.sessionID,
                                     segmentID: quote.segmentID,
                                     speakerName: self.speakerName(speaker.id)
@@ -371,33 +376,54 @@ struct MeetingAssignSpeakersSheet: View {
 /// Plays the whole source paragraph of a quote; shares the transcript's single player.
 private struct MeetingQuotePlayButton: View {
     @ObservedObject var playback: MeetingSegmentPlayback
+    /// The player keeps the segment active after it ends; only progress says it stopped sounding.
+    @ObservedObject var progress: MeetingPlaybackProgress
     let sessionID: MeetingSessionID
     let segmentID: MeetingTranscriptSegmentID
     let speakerName: String
 
-    private var isActive: Bool {
-        self.playback.activeSegmentID == self.segmentID
+    private var isSounding: Bool {
+        self.playback.activeSegmentID == self.segmentID && (self.playback.isLoading || self.progress.isPlaying)
     }
 
     var body: some View {
         Button {
-            if self.isActive {
+            if self.isSounding {
                 self.playback.stop()
             } else {
+                // For a finished sample this replays it from the start.
                 self.playback.toggle(sessionID: self.sessionID, segmentID: self.segmentID)
             }
         } label: {
             Group {
-                if self.isActive, self.playback.isLoading {
+                if self.isSounding, self.playback.isLoading {
                     ProgressView().controlSize(.mini)
                 } else {
-                    Image(systemName: self.isActive ? "stop.fill" : "play.fill")
+                    Image(systemName: self.isSounding ? "stop.fill" : "play.fill")
                 }
             }
             .frame(width: 16, height: 16)
         }
         .meetingGlassAction(circular: true)
-        .help(self.isActive ? "Stop" : "Play this sample")
-        .accessibilityLabel(self.isActive ? "Stop sample from \(self.speakerName)" : "Play sample from \(self.speakerName)")
+        .help(self.isSounding ? "Stop" : "Play this sample")
+        .accessibilityLabel(self.isSounding ? "Stop sample from \(self.speakerName)" : "Play sample from \(self.speakerName)")
+    }
+}
+
+/// The transcript behind the sheet shows playback errors too, but the sheet covers it.
+private struct MeetingSamplePlaybackError: View {
+    @Environment(\.theme) private var theme
+    @ObservedObject var playback: MeetingSegmentPlayback
+
+    var body: some View {
+        if let errorMessage = self.playback.errorMessage {
+            Divider()
+            Label(errorMessage, systemImage: "exclamationmark.triangle")
+                .font(self.theme.typography.caption)
+                .foregroundStyle(self.theme.palette.warning)
+                .padding(.horizontal, self.theme.metrics.spacing.xl)
+                .padding(.vertical, self.theme.metrics.spacing.sm)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
