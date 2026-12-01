@@ -193,11 +193,12 @@ final class MeetingCalendarEventMatcherTests: XCTestCase {
         XCTAssertNil(MeetingCallLink(host: "example.com", path: "/j/1"))
     }
 
-    func testAttendeeFallsBackToNameFromEmail() {
+    func testAttendeeFallsBackToNameFromEmailAndSavesNoAddress() throws {
         let attendee = MeetingCalendarAttendee(url: "mailto:Jane.Doe+work@Example.com", name: nil, isCurrentUser: false, isOrganizer: false, response: .pending)
         XCTAssertEqual(attendee?.displayName, "Jane Doe")
-        XCTAssertEqual(attendee?.email, "jane.doe+work@example.com")
-        XCTAssertEqual(attendee?.id, "email:jane.doe+work@example.com")
+        let saved = try XCTUnwrap(String(bytes: JSONEncoder().encode(XCTUnwrap(attendee)), encoding: .utf8))
+        XCTAssertFalse(saved.contains("@"), saved)
+        XCTAssertFalse(saved.lowercased().contains("jane.doe"), saved)
     }
 
     func testAttendeeWithoutNameOrEmailIsDropped() {
