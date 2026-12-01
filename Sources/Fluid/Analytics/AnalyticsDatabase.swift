@@ -77,7 +77,7 @@ final class AnalyticsDatabase {
     func recordActivity(_ kind: AnalyticsActivityKind, at date: Date) throws {
         try self.finalizeDays(before: date)
         try self.transaction {
-            try self.enqueueActivityIfNeeded(kind, at: date)
+            try self.recordActivityDay(kind, at: date)
         }
     }
 
@@ -107,7 +107,7 @@ final class AnalyticsDatabase {
                     descriptor: aiModel
                 )
             }
-            try self.enqueueActivityIfNeeded(.coreAction, at: date)
+            try self.recordActivityDay(.coreAction, at: date)
         }
     }
 
@@ -120,7 +120,7 @@ final class AnalyticsDatabase {
         try self.finalizeDays(before: date)
         try self.transaction {
             try self.upsertDailyModelUsage(day: self.dayString(date), role: role, mode: mode, descriptor: descriptor)
-            try self.enqueueActivityIfNeeded(.coreAction, at: date)
+            try self.recordActivityDay(.coreAction, at: date)
         }
     }
 
@@ -245,7 +245,7 @@ final class AnalyticsDatabase {
                     "origin": origin.rawValue,
                 ])
             }
-            try self.enqueueActivityIfNeeded(.app, at: date)
+            try self.recordActivityDay(.app, at: date)
         }
     }
 
@@ -409,14 +409,8 @@ final class AnalyticsDatabase {
                         .text(source.rawValue), .double(date.timeIntervalSince1970),
                     ]
                 )
-                try self.enqueue(.modelDownloadStarted, at: date, properties: [
-                    "download_id": id,
-                    "provider": descriptor.provider,
-                    "model": descriptor.model,
-                    "source": source.rawValue,
-                ])
             }
-            try self.enqueueActivityIfNeeded(.coreAction, at: date)
+            try self.recordActivityDay(.coreAction, at: date)
         }
     }
 
@@ -430,16 +424,8 @@ final class AnalyticsDatabase {
     ) throws {
         try self.transaction {
             guard try self.insertDedupeKey("download:\(id):finished", date: date) else { return }
-            if try !self.modelDownloadExists(id: id) {
-                let inferredStart = duration.map { date.addingTimeInterval(-max(0, $0)) } ?? date
-                _ = try self.insertDedupeKey("download:\(id):started", date: inferredStart)
-                try self.enqueue(.modelDownloadStarted, at: inferredStart, properties: [
-                    "download_id": id,
-                    "provider": descriptor.provider,
-                    "model": descriptor.model,
-                    "source": source.rawValue,
-                ])
-            }
+            // Keeps a late start callback from opening an attempt that would later be reported as interrupted.
+            _ = try self.insertDedupeKey("download:\(id):started", date: date)
             var properties: [String: Any] = [
                 "download_id": id,
                 "provider": descriptor.provider,
@@ -475,6 +461,10 @@ final class AnalyticsDatabase {
 
     func finalizeDays(before date: Date) throws {
         let today = self.dayString(date)
+        let activityRows = try self.query(
+            "SELECT day, activity_kind FROM daily_activity WHERE day < ? ORDER BY day",
+            bindings: [.text(today)]
+        )
         let usageRows = try self.query(
             "SELECT day, dictation_count, command_count, edit_count, meeting_count " +
                 "FROM daily_usage WHERE day < ? ORDER BY day",
@@ -504,71 +494,28 @@ final class AnalyticsDatabase {
             bindings: [.text(today)]
         )
 
-        guard !usageRows.isEmpty || !modelRows.isEmpty || !performanceRows.isEmpty ||
-            !insertionRows.isEmpty || !clipboardToggleRows.isEmpty
+        guard !activityRows.isEmpty || !usageRows.isEmpty || !modelRows.isEmpty ||
+            !performanceRows.isEmpty || !insertionRows.isEmpty || !clipboardToggleRows.isEmpty
         else { return }
         try self.transaction {
-            for row in usageRows where row.count == 5 {
-                try self.enqueue(.usageDailySummary, at: date, properties: [
-                    "usage_date": row[0],
-                    "dictation_count": Int(row[1]) ?? 0,
-                    "command_count": Int(row[2]) ?? 0,
-                    "edit_count": Int(row[3]) ?? 0,
-                    "meeting_count": Int(row[4]) ?? 0,
-                ])
-            }
-            for row in modelRows where row.count == 6 {
-                try self.enqueue(.modelUsageDailySummary, at: date, properties: [
-                    "usage_date": row[0],
-                    "role": row[1],
-                    "mode": row[2],
-                    "provider": row[3],
-                    "model": row[4],
-                    "use_count": Int(row[5]) ?? 0,
-                ])
+            let days = Set(
+                (activityRows + usageRows + modelRows + insertionRows).compactMap(\.first)
+            ).sorted()
+            for day in days {
+                try self.enqueueDailySummary(
+                    day: day,
+                    activityKind: activityRows.first { $0.count == 2 && $0[0] == day }?[1],
+                    usageRow: usageRows.first { $0.count == 5 && $0[0] == day } ?? [],
+                    modelRows: modelRows.filter { $0.count == 6 && $0[0] == day },
+                    insertionRows: insertionRows.filter { $0.count == 11 && $0[0] == day },
+                    clipboardToggleRows: clipboardToggleRows.filter { $0.count == 6 && $0[0] == day },
+                    finalizedAt: date
+                )
             }
             for summary in self.performanceSummaries(from: performanceRows) {
                 try self.enqueue(.dictationPerformanceDailySummary, at: date, properties: summary.properties)
             }
-            for row in insertionRows where row.count == 11 {
-                let requestCount = Int(row[3]) ?? 0
-                let requestTotal = Int(row[4]) ?? 0
-                let readyCount = Int(row[7]) ?? 0
-                let readyTotal = Int(row[8]) ?? 0
-                let toggleRow = clipboardToggleRows.first {
-                    $0.count == 6 &&
-                        row[2] == AnalyticsInsertionOutcome.dispatched.rawValue &&
-                        $0[0] == row[0] &&
-                        $0[1] == row[1]
-                }
-                var properties: [String: Any] = [
-                    "latency_date": row[0],
-                    "delivery_path": row[1],
-                    "outcome": row[2],
-                    "request_count": requestCount,
-                    "request_total_ms": requestTotal,
-                    "request_average_ms": Self.average(total: requestTotal, count: requestCount),
-                    "request_min_ms": Int(row[5]) ?? 0,
-                    "request_max_ms": Int(row[6]) ?? 0,
-                    "ready_count": readyCount,
-                ]
-                if readyCount > 0 {
-                    properties["ready_total_ms"] = readyTotal
-                    properties["ready_average_ms"] = Self.average(total: readyTotal, count: readyCount)
-                    properties["ready_min_ms"] = Int(row[9]) ?? 0
-                    properties["ready_max_ms"] = Int(row[10]) ?? 0
-                }
-                if let toggleRow {
-                    let count = Int(toggleRow[2]) ?? 0
-                    let total = Int(toggleRow[3]) ?? 0
-                    properties["toggle_stop_to_dispatch_count"] = count
-                    properties["toggle_stop_to_dispatch_total_ms"] = total
-                    properties["toggle_stop_to_dispatch_average_ms"] = Self.average(total: total, count: count)
-                    properties["toggle_stop_to_dispatch_min_ms"] = Int(toggleRow[4]) ?? 0
-                    properties["toggle_stop_to_dispatch_max_ms"] = Int(toggleRow[5]) ?? 0
-                }
-                try self.enqueue(.insertionLatencyDailySummary, at: date, properties: properties)
-            }
+            try self.run("DELETE FROM daily_activity WHERE day < ?", bindings: [.text(today)])
             try self.run("DELETE FROM daily_usage WHERE day < ?", bindings: [.text(today)])
             try self.run("DELETE FROM daily_model_usage WHERE day < ?", bindings: [.text(today)])
             try self.run("DELETE FROM daily_insertion_latency WHERE day < ?", bindings: [.text(today)])
@@ -577,7 +524,109 @@ final class AnalyticsDatabase {
         }
     }
 
-    /// Returns detailed events immediately and activity events only after their local week has ended.
+    /// One event per active local day. Days without detailed data carry only the activity signal
+    /// and stay buffered until their week ends; days with detailed totals upload right away.
+    private func enqueueDailySummary(
+        day: String,
+        activityKind: String?,
+        usageRow: [String],
+        modelRows: [[String]],
+        insertionRows: [[String]],
+        clipboardToggleRows: [[String]],
+        finalizedAt: Date
+    ) throws {
+        guard try self.insertDedupeKey("daily_summary:\(day)", date: finalizedAt) else { return }
+        let hasUsage = !usageRow.isEmpty || !modelRows.isEmpty
+        var properties: [String: Any] = [
+            "activity_date": day,
+            "activity_kind": activityKind ?? (
+                hasUsage
+                    ? AnalyticsActivityKind.coreAction.rawValue
+                    : AnalyticsActivityKind.app.rawValue
+            ),
+        ]
+
+        if !usageRow.isEmpty {
+            properties["dictation_count"] = Int(usageRow[1]) ?? 0
+            properties["command_count"] = Int(usageRow[2]) ?? 0
+            properties["edit_count"] = Int(usageRow[3]) ?? 0
+            properties["meeting_count"] = Int(usageRow[4]) ?? 0
+        }
+
+        if !modelRows.isEmpty {
+            properties["model_usage"] = modelRows.map { row -> [String: Any] in
+                [
+                    "role": row[1],
+                    "mode": row[2],
+                    "provider": row[3],
+                    "model": row[4],
+                    "use_count": Int(row[5]) ?? 0,
+                ]
+            }
+            // Flat lists so PostHog filters and breakdowns work without SQL.
+            let names = { (role: AnalyticsModelRole) in
+                Array(Set(modelRows.filter { $0[1] == role.rawValue }.map { "\($0[3])/\($0[4])" })).sorted()
+            }
+            properties["transcription_models"] = names(.transcription)
+            properties["ai_models"] = names(.aiPostProcessing)
+        }
+
+        if !insertionRows.isEmpty {
+            properties["insertion_latency"] = insertionRows.map { row in
+                Self.insertionLatencyProperties(row: row, clipboardToggleRows: clipboardToggleRows)
+            }
+        }
+
+        let hasDetails = hasUsage || !insertionRows.isEmpty
+        let timestamp = self.middayDate(forDay: day) ?? finalizedAt
+        let weekEnd = self.calendar.dateInterval(of: .weekOfYear, for: timestamp)?.end
+        try self.enqueue(
+            .dailySummary,
+            at: timestamp,
+            properties: properties,
+            notBefore: hasDetails ? nil : weekEnd
+        )
+    }
+
+    private static func insertionLatencyProperties(
+        row: [String],
+        clipboardToggleRows: [[String]]
+    ) -> [String: Any] {
+        let requestCount = Int(row[3]) ?? 0
+        let requestTotal = Int(row[4]) ?? 0
+        let readyCount = Int(row[7]) ?? 0
+        let readyTotal = Int(row[8]) ?? 0
+        var properties: [String: Any] = [
+            "delivery_path": row[1],
+            "outcome": row[2],
+            "request_count": requestCount,
+            "request_total_ms": requestTotal,
+            "request_average_ms": Self.average(total: requestTotal, count: requestCount),
+            "request_min_ms": Int(row[5]) ?? 0,
+            "request_max_ms": Int(row[6]) ?? 0,
+            "ready_count": readyCount,
+        ]
+        if readyCount > 0 {
+            properties["ready_total_ms"] = readyTotal
+            properties["ready_average_ms"] = Self.average(total: readyTotal, count: readyCount)
+            properties["ready_min_ms"] = Int(row[9]) ?? 0
+            properties["ready_max_ms"] = Int(row[10]) ?? 0
+        }
+        if row[2] == AnalyticsInsertionOutcome.dispatched.rawValue,
+           let toggleRow = clipboardToggleRows.first(where: { $0[1] == row[1] })
+        {
+            let count = Int(toggleRow[2]) ?? 0
+            let total = Int(toggleRow[3]) ?? 0
+            properties["toggle_stop_to_dispatch_count"] = count
+            properties["toggle_stop_to_dispatch_total_ms"] = total
+            properties["toggle_stop_to_dispatch_average_ms"] = Self.average(total: total, count: count)
+            properties["toggle_stop_to_dispatch_min_ms"] = Int(toggleRow[4]) ?? 0
+            properties["toggle_stop_to_dispatch_max_ms"] = Int(toggleRow[5]) ?? 0
+        }
+        return properties
+    }
+
+    /// `active_user` rows queued by older versions keep their week-end hold.
     func readyOutbox(limit: Int, at date: Date) throws -> [AnalyticsOutboxItem] {
         let currentWeekStart = self.calendar.dateInterval(of: .weekOfYear, for: date)?.start ?? date
         var statement: OpaquePointer?
@@ -651,6 +700,7 @@ final class AnalyticsDatabase {
     func purgeAll() throws {
         try self.transaction {
             try self.execute("DELETE FROM outbox")
+            try self.execute("DELETE FROM daily_activity")
             try self.execute("DELETE FROM daily_usage")
             try self.execute("DELETE FROM daily_model_usage")
             try self.execute("DELETE FROM daily_dictation_performance")
@@ -664,29 +714,64 @@ final class AnalyticsDatabase {
         try self.purgeDeletedPages()
     }
 
-    /// Removes detailed analytics while preserving the daily active-user signal and its dedupe key.
+    /// Removes detailed analytics while preserving the daily activity signal and its dedupe keys.
     func purgeDetailedAnalytics() throws {
         try self.transaction {
             try self.run(
-                "DELETE FROM outbox WHERE event_name != ? AND event_name != ?",
+                "DELETE FROM outbox WHERE event_name NOT IN (?, ?, ?)",
                 bindings: [
                     .text(AnalyticsEvent.activeUser.rawValue),
+                    .text(AnalyticsEvent.dailySummary.rawValue),
                     .text(AnalyticsEvent.dictationPerformanceDailySummary.rawValue),
                 ]
             )
+            try self.reduceQueuedDailySummariesToActivity()
             try self.execute("DELETE FROM daily_usage")
             try self.execute("DELETE FROM daily_model_usage")
             try self.execute("DELETE FROM daily_insertion_latency")
             try self.execute("DELETE FROM daily_clipboard_toggle_latency")
             try self.run(
-                "DELETE FROM event_dedupe WHERE dedupe_key NOT LIKE ?",
-                bindings: [.text("activity:%")]
+                "DELETE FROM event_dedupe WHERE dedupe_key NOT LIKE ? AND dedupe_key NOT LIKE ?",
+                bindings: [.text("activity:%"), .text("daily_summary:%")]
             )
             try self.execute("DELETE FROM onboarding_flows")
             try self.execute("DELETE FROM model_download_attempts")
         }
         try self.purgeDeletedPages()
     }
+
+    /// Strips detailed totals from queued summaries and returns them to the weekly activity hold.
+    private func reduceQueuedDailySummariesToActivity() throws {
+        // Payloads are UTF-8 JSON, so reading them as text is lossless.
+        let rows = try self.query(
+            "SELECT event_id, created_at, payload FROM outbox WHERE event_name = ?",
+            bindings: [.text(AnalyticsEvent.dailySummary.rawValue)]
+        )
+        for row in rows where row.count == 3 {
+            guard var payload = try? JSONSerialization.jsonObject(with: Data(row[2].utf8)) as? [String: Any],
+                  let properties = payload["properties"] as? [String: Any]
+            else {
+                try self.run("DELETE FROM outbox WHERE event_id = ?", bindings: [.text(row[0])])
+                continue
+            }
+            payload["properties"] = properties.filter { !Self.dailySummaryDetailKeys.contains($0.key) }
+            let createdAt = Date(timeIntervalSince1970: Double(row[1]) ?? 0)
+            let weekEnd = self.calendar.dateInterval(of: .weekOfYear, for: createdAt)?.end ?? createdAt
+            try self.run(
+                "UPDATE outbox SET payload = ?, next_retry_at = MAX(next_retry_at, ?) WHERE event_id = ?",
+                bindings: [
+                    .blob(JSONSerialization.data(withJSONObject: payload)),
+                    .double(weekEnd.timeIntervalSince1970),
+                    .text(row[0]),
+                ]
+            )
+        }
+    }
+
+    private static let dailySummaryDetailKeys: Set<String> = [
+        "dictation_count", "command_count", "edit_count", "meeting_count",
+        "model_usage", "transcription_models", "ai_models", "insertion_latency",
+    ]
 
     private func createSchema() throws {
         try self.execute("""
@@ -699,6 +784,10 @@ final class AnalyticsDatabase {
             created_at REAL NOT NULL
         );
         CREATE INDEX IF NOT EXISTS outbox_ready ON outbox(next_retry_at, created_at);
+        CREATE TABLE IF NOT EXISTS daily_activity (
+            day TEXT PRIMARY KEY,
+            activity_kind TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS daily_usage (
             day TEXT PRIMARY KEY,
             dictation_count INTEGER NOT NULL DEFAULT 0,
@@ -775,7 +864,12 @@ final class AnalyticsDatabase {
         """)
     }
 
-    private func enqueue(_ event: AnalyticsEvent, at date: Date, properties: [String: Any]) throws {
+    private func enqueue(
+        _ event: AnalyticsEvent,
+        at date: Date,
+        properties: [String: Any],
+        notBefore: Date? = nil
+    ) throws {
         let eventID = UUID().uuidString.lowercased()
         var approvedProperties = properties
         approvedProperties["distinct_id"] = self.distinctID
@@ -801,18 +895,25 @@ final class AnalyticsDatabase {
         }
         let data = try JSONSerialization.data(withJSONObject: payload)
         try self.run(
-            "INSERT INTO outbox (event_id, event_name, payload, created_at) VALUES (?, ?, ?, ?)",
-            bindings: [.text(eventID), .text(event.rawValue), .blob(data), .double(date.timeIntervalSince1970)]
+            "INSERT INTO outbox (event_id, event_name, payload, next_retry_at, created_at) VALUES (?, ?, ?, ?, ?)",
+            bindings: [
+                .text(eventID), .text(event.rawValue), .blob(data),
+                .double(notBefore?.timeIntervalSince1970 ?? 0), .double(date.timeIntervalSince1970),
+            ]
         )
     }
 
-    private func enqueueActivityIfNeeded(_ kind: AnalyticsActivityKind, at date: Date) throws {
-        let day = self.dayString(date)
-        guard try self.insertDedupeKey("activity:\(day)", date: date) else { return }
-        try self.enqueue(.activeUser, at: date, properties: [
-            "activity_kind": kind.rawValue,
-            "activity_date": day,
-        ])
+    private func recordActivityDay(_ kind: AnalyticsActivityKind, at date: Date) throws {
+        try self.run(
+            "INSERT INTO daily_activity (day, activity_kind) VALUES (?, ?) " +
+                "ON CONFLICT(day) DO UPDATE SET activity_kind = CASE " +
+                "WHEN excluded.activity_kind = ? THEN excluded.activity_kind ELSE activity_kind END",
+            bindings: [
+                .text(self.dayString(date)),
+                .text(kind.rawValue),
+                .text(AnalyticsActivityKind.coreAction.rawValue),
+            ]
+        )
     }
 
     private func upsertDailyUsage(day: String, mode: AnalyticsUsageMode) throws {
@@ -1062,11 +1163,10 @@ final class AnalyticsDatabase {
         ) == 1
     }
 
-    private func modelDownloadExists(id: String) throws -> Bool {
-        try self.integer(
-            "SELECT COUNT(*) FROM model_download_attempts WHERE download_id = ?",
-            bindings: [.text(id)]
-        ) == 1
+    private func middayDate(forDay day: String) -> Date? {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        return self.calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
     }
 
     private func dayString(_ date: Date) -> String {
