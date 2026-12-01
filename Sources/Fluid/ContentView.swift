@@ -4346,7 +4346,11 @@ struct ContentView: View {
             // Decide before the modifier wait below. Otherwise releasing a held hold-to-talk key
             // would end the recording normally and deliver its transcript as well as this paste.
             // The overlay appears before capture finishes starting, so a starting recording counts.
-            switch PasteLastRecordingPolicy.decision(trigger: trigger, isRecording: self.asr.isRunningOrStarting) {
+            switch PasteLastRecordingPolicy.decision(
+                trigger: trigger,
+                isRecording: self.asr.isRunningOrStarting,
+                isStopInFlight: self.processingDictationLifecycleID != nil
+            ) {
             case .insert:
                 break
             case .stopRecordingThenInsert:
@@ -4365,7 +4369,7 @@ struct ContentView: View {
                 self.spokenSendCountdownStartedAt = nil
                 self.hotkeyManager?.resetModifierOnlyShortcutTracking(reason: .cancel)
             case .skip:
-                DebugLogger.shared.info("Actions: Paste skipped - recording in progress", source: "ContentView")
+                DebugLogger.shared.info("Actions: Paste skipped - recording active or being processed", source: "ContentView")
                 return
             }
 
@@ -4380,9 +4384,9 @@ struct ContentView: View {
                 return
             }
 
-            // A recording may have started while the modifiers were held.
-            guard !self.asr.isRunningOrStarting else {
-                DebugLogger.shared.info("Actions: Paste skipped - recording in progress", source: "ContentView")
+            // A recording, or its normal stop, may have started while the modifiers were held.
+            guard !self.asr.isRunningOrStarting, self.processingDictationLifecycleID == nil else {
+                DebugLogger.shared.info("Actions: Paste skipped - recording active or being processed", source: "ContentView")
                 return
             }
 
