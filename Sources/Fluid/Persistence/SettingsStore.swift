@@ -6758,10 +6758,13 @@ extension SettingsStore {
         set {
             objectWillChange.send()
             let model = newValue == .nemotronStreaming320 ? SpeechModel.nemotronStreaming : newValue
-            self.defaults.set(model.rawValue, forKey: Keys.selectedSpeechModel)
-            if model != .customGGUF {
-                self.defaults.set(model.rawValue, forKey: Keys.lastBuiltInSpeechModel)
+            // Users who upgraded never wrote the fallback key, so record the effective built-in
+            // engine (including a migrated one) before a custom model replaces it.
+            let fallback = model == .customGGUF ? self.selectedSpeechModel : model
+            if fallback != .customGGUF {
+                self.defaults.set(fallback.rawValue, forKey: Keys.lastBuiltInSpeechModel)
             }
+            self.defaults.set(model.rawValue, forKey: Keys.selectedSpeechModel)
         }
     }
 

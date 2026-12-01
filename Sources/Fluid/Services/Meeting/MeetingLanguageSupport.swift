@@ -18,6 +18,12 @@ nonisolated enum MeetingLanguageSupport {
         return ids
     }
 
+    /// Saved custom models whose file is on disk: only these can transcribe a new recording, so
+    /// a missing or damaged model must not offer its language.
+    @MainActor static var availableCustomModels: [CustomSpeechModel] {
+        SettingsStore.shared.customSpeechModels.filter { CustomSpeechModelLibrary.fileStatus(for: $0) == .present }
+    }
+
     /// `selectableLanguageIDs` as catalog entries sorted by display name, for pickers.
     static func selectableLanguages(customModels: [CustomSpeechModel]) -> [VoiceEngineLanguage] {
         VoiceEngineLanguageCatalog.languages(withIDs: self.selectableLanguageIDs(customModels: customModels))

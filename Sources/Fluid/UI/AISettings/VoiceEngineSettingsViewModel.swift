@@ -69,6 +69,7 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
                 }
             }
         )
+        self.customModels.isActionBlocked = { [weak self] in self?.areSpeechModelActionsBlocked ?? true }
         appServices.objectWillChange
             .sink { [weak self] _ in
                 Task { @MainActor in

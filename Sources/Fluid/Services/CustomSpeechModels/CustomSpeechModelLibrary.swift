@@ -83,6 +83,11 @@ final class CustomSpeechModelLibrary {
         let id = UUID()
         let fileName = "\(id.uuidString).gguf"
         let (inspection, byteCount) = try await self.install(url, as: fileName, move: moveInsteadOfCopy)
+        // `install` runs detached and ignores cancellation; a cancelled add must not save a model.
+        if Task.isCancelled {
+            try? FileManager.default.removeItem(at: self.directory.appendingPathComponent(fileName))
+            throw CancellationError()
+        }
         let model = CustomSpeechModel(
             id: id,
             displayName: displayName ?? url.deletingPathExtension().lastPathComponent,

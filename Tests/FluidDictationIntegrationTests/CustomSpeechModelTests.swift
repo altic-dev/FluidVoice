@@ -46,6 +46,15 @@ class CustomSpeechModelSettingsTestCase: XCTestCase {
             byteCount: byteCount
         )
     }
+
+    /// Places a `byteCount`-sized file for `model` in the default library directory, removed on
+    /// teardown, for code that only offers custom models whose file is present.
+    func placeFileInDefaultDirectory(for model: CustomSpeechModel) throws {
+        let url = CustomSpeechModelLibrary.fileURL(for: model)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(count: Int(model.byteCount)).write(to: url)
+        self.addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+    }
 }
 
 @MainActor
@@ -167,6 +176,20 @@ final class CustomSpeechModelLibraryTests: CustomSpeechModelSettingsTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: stored.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.path), "a local import copies, never moves")
         XCTAssertEqual(SettingsStore.shared.customSpeechModels, [model])
+    }
+
+    func testCancelledImportSavesNothing() async throws {
+        let source = try self.writeSource()
+        let library = self.library { _ in self.turkish }
+        let task = Task { try await library.importFile(at: source) }
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("a cancelled import must not return a model")
+        } catch is CancellationError {}
+        XCTAssertEqual(SettingsStore.shared.customSpeechModels, [])
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: self.libraryDirectory.path)
+        XCTAssertEqual(leftovers, [])
     }
 
     func testImportRejectsNonGGUFFile() async throws {
@@ -426,12 +449,16 @@ final class HuggingFaceGGUFReferenceTests: XCTestCase {
     }
 
     func testParsesRepositoryForms() {
-        let expected = HuggingFaceGGUFReference.repository(repo: "velifurkan/parakeet-tdt-0.6b-tr-gguf")
+        let expected = HuggingFaceGGUFReference.repository(repo: "velifurkan/parakeet-tdt-0.6b-tr-gguf", revision: "main")
         XCTAssertEqual(self.parse("velifurkan/parakeet-tdt-0.6b-tr-gguf"), expected)
         XCTAssertEqual(self.parse("  velifurkan/parakeet-tdt-0.6b-tr-gguf\n"), expected)
         XCTAssertEqual(self.parse("https://huggingface.co/velifurkan/parakeet-tdt-0.6b-tr-gguf"), expected)
         XCTAssertEqual(self.parse("https://huggingface.co/velifurkan/parakeet-tdt-0.6b-tr-gguf/"), expected)
         XCTAssertEqual(self.parse("https://huggingface.co/velifurkan/parakeet-tdt-0.6b-tr-gguf/tree/main"), expected)
+    }
+
+    func testTreeLinkKeepsItsRevision() {
+        XCTAssertEqual(self.parse("https://huggingface.co/a/b/tree/v2"), .repository(repo: "a/b", revision: "v2"))
     }
 
     func testParsesFileForms() {
@@ -451,7 +478,7 @@ final class HuggingFaceGGUFReferenceTests: XCTestCase {
     func testFileDownloadURL() {
         let reference = HuggingFaceGGUFReference.file(repo: "a/b", revision: "main", path: "sub/m.gguf")
         XCTAssertEqual(reference.fileDownloadURL?.absoluteString, "https://huggingface.co/a/b/resolve/main/sub/m.gguf")
-        XCTAssertNil(HuggingFaceGGUFReference.repository(repo: "a/b").fileDownloadURL)
+        XCTAssertNil(HuggingFaceGGUFReference.repository(repo: "a/b", revision: "main").fileDownloadURL)
     }
 
     func testRejectsUntrustedInputs() {
@@ -503,7 +530,12 @@ private final class StubGGUFDownloader: CustomSpeechModelDownloading {
     var downloaded: [(repo: String, revision: String, path: String)] = []
     var result: CustomSpeechModel?
 
-    func listGGUFFiles(repo: String) async throws -> HuggingFaceGGUFListing { self.listing }
+    var listedRevisions: [String] = []
+
+    func listGGUFFiles(repo: String, revision: String) async throws -> HuggingFaceGGUFListing {
+        self.listedRevisions.append(revision)
+        return self.listing
+    }
 
     func download(
         repo: String, revision: String, path: String, license: String?,
@@ -629,7 +661,7 @@ final class CustomSpeechModelsControllerTests: CustomSpeechModelSettingsTestCase
         self.stub.listing = HuggingFaceGGUFListing(files: files, license: "cc-by-nc-4.0")
         let controller = self.makeController()
         await controller.resolveHuggingFaceInput("owner/repo")
-        XCTAssertEqual(controller.operation, .choosingFile(repo: "owner/repo", files: files, license: "cc-by-nc-4.0"))
+        XCTAssertEqual(controller.operation, .choosingFile(repo: "owner/repo", revision: "main", files: files, license: "cc-by-nc-4.0"))
         XCTAssertTrue(self.stub.downloaded.isEmpty)
     }
 
@@ -639,6 +671,42 @@ final class CustomSpeechModelsControllerTests: CustomSpeechModelSettingsTestCase
         let controller = self.makeController()
         await controller.resolveHuggingFaceInput("owner/repo")
         XCTAssertEqual(self.stub.downloaded.map(\.path), ["m.gguf"])
+        XCTAssertEqual(controller.operation, .idle)
+    }
+
+    func testTreeLinkListsAndDownloadsItsRevision() async {
+        let files = [HuggingFaceGGUFFile(path: "m-Q8_0.gguf", byteCount: 1), HuggingFaceGGUFFile(path: "m-F16.gguf", byteCount: 2)]
+        self.stub.listing = HuggingFaceGGUFListing(files: files, license: nil)
+        self.stub.result = self.makeModel()
+        let controller = self.makeController()
+        await controller.resolveHuggingFaceInput("https://huggingface.co/owner/repo/tree/v2")
+        await controller.download(path: "m-F16.gguf")
+        XCTAssertEqual(self.stub.listedRevisions, ["v2"])
+        XCTAssertEqual(self.stub.downloaded.map(\.revision), ["v2"])
+    }
+
+    func testActionsDoNothingWhileEngineIsBusy() async throws {
+        let controller = self.makeController()
+        let active = try await self.importModel(controller, name: "a.gguf")
+        let other = try await self.importModel(controller, name: "b.gguf")
+        controller.use(active.id)
+        controller.isActionBlocked = { true }
+        controller.use(other.id)
+        controller.remove(active.id)
+        XCTAssertEqual(SettingsStore.shared.selectedCustomSpeechModelID, active.id, "dictation must finish on the engine it started with")
+        XCTAssertEqual(SettingsStore.shared.customSpeechModels.count, 2)
+        XCTAssertEqual(controller.fileStatus(active), .present, "weights in use are never deleted")
+        XCTAssertEqual(self.activations, 1)
+    }
+
+    func testCancelWhileChoosingReturnsToIdle() async {
+        self.stub.listing = HuggingFaceGGUFListing(
+            files: [HuggingFaceGGUFFile(path: "a.gguf", byteCount: 1), HuggingFaceGGUFFile(path: "b.gguf", byteCount: 1)],
+            license: nil
+        )
+        let controller = self.makeController()
+        await controller.resolveHuggingFaceInput("owner/repo")
+        controller.cancel()
         XCTAssertEqual(controller.operation, .idle)
     }
 
@@ -811,8 +879,10 @@ final class CustomSpeechModelMeetingTests: CustomSpeechModelSettingsTestCase {
 
 @MainActor
 final class CustomSpeechModelMeetingLanguageTests: CustomSpeechModelSettingsTestCase {
-    func testRetranscriptionOffersTurkishWhenCapableCustomModelInstalled() {
-        SettingsStore.shared.customSpeechModels = [self.makeModel(languages: ["tr"], granularity: .token)]
+    func testRetranscriptionOffersTurkishWhenCapableCustomModelInstalled() throws {
+        let model = self.makeModel(languages: ["tr"], granularity: .token)
+        try self.placeFileInDefaultDirectory(for: model)
+        SettingsStore.shared.customSpeechModels = [model]
         XCTAssertEqual(MeetingRetranscriptionLanguage.canonicalCode(" tr "), "tr")
         XCTAssertTrue(MeetingRetranscriptionLanguage.choices.contains { $0.id == "tr" })
         XCTAssertTrue(MeetingRetranscriptionLanguage.choices.contains { $0.id == "de" }, "Parakeet languages stay")
@@ -822,6 +892,12 @@ final class CustomSpeechModelMeetingLanguageTests: CustomSpeechModelSettingsTest
         SettingsStore.shared.customSpeechModels = []
         XCTAssertNil(MeetingRetranscriptionLanguage.canonicalCode("tr"))
         SettingsStore.shared.customSpeechModels = [self.makeModel(languages: ["tr"], granularity: .segment)]
+        XCTAssertNil(MeetingRetranscriptionLanguage.canonicalCode("tr"))
+        XCTAssertFalse(MeetingRetranscriptionLanguage.choices.contains { $0.id == "tr" })
+    }
+
+    func testModelWithMissingFileOffersNoLanguage() {
+        SettingsStore.shared.customSpeechModels = [self.makeModel(languages: ["tr"], granularity: .token)]
         XCTAssertNil(MeetingRetranscriptionLanguage.canonicalCode("tr"))
         XCTAssertFalse(MeetingRetranscriptionLanguage.choices.contains { $0.id == "tr" })
     }
@@ -901,6 +977,20 @@ final class CustomSpeechModelReviewFixTests: CustomSpeechModelSettingsTestCase {
         settings.selectedSpeechModel = .customGGUF
         settings.selectedCustomSpeechModelID = model.id
         XCTAssertEqual(settings.lastBuiltInSpeechModel, .whisperSmall)
+        settings.customSpeechModels = []
+        XCTAssertEqual(settings.selectedSpeechModel, .whisperSmall)
+    }
+
+    func testUpgradedUserKeepsEngineWhenFirstSelectingCustomModel() {
+        let settings = SettingsStore.shared
+        let model = self.makeModel()
+        settings.customSpeechModels = [model]
+        settings.selectedSpeechModel = .whisperSmall
+        let saved = UserDefaults.standard.string(forKey: "LastBuiltInSpeechModel")
+        defer { UserDefaults.standard.set(saved, forKey: "LastBuiltInSpeechModel") }
+        UserDefaults.standard.removeObject(forKey: "LastBuiltInSpeechModel") // never written before upgrade
+        settings.selectedSpeechModel = .customGGUF
+        settings.selectedCustomSpeechModelID = model.id
         settings.customSpeechModels = []
         XCTAssertEqual(settings.selectedSpeechModel, .whisperSmall)
     }

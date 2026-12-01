@@ -99,7 +99,7 @@ struct MeetingRecordingSettingsSheet: View {
     }
 
     private var canSave: Bool {
-        guard MeetingLanguageSupport.selectableLanguageIDs(customModels: SettingsStore.shared.customSpeechModels)
+        guard MeetingLanguageSupport.selectableLanguageIDs(customModels: MeetingLanguageSupport.availableCustomModels)
             .contains(self.draft.languageCode)
         else { return false }
         guard self.microphones.contains(where: { $0.id == self.draft.selectedMicrophoneID }) else { return false }
@@ -292,7 +292,7 @@ struct MeetingRecordingSettingsSheet: View {
                 ) {
                     Menu {
                         Picker("Meeting language", selection: self.$draft.languageCode) {
-                            ForEach(MeetingLanguageSupport.selectableLanguages(customModels: SettingsStore.shared.customSpeechModels)) { language in
+                            ForEach(MeetingLanguageSupport.selectableLanguages(customModels: MeetingLanguageSupport.availableCustomModels)) { language in
                                 Text(language.displayName).tag(language.id)
                             }
                         }

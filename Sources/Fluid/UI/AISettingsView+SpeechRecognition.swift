@@ -124,7 +124,8 @@ extension VoiceEngineSettingsView {
                                 settings: self.settings,
                                 theme: self.theme,
                                 titleColor: self.voiceEngineTitleText,
-                                secondaryColor: self.voiceEngineSecondaryText
+                                secondaryColor: self.voiceEngineSecondaryText,
+                                isActionBlocked: self.viewModel.areSpeechModelActionsBlocked
                             )
                         }
                         .padding(12)

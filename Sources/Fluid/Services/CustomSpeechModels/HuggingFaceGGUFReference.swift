@@ -4,14 +4,14 @@ import Foundation
 /// downloads: only `https://huggingface.co` with plain path segments is accepted, so a pasted
 /// link can never point the downloader at another host or outside the repository.
 nonisolated enum HuggingFaceGGUFReference: Equatable {
-    case repository(repo: String)
+    case repository(repo: String, revision: String)
     case file(repo: String, revision: String, path: String)
 
     static let host = "huggingface.co"
 
     var repo: String {
         switch self {
-        case let .repository(repo), let .file(repo, _, _): return repo
+        case let .repository(repo, _), let .file(repo, _, _): return repo
         }
     }
 
@@ -46,11 +46,11 @@ nonisolated enum HuggingFaceGGUFReference: Equatable {
         let repo = "\(segments[0])/\(segments[1])"
         let rest = Array(segments.dropFirst(2))
         if rest.isEmpty {
-            return .repository(repo: repo)
+            return .repository(repo: repo, revision: "main")
         }
         switch rest[0] {
         case "tree" where rest.count <= 2:
-            return .repository(repo: repo)
+            return .repository(repo: repo, revision: rest.count == 2 ? rest[1] : "main")
         case "resolve", "blob":
             guard rest.count >= 3 else { return nil }
             let path = rest.dropFirst(2).joined(separator: "/")

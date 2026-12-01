@@ -9,6 +9,8 @@ struct CustomSpeechModelsSection: View {
     let theme: AppTheme
     let titleColor: Color
     let secondaryColor: Color
+    /// Same guard that disables the built-in engine actions (dictation, downloads, preparation).
+    let isActionBlocked: Bool
 
     @State private var isEnteringLink = false
     @State private var linkText = ""
@@ -95,7 +97,7 @@ struct CustomSpeechModelsSection: View {
                     .monospacedDigit()
                 Button("Cancel") { self.controller.cancel() }.fluidGlassAction(quiet: true)
             }
-        case let .choosingFile(repo, files, license):
+        case let .choosingFile(repo, _, files, license):
             VStack(alignment: .leading, spacing: 6) {
                 Text("\(repo) has several model files. Choose one\(license.map { " · License: \($0)" } ?? "").")
                     .font(self.theme.typography.bodySmall)
@@ -168,7 +170,7 @@ struct CustomSpeechModelsSection: View {
                 Button("Remove") { self.pendingRemoval = model }
                     .fluidGlassAction(quiet: true)
             }
-            .disabled(self.controller.isBusy)
+            .disabled(self.controller.isBusy || self.isActionBlocked)
         }
         .padding(10)
         .background(

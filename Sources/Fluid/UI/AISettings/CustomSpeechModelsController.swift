@@ -8,7 +8,7 @@ final class CustomSpeechModelsController: ObservableObject {
         case idle
         case importing
         case downloading(Double)
-        case choosingFile(repo: String, files: [HuggingFaceGGUFFile], license: String?)
+        case choosingFile(repo: String, revision: String, files: [HuggingFaceGGUFFile], license: String?)
         case failed(String)
     }
 
@@ -22,6 +22,9 @@ final class CustomSpeechModelsController: ObservableObject {
     /// activation, `false` only resets (used when the fallback engine is not installed).
     private let activateSelectedEngine: @MainActor (_ load: Bool) -> Void
     private var task: Task<Void, Never>?
+    /// Mirrors the built-in engine guard (dictation, downloads, preparation) so a custom model
+    /// is never selected, replaced or deleted while the current engine is in use.
+    var isActionBlocked: @MainActor () -> Bool = { false }
 
     init(
         settings: SettingsStore? = nil,
@@ -70,19 +73,22 @@ final class CustomSpeechModelsController: ObservableObject {
         switch reference {
         case let .file(repo, revision, path):
             await self.download(repo: repo, revision: revision, path: path, license: nil)
-        case let .repository(repo):
+        case let .repository(repo, revision):
             self.operation = .importing
             do {
-                let listing = try await self.downloader.listGGUFFiles(repo: repo)
+                let listing = try await self.downloader.listGGUFFiles(repo: repo, revision: revision)
+                // Cancel during listing returns to idle; a late listing must not reopen the flow.
+                guard self.operation == .importing else { return }
                 switch listing.files.count {
                 case 0:
                     self.operation = .failed(CustomSpeechModelError.noGGUFFiles.errorDescription ?? "")
                 case 1:
-                    await self.download(repo: repo, revision: "main", path: listing.files[0].path, license: listing.license)
+                    await self.download(repo: repo, revision: revision, path: listing.files[0].path, license: listing.license)
                 default:
-                    self.operation = .choosingFile(repo: repo, files: listing.files, license: listing.license)
+                    self.operation = .choosingFile(repo: repo, revision: revision, files: listing.files, license: listing.license)
                 }
             } catch {
+                guard self.operation == .importing else { return }
                 self.operation = .failed(error.localizedDescription)
             }
         }
@@ -90,18 +96,19 @@ final class CustomSpeechModelsController: ObservableObject {
 
     /// Picks one file after `resolveHuggingFaceInput` asked the user to choose.
     func download(path: String) async {
-        guard case let .choosingFile(repo, _, license) = self.operation else { return }
-        await self.download(repo: repo, revision: "main", path: path, license: license)
+        guard case let .choosingFile(repo, revision, _, license) = self.operation else { return }
+        await self.download(repo: repo, revision: revision, path: path, license: license)
     }
 
     func use(_ id: UUID) {
-        guard let model = self.models.first(where: { $0.id == id }), self.fileStatus(model) == .present else { return }
+        guard !self.isActionBlocked(), let model = self.models.first(where: { $0.id == id }), self.fileStatus(model) == .present else { return }
         self.settings.selectedSpeechModel = .customGGUF
         self.settings.selectedCustomSpeechModelID = id
         self.activateSelectedEngine(true)
     }
 
     func remove(_ id: UUID) {
+        guard !self.isActionBlocked() else { return }
         let wasActive = self.models.first(where: { $0.id == id }).map(self.isActive) ?? false
         do {
             try self.library.remove(id)
@@ -114,6 +121,7 @@ final class CustomSpeechModelsController: ObservableObject {
     }
 
     func redownload(_ id: UUID) async {
+        guard !self.isActionBlocked() else { return }
         guard let model = self.models.first(where: { $0.id == id }),
               let source = model.sourceURL,
               case let .file(repo, revision, path)? = HuggingFaceGGUFReference.parse(source.absoluteString)
@@ -132,16 +140,21 @@ final class CustomSpeechModelsController: ObservableObject {
     }
 
     func restoreFromFile(_ id: UUID, url: URL) async {
+        guard !self.isActionBlocked() else { return }
         await self.perform(.importing) {
             _ = try await self.library.restoreFile(for: id, from: url)
             self.reloadIfActive(id)
         }
     }
 
+    /// A running task keeps ownership until it unwinds, so the section stays busy and no newer
+    /// operation can start that its late progress or error could overwrite.
     func cancel() {
-        self.task?.cancel()
-        self.task = nil
-        self.operation = .idle
+        if let task = self.task {
+            task.cancel()
+        } else {
+            self.operation = .idle
+        }
     }
 
     func dismissError() {
@@ -172,11 +185,9 @@ final class CustomSpeechModelsController: ObservableObject {
         let task = Task { @MainActor in
             do {
                 try await work()
-                if !Task.isCancelled { self.operation = .idle }
-            } catch is CancellationError {
                 self.operation = .idle
             } catch {
-                self.operation = .failed(error.localizedDescription)
+                self.operation = Task.isCancelled || error is CancellationError ? .idle : .failed(error.localizedDescription)
             }
         }
         self.task = task

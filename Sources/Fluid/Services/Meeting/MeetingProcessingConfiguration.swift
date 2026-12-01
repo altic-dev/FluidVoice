@@ -105,14 +105,14 @@ nonisolated struct MeetingFinalProcessingConfiguration: Equatable {
 enum MeetingRetranscriptionLanguage {
     static func canonicalCode(_ raw: String) -> String? {
         let code = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard MeetingLanguageSupport.selectableLanguageIDs(customModels: SettingsStore.shared.customSpeechModels)
+        guard MeetingLanguageSupport.selectableLanguageIDs(customModels: MeetingLanguageSupport.availableCustomModels)
             .contains(code)
         else { return nil }
         return code
     }
 
     static var choices: [VoiceEngineLanguage] {
-        MeetingLanguageSupport.selectableLanguages(customModels: SettingsStore.shared.customSpeechModels)
+        MeetingLanguageSupport.selectableLanguages(customModels: MeetingLanguageSupport.availableCustomModels)
     }
 
     /// Works for any saved language, including one whose custom model was removed.

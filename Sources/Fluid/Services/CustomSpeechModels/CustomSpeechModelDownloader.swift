@@ -13,7 +13,7 @@ nonisolated struct HuggingFaceGGUFListing: Equatable {
 /// The downloader surface the settings controller needs; a protocol so tests avoid the network.
 @MainActor
 protocol CustomSpeechModelDownloading: AnyObject {
-    func listGGUFFiles(repo: String) async throws -> HuggingFaceGGUFListing
+    func listGGUFFiles(repo: String, revision: String) async throws -> HuggingFaceGGUFListing
     func download(
         repo: String, revision: String, path: String, license: String?,
         progress: @escaping @Sendable (Double) -> Void
@@ -35,9 +35,11 @@ final class CustomSpeechModelDownloader: CustomSpeechModelDownloading {
         self.configuration = configuration
     }
 
-    func listGGUFFiles(repo: String) async throws -> HuggingFaceGGUFListing {
-        guard case .repository = HuggingFaceGGUFReference.parse(repo),
-              let url = URL(string: "https://\(HuggingFaceGGUFReference.host)/api/models/\(repo)?blobs=true")
+    func listGGUFFiles(repo: String, revision: String) async throws -> HuggingFaceGGUFListing {
+        // Re-validate through the parser so callers cannot bypass the host/segment checks.
+        let tree = "https://\(HuggingFaceGGUFReference.host)/\(repo)/tree/\(revision)"
+        guard HuggingFaceGGUFReference.parse(tree) == .repository(repo: repo, revision: revision),
+              let url = URL(string: "https://\(HuggingFaceGGUFReference.host)/api/models/\(repo)/revision/\(revision)?blobs=true")
         else { throw CustomSpeechModelError.invalidReference }
         let (data, response) = try await URLSession(configuration: self.configuration).data(from: url)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
