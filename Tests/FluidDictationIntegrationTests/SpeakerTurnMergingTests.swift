@@ -296,47 +296,112 @@ final class SpeakerLabeledTranscriptionPolicyTests: XCTestCase {
         ))
     }
 
-    func testMaterialityRejectsOneGapLongerThanFiveSeconds() {
-        XCTAssertFalse(SpeakerLabeledTranscriptionPolicy.shouldKeepSpeakerLabels(
-            hasRecognizedText: true,
-            gaps: [SpeakerTranscriptGap(startSeconds: 10, endSeconds: 15.001)],
-            diarizedDurationSeconds: 10_000
-        ))
-    }
-
-    func testMaterialityAcceptsOneGapAtFiveSecondLimit() {
+    func testMaterialityKeepsLabelsForOneLongGapWhenTotalIsSmall() {
         XCTAssertTrue(SpeakerLabeledTranscriptionPolicy.shouldKeepSpeakerLabels(
             hasRecognizedText: true,
-            gaps: [SpeakerTranscriptGap(startSeconds: 10, endSeconds: 15)],
-            diarizedDurationSeconds: 10_000
-        ))
-    }
-
-    func testMaterialityRejectsMoreThanOnePercentOmitted() {
-        let gaps = [
-            SpeakerTranscriptGap(startSeconds: 0, endSeconds: 2.6),
-            SpeakerTranscriptGap(startSeconds: 10, endSeconds: 12.6),
-            SpeakerTranscriptGap(startSeconds: 20, endSeconds: 22.6),
-            SpeakerTranscriptGap(startSeconds: 30, endSeconds: 32.6),
-        ]
-
-        XCTAssertFalse(SpeakerLabeledTranscriptionPolicy.shouldKeepSpeakerLabels(
-            hasRecognizedText: true,
-            gaps: gaps,
+            gaps: [SpeakerTranscriptGap(startSeconds: 10, endSeconds: 25)],
             diarizedDurationSeconds: 1000
         ))
     }
 
-    func testMaterialityCapsTotalAllowanceAtThirtySeconds() {
-        let gaps = (0..<11).map { index in
-            SpeakerTranscriptGap(startSeconds: Double(index) * 4, endSeconds: Double(index) * 4 + 3)
+    func testMaterialityKeepsLabelsForObservedHindiFileWithSeventeenEmptyTurns() {
+        // 17 empty turns, 90.289 s of 1095.756 s (8.2%), longest 14.788 s.
+        var gaps = [SpeakerTranscriptGap(startSeconds: 100, endSeconds: 114.788)]
+        let remaining = 90.289 - 14.788
+        let each = remaining / 16
+        for index in 0..<16 {
+            let start = 200 + Double(index) * 50
+            gaps.append(SpeakerTranscriptGap(startSeconds: start, endSeconds: start + each))
+        }
+
+        XCTAssertEqual(gaps.count, 17)
+        XCTAssertEqual(gaps.reduce(0) { $0 + $1.durationSeconds }, 90.289, accuracy: 0.001)
+        XCTAssertTrue(SpeakerLabeledTranscriptionPolicy.shouldKeepSpeakerLabels(
+            hasRecognizedText: true,
+            gaps: gaps,
+            diarizedDurationSeconds: 1095.756
+        ))
+    }
+
+    func testMaterialityAcceptsOmittedShareAtLimit() {
+        XCTAssertTrue(SpeakerLabeledTranscriptionPolicy.shouldKeepSpeakerLabels(
+            hasRecognizedText: true,
+            gaps: [SpeakerTranscriptGap(startSeconds: 0, endSeconds: 250)],
+            diarizedDurationSeconds: 1000
+        ))
+    }
+
+    func testMaterialityRejectsMostlyEmptyFile() {
+        let gaps = (0..<10).map { index in
+            SpeakerTranscriptGap(startSeconds: Double(index) * 10, endSeconds: Double(index) * 10 + 6)
         }
 
         XCTAssertFalse(SpeakerLabeledTranscriptionPolicy.shouldKeepSpeakerLabels(
             hasRecognizedText: true,
             gaps: gaps,
-            diarizedDurationSeconds: 20_000
+            diarizedDurationSeconds: 100
         ))
+    }
+
+    func testMaterialityRejectsJustOverOmittedShareLimit() {
+        XCTAssertFalse(SpeakerLabeledTranscriptionPolicy.shouldKeepSpeakerLabels(
+            hasRecognizedText: true,
+            gaps: [SpeakerTranscriptGap(startSeconds: 0, endSeconds: 250.1)],
+            diarizedDurationSeconds: 1000
+        ))
+    }
+
+    func testAssembleTurnsKeepsLabelsAndReportsGapsWhenSomeTurnsAreEmpty() throws {
+        let gap = SpeakerTranscriptGap(startSeconds: 20, endSeconds: 34.788)
+        let turns = [
+            SpeakerRecognizedTurn(
+                speaker: "Speaker 1",
+                startSeconds: 0,
+                endSeconds: 20,
+                transcription: SpeakerTurnTranscription(text: "Hello", confidence: 0.9, gaps: [])
+            ),
+            SpeakerRecognizedTurn(
+                speaker: "Speaker 2",
+                startSeconds: 20,
+                endSeconds: 34.788,
+                transcription: SpeakerTurnTranscription(text: "", confidence: 0, gaps: [gap])
+            ),
+            SpeakerRecognizedTurn(
+                speaker: "Speaker 2",
+                startSeconds: 34.788,
+                endSeconds: 100,
+                transcription: SpeakerTurnTranscription(text: "Thanks", confidence: 0.8, gaps: [])
+            ),
+        ]
+
+        let transcript = try XCTUnwrap(SpeakerLabeledTranscriptionPolicy.assembleTurns(turns))
+
+        XCTAssertEqual(transcript.segments.map(\.speaker), ["Speaker 1", "Speaker 2"])
+        XCTAssertEqual(transcript.gaps, [gap])
+        XCTAssertEqual(
+            transcript.notice,
+            "Speaker labels were kept, but 1 audio section totaling 14.8 seconds produced no text."
+        )
+    }
+
+    func testAssembleTurnsRejectsMostlyEmptyFile() {
+        let gap = SpeakerTranscriptGap(startSeconds: 10, endSeconds: 100)
+        let turns = [
+            SpeakerRecognizedTurn(
+                speaker: "Speaker 1",
+                startSeconds: 0,
+                endSeconds: 10,
+                transcription: SpeakerTurnTranscription(text: "Hello", confidence: 0.9, gaps: [])
+            ),
+            SpeakerRecognizedTurn(
+                speaker: "Speaker 2",
+                startSeconds: 10,
+                endSeconds: 100,
+                transcription: SpeakerTurnTranscription(text: "", confidence: 0, gaps: [gap])
+            ),
+        ]
+
+        XCTAssertNil(SpeakerLabeledTranscriptionPolicy.assembleTurns(turns))
     }
 
     func testMaterialityRejectsAllEmptyTranscriptEvenWithoutGaps() {
@@ -383,7 +448,7 @@ final class SpeakerLabeledTranscriptionPolicyTests: XCTestCase {
 
         XCTAssertEqual(
             SpeakerLabeledTranscriptionPolicy.limitationNotice(for: gaps),
-            "Speaker labels were kept, but 2 short audio sections totaling 1.4 seconds produced no text."
+            "Speaker labels were kept, but 2 audio sections totaling 1.4 seconds produced no text."
         )
     }
 
@@ -507,7 +572,7 @@ final class SpeakerLabeledTranscriptionPolicyTests: XCTestCase {
         XCTAssertNotNil(result?.notice)
     }
 
-    func testMaterialEmptyTurnRejectsLabeledTranscript() {
+    func testMaterialEmptyTurnKeepsLabeledTranscriptAndReportsGap() throws {
         let materialGap = SpeakerTranscriptGap(startSeconds: 500, endSeconds: 506)
         let turns = [
             SpeakerRecognizedTurn(
@@ -530,7 +595,9 @@ final class SpeakerLabeledTranscriptionPolicyTests: XCTestCase {
             ),
         ]
 
-        XCTAssertNil(SpeakerLabeledTranscriptionPolicy.assembleTurns(turns))
+        let transcript = try XCTUnwrap(SpeakerLabeledTranscriptionPolicy.assembleTurns(turns))
+        XCTAssertEqual(transcript.segments.count, 2)
+        XCTAssertEqual(transcript.gaps, [materialGap])
     }
 }
 
