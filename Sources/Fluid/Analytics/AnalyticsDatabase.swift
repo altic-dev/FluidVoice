@@ -535,8 +535,11 @@ final class AnalyticsDatabase {
         clipboardToggleRows: [[String]],
         finalizedAt: Date
     ) throws {
-        guard try self.insertDedupeKey("daily_summary:\(day)", date: finalizedAt) else { return }
         let hasUsage = !usageRow.isEmpty || !modelRows.isEmpty
+        let hasDetails = hasUsage || !insertionRows.isEmpty
+        // A summarized day recurs if the clock moves back; send again only when it has new totals.
+        let isFirstSummary = try self.insertDedupeKey("daily_summary:\(day)", date: finalizedAt)
+        guard isFirstSummary || hasDetails else { return }
         var properties: [String: Any] = [
             "activity_date": day,
             "activity_kind": activityKind ?? (
@@ -577,7 +580,6 @@ final class AnalyticsDatabase {
             }
         }
 
-        let hasDetails = hasUsage || !insertionRows.isEmpty
         let timestamp = self.middayDate(forDay: day) ?? finalizedAt
         let weekEnd = self.calendar.dateInterval(of: .weekOfYear, for: timestamp)?.end
         try self.enqueue(

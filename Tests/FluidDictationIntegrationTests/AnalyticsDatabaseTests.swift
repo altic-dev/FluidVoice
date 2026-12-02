@@ -567,6 +567,30 @@ final class AnalyticsDatabaseTests: XCTestCase {
         }
     }
 
+    func testUsageOnAlreadySummarizedDayIsStillSent() throws {
+        let database = try self.makeDatabase()
+        let monday = Date(timeIntervalSince1970: 1_736_121_600) // 2025-01-06 UTC
+        let tuesday = monday.addingTimeInterval(24 * 60 * 60)
+
+        try database.recordUsage(mode: .dictation, transcriptionModel: nil, aiModel: nil, at: monday)
+        try database.finalizeDays(before: tuesday)
+
+        // The clock moves back to Monday after it was summarized.
+        try database.recordActivity(.app, at: monday.addingTimeInterval(60))
+        try database.recordUsage(mode: .command, transcriptionModel: nil, aiModel: nil, at: monday.addingTimeInterval(60))
+        try database.finalizeDays(before: tuesday)
+
+        let summaries = try self.events(in: database).filter { $0.name == AnalyticsEvent.dailySummary.rawValue }
+        XCTAssertEqual(summaries.count, 2)
+        XCTAssertTrue(summaries.allSatisfy { $0.properties["activity_date"] as? String == "2025-01-06" })
+        XCTAssertEqual(summaries.compactMap { $0.properties["command_count"] as? Int }.sorted(), [0, 1])
+
+        // Repeat activity alone does not produce another summary.
+        try database.recordActivity(.app, at: monday.addingTimeInterval(120))
+        try database.finalizeDays(before: tuesday)
+        XCTAssertEqual(try self.events(in: database).count, 2)
+    }
+
     func testActivityOnlySummariesWaitForWeekEndWhileDetailedEventsRemainReady() throws {
         let database = try self.makeDatabase()
         let monday = Date(timeIntervalSince1970: 1_736_121_600) // 2025-01-06 UTC
