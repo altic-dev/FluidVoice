@@ -65,7 +65,7 @@ final class InferenceAPIController: LocalAPIRouteHandler {
             return LocalAPI.error("Expected exactly one nonempty file part.", status: 400)
         }
 
-        // Every copy of a repeated field counts; undecodable values are nil and never match "json".
+        /// Every copy of a repeated field counts; undecodable values are nil and never match "json".
         func values(_ name: String) -> [String?] {
             parts.filter { $0.name == name }.map {
                 String(data: $0.data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
