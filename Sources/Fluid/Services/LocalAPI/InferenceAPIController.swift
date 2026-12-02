@@ -33,6 +33,8 @@ final class InferenceAPIController: LocalAPIRouteHandler {
         switch request.path {
         case "/v1/transcribe":
             return await self.transcribe(request)
+        case "/v1/audio/transcriptions":
+            return await self.transcribeOpenAIUpload(request)
         case "/v1/postprocess":
             return await self.postprocess(request)
         default:
@@ -46,17 +48,54 @@ final class InferenceAPIController: LocalAPIRouteHandler {
                 return try await self.transcribeFile(fileURL)
             }
 
-            let temporaryFileURL = try await self.decodeUploadedAudioFile(from: request)
-            do {
-                let response = try await self.transcribeFile(temporaryFileURL)
-                await LocalAPIAudioDecoder.removeTemporaryFile(at: temporaryFileURL)
-                return response
-            } catch {
-                await LocalAPIAudioDecoder.removeTemporaryFile(at: temporaryFileURL)
-                throw error
-            }
+            return try await self.transcribeTemporaryFile(self.decodeUploadedAudioFile(from: request))
         } catch {
             return LocalAPI.error(error.localizedDescription, status: 400)
+        }
+    }
+
+    /// OpenAI-compatible upload: one multipart `file` part. Other form fields (`model`, `language`,
+    /// `keywords[]`, ...) are ignored because FluidVoice transcribes with its selected model and dictionary.
+    private func transcribeOpenAIUpload(_ request: LocalAPI.Request) async -> LocalAPI.Response {
+        guard let parts = try? LocalAPIMultipart.parts(body: request.body, contentType: request.headers["content-type"]) else {
+            return LocalAPI.error("Expected a multipart/form-data body.", status: 400)
+        }
+        let files = parts.filter { $0.name == "file" }
+        guard files.count == 1, let file = files.first, !file.data.isEmpty else {
+            return LocalAPI.error("Expected exactly one nonempty file part.", status: 400)
+        }
+
+        func field(_ name: String) -> String? {
+            parts.last { $0.name == name }
+                .flatMap { String(data: $0.data, encoding: .utf8) }?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let format = field("response_format"), !format.isEmpty, format != "json" {
+            return LocalAPI.error("Only response_format=json is supported.", status: 400)
+        }
+        if field("stream")?.lowercased() == "true" {
+            return LocalAPI.error("Streaming is not supported.", status: 400)
+        }
+
+        do {
+            let fileURL = try await LocalAPIAudioDecoder.temporaryFile(
+                fromAudioData: file.data,
+                suggestedExtension: URL(fileURLWithPath: file.filename ?? "").pathExtension
+            )
+            return try await self.transcribeTemporaryFile(fileURL)
+        } catch {
+            return LocalAPI.error(error.localizedDescription, status: 400)
+        }
+    }
+
+    private func transcribeTemporaryFile(_ fileURL: URL) async throws -> LocalAPI.Response {
+        do {
+            let response = try await self.transcribeFile(fileURL)
+            await LocalAPIAudioDecoder.removeTemporaryFile(at: fileURL)
+            return response
+        } catch {
+            await LocalAPIAudioDecoder.removeTemporaryFile(at: fileURL)
+            throw error
         }
     }
 
