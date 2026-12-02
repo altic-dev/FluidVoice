@@ -50,6 +50,9 @@ final class LocalAPIOpenAITranscriptionTests: XCTestCase {
             (self.contentType, self.body([.file("a.wav", Data([1])), .file("b.wav", Data([2]))]), "Expected exactly one nonempty file part."),
             (self.contentType, self.body([.file("a.wav", Data([1])), .field("response_format", "text")]), "Only response_format=json is supported."),
             (self.contentType, self.body([.file("a.wav", Data([1])), .field("stream", "true")]), "Streaming is not supported."),
+            // A later repeat must not hide an earlier unsupported value.
+            (self.contentType, self.body([.file("a.wav", Data([1])), .field("response_format", "text"), .field("response_format", "json")]), "Only response_format=json is supported."),
+            (self.contentType, self.body([.file("a.wav", Data([1])), .field("stream", "true"), .field("stream", "false")]), "Streaming is not supported."),
         ]
 
         for (contentType, body, message) in cases {

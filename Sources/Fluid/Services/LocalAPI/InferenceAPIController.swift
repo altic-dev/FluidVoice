@@ -65,15 +65,16 @@ final class InferenceAPIController: LocalAPIRouteHandler {
             return LocalAPI.error("Expected exactly one nonempty file part.", status: 400)
         }
 
-        func field(_ name: String) -> String? {
-            parts.last { $0.name == name }
-                .flatMap { String(data: $0.data, encoding: .utf8) }?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+        // Every copy of a repeated field counts; undecodable values are nil and never match "json".
+        func values(_ name: String) -> [String?] {
+            parts.filter { $0.name == name }.map {
+                String(data: $0.data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            }
         }
-        if let format = field("response_format"), !format.isEmpty, format != "json" {
+        if values("response_format").contains(where: { $0 != "json" && $0 != "" }) {
             return LocalAPI.error("Only response_format=json is supported.", status: 400)
         }
-        if field("stream")?.lowercased() == "true" {
+        if values("stream").contains("true") {
             return LocalAPI.error("Streaming is not supported.", status: 400)
         }
 

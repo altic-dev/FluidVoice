@@ -32,12 +32,13 @@ enum LocalAPIMultipart {
             guard let headers = body.range(of: headerEnd, in: headerStart..<body.endIndex),
                   let end = body.range(of: nextDelimiter, in: headers.upperBound..<body.endIndex),
                   let headerText = String(data: body[headerStart..<headers.lowerBound], encoding: .utf8),
-                  let name = self.contentDisposition(in: headerText)["name"]
+                  case let disposition = self.contentDisposition(in: headerText),
+                  let name = disposition["name"]
             else { throw InvalidBody() }
 
             parts.append(Part(
                 name: name,
-                filename: self.contentDisposition(in: headerText)["filename"],
+                filename: disposition["filename"],
                 data: Data(body[headers.upperBound..<end.lowerBound])
             ))
             cursor = end.upperBound
