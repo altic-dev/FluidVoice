@@ -223,6 +223,7 @@ final class FileTranscriptionService: ObservableObject {
         case audioConversionFailed(String)
         case transcriptionFailed(String)
         case fileNotSupported(String)
+        case languageNotSupported(String)
 
         var errorDescription: String? {
             switch self {
@@ -236,6 +237,8 @@ final class FileTranscriptionService: ObservableObject {
                 return "Transcription failed: \(msg)"
             case let .fileNotSupported(msg):
                 return "File format not supported: \(msg)"
+            case let .languageNotSupported(msg):
+                return msg
             }
         }
     }
@@ -260,7 +263,8 @@ final class FileTranscriptionService: ObservableObject {
     /// Transcribe an audio or video file
     /// - Parameters:
     ///   - fileURL: URL to the audio/video file
-    func transcribeFile(_ fileURL: URL) async throws -> TranscriptionResult {
+    ///   - languageID: Language for this file only (a `VoiceEngineLanguage` id); nil keeps the Voice Engine setting.
+    func transcribeFile(_ fileURL: URL, languageID: String? = nil) async throws -> TranscriptionResult {
         guard !self.isTranscribing else {
             throw TranscriptionError.activityInProgress("This file is already being transcribed.")
         }
@@ -288,6 +292,19 @@ final class FileTranscriptionService: ObservableObject {
         }
 
         do {
+            var languagePin: ProviderLanguagePin?
+            if let languageID {
+                let model = SettingsStore.shared.selectedSpeechModel
+                guard let pin = ProviderLanguagePin(languageCode: languageID, model: model, settings: .shared) else {
+                    throw TranscriptionError.languageNotSupported(
+                        VoiceEngineLanguageCatalog.unsupportedLanguageHint(languageID: languageID, model: model)
+                            ?? "The selected model does not support this language."
+                    )
+                }
+                languagePin = pin
+            }
+            defer { languagePin?.restore() }
+
             // Initialize models if not already done (reuses ASRService models)
             if !self.asrService.isAsrReady {
                 try await self.initializeModels()
