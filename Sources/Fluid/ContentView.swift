@@ -4252,7 +4252,9 @@ struct ContentView: View {
     /// clipboard-free insertion path as live dictation. Unlike copy, this never touches the
     /// system clipboard, and unlike reprocess, it pastes the existing text verbatim (no new
     /// history entry, no reformatting). Useful when the original auto-insert dropped the tail.
-    private func pasteLastDictationFromHistory() {
+    /// From the overlay menu it discards an active recording first; from the hotkey it does
+    /// nothing while recording.
+    private func pasteLastDictationFromHistory(trigger: PasteLastRecordingPolicy.Trigger) {
         guard let last = TranscriptionHistoryStore.shared.entries.first else {
             DebugLogger.shared.info("Actions: Paste requested but history is empty", source: "ContentView")
             return
@@ -4280,6 +4282,36 @@ struct ContentView: View {
             Self.isPasteLastInProgress = true
             defer { Self.isPasteLastInProgress = false }
 
+            // Decide before the modifier wait below. Otherwise releasing a held hold-to-talk key
+            // would end the recording normally and deliver its transcript as well as this paste.
+            // The overlay appears before capture finishes starting, so a starting recording counts.
+            switch PasteLastRecordingPolicy.decision(
+                trigger: trigger,
+                isRecording: self.asr.isRunningOrStarting,
+                isStopInFlight: self.processingDictationLifecycleID != nil
+            ) {
+            case .insert:
+                break
+            case .stopRecordingThenInsert:
+                // Same cleanup as discarding a recording with Escape.
+                DebugLogger.shared.info("Actions: stopping active recording before paste", source: "ContentView")
+                await self.asr.stopWithoutTranscription()
+                if self.activeRecordingMode == .edit || self.isRecordingForRewrite {
+                    self.rewriteModeService.clearState()
+                }
+                self.clearActiveRecordingMode()
+                self.cancelPrewarmDictationIfNeeded()
+                self.cancelDictationContextCapture()
+                self.spokenSendAutoStopTask?.cancel()
+                self.spokenSendAutoStopTask = nil
+                self.stopSpokenSendVoiceActivityMonitoring()
+                self.spokenSendCountdownStartedAt = nil
+                self.hotkeyManager?.resetModifierOnlyShortcutTracking(reason: .cancel)
+            case .skip:
+                DebugLogger.shared.info("Actions: Paste skipped - recording active or being processed", source: "ContentView")
+                return
+            }
+
             // The hotkey fires on key-down while its own modifier keys (e.g. ⌘⌃) are still
             // physically held. Synthesizing text in that state makes the target app treat the
             // characters as keyboard shortcuts and drop them, so the paste lands once the keys are
@@ -4291,10 +4323,9 @@ struct ContentView: View {
                 return
             }
 
-            // Re-check here rather than only at the hotkey trigger: the overlay menu entry point
-            // has no pre-check, and the wait above may have elapsed since the trigger fired.
-            guard !self.asr.isRunning else {
-                DebugLogger.shared.info("Actions: Paste skipped - recording in progress", source: "ContentView")
+            // A recording, or its normal stop, may have started while the modifiers were held.
+            guard !self.asr.isRunningOrStarting, self.processingDictationLifecycleID == nil else {
+                DebugLogger.shared.info("Actions: Paste skipped - recording active or being processed", source: "ContentView")
                 return
             }
 
@@ -5201,7 +5232,7 @@ struct ContentView: View {
             self.copyLastDictationFromHistory()
         }
         NotchContentState.shared.onPasteLastRequested = {
-            self.pasteLastDictationFromHistory()
+            self.pasteLastDictationFromHistory(trigger: .overlayMenu)
         }
         NotchContentState.shared.onRetryTextDeliveryRequested = { transcript in
             Task { @MainActor in
@@ -5312,7 +5343,7 @@ struct ContentView: View {
 
         // Re-insert the most recent transcription on demand (no clipboard involved).
         self.hotkeyManager?.setPasteLastTranscriptionCallback {
-            self.pasteLastDictationFromHistory()
+            self.pasteLastDictationFromHistory(trigger: .hotkey)
         }
 
         // Monitor initialization status
