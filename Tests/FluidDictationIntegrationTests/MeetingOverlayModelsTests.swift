@@ -5,6 +5,31 @@ import Foundation
 import SwiftUI
 import XCTest
 
+final class MeetingOverlayAudioLevelTests: XCTestCase {
+    func testWaveformUsesTheLoudestRecentTrack() {
+        let now = Date(timeIntervalSince1970: 100)
+        var microphone = MeetingTrackHealth.waiting
+        microphone.status = .healthy
+        microphone.lastSampleAt = now
+        var applicationAudio = microphone
+        applicationAudio.level = 0.5
+        var tracks: [MeetingAudioTrackKind: MeetingTrackHealth] = [.microphone: microphone, .applicationAudio: applicationAudio]
+
+        XCTAssertEqual(MeetingOverlayAudioLevel.current(in: [:], at: now), 0)
+        XCTAssertEqual(MeetingOverlayAudioLevel.current(in: tracks, at: now), 0.5)
+
+        microphone.level = 0.75
+        tracks[.microphone] = microphone
+        XCTAssertEqual(MeetingOverlayAudioLevel.current(in: tracks, at: now), 0.75)
+
+        microphone.level = 0.25
+        microphone.lastSampleAt = now.addingTimeInterval(1)
+        tracks[.microphone] = microphone
+        XCTAssertEqual(MeetingOverlayAudioLevel.current(in: tracks, at: now.addingTimeInterval(1)), 0.25)
+        XCTAssertEqual(MeetingOverlayAudioLevel.current(in: tracks, at: now.addingTimeInterval(2)), 0)
+    }
+}
+
 final class MeetingOverlayGeometryTests: XCTestCase {
     private let pill = MeetingOverlayPresentation.pill.visibleSize
     private let captions = MeetingOverlayPresentation.captions.visibleSize

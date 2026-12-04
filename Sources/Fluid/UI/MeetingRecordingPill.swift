@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// Small always-on-top overlay shown automatically while a meeting is recording: live mic level and a
+/// Small always-on-top overlay shown automatically while a meeting is recording: live audio level and a
 /// stop button, visible even when FluidVoice is buried under the meeting app.
 @MainActor
 final class MeetingRecordingPillController: ObservableObject {
@@ -379,10 +379,6 @@ struct MeetingRecordingPillContent: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isStopping = false
 
-    private var microphoneLevel: Float {
-        self.coordinator.trackHealth[.microphone]?.level ?? 0
-    }
-
     private var isRecordingActive: Bool {
         MeetingOverlayVisibility.isVisible(for: self.coordinator.state)
     }
@@ -423,10 +419,15 @@ struct MeetingRecordingPillContent: View {
 
             // The waveform makes room for the close button; the stop button never moves.
             HStack(spacing: 0) {
-                MeetingRecordingLevelBars(level: self.microphoneLevel, animated: !self.reduceMotion)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.leading, self.pill.isPillHovered ? 26 : 8)
-                    .allowsHitTesting(false)
+                TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                    MeetingRecordingLevelBars(
+                        level: MeetingOverlayAudioLevel.current(in: self.coordinator.trackHealth, at: .now),
+                        animated: !self.reduceMotion
+                    )
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.leading, self.pill.isPillHovered ? 26 : 8)
+                .allowsHitTesting(false)
 
                 self.stopButton
             }
@@ -581,7 +582,7 @@ private final class MeetingPillInteractionView: NSView {
     }
 }
 
-/// Five bars scaled by the published mic level; center-weighted so it reads as a waveform.
+/// Center-weighted bars scaled by the current meeting audio level.
 private struct MeetingRecordingLevelBars: View {
     let level: Float
     let animated: Bool
