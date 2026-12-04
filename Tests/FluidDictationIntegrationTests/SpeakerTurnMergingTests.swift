@@ -2692,13 +2692,16 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         XCTAssertEqual(completed.calendarLinkDeclined, true)
     }
 
-    func testRecordingWithoutCallOnlyOffersMeeting() async throws {
+    func testRecordingWithoutCallOffersMeetingThenLinksItAtStop() async throws {
         let provider = FakeCalendarProvider(events: [try self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25)])
         let harness = self.makeHarness(calendarProvider: provider, calendarEnabled: true, call: nil)
         _ = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
         try await self.waitForCalendar { harness.coordinator.calendarChoices.count == 1 }
+        XCTAssertNil(harness.coordinator.activeSession?.calendarLink)
         let completed = try await harness.coordinator.stopAndTranscribe()
-        XCTAssertNil(completed.calendarLink)
+        XCTAssertEqual(completed.calendarLink?.event.id, "Design review")
+        XCTAssertEqual(completed.calendarLink?.source, .automatic)
+        XCTAssertEqual(completed.title, "Design review")
     }
 
     func testMeetingOnAnotherServiceIsOnlyOffered() async throws {

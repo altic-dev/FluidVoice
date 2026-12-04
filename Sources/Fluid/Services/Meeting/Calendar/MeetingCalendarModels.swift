@@ -1,13 +1,15 @@
+import CryptoKit
 import Foundation
 
 nonisolated enum MeetingCalendarResponse: String, Codable {
     case accepted, declined, tentative, pending, unknown
 }
 
+/// Saved with the meeting, so it keeps names only: no email addresses reach the manifest.
 nonisolated struct MeetingCalendarAttendee: Codable, Equatable, Identifiable {
+    /// A digest of the invite address, enough to merge one person's organizer and attendee rows.
     var id: String
     var displayName: String
-    var email: String?
     var isCurrentUser: Bool
     var isOrganizer: Bool
     var response: MeetingCalendarResponse
@@ -27,11 +29,9 @@ nonisolated struct MeetingCalendarAttendee: Codable, Equatable, Identifiable {
         guard let displayName = usableName.isEmpty ? email.map(Self.name(fromEmail:)) : usableName,
               !displayName.isEmpty
         else { return nil }
-        guard let id = email.map({ "email:\($0)" }) ?? (rawURL.isEmpty ? nil : "calendar:\(rawURL.lowercased())")
-        else { return nil }
-        self.id = id
+        guard let key = email ?? (rawURL.isEmpty ? nil : rawURL.lowercased()) else { return nil }
+        self.id = SHA256.hash(data: Data(key.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
         self.displayName = displayName
-        self.email = email
         self.isCurrentUser = isCurrentUser
         self.isOrganizer = isOrganizer
         self.response = response

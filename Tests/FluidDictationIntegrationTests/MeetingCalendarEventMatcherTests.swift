@@ -72,15 +72,28 @@ final class MeetingCalendarEventMatcherTests: XCTestCase {
         XCTAssertEqual(self.match([declined]), .none)
     }
 
-    func testWithoutCallEvidenceMeetingIsOnlyOffered() {
-        let sync = self.event("sync", start: -5, end: 25)
+    func testWithoutCallEvidenceMeetingIsOfferedUntilStop() {
+        let sync = self.event("sync", start: -5, end: 25, links: [])
         XCTAssertEqual(self.match([sync], call: nil), .choices([sync]))
-        XCTAssertEqual(self.match([sync], endMinutes: 30, call: nil), .choices([sync]))
+        XCTAssertEqual(self.match([sync], endMinutes: 30, call: nil), .matched(sync))
+    }
+
+    func testWithoutCallEvidenceStopPicksDominantOverlap() {
+        let first = self.event("first", start: -28, end: 2, links: [])
+        let second = self.event("second", start: 2, end: 32, links: [])
+        XCTAssertEqual(self.match([first, second], endMinutes: 30, call: nil), .matched(second))
+    }
+
+    func testWithoutCallEvidenceStopKeepsAskingWhenOverlapIsEven() {
+        let first = self.event("first", start: -15, end: 20, links: [])
+        let second = self.event("second", start: 0, end: 30, links: [])
+        XCTAssertEqual(self.match([first, second], endMinutes: 30, call: nil), .choices([first, second]))
     }
 
     func testMeetingOnAnotherServiceIsOnlyOffered() {
         let meet = self.event("meet", start: -5, end: 25, links: [Self.meetRoom])
         XCTAssertEqual(self.match([meet]), .choices([meet]))
+        XCTAssertEqual(self.match([meet], endMinutes: 30), .choices([meet]))
     }
 
     func testRoomLinkPicksTheJoinedMeetingAmongOverlaps() {
@@ -97,6 +110,7 @@ final class MeetingCalendarEventMatcherTests: XCTestCase {
     func testMeetingWithoutReadableLinkIsOffered() {
         let sync = self.event("sync", start: -5, end: 25, links: [])
         XCTAssertEqual(self.match([sync]), .choices([sync]))
+        XCTAssertEqual(self.match([sync], endMinutes: 30), .matched(sync))
     }
 
     func testOverlappingMeetingsOnTheServiceAskTheUser() {
@@ -193,11 +207,12 @@ final class MeetingCalendarEventMatcherTests: XCTestCase {
         XCTAssertNil(MeetingCallLink(host: "example.com", path: "/j/1"))
     }
 
-    func testAttendeeFallsBackToNameFromEmail() {
+    func testAttendeeFallsBackToNameFromEmailAndSavesNoAddress() throws {
         let attendee = MeetingCalendarAttendee(url: "mailto:Jane.Doe+work@Example.com", name: nil, isCurrentUser: false, isOrganizer: false, response: .pending)
         XCTAssertEqual(attendee?.displayName, "Jane Doe")
-        XCTAssertEqual(attendee?.email, "jane.doe+work@example.com")
-        XCTAssertEqual(attendee?.id, "email:jane.doe+work@example.com")
+        let saved = try XCTUnwrap(String(bytes: JSONEncoder().encode(XCTUnwrap(attendee)), encoding: .utf8))
+        XCTAssertFalse(saved.contains("@"), saved)
+        XCTAssertFalse(saved.lowercased().contains("jane.doe"), saved)
     }
 
     func testAttendeeWithoutNameOrEmailIsDropped() {
