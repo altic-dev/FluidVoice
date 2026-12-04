@@ -209,6 +209,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     private let calendarProvider: any MeetingCalendarProviding
     private let isCalendarEnabled: @MainActor () -> Bool
     private let readCallLink: @MainActor (MeetingApplicationIdentity) async -> MeetingCallLink?
+    private let detectedCallApplication: @MainActor () -> MeetingApplicationIdentity?
     /// Seconds after recording starts to look again when no meeting was found: an invite made
     /// just before the call may not have synced to this Mac yet.
     private let calendarRetryDelays: [TimeInterval]
@@ -225,6 +226,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         calendarProvider: any MeetingCalendarProviding = EventKitMeetingCalendarProvider(),
         isCalendarEnabled: @escaping @MainActor () -> Bool = { SettingsStore.shared.meetingCalendarEnabled },
         readCallLink: @escaping @MainActor (MeetingApplicationIdentity) async -> MeetingCallLink? = { await MeetingCallLinkReader.read($0) },
+        detectedCallApplication: @escaping @MainActor () -> MeetingApplicationIdentity? = { nil },
         calendarRetryDelays: [TimeInterval] = [20, 60, 180]
     ) {
         self.store = store
@@ -238,6 +240,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.calendarProvider = calendarProvider
         self.isCalendarEnabled = isCalendarEnabled
         self.readCallLink = readCallLink
+        self.detectedCallApplication = detectedCallApplication
         self.calendarRetryDelays = calendarRetryDelays
     }
 
@@ -2575,9 +2578,7 @@ extension MeetingSessionCoordinator {
         Task { @MainActor [weak self] in
             guard let self else { return }
             var call: MeetingCallLink?
-            if session.mode.capturesComputerAudio, let application = session.capturedApplication {
-                call = await self.readCallLink(application)
-            }
+            var savedCall: MeetingCallLink?
             var waited: TimeInterval = 0
             for attempt in 0...self.calendarRetryDelays.count {
                 if attempt > 0 {
@@ -2585,6 +2586,8 @@ extension MeetingSessionCoordinator {
                     try? await Task.sleep(nanoseconds: UInt64(max(0, delay - waited) * 1_000_000_000))
                     waited = delay
                 }
+                // Detection can confirm a call after recording starts, so a missing call is read again.
+                if call == nil { call = await self.currentCall(for: session) }
                 let (events, order) = await self.calendarEvents(start: session.startedAt, end: nil)
                 guard self.canLinkCalendarEvent(to: session.id) else { return }
                 let match = MeetingCalendarEventMatcher.match(
@@ -2598,19 +2601,28 @@ extension MeetingSessionCoordinator {
                     source: "Calendar"
                 )
                 switch match {
-                case .none:
-                    if attempt == 0 { await self.saveCalendarContext(call: call, event: nil, sessionID: session.id) }
                 case let .matched(event):
                     await self.saveCalendarContext(call: call, event: event, sessionID: session.id)
+                    if self.activeSession?.calendarLink != nil { self.calendarChoices = [] }
                     return
-                case let .choices(events):
-                    await self.saveCalendarContext(call: call, event: nil, sessionID: session.id)
+                case .none, .choices:
+                    if call != savedCall {
+                        await self.saveCalendarContext(call: call, event: nil, sessionID: session.id)
+                        savedCall = call
+                    }
                     guard self.canLinkCalendarEvent(to: session.id) else { return }
-                    self.calendarChoices = events
-                    return
+                    if case let .choices(events) = match { self.calendarChoices = events }
                 }
             }
         }
+    }
+
+    /// A recording of all computer audio has no captured app, so the call auto-detection confirmed stands in.
+    private func currentCall(for session: MeetingSession) async -> MeetingCallLink? {
+        guard session.mode.capturesComputerAudio,
+              let application = session.capturedApplication ?? self.detectedCallApplication()
+        else { return nil }
+        return await self.readCallLink(application)
     }
 
     /// A link missed here is retried when processing finishes.
@@ -2668,16 +2680,23 @@ extension MeetingSessionCoordinator {
 
     private func finalizeCalendarContext(_ session: inout MeetingSession) async {
         self.calendarChoices = []
-        guard session.calendarLink == nil, session.calendarLinkDeclined != true, self.isCalendarEnabled() else { return }
+        // A meeting the user picked stays; one the app picked while recording is checked against the full recording.
+        guard session.calendarLink?.source != .user, session.calendarLinkDeclined != true, self.isCalendarEnabled() else { return }
         let (events, order) = await self.calendarEvents(start: session.startedAt, end: session.endedAt)
-        if case let .matched(event) = MeetingCalendarEventMatcher.match(
+        let match = MeetingCalendarEventMatcher.match(
             events: events,
             recordingStart: session.startedAt,
             recordingEnd: session.endedAt,
             call: session.callLink,
             calendarOrder: order
-        ) {
-            session.linkCalendarEvent(event, source: .automatic)
+        )
+        if case let .matched(event) = match {
+            if event.id != session.calendarLink?.event.id { session.linkCalendarEvent(event, source: .automatic) }
+        } else if let linked = session.calendarLink?.event, let end = session.endedAt,
+                  MeetingCalendarEventMatcher.overlap(linked, start: session.startedAt, end: end) == 0
+        {
+            // Linked as it was about to start, but the recording ended first.
+            session.unlinkCalendarEvent(declined: false)
         }
     }
 }

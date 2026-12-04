@@ -2692,16 +2692,47 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         XCTAssertEqual(completed.calendarLinkDeclined, true)
     }
 
-    func testRecordingWithoutCallOffersMeetingThenLinksItAtStop() async throws {
+    func testRecordingWithoutCallLinksTheOnlyMeetingRightAway() async throws {
         let provider = FakeCalendarProvider(events: [try self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25)])
         let harness = self.makeHarness(calendarProvider: provider, calendarEnabled: true, call: nil)
         _ = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
-        try await self.waitForCalendar { harness.coordinator.calendarChoices.count == 1 }
-        XCTAssertNil(harness.coordinator.activeSession?.calendarLink)
+        try await self.waitForCalendar { harness.coordinator.activeSession?.calendarLink != nil }
+        XCTAssertEqual(harness.coordinator.activeSession?.calendarLink?.source, .automatic)
+        XCTAssertTrue(harness.coordinator.calendarChoices.isEmpty)
         let completed = try await harness.coordinator.stopAndTranscribe()
         XCTAssertEqual(completed.calendarLink?.event.id, "Design review")
-        XCTAssertEqual(completed.calendarLink?.source, .automatic)
         XCTAssertEqual(completed.title, "Design review")
+    }
+
+    func testMeetingThatNeverStartedIsUnlinkedAtStop() async throws {
+        let provider = FakeCalendarProvider(events: [try self.calendarEvent("Later sync", startMinutes: 4, endMinutes: 30)])
+        let harness = self.makeHarness(calendarProvider: provider, calendarEnabled: true, call: nil)
+        let session = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
+        try await self.waitForCalendar { harness.coordinator.activeSession?.calendarLink != nil }
+        let completed = try await harness.coordinator.stopAndTranscribe()
+        XCTAssertNil(completed.calendarLink)
+        XCTAssertEqual(completed.title, session.title)
+    }
+
+    func testAllComputerAudioUsesTheDetectedCallAmongOverlaps() async throws {
+        let meet = MeetingCallLink(service: .googleMeet, room: "abc-defg-hij")
+        let provider = FakeCalendarProvider(events: [
+            try self.calendarEvent("Meet review", startMinutes: -10, endMinutes: 20, link: meet),
+            try self.calendarEvent("Zoom sync", startMinutes: 0, endMinutes: 30),
+        ])
+        let harness = self.makeHarness(
+            calendarProvider: provider,
+            calendarEnabled: true,
+            detectedCall: MeetingApplicationIdentity(bundleIdentifier: "us.zoom.xos", processID: 321, displayName: "Zoom")
+        )
+        var configuration = self.automaticallyTitledConfiguration()
+        configuration.mode = .systemAudio
+        configuration.application = nil
+        _ = try await harness.coordinator.startRecording(configuration: configuration)
+        try await self.waitForCalendar { harness.coordinator.activeSession?.calendarLink != nil }
+        XCTAssertEqual(harness.coordinator.activeSession?.calendarLink?.event.id, "Zoom sync")
+        XCTAssertEqual(harness.coordinator.activeSession?.callLink, MeetingCallLink(service: .zoom))
+        _ = try await harness.coordinator.stopAndTranscribe()
     }
 
     func testMeetingOnAnotherServiceIsOnlyOffered() async throws {
@@ -2736,6 +2767,7 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         calendarProvider: any MeetingCalendarProviding = FakeCalendarProvider(events: []),
         calendarEnabled: Bool = false,
         call: MeetingCallLink? = MeetingCallLink(service: .zoom),
+        detectedCall: MeetingApplicationIdentity? = nil,
         calendarRetryDelays: [TimeInterval] = [20, 60, 180]
     ) -> MeetingCoordinatorHarness {
         let store = FakeMeetingSessionStore(failingSaveState: failingSaveState)
@@ -2755,6 +2787,7 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
                 calendarProvider: calendarProvider,
                 isCalendarEnabled: { calendarEnabled },
                 readCallLink: { _ in call },
+                detectedCallApplication: { detectedCall },
                 calendarRetryDelays: calendarRetryDelays
             ),
             store: store,

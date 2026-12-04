@@ -18,7 +18,7 @@ nonisolated enum MeetingCalendarMatch: Equatable {
 /// Links a recording to the meeting the call itself shows was joined: the same room link,
 /// or for a desktop app that hides its room, the only invite on that app's service.
 /// When the call proves nothing (an in-room meeting, a phone call, an invite without a call link),
-/// a stopped recording links to the meeting it clearly overlapped instead.
+/// it links the only meeting underway, or once stopped, the meeting the recording clearly overlapped.
 /// Calendar order only settles a tie between meetings that equally match the call.
 nonisolated enum MeetingCalendarEventMatcher {
     static let earlyStart: TimeInterval = 5 * 60
@@ -42,7 +42,7 @@ nonisolated enum MeetingCalendarEventMatcher {
         )
         guard !eligible.isEmpty else { return .none }
         guard let call else {
-            return self.clearestOverlap(eligible, start: recordingStart, end: recordingEnd).map { .matched($0) }
+            return self.clearestFit(eligible, start: recordingStart, end: recordingEnd).map { .matched($0) }
                 ?? .choices(eligible)
         }
 
@@ -59,20 +59,21 @@ nonisolated enum MeetingCalendarEventMatcher {
         }
         // Nothing proves which meeting was joined, so every meeting underway stays offered.
         let possible = eligible.filter { self.mightBeJoined($0, call: call) }
-        if let event = self.clearestOverlap(possible, start: recordingStart, end: recordingEnd) {
+        if let event = self.clearestFit(possible, start: recordingStart, end: recordingEnd) {
             return .matched(event)
         }
         return .choices(possible.isEmpty ? eligible : possible)
     }
 
-    /// Once the recording has stopped: the only meeting it overlapped, or one it overlapped at least
-    /// twice as long as any other. When a call was seen, meetings linked to a different call are left out first.
-    private static func clearestOverlap(
+    /// While recording, the only candidate; once stopped, the only one the recording overlapped, or one it
+    /// overlapped at least twice as long as any other. When a call was seen, meetings linked to a different call
+    /// are left out first.
+    private static func clearestFit(
         _ events: [MeetingCalendarEvent],
         start: Date,
         end: Date?
     ) -> MeetingCalendarEvent? {
-        guard let end else { return nil }
+        guard let end else { return events.count == 1 ? events[0] : nil }
         if events.count == 1 { return self.overlap(events[0], start: start, end: end) > 0 ? events[0] : nil }
         return self.dominant(events, start: start, end: end)
     }
@@ -135,7 +136,7 @@ nonisolated enum MeetingCalendarEventMatcher {
         return ranked[0].event
     }
 
-    private static func overlap(_ event: MeetingCalendarEvent, start: Date, end: Date) -> TimeInterval {
+    static func overlap(_ event: MeetingCalendarEvent, start: Date, end: Date) -> TimeInterval {
         max(0, min(event.end, end).timeIntervalSince(max(event.start, start)))
     }
 }

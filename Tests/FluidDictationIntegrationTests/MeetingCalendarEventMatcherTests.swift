@@ -72,10 +72,22 @@ final class MeetingCalendarEventMatcherTests: XCTestCase {
         XCTAssertEqual(self.match([declined]), .none)
     }
 
-    func testWithoutCallEvidenceMeetingIsOfferedUntilStop() {
+    func testWithoutCallEvidenceTheOnlyMeetingIsLinkedRightAway() {
         let sync = self.event("sync", start: -5, end: 25, links: [])
-        XCTAssertEqual(self.match([sync], call: nil), .choices([sync]))
+        XCTAssertEqual(self.match([sync], call: nil), .matched(sync))
         XCTAssertEqual(self.match([sync], endMinutes: 30, call: nil), .matched(sync))
+    }
+
+    func testWithoutCallEvidenceOverlappingMeetingsWaitForStop() {
+        let first = self.event("first", start: -28, end: 2, links: [])
+        let second = self.event("second", start: 2, end: 32, links: [])
+        XCTAssertEqual(self.match([first, second], call: nil), .choices([first, second]))
+    }
+
+    func testStopDropsMeetingThatNeverStarted() {
+        let soon = self.event("soon", start: 4, end: 30, links: [])
+        XCTAssertEqual(self.match([soon], call: nil), .matched(soon))
+        XCTAssertEqual(self.match([soon], endMinutes: 2, call: nil), .choices([soon]))
     }
 
     func testWithoutCallEvidenceStopPicksDominantOverlap() {
@@ -107,10 +119,22 @@ final class MeetingCalendarEventMatcherTests: XCTestCase {
         XCTAssertEqual(self.match([other], call: Self.meetRoom), .choices([other]))
     }
 
-    func testMeetingWithoutReadableLinkIsOffered() {
+    func testLoneMeetingWithoutReadableLinkIsLinked() {
         let sync = self.event("sync", start: -5, end: 25, links: [])
-        XCTAssertEqual(self.match([sync]), .choices([sync]))
+        XCTAssertEqual(self.match([sync]), .matched(sync))
         XCTAssertEqual(self.match([sync], endMinutes: 30), .matched(sync))
+    }
+
+    func testServiceCallPicksItsMeetingAmongOverlaps() {
+        let meet = self.event("meet", start: -10, end: 20, links: [Self.meetRoom])
+        let zoom = self.event("zoom", start: 0, end: 30)
+        XCTAssertEqual(self.match([meet, zoom]), .matched(zoom))
+    }
+
+    func testCallRulesOutMeetingOnAnotherServiceLeavingTheUnlinkedOne() {
+        let meet = self.event("meet", start: -10, end: 20, links: [Self.meetRoom])
+        let room = self.event("room", start: 0, end: 30, links: [])
+        XCTAssertEqual(self.match([meet, room]), .matched(room))
     }
 
     func testOverlappingMeetingsOnTheServiceAskTheUser() {
