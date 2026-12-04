@@ -342,7 +342,7 @@ FluidVoice is **local-first**. Your voice, audio, and transcribed text never lea
 
 ### What's Collected
 
-FluidVoice records one anonymous activity signal per local day and uploads the week's buffered signals together after the week ends. Detailed anonymous analytics are enabled by default and can be disabled at any time from `Settings → Share Detailed Anonymous Analytics`; when disabled, only the weekly activity batch is sent.
+FluidVoice records one anonymous activity signal per local day and uploads the week's buffered signals together after the week ends. Detailed anonymous analytics are enabled by default and can be disabled at any time from `Settings → Share Detailed Anonymous Analytics`; when enabled, a day's activity signal is sent the next day together with that day's detailed totals. When disabled, only the weekly activity batch is sent.
 
 **Daily activity:**
 
@@ -352,7 +352,7 @@ FluidVoice records one anonymous activity signal per local day and uploads the w
 
 - Daily feature and model usage totals
 - Onboarding progress
-- Model download starts and high-level outcomes
+- Model download outcomes and durations
 
 **Not Collected:**
 
