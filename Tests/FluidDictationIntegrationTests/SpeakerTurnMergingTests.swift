@@ -2759,13 +2759,33 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         _ = try await harness.coordinator.stopAndTranscribe()
     }
 
+    func testDisconnectingCalendarStopsRetries() async throws {
+        let provider = FakeCalendarProvider(events: [
+            try self.calendarEvent("First", startMinutes: -28, endMinutes: 2),
+            try self.calendarEvent("Second", startMinutes: 2, endMinutes: 32),
+        ])
+        var enabled = true
+        let harness = self.makeHarness(calendarProvider: provider, calendarEnabled: enabled, calendarRetryDelays: [0.2])
+        _ = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
+        try await self.waitForCalendar { harness.coordinator.calendarChoices.count == 2 }
+
+        enabled = false
+        provider.events = [try self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25)]
+        try await self.waitForCalendar { harness.coordinator.calendarChoices.isEmpty }
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(provider.readCount, 1)
+        XCTAssertNil(harness.coordinator.activeSession?.calendarLink)
+        let completed = try await harness.coordinator.stopAndTranscribe()
+        XCTAssertNil(completed.calendarLink)
+    }
+
     private func makeHarness(
         blockStart: Bool = false,
         blockStop: Bool = false,
         failStop: Bool = false,
         failingSaveState: MeetingSessionState? = nil,
         calendarProvider: any MeetingCalendarProviding = FakeCalendarProvider(events: []),
-        calendarEnabled: Bool = false,
+        calendarEnabled: @autoclosure @escaping @MainActor () -> Bool = false,
         call: MeetingCallLink? = MeetingCallLink(service: .zoom),
         detectedCall: MeetingApplicationIdentity? = nil,
         calendarRetryDelays: [TimeInterval] = [20, 60, 180]
@@ -2785,7 +2805,7 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
                 processing: processing,
                 audioArbiter: arbiter,
                 calendarProvider: calendarProvider,
-                isCalendarEnabled: { calendarEnabled },
+                isCalendarEnabled: calendarEnabled,
                 readCallLink: { _ in call },
                 detectedCallApplication: { detectedCall },
                 calendarRetryDelays: calendarRetryDelays

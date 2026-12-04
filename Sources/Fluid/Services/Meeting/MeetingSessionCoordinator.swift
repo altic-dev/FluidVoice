@@ -2568,7 +2568,7 @@ extension MeetingSessionCoordinator {
 
     private func canLinkCalendarEvent(to sessionID: MeetingSessionID) -> Bool {
         guard let session = self.activeSession, session.id == sessionID, self.isRecording else { return false }
-        return session.calendarLink == nil && session.calendarLinkDeclined != true
+        return session.calendarLink == nil && session.calendarLinkDeclined != true && self.isCalendarEnabled()
     }
 
     /// Runs beside capture so a slow calendar read can never delay recording.
@@ -2586,10 +2586,18 @@ extension MeetingSessionCoordinator {
                     try? await Task.sleep(nanoseconds: UInt64(max(0, delay - waited) * 1_000_000_000))
                     waited = delay
                 }
+                // The user can disconnect Calendar mid-recording, and macOS access stays granted.
+                guard self.isCalendarEnabled() else {
+                    self.calendarChoices = []
+                    return
+                }
                 // Detection can confirm a call after recording starts, so a missing call is read again.
                 if call == nil { call = await self.currentCall(for: session) }
                 let (events, order) = await self.calendarEvents(start: session.startedAt, end: nil)
-                guard self.canLinkCalendarEvent(to: session.id) else { return }
+                guard self.canLinkCalendarEvent(to: session.id) else {
+                    if !self.isCalendarEnabled() { self.calendarChoices = [] }
+                    return
+                }
                 let match = MeetingCalendarEventMatcher.match(
                     events: events,
                     recordingStart: session.startedAt,
