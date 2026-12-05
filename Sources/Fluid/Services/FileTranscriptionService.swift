@@ -44,6 +44,9 @@ nonisolated struct SpeakerLabelingCoverage: Equatable {
 }
 
 nonisolated enum SpeakerLabeledTranscriptionPolicy {
+    /// Largest share of diarized audio that may come back without text while labels are kept.
+    static let maxSkippedRatio = 0.25
+
     static func transcribeChunks(
         _ ranges: [SpeakerTranscriptGap],
         operation: (SpeakerTranscriptGap) async throws -> SpeakerChunkTranscription?
@@ -85,10 +88,9 @@ nonisolated enum SpeakerLabeledTranscriptionPolicy {
             gaps: gaps,
             diarizedDurationSeconds: diarizedDurationSeconds
         )
-        guard coverage.maxGapDurationSeconds <= 5 else { return false }
-
-        let allowedSkippedDuration = min(30, diarizedDurationSeconds * 0.01)
-        return coverage.skippedDurationSeconds <= allowedSkippedDuration
+        // Gaps are reported to the user through `limitationNotice`, so labels survive
+        // them. Only a file that is mostly without text falls back to the plain transcript.
+        return coverage.skippedRatio <= self.maxSkippedRatio
     }
 
     static func coverage(
@@ -134,7 +136,7 @@ nonisolated enum SpeakerLabeledTranscriptionPolicy {
         guard !gaps.isEmpty else { return nil }
         let noun = gaps.count == 1 ? "section" : "sections"
         let duration = gaps.reduce(0) { $0 + $1.durationSeconds }
-        return "Speaker labels were kept, but \(gaps.count) short audio \(noun) totaling \(String(format: "%.1f", duration)) seconds produced no text."
+        return "Speaker labels were kept, but \(gaps.count) audio \(noun) totaling \(String(format: "%.1f", duration)) seconds produced no text."
     }
 
     static func assembleTurns(_ turns: [SpeakerRecognizedTurn]) -> SpeakerLabeledTranscript? {
