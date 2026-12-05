@@ -492,6 +492,8 @@ struct MeetingResultCanvas: View {
     @State private var copied = false
     @State private var copyRevision = 0
     @State private var documentSection: MeetingDocumentSection = .transcript
+    @State private var isTitleScrolledOff = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Naming is reached by clicking a speaker's name, so the sheet opens on the one clicked.
     private func presentAssignSpeakers(focusing speakerID: SessionSpeakerID?) {
@@ -510,6 +512,10 @@ struct MeetingResultCanvas: View {
 
     private var speakerTints: [SessionSpeakerID: Color] {
         MeetingSpeakerPalette.tints(for: self.session.activeSpeakers)
+    }
+
+    private var canPlayAudio: Bool {
+        self.session.retention.audioDeletedAt == nil && self.session.hasFinalizedAudio && self.isQuiescent
     }
 
     private var hasEchoSegments: Bool {
@@ -553,6 +559,7 @@ struct MeetingResultCanvas: View {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xxl) {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                     self.documentHeader(hasText: !visibleSegments.isEmpty)
+                        .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).maxY < 0 } action: { self.isTitleScrolledOff = $0 }
                     MeetingDocumentTabs(selection: self.$documentSection)
                 }
 
@@ -574,78 +581,91 @@ struct MeetingResultCanvas: View {
                     if self.session.hasIncompleteTranscriptCoverage {
                         MeetingAudioTranscriptNotice(text: "Transcription may be incomplete.")
                     }
-                    if !activeSpeakers.isEmpty {
-                        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                            self.speakerStrip(activeSpeakers)
-                            if self.session.state == .completed,
+                    LazyVStack(alignment: .leading, spacing: self.theme.metrics.spacing.xxl, pinnedViews: [.sectionHeaders]) {
+                        Section {
+                            if !activeSpeakers.isEmpty, self.session.state == .completed,
                                let note = Self.speakerAccuracyNote(speakerCount: self.session.activeSpeakers.count)
                             {
                                 self.speakerAccuracyNoteView(note, speakerCount: self.session.activeSpeakers.count)
+                                    // Cancels the stack spacing so the note stays attached to the strip, as before pinning.
+                                    .padding(.top, -self.theme.metrics.spacing.xxl)
                             }
-                        }
-                    }
-
-                    if let errorMessage = self.playback.errorMessage {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle")
-                            .font(self.theme.typography.caption)
-                            .foregroundStyle(self.theme.palette.warning)
-                    }
-                    if visibleSegments.isEmpty {
-                        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                            Text("No transcript text")
-                                .font(self.theme.typography.bodyStrong)
-                                .foregroundStyle(self.theme.palette.primaryText)
-                            Text(self.emptyTranscriptDescription)
-                                .font(self.theme.typography.body)
-                                .foregroundStyle(self.theme.palette.secondaryText)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(.vertical, self.theme.metrics.spacing.sm)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        LazyVStack(alignment: .leading, spacing: self.theme.metrics.spacing.xxl) {
-                            ForEach(rows, id: \.segment.id) { row in
-                                MeetingTranscriptSegmentRow(
-                                    segment: row.segment,
-                                    speakerName: MeetingTranscriptExporter.speakerLabel(
-                                        for: row.segment,
-                                        in: self.session,
-                                        speakerNames: speakerNames
-                                    ),
-                                    speakerTint: row.segment.speakerID.flatMap { self.speakerTints[$0] },
-                                    onNameUnknown: {
-                                        self.pendingNameUnknownSegmentID = row.segment.id
-                                        self.pendingUnknownSpeakerName = ""
-                                    },
-                                    isLocalUser: row.isLocal,
-                                    reassignTargets: activeSpeakers.filter { $0.id != row.segment.speakerID },
-                                    isQuiescent: self.isQuiescent,
-                                    onReassign: { speakerID in self.onReassignSegment(row.segment.id, speakerID) },
-                                    canPlayAudio: self.session.retention.audioDeletedAt == nil && self.session.hasFinalizedAudio && self.isQuiescent,
-                                    isAudioExpanded: self.playback.activeSegmentID == row.segment.id,
-                                    playback: self.playback,
-                                    isLoadingAudio: self.playback.activeSegmentID == row.segment.id && self.playback.isLoading,
-                                    onPlayAudio: { self.playback.toggle(sessionID: self.session.id, segmentID: row.segment.id) },
-                                    isEditingText: self.isQuiescent && self.pendingEditedSegment?.id == row.segment.id,
-                                    onEditText: { if self.isQuiescent { self.pendingEditedSegment = row.segment } },
-                                    onSaveText: { text in
-                                        guard let editing = self.pendingEditedSegment, editing.id == row.segment.id else {
-                                            return "This paragraph is no longer being edited."
+                            if let errorMessage = self.playback.errorMessage {
+                                Label(errorMessage, systemImage: "exclamationmark.triangle")
+                                    .font(self.theme.typography.caption)
+                                    .foregroundStyle(self.theme.palette.warning)
+                            }
+                            if visibleSegments.isEmpty {
+                                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                                    Text("No transcript text")
+                                        .font(self.theme.typography.bodyStrong)
+                                        .foregroundStyle(self.theme.palette.primaryText)
+                                    Text(self.emptyTranscriptDescription)
+                                        .font(self.theme.typography.body)
+                                        .foregroundStyle(self.theme.palette.secondaryText)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .padding(.vertical, self.theme.metrics.spacing.sm)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            } else {
+                                ForEach(rows, id: \.segment.id) { row in
+                                    MeetingTranscriptSegmentRow(
+                                        segment: row.segment,
+                                        speakerName: MeetingTranscriptExporter.speakerLabel(
+                                            for: row.segment,
+                                            in: self.session,
+                                            speakerNames: speakerNames
+                                        ),
+                                        speakerTint: row.segment.speakerID.flatMap { self.speakerTints[$0] },
+                                        onNameUnknown: {
+                                            self.pendingNameUnknownSegmentID = row.segment.id
+                                            self.pendingUnknownSpeakerName = ""
+                                        },
+                                        onRenameSpeaker: { self.presentAssignSpeakers(focusing: row.segment.speakerID) },
+                                        isLocalUser: row.isLocal,
+                                        reassignTargets: activeSpeakers.filter { $0.id != row.segment.speakerID },
+                                        isQuiescent: self.isQuiescent,
+                                        onReassign: { speakerID in self.onReassignSegment(row.segment.id, speakerID) },
+                                        canPlayAudio: self.canPlayAudio,
+                                        isAudioExpanded: self.playback.activeSegmentID == row.segment.id,
+                                        playback: self.playback,
+                                        isLoadingAudio: self.playback.activeSegmentID == row.segment.id && self.playback.isLoading,
+                                        onPlayAudio: { self.playback.toggle(sessionID: self.session.id, segmentID: row.segment.id) },
+                                        isEditingText: self.isQuiescent && self.pendingEditedSegment?.id == row.segment.id,
+                                        onEditText: { if self.isQuiescent { self.pendingEditedSegment = row.segment } },
+                                        onSaveText: { text in
+                                            guard let editing = self.pendingEditedSegment, editing.id == row.segment.id else {
+                                                return "This paragraph is no longer being edited."
+                                            }
+                                            let error = await self.onEditTranscriptSegment(editing.id, text, editing.revision)
+                                            if error == nil, self.pendingEditedSegment?.id == editing.id {
+                                                self.pendingEditedSegment = nil
+                                            }
+                                            return error
+                                        },
+                                        onCancelEditText: {
+                                            if self.pendingEditedSegment?.id == row.segment.id { self.pendingEditedSegment = nil }
                                         }
-                                        let error = await self.onEditTranscriptSegment(editing.id, text, editing.revision)
-                                        if error == nil, self.pendingEditedSegment?.id == editing.id {
-                                            self.pendingEditedSegment = nil
-                                        }
-                                        return error
-                                    },
-                                    onCancelEditText: {
-                                        if self.pendingEditedSegment?.id == row.segment.id { self.pendingEditedSegment = nil }
+                                    )
+                                }
+                            }
+                        } header: {
+                            if !activeSpeakers.isEmpty {
+                                self.speakerStrip(activeSpeakers, showsCompactTitle: self.isTitleScrolledOff)
+                                    .padding(.vertical, self.theme.metrics.spacing.sm)
+                                    .background(self.theme.palette.windowBackground)
+                                    .overlay(alignment: .bottom) {
+                                        Rectangle()
+                                            .fill(self.theme.palette.separator)
+                                            .frame(height: 1)
+                                            .opacity(self.isTitleScrolledOff ? 1 : 0)
+                                            .accessibilityHidden(true)
                                     }
-                                )
+                                    .animation(self.reduceMotion ? nil : .easeOut(duration: 0.15), value: self.isTitleScrolledOff)
                             }
                         }
-                        .padding(.bottom, self.theme.metrics.spacing.xxl)
                     }
+                    .padding(.bottom, self.theme.metrics.spacing.xxl)
                 }
             }
             .fluidPageContent()
@@ -672,6 +692,8 @@ struct MeetingResultCanvas: View {
             // A summary generated right after typing must see the last keystrokes.
             self.notes.flush()
         }
+        // The sheet plays samples through the same player; never leave a row player open behind or after it.
+        .onChange(of: self.isShowingAssignSpeakers) { _, _ in self.playback.stop() }
         .onChange(of: self.showsProbableEchoes) { _, _ in self.playback.stop() }
         .task(id: self.copyRevision) {
             guard self.copied else { return }
@@ -724,6 +746,7 @@ struct MeetingResultCanvas: View {
             self.showsProbableEchoes = false
             self.isShowingAssignSpeakers = false
             self.pendingNameUnknownSegmentID = nil
+            self.isTitleScrolledOff = false
         }
         .sheet(isPresented: self.$isShowingAssignSpeakers) {
             MeetingAssignSpeakersSheet(
@@ -731,6 +754,7 @@ struct MeetingResultCanvas: View {
                 quotesBySpeaker: Dictionary(uniqueKeysWithValues: self.session.activeSpeakers.map {
                     ($0.id, MeetingAssignSpeakersQuoteSource.sampleQuotes(for: $0.id, in: self.session.transcriptSegments))
                 }),
+                audioPlayback: self.canPlayAudio ? (self.playback, self.session.id) : nil,
                 tints: self.speakerTints,
                 accentColor: self.theme.palette.accent,
                 focusedSpeakerID: self.assignSpeakersFocus,
@@ -795,13 +819,32 @@ struct MeetingResultCanvas: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func speakerStrip(_ speakers: [MeetingSessionSpeaker]) -> some View {
+    private func speakerStrip(_ speakers: [MeetingSessionSpeaker], showsCompactTitle: Bool) -> some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             HStack(spacing: self.theme.metrics.spacing.sm) {
-                Text("Speakers")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.tertiaryText)
-                Spacer(minLength: 0)
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    // Collapses to zero width while hidden, so "Speakers" keeps its place; the row's height never changes.
+                    HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
+                        Text(self.session.title)
+                            .font(.system(.headline, design: .serif))
+                            .foregroundStyle(self.theme.palette.primaryText)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Text("·")
+                            .font(self.theme.typography.caption)
+                            .foregroundStyle(self.theme.palette.tertiaryText)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.trailing, self.theme.metrics.spacing.sm)
+                    .frame(maxWidth: showsCompactTitle ? nil : 0, alignment: .leading)
+                    .clipped()
+                    .opacity(showsCompactTitle ? 1 : 0)
+                    .accessibilityHidden(!showsCompactTitle)
+                    Text("Speakers")
+                        .font(self.theme.typography.caption)
+                        .foregroundStyle(self.theme.palette.tertiaryText)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Button("Edit speakers", systemImage: "pencil") {
                     self.presentAssignSpeakers(focusing: nil)
                 }
@@ -1235,6 +1278,7 @@ private struct MeetingTranscriptSegmentRow: View {
     let speakerName: String
     let speakerTint: Color?
     let onNameUnknown: () -> Void
+    let onRenameSpeaker: () -> Void
     let isLocalUser: Bool
     let reassignTargets: [MeetingSessionSpeaker]
     let isQuiescent: Bool
@@ -1337,6 +1381,10 @@ private struct MeetingTranscriptSegmentRow: View {
                     }
                     .disabled(!self.isQuiescent)
                 }
+            } else {
+                Divider()
+                Button("Rename \(self.speakerName)…", systemImage: "person.text.rectangle") { self.onRenameSpeaker() }
+                    .disabled(!self.isQuiescent)
             }
         }
         .accessibilityElement(children: .contain)
