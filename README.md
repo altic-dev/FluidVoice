@@ -130,6 +130,8 @@ fluidvoice meet search "next steps"
 fluidvoice --help
 ```
 
+Claude Desktop, Claude Code, and a ChatGPT tunnel can call that same command through a local read-only MCP server. Install steps are in [plugins/fluidvoice/README.md](plugins/fluidvoice/README.md).
+
 ## Fluid Intelligence demos
 
 <table>

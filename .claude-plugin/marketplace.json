@@ -1,0 +1,17 @@
+{
+  "name": "fluidvoice",
+  "description": "Read-only FluidVoice meeting tools for Claude Code.",
+  "version": "0.1.0",
+  "owner": {
+    "name": "Altic",
+    "url": "https://github.com/altic-dev/FluidVoice"
+  },
+  "plugins": [
+    {
+      "name": "fluidvoice",
+      "source": "./plugins/fluidvoice",
+      "description": "Read FluidVoice meetings, transcripts, notes, and saved summaries through the local fluidvoice command.",
+      "version": "0.1.0"
+    }
+  ]
+}

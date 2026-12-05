@@ -1,0 +1,14 @@
+{
+  "name": "fluidvoice",
+  "displayName": "FluidVoice",
+  "version": "0.1.0",
+  "description": "Read FluidVoice meetings, transcripts, notes, and saved summaries on this Mac. Read-only.",
+  "author": {
+    "name": "Altic",
+    "url": "https://github.com/altic-dev/FluidVoice"
+  },
+  "homepage": "https://github.com/altic-dev/FluidVoice",
+  "repository": "https://github.com/altic-dev/FluidVoice",
+  "license": "GPL-3.0",
+  "keywords": ["fluidvoice", "meetings", "transcripts"]
+}

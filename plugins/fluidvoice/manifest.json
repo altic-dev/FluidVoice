@@ -1,0 +1,53 @@
+{
+  "manifest_version": "0.3",
+  "name": "fluidvoice",
+  "display_name": "FluidVoice",
+  "version": "0.1.0",
+  "description": "Read FluidVoice meetings, transcripts, notes, and saved summaries on this Mac. Read-only and local.",
+  "long_description": "Uses the fluidvoice command bundled with FluidVoice. The server does not make network calls and does not write or delete meetings. Turn on sharing in FluidVoice under FluidMeet settings, then Integrations.",
+  "author": {
+    "name": "Altic",
+    "url": "https://github.com/altic-dev/FluidVoice"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/altic-dev/FluidVoice.git"
+  },
+  "homepage": "https://github.com/altic-dev/FluidVoice",
+  "license": "GPL-3.0",
+  "keywords": ["fluidvoice", "meetings", "transcripts"],
+  "compatibility": {
+    "platforms": ["darwin"],
+    "runtimes": {
+      "node": ">=18"
+    }
+  },
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/index.mjs"],
+      "env": {
+        "FLUIDVOICE_BIN": "${user_config.fluidvoice_path}"
+      }
+    }
+  },
+  "user_config": {
+    "fluidvoice_path": {
+      "type": "file",
+      "title": "fluidvoice command",
+      "description": "Optional. Leave empty to use fluidvoice on PATH or FluidVoice.app in /Applications.",
+      "required": false
+    }
+  },
+  "tools": [
+    { "name": "status", "description": "Check whether meeting sharing is on and how many meetings are available." },
+    { "name": "list_meetings", "description": "List finished meetings, newest first." },
+    { "name": "get_meeting", "description": "Read notes, saved summaries, and a page of transcript turns." },
+    { "name": "get_summary", "description": "Read a summary already saved in FluidVoice." },
+    { "name": "search_transcripts", "description": "Find lines in meeting transcripts." },
+    { "name": "search", "description": "Search meetings in the shape ChatGPT deep research expects." },
+    { "name": "fetch", "description": "Fetch one meeting in the shape ChatGPT deep research expects." }
+  ]
+}

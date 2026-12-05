@@ -199,8 +199,11 @@ RELEASE_NOTES_*
 
 **.dmg
 **.dmg.zip
-# Documentation backups (for future reference, not needed in repo)
-docs/
+# Documentation backups (for future reference, not needed in repo).
+# docs/plans/ai-plugins.md is re-included below; a parent directory ignore cannot be undone.
+docs/*
+!docs/plans/
+docs/plans/*
 
 
 .agent/
@@ -234,6 +237,8 @@ builds/
 !README.md
 !CONTRIBUTING.md
 !.github/pull_request_template.md
+!docs/plans/ai-plugins.md
+!plugins/fluidvoice/skills/**/SKILL.md
 
 # Local Claude Code settings and worktrees
 .claude/

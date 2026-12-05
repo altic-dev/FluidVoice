@@ -1,0 +1,17 @@
+{
+  "name": "fluidvoice-mcp",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Read-only local MCP server for FluidVoice meetings. It shells out to the fluidvoice command.",
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server/index.mjs",
+    "start:http": "node server/index.mjs --http",
+    "test": "node --test",
+    "build:mcpb": "node build-mcpb.mjs"
+  }
+}
