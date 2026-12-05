@@ -9,6 +9,9 @@ struct MeetingRecordingCanvas: View {
     let notes: MeetingNotesModel
     let onStop: () -> Void
     var onRename: ((String) -> Void)? = nil
+    var calendarChoices: [MeetingCalendarEvent] = []
+    var onChooseCalendarEvent: (MeetingCalendarEvent) -> Void = { _ in }
+    var onDeclineCalendarEvent: () -> Void = {}
     var errorMessage: String? = nil
     /// The meeting last left on the Notes tab, so the next canvas for it can open on Notes too.
     var notesTabSessionID: Binding<MeetingSessionID?> = .constant(nil)
@@ -56,6 +59,17 @@ struct MeetingRecordingCanvas: View {
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .lineLimit(1)
                     .help(self.sourceSummary)
+                if let event = self.session.calendarLink?.event {
+                    MeetingInviteeLine(event: event)
+                }
+                if !self.isStopping {
+                    MeetingCalendarChip(
+                        link: self.session.calendarLink,
+                        choices: self.calendarChoices,
+                        onChoose: self.onChooseCalendarEvent,
+                        onDecline: self.onDeclineCalendarEvent
+                    )
+                }
             }
 
             if let errorMessage, !errorMessage.isEmpty {
@@ -734,6 +748,7 @@ struct MeetingResultCanvas: View {
                 tints: self.speakerTints,
                 accentColor: self.theme.palette.accent,
                 focusedSpeakerID: self.assignSpeakersFocus,
+                session: self.session,
                 onSave: self.onAssignSpeakers,
                 onCancel: { self.isShowingAssignSpeakers = false }
             )
@@ -752,7 +767,12 @@ struct MeetingResultCanvas: View {
                         editorFont: .system(.largeTitle, design: .serif).weight(.medium),
                         onRename: self.onRenameSession
                     )
-                self.meetingMetadata
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                    self.meetingMetadata
+                    if let event = self.session.calendarLink?.event {
+                        MeetingInviteeLine(event: event)
+                    }
+                }
                 if self.session.state != .completed { self.documentStatus }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -958,6 +958,12 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     var recoveryResolvedAt: Date? = nil
     /// The user's markdown notes. Nil when empty; optional so earlier manifests decode.
     var notes: String? = nil
+    /// Optional so sessions saved before calendar support still decode.
+    var calendarLink: MeetingCalendarLink? = nil
+    /// The user said this recording is not the suggested calendar event.
+    var calendarLinkDeclined: Bool? = nil
+    /// The call seen when recording started, which decides the calendar event.
+    var callLink: MeetingCallLink? = nil
 
     init(
         id: MeetingSessionID = UUID(),

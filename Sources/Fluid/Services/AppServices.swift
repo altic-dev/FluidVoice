@@ -133,6 +133,11 @@ final class AppServices: ObservableObject {
                 guard CPUArchitecture.isAppleSilicon else {
                     throw MeetingParakeetNemotronRuntimeError.unsupportedArchitecture
                 }
+            },
+            detectedCallApplication: { [weak self] in
+                self?.meetingAutomaticTarget.map {
+                    MeetingApplicationIdentity(bundleIdentifier: $0.bundleIdentifier, processID: $0.pid, displayName: $0.bundleIdentifier)
+                }
             }
         )
         self._meetingSessionCoordinator = coordinator

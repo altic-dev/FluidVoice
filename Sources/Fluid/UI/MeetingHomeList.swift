@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct MeetingHomeActions {
@@ -27,6 +28,7 @@ struct MeetingHomeList: View {
     @State private var renameSessionID: MeetingSessionID?
     @State private var renameDraft = ""
     @State private var searchText = ""
+    @StateObject private var calendarConnection = MeetingCalendarConnection()
 
     @Environment(\.theme) private var theme
 
@@ -95,6 +97,7 @@ struct MeetingHomeList: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
             self.titleRow
+            MeetingCalendarConnectBanner(connection: self.calendarConnection)
             self.searchField
             if let actionErrorMessage, !actionErrorMessage.isEmpty {
                 Label(actionErrorMessage, systemImage: "exclamationmark.triangle.fill")
@@ -112,6 +115,10 @@ struct MeetingHomeList: View {
         .padding(.horizontal, FluidPageLayout.inset)
         .padding(.top, FluidPageLayout.inset)
         .padding(.bottom, self.theme.metrics.spacing.md)
+        .task { await self.calendarConnection.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await self.calendarConnection.refresh() }
+        }
     }
 
     private var titleRow: some View {
