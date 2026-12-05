@@ -105,3 +105,68 @@ final class WhisperLanguageSelectionTests: XCTestCase {
         XCTAssertEqual(languageCodes.count, Set(languageCodes).count)
     }
 }
+
+@MainActor
+final class FileLanguagePinTests: XCTestCase {
+    func testWhisperPinAppliesLanguageForTheRunAndRestoresPreviousValue() throws {
+        let settings = SettingsStore.shared
+        let original = settings.selectedWhisperLanguageCode
+        defer { settings.selectedWhisperLanguageCode = original }
+        settings.selectedWhisperLanguageCode = "en"
+
+        let pin = try XCTUnwrap(ProviderLanguagePin(languageCode: "hi", model: .whisperLargeTurbo, settings: settings))
+        XCTAssertEqual(pin.languageCode, "hi")
+        XCTAssertEqual(settings.selectedWhisperLanguageCode, "hi")
+
+        pin.restore()
+        XCTAssertEqual(settings.selectedWhisperLanguageCode, "en")
+    }
+
+    func testWhisperPinRestoresAutomaticDetection() throws {
+        let settings = SettingsStore.shared
+        let original = settings.selectedWhisperLanguageCode
+        defer { settings.selectedWhisperLanguageCode = original }
+        settings.selectedWhisperLanguageCode = nil
+
+        let pin = try XCTUnwrap(ProviderLanguagePin(languageCode: "hi", model: .whisperLargeTurbo, settings: settings))
+        XCTAssertEqual(settings.selectedWhisperLanguageCode, "hi")
+
+        pin.restore()
+        XCTAssertNil(settings.selectedWhisperLanguageCode)
+    }
+
+    func testWhisperPinReachesRunOptionsLanguage() throws {
+        let settings = SettingsStore.shared
+        let original = settings.selectedWhisperLanguageCode
+        defer { settings.selectedWhisperLanguageCode = original }
+
+        let pin = try XCTUnwrap(ProviderLanguagePin(languageCode: "hi", model: .whisperLargeTurbo, settings: settings))
+        defer { pin.restore() }
+
+        let options = WhisperProvider.runOptions(languageCode: nil, whisperLanguageCode: settings.selectedWhisperLanguageCode)
+        XCTAssertEqual(options.language, "hi")
+    }
+
+    func testPinIsNilWhenModelHasNoRouteForLanguage() {
+        XCTAssertNil(ProviderLanguagePin(languageCode: "hi", model: .fluidParakeetPro, settings: .shared))
+    }
+
+    func testHintNamesModelsThatSupportTheLanguage() throws {
+        let hint = try XCTUnwrap(VoiceEngineLanguageCatalog.unsupportedLanguageHint(
+            languageID: "hi",
+            model: .fluidParakeetPro,
+            availableModels: [.fluidParakeetPro, .whisperLargeTurbo, .nemotronOffline]
+        ))
+        XCTAssertTrue(hint.contains("Hindi"), hint)
+        XCTAssertTrue(hint.contains(SettingsStore.SpeechModel.whisperLargeTurbo.displayName), hint)
+        XCTAssertTrue(hint.contains(SettingsStore.SpeechModel.nemotronOffline.displayName), hint)
+    }
+
+    func testNoHintWhenModelSupportsLanguage() {
+        XCTAssertNil(VoiceEngineLanguageCatalog.unsupportedLanguageHint(
+            languageID: "hi",
+            model: .whisperLargeTurbo,
+            availableModels: [.fluidParakeetPro, .whisperLargeTurbo]
+        ))
+    }
+}

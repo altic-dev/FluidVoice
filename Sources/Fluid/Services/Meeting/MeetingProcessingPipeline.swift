@@ -571,74 +571,6 @@ nonisolated enum MeetingLocalSpeakerEvidenceSelector {
 }
 
 @MainActor
-private final class MeetingProviderLanguagePin {
-    private enum Desired {
-        case none
-        case apple(String)
-        case cohere(SettingsStore.CohereLanguage)
-        case nemotron(SettingsStore.NemotronLanguage)
-    }
-
-    private enum Restoration {
-        case none
-        case apple(String)
-        case cohere(SettingsStore.CohereLanguage)
-        case nemotron(SettingsStore.NemotronLanguage)
-    }
-
-    let languageCode: String
-    private let settings: SettingsStore
-    private let desired: Desired
-    private let restoration: Restoration
-
-    init?(languageCode: String, model: SettingsStore.SpeechModel, settings: SettingsStore) {
-        guard let route = VoiceEngineLanguageCatalog.routes(
-            forLanguageID: languageCode,
-            availableModels: [model]
-        ).first else { return nil }
-        self.languageCode = route.language.id
-        self.settings = settings
-        switch route.binding {
-        case .automatic, .whisper:
-            self.desired = .none
-            self.restoration = .none
-        case let .appleSpeech(localeIdentifier):
-            self.desired = .apple(localeIdentifier)
-            self.restoration = .apple(settings.selectedAppleSpeechLocaleIdentifier)
-        case let .cohere(language):
-            self.desired = .cohere(language)
-            self.restoration = .cohere(settings.selectedCohereLanguage)
-        case let .nemotron(language):
-            self.desired = .nemotron(language)
-            self.restoration = .nemotron(settings.selectedNemotronLanguage)
-        }
-        self.apply()
-    }
-
-    func apply() {
-        switch self.desired {
-        case .none: break
-        case let .apple(identifier): self.settings.selectedAppleSpeechLocaleIdentifier = identifier
-        case let .cohere(language): self.settings.selectedCohereLanguage = language
-        case let .nemotron(language): self.settings.selectedNemotronLanguage = language
-        }
-    }
-
-    func restore() {
-        switch self.restoration {
-        case .none:
-            break
-        case let .apple(identifier):
-            self.settings.selectedAppleSpeechLocaleIdentifier = identifier
-        case let .cohere(language):
-            self.settings.selectedCohereLanguage = language
-        case let .nemotron(language):
-            self.settings.selectedNemotronLanguage = language
-        }
-    }
-}
-
-@MainActor
 // Keep this existing processing state machine intact during integration.
 // swiftlint:disable:next type_body_length
 final class MeetingProcessingPipeline: MeetingProcessingControlling {
@@ -1321,7 +1253,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         let provider: any TranscriptionProvider
         let languageCode: String
         let asrService: ASRService
-        let languagePin: MeetingProviderLanguagePin
+        let languagePin: ProviderLanguagePin
     }
 
     private let managesModelResidency: Bool
@@ -1887,7 +1819,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         guard selectedModel != .parakeetTDTv2 else {
             throw MeetingProviderOptionsError.unsupportedASRModel(selectedModel.rawValue)
         }
-        guard let languagePin = MeetingProviderLanguagePin(
+        guard let languagePin = ProviderLanguagePin(
             languageCode: session.languageCode,
             model: selectedModel,
             settings: .shared
@@ -3065,7 +2997,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         provider: any TranscriptionProvider,
         languageCode: String,
         asrService: ASRService,
-        languagePin: MeetingProviderLanguagePin
+        languagePin: ProviderLanguagePin
     ) async throws -> String {
         var samples = try await Task.detached(priority: .userInitiated) {
             try Self.readSamples(
@@ -3093,7 +3025,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         provider: any TranscriptionProvider,
         languageCode: String,
         asrService: ASRService,
-        languagePin: MeetingProviderLanguagePin
+        languagePin: ProviderLanguagePin
     ) async throws -> String? {
         let result: ASRTranscriptionResult
         if provider.prefersNativeFileTranscription {
@@ -3121,7 +3053,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         provider: any TranscriptionProvider,
         languageCode: String,
         asrService: ASRService,
-        languagePin: MeetingProviderLanguagePin
+        languagePin: ProviderLanguagePin
     ) async throws -> ASRTranscriptionResult {
         languagePin.apply()
         return try await asrService.transcribeMeetingSamples(
