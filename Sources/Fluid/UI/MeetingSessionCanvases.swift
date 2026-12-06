@@ -6,11 +6,18 @@ struct MeetingRecordingCanvas: View {
     let trackHealth: [MeetingAudioTrackKind: MeetingTrackHealth]
     let liveTranscript: MeetingLiveTranscriptSnapshot
     let isStopping: Bool
+    let notes: MeetingNotesModel
     let onStop: () -> Void
     var onRename: ((String) -> Void)? = nil
+    var calendarChoices: [MeetingCalendarEvent] = []
+    var onChooseCalendarEvent: (MeetingCalendarEvent) -> Void = { _ in }
+    var onDeclineCalendarEvent: () -> Void = {}
     var errorMessage: String? = nil
+    /// The meeting last left on the Notes tab, so the next canvas for it can open on Notes too.
+    var notesTabSessionID: Binding<MeetingSessionID?> = .constant(nil)
 
     @Environment(\.theme) private var theme
+    @State private var liveSection: MeetingDocumentSection = .captions
 
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
@@ -52,6 +59,17 @@ struct MeetingRecordingCanvas: View {
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .lineLimit(1)
                     .help(self.sourceSummary)
+                if let event = self.session.calendarLink?.event {
+                    MeetingInviteeLine(event: event)
+                }
+                if !self.isStopping {
+                    MeetingCalendarChip(
+                        link: self.session.calendarLink,
+                        choices: self.calendarChoices,
+                        onChoose: self.onChooseCalendarEvent,
+                        onDecline: self.onDeclineCalendarEvent
+                    )
+                }
             }
 
             if let errorMessage, !errorMessage.isEmpty {
@@ -77,7 +95,18 @@ struct MeetingRecordingCanvas: View {
                     isSubtle: true
                 )
             }
-            MeetingLiveTranscriptCard(snapshot: self.liveTranscript)
+            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+                MeetingDocumentTabs(selection: self.$liveSection, sections: [.captions, .notes])
+                if self.liveSection == .notes {
+                    MeetingNotesPane(notes: self.notes, minHeight: 72, fillsHeight: true)
+                        .accessibilityIdentifier("meeting-recording-notes")
+                } else {
+                    MeetingLiveTranscriptCard(snapshot: self.liveTranscript)
+                }
+            }
+            // Only this area gives up height in short windows, so the header and Stop stay on screen.
+            .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
+            .clipped()
 
             Divider()
             FluidGlassControlGroup {
@@ -96,6 +125,12 @@ struct MeetingRecordingCanvas: View {
                     }
                 }
             }
+        }
+        .onAppear {
+            if self.notesTabSessionID.wrappedValue == self.session.id { self.liveSection = .notes }
+        }
+        .onChange(of: self.liveSection) { _, section in
+            self.notesTabSessionID.wrappedValue = section == .notes ? self.session.id : nil
         }
     }
 
@@ -217,13 +252,14 @@ private struct MeetingLiveTranscriptCard: View {
 
     private var scrollingBubbleList: some View {
         MeetingLiveBubbleScrollList(rows: self.rows, documentStyle: true)
-            .frame(minHeight: 120, maxHeight: .infinity)
+            .frame(minHeight: 0, maxHeight: .infinity)
     }
 }
 
 struct MeetingProcessingCanvas: View {
     let session: MeetingSession
     let stage: MeetingProcessingStage
+    let notes: MeetingNotesModel
 
     @Environment(\.theme) private var theme
 
@@ -281,6 +317,9 @@ struct MeetingProcessingCanvas: View {
                 }
             }
             .padding(.vertical, self.theme.metrics.spacing.sm)
+
+            MeetingNotesSection(notes: self.notes)
+                .accessibilityIdentifier("meeting-processing-notes")
         }
     }
 
@@ -329,6 +368,66 @@ struct MeetingProcessingCanvas: View {
     }
 }
 
+/// The notes editor and its save error. Without `fillsHeight` it has a fixed height, so inside a
+/// ScrollView it scrolls internally instead of growing the page.
+private struct MeetingNotesPane: View {
+    @ObservedObject var notes: MeetingNotesModel
+    let minHeight: CGFloat
+    var fillsHeight = false
+
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+            MeetingMarkdownEditor(text: self.$notes.text, documentID: self.notes.sessionID)
+                .frame(minHeight: self.minHeight, idealHeight: self.minHeight, maxHeight: self.fillsHeight ? .infinity : self.minHeight)
+            if let saveError = self.notes.saveError {
+                Label(saveError, systemImage: "exclamationmark.triangle.fill")
+                    .font(self.theme.typography.bodySmall)
+                    .foregroundStyle(self.theme.palette.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// A labelled, fixed-height notes editor for canvases that scroll.
+private struct MeetingNotesSection: View {
+    let notes: MeetingNotesModel
+
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+            Text("Notes")
+                .font(self.theme.typography.captionStrong)
+                .foregroundStyle(self.theme.palette.secondaryText)
+                .accessibilityAddTraits(.isHeader)
+            MeetingNotesPane(notes: self.notes, minHeight: 200)
+        }
+    }
+}
+
+/// Observes the notes so typing re-renders only this button, not the whole result canvas.
+private struct MeetingDocumentCopyButton: View {
+    @ObservedObject var notes: MeetingNotesModel
+    let copiesNotes: Bool
+    let canCopyTranscript: Bool
+    let copied: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let subject = self.copiesNotes ? "notes" : "transcript"
+        Button(action: self.action) {
+            MeetingDocumentActionLabel(title: self.copied ? "Copied" : "Copy", symbol: self.copied ? "checkmark" : "doc.on.doc")
+        }
+        .meetingGlassAction()
+        .disabled(self.copiesNotes ? MeetingSession.normalizedNotes(self.notes.text) == nil : !self.canCopyTranscript)
+        .help("Copy \(subject)")
+        .accessibilityLabel(self.copied ? "\(subject.capitalized) copied" : "Copy \(subject)")
+    }
+}
+
 /// Escape also dismisses: viewing a past meeting is a detail view, not a mode.
 private struct MeetingCloseTranscriptButton: View {
     let action: () -> Void
@@ -373,6 +472,7 @@ struct MeetingResultCanvas: View {
     let session: MeetingSession
     let isQuiescent: Bool
     let canUndo: Bool
+    let notes: MeetingNotesModel
     @State private var showsProbableEchoes = false
     @StateObject private var playback = MeetingSegmentPlayback()
     let onCopyTranscript: (MeetingSession, Bool) -> Void
@@ -389,6 +489,7 @@ struct MeetingResultCanvas: View {
     /// Opens FluidMeet settings on Integrations, so adding an agent is one step from any meeting.
     var onOpenIntegrations: (() -> Void)? = nil
     var resumesSummary = false
+    var resumesNotes = false
 
     @Environment(\.theme) private var theme
     @Environment(\.undoManager) private var undoManager
@@ -462,17 +563,21 @@ struct MeetingResultCanvas: View {
         let activeSpeakers = self.session.activeSpeakers.filter { visibleSpeakerIDs.contains($0.id) }
         let rows = self.rows(for: visibleSegments)
         // One scroller preserves a readable document at short window heights.
-        ScrollView {
+        FluidScrollView {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xxl) {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                     self.documentHeader(hasText: !visibleSegments.isEmpty)
                     MeetingDocumentTabs(selection: self.$documentSection)
                 }
 
-                if self.documentSection == .summary {
+                switch self.documentSection {
+                case .summary:
                     MeetingSummaryView(session: self.session, isQuiescent: self.isQuiescent)
                         .id(self.session.id)
-                } else {
+                case .notes:
+                    MeetingNotesPane(notes: self.notes, minHeight: 320)
+                        .accessibilityIdentifier("meeting-result-notes")
+                case .transcript, .captions:
                     if let warning = self.session.microphoneEchoWarning {
                         MeetingAudioTranscriptNotice(
                             text: "Some audio may have an echo.",
@@ -557,9 +662,7 @@ struct MeetingResultCanvas: View {
                     }
                 }
             }
-            .frame(maxWidth: 760, alignment: .leading)
-            .padding(self.theme.metrics.spacing.lg * 2)
-            .frame(maxWidth: .infinity, alignment: .center)
+            .fluidPageContent()
         }
         .id(self.session.id)
         .onAppear { self.refreshUndoRegistration() }
@@ -577,7 +680,12 @@ struct MeetingResultCanvas: View {
         }
         .onChange(of: self.session.retention.audioDeletedAt) { _, _ in self.playback.stop() }
         .onChange(of: self.isQuiescent) { _, value in if !value { self.playback.stop() } }
-        .onChange(of: self.documentSection) { _, _ in self.playback.stop() }
+        .onChange(of: self.documentSection) { _, _ in
+            self.playback.stop()
+            self.copied = false
+            // A summary generated right after typing must see the last keystrokes.
+            self.notes.flush()
+        }
         .onChange(of: self.showsProbableEchoes) { _, _ in self.playback.stop() }
         .task(id: self.copyRevision) {
             guard self.copied else { return }
@@ -625,7 +733,7 @@ struct MeetingResultCanvas: View {
         }
         // Prevents an echo toggle left on for one meeting from leaking into the next.
         .onChange(of: self.session.id, initial: true) { _, _ in
-            self.documentSection = self.resumesSummary ? .summary : .transcript
+            self.documentSection = self.resumesSummary ? .summary : self.resumesNotes ? .notes : .transcript
             self.copied = false
             self.showsProbableEchoes = false
             self.isShowingAssignSpeakers = false
@@ -640,6 +748,7 @@ struct MeetingResultCanvas: View {
                 tints: self.speakerTints,
                 accentColor: self.theme.palette.accent,
                 focusedSpeakerID: self.assignSpeakersFocus,
+                session: self.session,
                 onSave: self.onAssignSpeakers,
                 onCancel: { self.isShowingAssignSpeakers = false }
             )
@@ -658,7 +767,12 @@ struct MeetingResultCanvas: View {
                         editorFont: .system(.largeTitle, design: .serif).weight(.medium),
                         onRename: self.onRenameSession
                     )
-                self.meetingMetadata
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                    self.meetingMetadata
+                    if let event = self.session.calendarLink?.event {
+                        MeetingInviteeLine(event: event)
+                    }
+                }
                 if self.session.state != .completed { self.documentStatus }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -714,7 +828,7 @@ struct MeetingResultCanvas: View {
                 .fluidGlassAction()
                 .disabled(!self.isQuiescent)
             }
-            ScrollView(.horizontal, showsIndicators: false) {
+            FluidScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: self.theme.metrics.spacing.lg) {
                     ForEach(speakers) { speaker in
                         MeetingSpeakerChip(
@@ -733,17 +847,23 @@ struct MeetingResultCanvas: View {
     }
 
     @ViewBuilder private func transcriptActions(hasText: Bool) -> some View {
-        Button {
-            self.onCopyTranscript(self.session, self.showsProbableEchoes)
+        // Copy follows the open tab, so the Notes tab needs no second Copy button.
+        let copiesNotes = self.documentSection == .notes
+        MeetingDocumentCopyButton(
+            notes: self.notes,
+            copiesNotes: copiesNotes,
+            canCopyTranscript: hasText && self.documentSection == .transcript,
+            copied: self.copied
+        ) {
+            if copiesNotes {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(self.notes.text, forType: .string)
+            } else {
+                self.onCopyTranscript(self.session, self.showsProbableEchoes)
+            }
             self.copied = true
             self.copyRevision += 1
-        } label: {
-            MeetingDocumentActionLabel(title: self.copied ? "Copied" : "Copy", symbol: self.copied ? "checkmark" : "doc.on.doc")
         }
-        .meetingGlassAction()
-        .disabled(!hasText || self.documentSection != .transcript)
-        .help("Copy transcript")
-        .accessibilityLabel(self.copied ? "Transcript copied" : "Copy transcript")
         Menu {
             Menu("Export", systemImage: "square.and.arrow.up") {
                 Button("Text…") { self.onExportTranscript(self.session, .text, self.showsProbableEchoes) }
@@ -923,6 +1043,7 @@ struct MeetingFailureCanvas: View {
     let onRevealAudio: (MeetingSession) -> Void
     let onRecordAgain: (MeetingSession) -> Void
     let onClose: (() -> Void)?
+    let notes: MeetingNotesModel
 
     @Environment(\.theme) private var theme
 
@@ -991,6 +1112,10 @@ struct MeetingFailureCanvas: View {
                     HStack(spacing: self.theme.metrics.spacing.sm) { self.recoveryActions }
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) { self.recoveryActions }
                 }
+            }
+            if self.session != nil {
+                MeetingNotesSection(notes: self.notes)
+                    .accessibilityIdentifier("meeting-failure-notes")
             }
         }
     }

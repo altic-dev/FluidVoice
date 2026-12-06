@@ -1997,7 +1997,7 @@ final class SettingsStore: ObservableObject {
         }
     }
 
-    /// Lets the bundled `fv-serve` command read saved meetings. Off until the user turns it on;
+    /// Lets the bundled `fluidvoice` command read saved meetings. Off until the user turns it on;
     /// the command reads this same key from the app's preferences.
     var fluidServeMeetingAccessEnabled: Bool {
         get { self.defaults.bool(forKey: FluidServeMeetings.accessDefaultsKey) }
@@ -2227,6 +2227,40 @@ final class SettingsStore: ObservableObject {
         set {
             objectWillChange.send()
             self.defaults.set(newValue, forKey: Keys.meetingAutoDetectBrowserEnabled)
+        }
+    }
+
+    /// Off until the user connects a calendar in meeting settings.
+    var meetingCalendarEnabled: Bool {
+        get { self.defaults.bool(forKey: Keys.meetingCalendarEnabled) }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue, forKey: Keys.meetingCalendarEnabled)
+        }
+    }
+
+    var meetingCalendarPromptDismissed: Bool {
+        get { self.defaults.bool(forKey: Keys.meetingCalendarPromptDismissed) }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue, forKey: Keys.meetingCalendarPromptDismissed)
+        }
+    }
+
+    var meetingCalendarDisabledIDs: Set<String> {
+        get { Set(self.defaults.stringArray(forKey: Keys.meetingCalendarDisabledIDs) ?? []) }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue.sorted(), forKey: Keys.meetingCalendarDisabledIDs)
+        }
+    }
+
+    /// Calendar IDs the user ranked, most preferred first. Unranked calendars follow in default order.
+    var meetingCalendarOrder: [String] {
+        get { self.defaults.stringArray(forKey: Keys.meetingCalendarOrder) ?? [] }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue, forKey: Keys.meetingCalendarOrder)
         }
     }
 
@@ -6202,6 +6236,10 @@ private extension SettingsStore {
         static let fluidMeetEnabled = "FluidMeetEnabled"
         static let meetingAutoDetectEnabled = "MeetingAutoDetectEnabled"
         static let meetingAutoDetectBrowserEnabled = "MeetingAutoDetectBrowserEnabled"
+        static let meetingCalendarEnabled = "MeetingCalendarEnabled"
+        static let meetingCalendarDisabledIDs = "MeetingCalendarDisabledIDs"
+        static let meetingCalendarPromptDismissed = "MeetingCalendarPromptDismissed"
+        static let meetingCalendarOrder = "MeetingCalendarOrder"
         static let microphoneSelectionMode = "MicrophoneSelectionMode"
         // Keep the original persisted key so existing installs migrate in place.
         static let microphoneSelectionMigrationVersion = "AppOnlyMicrophoneSelectionMigrationVersion"

@@ -19,7 +19,7 @@ final class DashboardLayoutTests: XCTestCase {
         }
     }
 
-    func testBreakpointsAndCappedWidth() {
+    func testBreakpointsAndFullWidth() {
         XCTAssertFalse(DashboardLayout(width: 1007).hasActionColumn)
         XCTAssertTrue(DashboardLayout(width: 1008).hasActionColumn)
         XCTAssertEqual(DashboardLayout(width: 609).setupColumns(count: 2), 1)
@@ -28,7 +28,7 @@ final class DashboardLayoutTests: XCTestCase {
         XCTAssertFalse(DashboardLayout(width: 659).hasHorizontalActions)
         XCTAssertTrue(DashboardLayout(width: 660).hasHorizontalActions)
         XCTAssertFalse(DashboardLayout(width: 1008).hasHorizontalActions)
-        XCTAssertEqual(DashboardLayout(width: 2000).contentWidth, DashboardLayout(width: 1440).contentWidth)
+        XCTAssertEqual(DashboardLayout(width: 2000).contentWidth, 2000 - 2 * FluidPageLayout.inset)
     }
 
     func testStatisticsDoNotSqueezeFourColumnsBesideActions() {

@@ -23,7 +23,6 @@ struct CommandSessionDrafts {
 enum CommandWorkspaceLayout {
     static let sidebarWidth: CGFloat = 272
     static let dockedHistoryMinimumWidth: CGFloat = 900
-    static let conversationMaximumWidth: CGFloat = 1040
 
     static func showsDockedHistory(width: CGFloat, preferred: Bool) -> Bool {
         preferred && width >= self.dockedHistoryMinimumWidth

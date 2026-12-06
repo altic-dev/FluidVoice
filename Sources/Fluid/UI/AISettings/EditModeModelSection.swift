@@ -102,7 +102,7 @@ struct EditModeScreenContextSettings: View {
                 }
                 Toggle("Read my screen", isOn: self.enabledBinding)
                     .labelsHidden()
-                    .toggleStyle(.switch)
+                    .fluidSwitch()
             }
         }
         .task { await self.permission.refresh() }

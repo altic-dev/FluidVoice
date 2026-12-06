@@ -27,11 +27,11 @@ struct AnalyticsPrivacyView: View {
 
             Divider().opacity(0.4)
 
-            ScrollView {
+            FluidScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     self.sectionTitle("Always collected")
                     self.bullet("A random installation ID, app version, the operating-system label macOS, and basic hardware info.")
-                    self.bullet("One active-use signal per local day after you interact with the app, buffered on this Mac and sent weekly.")
+                    self.bullet("One active-use signal per local day after you interact with the app, buffered on this Mac and sent weekly. With detailed analytics on, it is sent the next day together with that day's totals.")
                     self.bullet("Beta builds also send one daily aggregate of ASR and Fluid Intelligence timing distributions, including macOS version. No individual timing samples are sent.")
 
                     self.sectionTitle("When detailed analytics is enabled")

@@ -39,7 +39,7 @@ extension VoiceEngineSettingsView {
                             )
                     )
 
-                ScrollView(.vertical, showsIndicators: false) {
+                FluidScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(spacing: 6) {
                             Image(systemName: "info.circle")
@@ -600,7 +600,7 @@ extension VoiceEngineSettingsView {
 
             Divider()
 
-            ScrollView(.vertical, showsIndicators: true) {
+            FluidScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(self.filteredAppleSpeechLocaleOptions) { option in
                         Button {
@@ -675,7 +675,7 @@ extension VoiceEngineSettingsView {
 
             Divider()
 
-            ScrollView(.vertical, showsIndicators: true) {
+            FluidScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if self.normalizedWhisperLanguageSearchText.isEmpty ||
                         "automatic".contains(self.normalizedWhisperLanguageSearchText)
@@ -769,7 +769,7 @@ extension VoiceEngineSettingsView {
     }
 
     private var nemotronLanguagePickerPopover: some View {
-        ScrollView(.vertical, showsIndicators: true) {
+        FluidScrollView(.vertical, showsIndicators: true) {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(SettingsStore.NemotronLanguage.allCases) { language in
                     Button {

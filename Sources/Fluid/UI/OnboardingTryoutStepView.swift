@@ -281,6 +281,7 @@ struct OnboardingTryoutStepView: View {
 
             ZStack(alignment: .topLeading) {
                 TextEditor(text: self.$finalText)
+                    .fluidSmallScrollbars()
                     .font(self.theme.typography.bodyStrong)
                     .foregroundStyle(.white)
                     .frame(height: 108)

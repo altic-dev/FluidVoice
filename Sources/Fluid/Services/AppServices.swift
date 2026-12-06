@@ -107,6 +107,9 @@ final class AppServices: ObservableObject {
 
     private(set) lazy var meetingSummaryGeneration = MeetingSummaryGeneration()
 
+    /// Set by the open meeting view so quit can save notes typed in the last second.
+    weak var meetingNotes: MeetingNotesModel?
+
     private var _meetingSessionCoordinator: MeetingSessionCoordinator?
     var meetingSessionCoordinator: MeetingSessionCoordinator {
         if let existing = self._meetingSessionCoordinator {
@@ -129,6 +132,11 @@ final class AppServices: ObservableObject {
             validateRecordingModels: {
                 guard CPUArchitecture.isAppleSilicon else {
                     throw MeetingParakeetNemotronRuntimeError.unsupportedArchitecture
+                }
+            },
+            detectedCallApplication: { [weak self] in
+                self?.meetingAutomaticTarget.map {
+                    MeetingApplicationIdentity(bundleIdentifier: $0.bundleIdentifier, processID: $0.pid, displayName: $0.bundleIdentifier)
                 }
             }
         )

@@ -40,9 +40,9 @@ struct PagePresentationTests {
             }
         }
 
-        // Geometry checks use production layout code, including the capped width.
         for width in stride(from: 320, through: 2000, by: 1) {
             let layout = DashboardLayout(width: CGFloat(width))
+            check(layout.contentWidth == CGFloat(width) - 2 * FluidPageLayout.inset, "Dashboard should fill the panel inside the shared inset")
             if layout.hasActionColumn {
                 check(layout.mainWidth >= 640, "Action column must not squeeze main content")
             }

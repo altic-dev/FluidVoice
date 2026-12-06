@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct MeetingHomeActions {
@@ -27,15 +28,11 @@ struct MeetingHomeList: View {
     @State private var renameSessionID: MeetingSessionID?
     @State private var renameDraft = ""
     @State private var searchText = ""
+    @StateObject private var calendarConnection = MeetingCalendarConnection()
 
     @Environment(\.theme) private var theme
 
-    private let columnWidth: CGFloat = 720
-    private var pageInset: CGFloat {
-        self.theme.metrics.spacing.lg * 2
-    }
-
-    /// Row highlights extend past the column so row text lines up with the header.
+    /// Row highlights extend past the text so it lines up with the header.
     private var rowOutset: CGFloat {
         self.theme.metrics.spacing.md
     }
@@ -100,6 +97,7 @@ struct MeetingHomeList: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
             self.titleRow
+            MeetingCalendarConnectBanner(connection: self.calendarConnection)
             self.searchField
             if let actionErrorMessage, !actionErrorMessage.isEmpty {
                 Label(actionErrorMessage, systemImage: "exclamationmark.triangle.fill")
@@ -113,10 +111,14 @@ struct MeetingHomeList: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .frame(maxWidth: self.columnWidth)
-        .padding(.horizontal, self.pageInset)
-        .padding(.top, self.pageInset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, FluidPageLayout.inset)
+        .padding(.top, FluidPageLayout.inset)
         .padding(.bottom, self.theme.metrics.spacing.md)
+        .task { await self.calendarConnection.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await self.calendarConnection.refresh() }
+        }
     }
 
     private var titleRow: some View {
@@ -193,7 +195,7 @@ struct MeetingHomeList: View {
     }
 
     private var sessionList: some View {
-        ScrollView {
+        FluidScrollView {
             MeetingSessionStack(isShort: self.filteredSessions.count <= 40) {
                 ForEach(self.groupedSessions, id: \.key) { group in
                     Section {
@@ -209,10 +211,8 @@ struct MeetingHomeList: View {
                     }
                 }
             }
-            .frame(maxWidth: self.columnWidth + self.rowOutset * 2)
-            .padding(.horizontal, self.pageInset - self.rowOutset)
-            .padding(.bottom, self.pageInset)
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, FluidPageLayout.inset - self.rowOutset)
+            .padding(.bottom, FluidPageLayout.inset)
         }
     }
 
@@ -325,7 +325,8 @@ private struct MeetingHomeRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(self.session.title), \(self.statusText), \(self.sourceName)")
+            // The button's label replaces its children's, so the notes icon is announced here.
+            .accessibilityLabel("\(self.session.title), \(self.statusText), \(self.sourceName)\(self.session.notes != nil ? ", has notes" : "")")
             .editableTitle(self.session.title, id: String(describing: self.session.id), enabled: self.isQuiescent, onRename: self.onRename)
             if let actionLabel {
                 Button(actionLabel, action: self.performAction)
@@ -367,6 +368,11 @@ private struct MeetingHomeRow: View {
                     Text("·").foregroundStyle(self.theme.palette.tertiaryText)
                 }
                 Text(part)
+            }
+            if self.session.notes != nil {
+                Image(systemName: "note.text")
+                    .padding(.leading, self.theme.metrics.spacing.xs)
+                    .help("Has notes")
             }
         }
         .font(self.theme.typography.caption)

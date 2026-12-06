@@ -15,7 +15,7 @@ struct ChangelogView: View {
     private let releaseLimit = 3
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: true) {
+        FluidScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                 if let errorMessage {
                     Label(errorMessage, systemImage: "wifi.exclamationmark")
@@ -41,7 +41,7 @@ struct ChangelogView: View {
 
                 self.footer
             }
-            .fluidPageContent(width: .form, alignment: .center)
+            .fluidPageContent()
         }
         .fluidPageActions {
             Button {

@@ -31,6 +31,7 @@
 		BE24123456789ABCDEF00002 /* MeetingSummaryProviderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE24123456789ABCDEF00001 /* MeetingSummaryProviderTests.swift */; };
 		F5E000000000000000000021 /* FluidServeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5E000000000000000000020 /* FluidServeTests.swift */; };
 		BE24123456789ABCDEF00004 /* ModelTemperatureSupportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE24123456789ABCDEF00003 /* ModelTemperatureSupportTests.swift */; };
+		BE2412345678ABCDEF1A0002 /* ModelImageSupportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE2412345678ABCDEF1A0001 /* ModelImageSupportTests.swift */; };
 		B1016A0000000000000000A2 /* LLMClientIdleConnectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1016A0000000000000000A1 /* LLMClientIdleConnectionTests.swift */; };
 		AEC300000000000000000003 /* FluidAEC3Bridge in Frameworks */ = {isa = PBXBuildFile; productRef = AEC300000000000000000002 /* FluidAEC3Bridge */; };
 		AEC300000000000000000004 /* FluidAEC3Bridge in Frameworks */ = {isa = PBXBuildFile; productRef = AEC300000000000000000002 /* FluidAEC3Bridge */; };
@@ -69,6 +70,8 @@
 		C1A000000000000000000002 /* MeetingResultSidecarTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A000000000000000000001 /* MeetingResultSidecarTests.swift */; };
 		C2A000000000000000000002 /* MeetingAnalysisManifestTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2A000000000000000000001 /* MeetingAnalysisManifestTests.swift */; };
 		FEA4AB111222333444555502 /* MeetingSpeakerVoiceMatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEA4AB111222333444555501 /* MeetingSpeakerVoiceMatcherTests.swift */; };
+		CA1E0DA00000000000000002 /* MeetingCalendarEventMatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1E0DA00000000000000001 /* MeetingCalendarEventMatcherTests.swift */; };
+		CA1E0DA00000000000000102 /* MeetingCalendarSpeakerNamerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1E0DA00000000000000101 /* MeetingCalendarSpeakerNamerTests.swift */; };
 		D9B100000000000000000002 /* VoiceModelDeletionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9B100000000000000000001 /* VoiceModelDeletionTests.swift */; };
 		C2B100000000000000000002 /* MeetingTranscriptAssemblerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2B100000000000000000001 /* MeetingTranscriptAssemblerTests.swift */; };
 		C2B200000000000000000002 /* MeetingCanonicalPipelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2B200000000000000000001 /* MeetingCanonicalPipelineTests.swift */; };
@@ -146,7 +149,7 @@
 		D1C7A7100000000000000002 /* UpdatePromptIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C7A7100000000000000001 /* UpdatePromptIntegrationTests.swift */; };
 		C093F64545C6FDD2D79BF559 /* ParakeetArchiveInstallerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F06B51CF3F45AF989D0CA7F /* ParakeetArchiveInstallerTests.swift */; };
 		640AB09C7781553DF72D1156 /* CompactSpeechModelArchiveTransportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01DEEE85A263FAED9ED5DEF8 /* CompactSpeechModelArchiveTransportTests.swift */; };
-		F5E000000000000000000014 /* fv-serve in Embed Helpers */ = {isa = PBXBuildFile; fileRef = F5E000000000000000000005 /* fv-serve */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		F5E000000000000000000014 /* fluidvoice in Embed Helpers */ = {isa = PBXBuildFile; fileRef = F5E000000000000000000005 /* fluidvoice */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		C0DE123A0000000000000002 /* DictationContextCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE123A0000000000000001 /* DictationContextCaptureTests.swift */; };
 		E01100000000000000000002 /* EditModeRouteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E01100000000000000000001 /* EditModeRouteTests.swift */; };
 		4F1300000000000000000001 /* Hummingbird in Frameworks */ = {isa = PBXBuildFile; productRef = 4F1300000000000000000004 /* Hummingbird */; };
@@ -173,7 +176,7 @@
 			containerPortal = 7C078D872E3B339200FB7CAC /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = F5E000000000000000000001;
-			remoteInfo = "fv-serve";
+			remoteInfo = fluidvoice;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -206,7 +209,7 @@
 			dstPath = Contents/Helpers;
 			dstSubfolderSpec = 1;
 			files = (
-				F5E000000000000000000014 /* fv-serve in Embed Helpers */,
+				F5E000000000000000000014 /* fluidvoice in Embed Helpers */,
 			);
 			name = "Embed Helpers";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -238,6 +241,7 @@
 		BE24123456789ABCDEF00001 /* MeetingSummaryProviderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingSummaryProviderTests.swift; sourceTree = "<group>"; };
 		F5E000000000000000000020 /* FluidServeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FluidServeTests.swift; sourceTree = "<group>"; };
 		BE24123456789ABCDEF00003 /* ModelTemperatureSupportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelTemperatureSupportTests.swift; sourceTree = "<group>"; };
+		BE2412345678ABCDEF1A0001 /* ModelImageSupportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelImageSupportTests.swift; sourceTree = "<group>"; };
 		B1016A0000000000000000A1 /* LLMClientIdleConnectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LLMClientIdleConnectionTests.swift; sourceTree = "<group>"; };
 		343B29013F4441D6A797D12D /* LLMClientRequestBodyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LLMClientRequestBodyTests.swift; sourceTree = "<group>"; };
 		980330F3CE464336ADCE3E23 /* TemperatureSupportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TemperatureSupportTests.swift; sourceTree = "<group>"; };
@@ -258,6 +262,8 @@
 		C1A000000000000000000001 /* MeetingResultSidecarTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingResultSidecarTests.swift; sourceTree = "<group>"; };
 		C2A000000000000000000001 /* MeetingAnalysisManifestTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingAnalysisManifestTests.swift; sourceTree = "<group>"; };
 		FEA4AB111222333444555501 /* MeetingSpeakerVoiceMatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingSpeakerVoiceMatcherTests.swift; sourceTree = "<group>"; };
+		CA1E0DA00000000000000001 /* MeetingCalendarEventMatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingCalendarEventMatcherTests.swift; sourceTree = "<group>"; };
+		CA1E0DA00000000000000101 /* MeetingCalendarSpeakerNamerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingCalendarSpeakerNamerTests.swift; sourceTree = "<group>"; };
 		D9B100000000000000000001 /* VoiceModelDeletionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceModelDeletionTests.swift; sourceTree = "<group>"; };
 		C2B100000000000000000001 /* MeetingTranscriptAssemblerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingTranscriptAssemblerTests.swift; sourceTree = "<group>"; };
 		C2B200000000000000000001 /* MeetingCanonicalPipelineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingCanonicalPipelineTests.swift; sourceTree = "<group>"; };
@@ -342,7 +348,7 @@
 		D1C7A7100000000000000001 /* UpdatePromptIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdatePromptIntegrationTests.swift; sourceTree = "<group>"; };
 		5F06B51CF3F45AF989D0CA7F /* ParakeetArchiveInstallerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParakeetArchiveInstallerTests.swift; sourceTree = "<group>"; };
 		01DEEE85A263FAED9ED5DEF8 /* CompactSpeechModelArchiveTransportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompactSpeechModelArchiveTransportTests.swift; sourceTree = "<group>"; };
-		F5E000000000000000000005 /* fv-serve */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "fv-serve"; sourceTree = BUILT_PRODUCTS_DIR; };
+		F5E000000000000000000005 /* fluidvoice */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = fluidvoice; sourceTree = BUILT_PRODUCTS_DIR; };
 		C0DE123A0000000000000001 /* DictationContextCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationContextCaptureTests.swift; sourceTree = "<group>"; };
 		E01100000000000000000001 /* EditModeRouteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditModeRouteTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -362,7 +368,7 @@
 				Services/FluidServe/FluidServeMeetings.swift,
 				Services/FluidServe/FluidServeSkill.swift,
 			);
-			target = F5E000000000000000000001 /* fv-serve */;
+			target = F5E000000000000000000001 /* fluidvoice */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -381,9 +387,9 @@
 			path = FluidASRBaselineTests;
 			sourceTree = "<group>";
 		};
-		F5E000000000000000000010 /* Sources/FVServe */ = {
+		F5E000000000000000000010 /* Sources/FluidVoiceCLI */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = Sources/FVServe;
+			path = Sources/FluidVoiceCLI;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -448,7 +454,7 @@
 			isa = PBXGroup;
 			children = (
 				7C078D912E3B339200FB7CAC /* Sources/Fluid */,
-				F5E000000000000000000010 /* Sources/FVServe */,
+				F5E000000000000000000010 /* Sources/FluidVoiceCLI */,
 				AEC3C0000000000000000001 /* WebRTCAEC3Notices */,
 				7CDB0A242F3C4D5600FB7CAD /* Tests */,
 				7CDB0A282F3C4D5600FB7CAD /* Frameworks */,
@@ -462,7 +468,7 @@
 				7CDB0A202F3C4D5600FB7CAD /* FluidDictationIntegrationTests.xctest */,
 				A5B000000000000000000005 /* FluidASRBaselineHost.app */,
 				A5B00000000000000000001D /* FluidASRBaselineTests.xctest */,
-				F5E000000000000000000005 /* fv-serve */,
+				F5E000000000000000000005 /* fluidvoice */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -528,12 +534,15 @@
 				C1A000000000000000000001 /* MeetingResultSidecarTests.swift */,
 				C2A000000000000000000001 /* MeetingAnalysisManifestTests.swift */,
 				FEA4AB111222333444555501 /* MeetingSpeakerVoiceMatcherTests.swift */,
+				CA1E0DA00000000000000001 /* MeetingCalendarEventMatcherTests.swift */,
+				CA1E0DA00000000000000101 /* MeetingCalendarSpeakerNamerTests.swift */,
 				FEA4AB111222333444555503 /* MeetingModelResidencyTests.swift */,
 				AB492EFF712C42EE91601003 /* MeetingSummaryDownloadTests.swift */,
 				AB492EFF712C42EE91601001 /* MeetingSummaryInputTests.swift */,
 				BE24123456789ABCDEF00001 /* MeetingSummaryProviderTests.swift */,
 				F5E000000000000000000020 /* FluidServeTests.swift */,
 				BE24123456789ABCDEF00003 /* ModelTemperatureSupportTests.swift */,
+				BE2412345678ABCDEF1A0001 /* ModelImageSupportTests.swift */,
 				B1016A0000000000000000A1 /* LLMClientIdleConnectionTests.swift */,
 				F1E2026102900000000000001 /* FileExportTests.swift */,
 				C2B100000000000000000001 /* MeetingTranscriptAssemblerTests.swift */,
@@ -659,6 +668,7 @@
 				7C5AF14D2F15041600DE21B0 /* Embed Frameworks */,
 				7C078D8D2E3B339200FB7CAC /* Resources */,
 				F5E000000000000000000015 /* Embed Helpers */,
+				F5E000000000000000000016 /* Link fv-serve Alias */,
 			);
 			buildRules = (
 			);
@@ -758,9 +768,9 @@
 			productReference = A5B00000000000000000001D /* FluidASRBaselineTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
-		F5E000000000000000000001 /* fv-serve */ = {
+		F5E000000000000000000001 /* fluidvoice */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = F5E000000000000000000002 /* Build configuration list for PBXNativeTarget "fv-serve" */;
+			buildConfigurationList = F5E000000000000000000002 /* Build configuration list for PBXNativeTarget "fluidvoice" */;
 			buildPhases = (
 				F5E000000000000000000006 /* Sources */,
 				F5E000000000000000000007 /* Frameworks */,
@@ -770,11 +780,11 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				F5E000000000000000000010 /* Sources/FVServe */,
+				F5E000000000000000000010 /* Sources/FluidVoiceCLI */,
 			);
-			name = "fv-serve";
-			productName = "fv-serve";
-			productReference = F5E000000000000000000005 /* fv-serve */;
+			name = fluidvoice;
+			productName = fluidvoice;
+			productReference = F5E000000000000000000005 /* fluidvoice */;
 			productType = "com.apple.product-type.tool";
 		};
 /* End PBXNativeTarget section */
@@ -832,7 +842,7 @@
 				7CDB0A1F2F3C4D5600FB7CAD /* FluidDictationIntegrationTests */,
 				A5B000000000000000000001 /* FluidASRBaselineHost */,
 				A5B000000000000000000019 /* FluidASRBaselineTests */,
-				F5E000000000000000000001 /* fv-serve */,
+				F5E000000000000000000001 /* fluidvoice */,
 			);
 		};
 /* End PBXProject section */
@@ -884,6 +894,26 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "\"$SRCROOT/Tests/FluidASRBaselineHost/stage-inputs.sh\"\n";
+		};
+		F5E000000000000000000016 /* Link fv-serve Alias */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/fluidvoice",
+			);
+			name = "Link fv-serve Alias";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/fv-serve",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# The CLI was renamed to fluidvoice. Keeps skills and agent instructions written for fv-serve working.\nln -sfn fluidvoice \"$SCRIPT_OUTPUT_FILE_0\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -947,12 +977,15 @@
 				C1A000000000000000000002 /* MeetingResultSidecarTests.swift in Sources */,
 				C2A000000000000000000002 /* MeetingAnalysisManifestTests.swift in Sources */,
 				FEA4AB111222333444555502 /* MeetingSpeakerVoiceMatcherTests.swift in Sources */,
+				CA1E0DA00000000000000002 /* MeetingCalendarEventMatcherTests.swift in Sources */,
+				CA1E0DA00000000000000102 /* MeetingCalendarSpeakerNamerTests.swift in Sources */,
 				FEA4AB111222333444555504 /* MeetingModelResidencyTests.swift in Sources */,
 				AB492EFF712C42EE91601004 /* MeetingSummaryDownloadTests.swift in Sources */,
 				AB492EFF712C42EE91601002 /* MeetingSummaryInputTests.swift in Sources */,
 				BE24123456789ABCDEF00002 /* MeetingSummaryProviderTests.swift in Sources */,
 				F5E000000000000000000021 /* FluidServeTests.swift in Sources */,
 				BE24123456789ABCDEF00004 /* ModelTemperatureSupportTests.swift in Sources */,
+				BE2412345678ABCDEF1A0002 /* ModelImageSupportTests.swift in Sources */,
 				B1016A0000000000000000A2 /* LLMClientIdleConnectionTests.swift in Sources */,
 				F1E2026102900000000000002 /* FileExportTests.swift in Sources */,
 				C2B100000000000000000002 /* MeetingTranscriptAssemblerTests.swift in Sources */,
@@ -1059,7 +1092,7 @@
 		};
 		F5E000000000000000000013 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = F5E000000000000000000001 /* fv-serve */;
+			target = F5E000000000000000000001 /* fluidvoice */;
 			targetProxy = F5E000000000000000000012 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
@@ -1490,9 +1523,9 @@
 				DEVELOPMENT_TEAM = V4J43B279J;
 				ENABLE_HARDENED_RUNTIME = YES;
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "com.FluidApp.fv-serve";
-				PRODUCT_MODULE_NAME = FVServe;
-				PRODUCT_NAME = "fv-serve";
+				PRODUCT_BUNDLE_IDENTIFIER = com.FluidApp.fluidvoice;
+				PRODUCT_MODULE_NAME = FluidVoiceCLI;
+				PRODUCT_NAME = fluidvoice;
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
 				VALID_ARCHS = "$(ARCHS_STANDARD)";
@@ -1508,9 +1541,9 @@
 				DEVELOPMENT_TEAM = V4J43B279J;
 				ENABLE_HARDENED_RUNTIME = YES;
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "com.FluidApp.fv-serve";
-				PRODUCT_MODULE_NAME = FVServe;
-				PRODUCT_NAME = "fv-serve";
+				PRODUCT_BUNDLE_IDENTIFIER = com.FluidApp.fluidvoice;
+				PRODUCT_MODULE_NAME = FluidVoiceCLI;
+				PRODUCT_NAME = fluidvoice;
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
 				VALID_ARCHS = "$(ARCHS_STANDARD)";
@@ -1565,7 +1598,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		F5E000000000000000000002 /* Build configuration list for PBXNativeTarget "fv-serve" */ = {
+		F5E000000000000000000002 /* Build configuration list for PBXNativeTarget "fluidvoice" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				F5E000000000000000000003 /* Debug */,

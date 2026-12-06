@@ -303,7 +303,7 @@ struct MeetingSummaryView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Toggle("Think first", isOn: self.$preferences.thinksFirst)
                 .labelsHidden()
-                .toggleStyle(.switch)
+                .fluidSwitch()
                 .accessibilityLabel("Think before summarizing")
         }
     }
@@ -316,6 +316,7 @@ struct MeetingSummaryView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Custom prompt").font(self.theme.typography.caption)
             TextEditor(text: self.$preferences.customPrompt)
+                .fluidSmallScrollbars()
                 .font(self.theme.typography.body)
                 .scrollContentBackground(.hidden)
                 .background(DictationTextTarget())

@@ -31,7 +31,7 @@ struct FluidManagementSheet<Content: View>: View {
             }
             .padding(28)
             Divider()
-            ScrollView {
+            FluidScrollView {
                 VStack(alignment: .leading, spacing: 20, content: self.content)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(28)
