@@ -133,17 +133,18 @@ nonisolated enum FluidServeMeetings {
     }
 
     /// The app's own setting: an administrator's forced value, otherwise the user's persistent value.
-    /// The argument domain of this process is never consulted.
+    /// Never uses `CFPreferencesCopyAppValue`, which also searches this process's argument domain.
     private static func appPreference(_ key: String, bundleIdentifier: String) -> CFPropertyList? {
-        if CFPreferencesAppValueIsForced(key as CFString, bundleIdentifier as CFString) {
-            return CFPreferencesCopyAppValue(key as CFString, bundleIdentifier as CFString)
+        let cfKey = key as CFString
+        let cfApp = bundleIdentifier as CFString
+        if CFPreferencesAppValueIsForced(cfKey, cfApp) {
+            // Managed prefs live outside the normal current-user/any-host pair; try the domains
+            // configuration profiles write, still without consulting argv.
+            return CFPreferencesCopyValue(cfKey, cfApp, kCFPreferencesAnyUser, kCFPreferencesCurrentHost)
+                ?? CFPreferencesCopyValue(cfKey, cfApp, kCFPreferencesAnyUser, kCFPreferencesAnyHost)
+                ?? CFPreferencesCopyValue(cfKey, cfApp, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)
         }
-        return CFPreferencesCopyValue(
-            key as CFString,
-            bundleIdentifier as CFString,
-            kCFPreferencesCurrentUser,
-            kCFPreferencesAnyHost
-        )
+        return CFPreferencesCopyValue(cfKey, cfApp, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
     }
 
     /// This Mac's time zone as the app sees it. A `TZ` variable in an agent's shell must not change
