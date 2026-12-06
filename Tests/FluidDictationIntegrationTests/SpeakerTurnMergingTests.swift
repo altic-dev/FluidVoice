@@ -2740,7 +2740,7 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         let provider = FakeCalendarProvider(events: [try self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25, link: meet)])
         let harness = self.makeHarness(calendarProvider: provider, calendarEnabled: true)
         _ = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
-        try await self.waitForCalendar { harness.coordinator.activeSession?.callLink != nil }
+        try await self.waitForCalendar { !harness.coordinator.calendarChoices.isEmpty }
         XCTAssertEqual(harness.coordinator.calendarChoices.map(\.title), ["Design review"])
         let completed = try await harness.coordinator.stopAndTranscribe()
         XCTAssertNil(completed.calendarLink)
