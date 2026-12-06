@@ -138,13 +138,38 @@ nonisolated enum FluidServeMeetings {
         let cfKey = key as CFString
         let cfApp = bundleIdentifier as CFString
         if CFPreferencesAppValueIsForced(cfKey, cfApp) {
-            // Managed prefs live outside the normal current-user/any-host pair; try the domains
-            // configuration profiles write, still without consulting argv.
-            return CFPreferencesCopyValue(cfKey, cfApp, kCFPreferencesAnyUser, kCFPreferencesCurrentHost)
-                ?? CFPreferencesCopyValue(cfKey, cfApp, kCFPreferencesAnyUser, kCFPreferencesAnyHost)
-                ?? CFPreferencesCopyValue(cfKey, cfApp, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)
+            // Managed values are not visible to CFPreferencesCopyValue for a user/host pair; only
+            // CopyAppValue walks that search path, and it also consults argv. Read the Managed
+            // Preferences files directly, and fail closed (nil) if the forced value cannot be found
+            // rather than returning a stale unmanaged domain value.
+            return self.managedPreferenceValue(key, bundleIdentifier: bundleIdentifier)
         }
         return CFPreferencesCopyValue(cfKey, cfApp, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+    }
+
+    /// Configuration-profile / MDM values for this app. Per-user profiles are preferred over
+    /// computer-level ones. Supports both flat keys and the MCX `Forced` / `mcx_preference_settings` shape.
+    private static func managedPreferenceValue(_ key: String, bundleIdentifier: String) -> CFPropertyList? {
+        let root = "/Library/Managed Preferences"
+        let candidates = [
+            "\(root)/\(NSUserName())/\(bundleIdentifier).plist",
+            "\(root)/\(bundleIdentifier).plist",
+        ]
+        for path in candidates {
+            guard let plist = NSDictionary(contentsOfFile: path) else { continue }
+            if let value = plist.object(forKey: key) {
+                return value as CFPropertyList
+            }
+            guard let forced = plist.object(forKey: "Forced") as? [[String: Any]] else { continue }
+            for entry in forced {
+                if let settings = entry["mcx_preference_settings"] as? [String: Any],
+                   let value = settings[key]
+                {
+                    return value as CFPropertyList
+                }
+            }
+        }
+        return nil
     }
 
     /// This Mac's time zone as the app sees it. A `TZ` variable in an agent's shell must not change
