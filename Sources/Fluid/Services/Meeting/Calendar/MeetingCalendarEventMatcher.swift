@@ -116,7 +116,9 @@ nonisolated enum MeetingCalendarEventMatcher {
     }
 
     private static func isEligible(_ event: MeetingCalendarEvent, start: Date, end: Date?) -> Bool {
-        let isUnderway = event.start.addingTimeInterval(-self.earlyStart) <= start && start < event.end
+        let earliestStart = event.start.timeIntervalSinceReferenceDate - self.earlyStart
+        let startTime = start.timeIntervalSinceReferenceDate
+        let isUnderway = earliestStart <= startTime && startTime < event.end.timeIntervalSinceReferenceDate
         guard let end else { return isUnderway }
         let required = min(self.minimumOverlap, max(0, end.timeIntervalSince(start)) / 2)
         return isUnderway || (self.overlap(event, start: start, end: end) >= required && required > 0)
