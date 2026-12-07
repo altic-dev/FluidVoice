@@ -13,7 +13,6 @@ enum SidebarItem: Hashable, CaseIterable {
     case models
     case voiceEngine
     case aiEnhancements
-    case cleanupStyles
     case fileTranscription
     case meetingTranscription
     case customDictionary
@@ -25,7 +24,7 @@ enum SidebarItem: Hashable, CaseIterable {
     case rewriteMode
 
     static let prewarmedPages: [SidebarItem] = [
-        .voiceEngine, .aiEnhancements, .cleanupStyles, .fileTranscription, .meetingTranscription,
+        .voiceEngine, .aiEnhancements, .fileTranscription, .meetingTranscription,
         .customDictionary, .stats, .history, .changelog, .commandMode,
     ]
 
@@ -35,7 +34,6 @@ enum SidebarItem: Hashable, CaseIterable {
         case .models: "Models"
         case .voiceEngine: "Voice Engine"
         case .aiEnhancements: "AI Settings"
-        case .cleanupStyles: "Cleanup Styles"
         case .fileTranscription: "File Transcription"
         case .meetingTranscription: "FluidMeet"
         case .customDictionary: "Custom Dictionary"
@@ -47,6 +45,12 @@ enum SidebarItem: Hashable, CaseIterable {
         case .rewriteMode: "Edit Mode"
         }
     }
+}
+
+enum ModelsSection {
+    case overview
+    case cloudProviders
+    case cleanupStyles
 }
 
 enum SettingsSection: String, CaseIterable, Identifiable, Hashable {

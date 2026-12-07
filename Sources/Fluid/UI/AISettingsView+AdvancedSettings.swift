@@ -8,439 +8,118 @@
 import AppKit
 import SwiftUI
 
-private struct PromptCardAssignments {
-    let isDefault: Bool
-    let isReady: Bool
-    let shortcutDisplay: String?
-    let modelPicker: PromptCardModelPicker?
-    let onMakeDefault: () -> Void
-}
-
-private struct PromptCardModelPicker {
-    let summary: String
-    let selectedModel: String
-    let models: [String]
-    let providerName: String
-    let onSelectModel: (String) -> Void
-    let onOpenProviders: () -> Void
-}
-
-private struct PromptAdvancedDisclosureStyle: DisclosureGroupStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                configuration.isExpanded.toggle()
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: configuration.isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .frame(width: 14)
-                        .accessibilityHidden(true)
-                    configuration.label
-                }
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
-            if configuration.isExpanded {
-                configuration.content
-            }
-        }
-    }
-}
-
 extension AIEnhancementSettingsView {
-    // MARK: - Advanced Settings Card
-
     var advancedSettingsCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            self.promptModeViewport(mode: .dictate)
+        let mode = SettingsStore.PromptMode.dictate
+        let profiles = self.viewModel.dictationPromptProfiles.filter { $0.mode.normalized == mode }
+
+        return VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+            FluidPageHeader(
+                title: "Choose how dictation is cleaned up",
+                subtitle: "Switch styles from the dictation pop-up."
+            )
+            self.builtInStyles
+            VStack(alignment: .leading, spacing: 0) {
+                FluidGroupHeader(title: "Custom styles") {
+                    Button("Add Style", systemImage: "plus") {
+                        self.viewModel.openNewPromptEditor(prefillMode: mode)
+                    }
+                    .fluidAction(.primary)
+                }
+                FluidSettingsGroup {
+                    if profiles.isEmpty {
+                        FluidSettingsRow(
+                            title: "No custom styles yet",
+                            description: "Create a style for tone, formatting, or word choice."
+                        )
+                    } else {
+                        ForEach(profiles) { profile in
+                            self.customStyleRow(profile)
+                        }
+                    }
+                }
+            }
+            self.appPromptBindingsSection(mode: mode, profiles: profiles)
         }
         .sheet(item: self.$viewModel.promptEditorMode) { mode in
             self.promptEditorSheet(mode: mode)
         }
     }
 
-    var promptProfilesHelpPopover: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 9) {
-                Image(systemName: "text.bubble.fill")
-                    .font(.fluidSystem(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.fluidGreen)
-                    .frame(width: 26, height: 26)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.fluidGreen.opacity(0.12))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .stroke(Color.fluidGreen.opacity(0.24), lineWidth: 1)
-                            )
-                    )
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Prompt Profiles")
-                        .font(.fluidSystem(size: 13, weight: .semibold))
-                        .foregroundStyle(self.theme.palette.primaryText)
-                    Text("Choose the prompt behavior for dictation.")
-                        .font(.fluidSystem(.caption))
-                        .foregroundStyle(self.theme.palette.secondaryText)
+    private var builtInStyles: some View {
+        let mode = SettingsStore.PromptMode.dictate
+        let external = self.styleDetails(for: .default)
+        let shortcut = self.settings.dictationPromptConfiguration(for: .privateAI).shortcut
+        return FluidSettingsGroup(title: "Built-in styles") {
+            FluidSettingsRow(title: "Basic", description: "Transcribes your words without AI cleanup.")
+            if self.viewModel.isPrivateAIPromptAvailable() {
+                FluidSettingsRow(
+                    title: SettingsStore.DictationModeLabels.smart,
+                    description: "Cleans up text on this Mac.",
+                    footnote: shortcut.map { "Shortcut \($0.displayString)" }
+                ) {
+                    Button("Edit shortcut") { self.viewModel.openPrivateAIPromptEditor() }
+                        .fluidAction()
+                        .fixedSize()
                 }
             }
-
-            VStack(alignment: .leading, spacing: 8) {
-                self.promptProfilesHelpRow("Built-in is the normal prompt. Assign any prompt as Primary to use it with your main hotkey.")
-                self.promptProfilesHelpRow("\(PrivateAIProviderFeature.displayName) uses its own local prompt.")
-                self.promptProfilesHelpRow("Custom prompts can be assigned globally, by app, or by shortcut.")
-            }
-        }
-        .padding(14)
-        .frame(width: 310, alignment: .leading)
-        .background(self.theme.palette.cardBackground)
-    }
-
-    private func promptProfilesHelpRow(_ text: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Circle()
-                .fill(Color.fluidGreen.opacity(0.75))
-                .frame(width: 4, height: 4)
-                .padding(.top, 6)
-
-            Text(text)
-                .font(.fluidSystem(.caption))
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func promptModeViewport(mode: SettingsStore.PromptMode) -> some View {
-        self.promptModeSection(mode: mode)
-            .frame(
-                maxWidth: .infinity,
-                minHeight: AISettingsLayout.promptModeMinHeight,
-                alignment: .topLeading
-            )
-            .transaction { transaction in
-                transaction.animation = nil
-            }
-    }
-
-    private func promptProfileCard(
-        title: String,
-        subtitle: String,
-        mode: SettingsStore.PromptMode,
-        assignments: PromptCardAssignments? = nil,
-        notice: String? = nil,
-        onManage: (() -> Void)? = nil,
-        manageTitle: String? = nil,
-        onDelete: (() -> Void)? = nil,
-        isEnabled: Bool = true
-    ) -> some View {
-        let tone = Color.fluidGreen
-
-        return VStack(spacing: 10) {
-            HStack(alignment: .center, spacing: 12) {
-                self.promptCardIcon(
-                    title: title,
-                    mode: mode,
-                    tone: tone
-                )
-
-                self.promptCardTitleBlock(
-                    title: title,
-                    subtitle: subtitle,
-                    mode: mode,
-                    assignments: assignments,
-                    notice: notice,
-                    tone: tone
-                )
-
-                Spacer(minLength: 10)
-
-                HStack(spacing: 8) {
-                    if let onManage, let manageTitle {
-                        Button(manageTitle, action: onManage)
-                            .fluidGlassAction()
-                            .disabled(!isEnabled)
-                    } else if let onManage {
-                        Button {
-                            onManage()
-                        } label: {
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.fluidSystem(size: 12, weight: .semibold))
-                                .frame(width: 18, height: 18)
-                        }
-                        .fluidGlassAction(circular: true)
-                        .disabled(!isEnabled)
-                        .help("Configure")
-                    }
-
-                    if let onDelete {
-                        Button(role: .destructive) {
-                            onDelete()
-                        } label: {
-                            Image(systemName: "trash")
-                                .font(.fluidSystem(size: 12, weight: .semibold))
-                                .frame(width: 18, height: 18)
-                        }
-                        .fluidGlassAction(circular: true, tone: .red)
-                        .disabled(!isEnabled)
-                        .help("Delete")
-                    }
+            FluidSettingsRow(
+                title: SettingsStore.DictationModeLabels.externalDefault,
+                description: external.summary,
+                footnote: external.shortcut.map { "Shortcut \($0)" }
+            ) {
+                Button(external.isReady ? "Edit style" : "Set up") {
+                    self.viewModel.openDefaultPromptViewer(for: mode)
                 }
-                .fixedSize(horizontal: true, vertical: false)
+                .fluidAction()
+                .fixedSize()
             }
+        }
+    }
 
-            if let shortcut = assignments?.shortcutDisplay {
-                HStack {
-                    Label(shortcut, systemImage: "keyboard")
-                        .font(.fluidSystem(.caption2))
-                        .foregroundStyle(self.theme.palette.secondaryText)
-                    Spacer(minLength: 0)
+    private func customStyleRow(_ profile: SettingsStore.DictationPromptProfile) -> some View {
+        let name = profile.name.isEmpty ? "Untitled Style" : profile.name
+        let details = self.styleDetails(for: .profile(profile.id))
+        return FluidSettingsRow(
+            title: name,
+            description: details.summary,
+            footnote: details.shortcut.map { "Shortcut \($0)" }
+        ) {
+            HStack(spacing: self.theme.metrics.spacing.sm) {
+                Button("Edit style") { self.viewModel.openEditor(for: profile) }
+                    .fluidAction()
+                    .accessibilityLabel("Edit \(name)")
+                Button(role: .destructive) {
+                    self.viewModel.requestDeletePrompt(profile)
+                } label: {
+                    Image(systemName: "trash").fluidToolbarIcon()
                 }
-                .padding(.leading, 46)
+                .buttonStyle(FluidHoverIconButtonStyle())
+                .help("Delete style")
+                .accessibilityLabel("Delete \(name)")
             }
-        }
-        .padding(.vertical, 2)
-        .opacity(isEnabled ? 1 : 0.68)
-    }
-
-    private func promptCardIcon(
-        title: String,
-        mode: SettingsStore.PromptMode,
-        tone: Color
-    ) -> some View {
-        let symbol: String
-        if title == PrivateAIProviderFeature.displayName {
-            symbol = "sparkles"
-        } else if title.localizedCaseInsensitiveContains("default") {
-            symbol = "text.bubble.fill"
-        } else {
-            symbol = mode.normalized == .dictate ? "quote.bubble.fill" : "text.cursor"
-        }
-
-        return ZStack {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(self.theme.palette.contentBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder.opacity(0.5), lineWidth: 1)
-                )
-
-            Image(systemName: symbol)
-                .font(.fluidSystem(size: 13, weight: .semibold))
-                .foregroundStyle(self.theme.palette.secondaryText)
-        }
-        .frame(width: 34, height: 34)
-        .accessibilityHidden(true)
-    }
-
-    private func promptCardTitleBlock(
-        title: String,
-        subtitle: String,
-        mode: SettingsStore.PromptMode,
-        assignments: PromptCardAssignments?,
-        notice: String?,
-        tone: Color
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title)
-                    .font(.fluidSystem(size: 14, weight: .semibold))
-                    .foregroundStyle(self.theme.palette.primaryText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                self.promptStatusTags(
-                    assignments: assignments,
-                    mode: mode,
-                    tone: tone
-                )
-            }
-
-            if let notice {
-                self.promptNoticeRow(notice)
-            } else if !subtitle.isEmpty {
-                Text(subtitle)
-                    .font(.fluidSystem(.caption2))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .multilineTextAlignment(.leading)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func promptCardMetadataChips(
-        assignments: PromptCardAssignments,
-        tone: Color,
-        isEnabled: Bool
-    ) -> some View {
-        HStack(spacing: 6) {
-            if !assignments.isReady {
-                self.promptConfigChip(
-                    systemImage: "exclamationmark.triangle.fill",
-                    text: assignments.modelPicker?.providerName.isEmpty == false
-                        ? "Needs setup"
-                        : "No valid provider configured",
-                    tone: .orange
-                )
-            }
-
-            // Provider chip
-            if let modelPicker = assignments.modelPicker, !modelPicker.providerName.isEmpty {
-                self.promptConfigChip(
-                    systemImage: "server.rack",
-                    text: modelPicker.providerName,
-                    tone: tone
-                )
-            }
-
-            // Model chip
-            if let modelPicker = assignments.modelPicker, !modelPicker.summary.isEmpty {
-                self.promptConfigChip(
-                    systemImage: "cpu",
-                    text: modelPicker.selectedModel.isEmpty
-                        ? (modelPicker.providerName.isEmpty ? "No model" : modelPicker.summary)
-                        : ModelDisplayName.forID(modelPicker.selectedModel),
-                    tone: tone
-                )
-            }
-
-            // Shortcut chip
-            if let shortcutDisplay = assignments.shortcutDisplay {
-                self.promptConfigChip(
-                    systemImage: "keyboard",
-                    text: shortcutDisplay,
-                    tone: tone
-                )
-            } else {
-                self.promptConfigChip(
-                    systemImage: "keyboard",
-                    text: "No shortcut",
-                    tone: self.theme.palette.tertiaryText,
-                    isGhost: true
-                )
-            }
-
-            Spacer(minLength: 0)
-        }
-        .opacity(isEnabled ? 1 : 0.68)
-    }
-
-    private func promptConfigChip(
-        systemImage: String,
-        text: String,
-        tone: Color,
-        isGhost: Bool = false
-    ) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: systemImage)
-                .font(.fluidSystem(size: 9, weight: .semibold))
-            Text(text)
-                .lineLimit(1)
-                .truncationMode(.middle)
-        }
-        .font(.fluidSystem(.caption2).weight(.semibold))
-        .foregroundStyle(isGhost ? self.theme.palette.tertiaryText : tone)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(
-            Capsule(style: .continuous)
-                .fill(self.theme.palette.contentBackground)
-                .overlay(
-                    Capsule(style: .continuous)
-                        .stroke(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 1)
-                )
-        )
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func promptNoticeRow(_ text: String) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: "lock.fill")
-                .font(.fluidSystem(size: 10, weight: .semibold))
-            Text(text)
-                .font(.fluidSystem(.caption2).weight(.medium))
-                .lineLimit(1)
-                .truncationMode(.tail)
-        }
-        .foregroundStyle(self.theme.palette.secondaryText)
-    }
-
-    @ViewBuilder
-    private func promptStatusTags(
-        assignments: PromptCardAssignments?,
-        mode: SettingsStore.PromptMode,
-        tone: Color
-    ) -> some View {
-        if mode.normalized == .edit {
-            Text("Context: Auto")
-                .font(.fluidSystem(.caption2))
-                .fontWeight(.semibold)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(Color.fluidGreen.opacity(0.2)))
-                .foregroundStyle(Color.fluidGreen)
+            .fixedSize()
         }
     }
 
-    private func promptStatusBadge(
-        _ title: String,
-        systemImage: String,
-        tone: Color,
-        isProminent: Bool
-    ) -> some View {
-        Label(title, systemImage: systemImage)
-            .font(.fluidSystem(.caption2).weight(.semibold))
-            .labelStyle(.titleAndIcon)
-            .lineLimit(1)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(self.theme.palette.contentBackground)
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .stroke(tone.opacity(isProminent ? 0.5 : 0.3), lineWidth: 1)
-                    )
-            )
-            .foregroundStyle(tone)
-    }
-
-    private func promptAssignments(
-        selection: SettingsStore.DictationPromptSelection,
-        isPrivateAI: Bool = false
-    ) -> PromptCardAssignments {
-        let configuration = self.settings.dictationPromptConfiguration(for: selection)
-        return PromptCardAssignments(
-            isDefault: self.viewModel.isDictationPromptSelection(selection, for: .primary),
-            isReady: self.isPromptConfigurationReady(selection: selection, isPrivateAI: isPrivateAI),
-            shortcutDisplay: configuration.shortcut?.displayString,
-            modelPicker: self.promptModelPicker(selection: selection, isPrivateAI: isPrivateAI),
-            onMakeDefault: {
-                self.viewModel.setDictationPromptSelection(selection, for: .primary)
-            }
-        )
-    }
-
-    private func isPromptConfigurationReady(
-        selection: SettingsStore.DictationPromptSelection,
-        isPrivateAI: Bool
-    ) -> Bool {
-        if isPrivateAI {
-            return self.viewModel.isPrivateAIPromptAvailable()
-        }
-
+    private func styleDetails(for selection: SettingsStore.DictationPromptSelection) -> (summary: String, shortcut: String?, isReady: Bool) {
         let configuration = self.settings.dictationPromptConfiguration(for: selection)
         let configuredProviderID = configuration.providerID.trimmingCharacters(in: .whitespacesAndNewlines)
-        let providerID = configuredProviderID.isEmpty
-            ? self.defaultExternalPromptProviderID
-            : configuredProviderID
+        let providerID = configuredProviderID.isEmpty ? self.defaultExternalPromptProviderID : configuredProviderID
+        let shortcut = configuration.shortcut?.displayString
+        guard !providerID.isEmpty else { return ("Choose an AI provider", shortcut, false) }
+
+        let provider = self.styleProviderName(for: providerID)
         let configuredModel = configuration.modelName.trimmingCharacters(in: .whitespacesAndNewlines)
         let model = configuredModel.isEmpty ? self.viewModel.selectedModel(for: providerID) : configuredModel
-        return !providerID.isEmpty && !model.isEmpty && self.viewModel.connectionStatus(for: providerID) == .success
+        guard !model.isEmpty, self.viewModel.connectionStatus(for: providerID) == .success else {
+            return ("\(provider) · Setup required", shortcut, false)
+        }
+        return ("\(provider) · \(ModelDisplayName.forID(model))", shortcut, true)
+    }
+
+    private func styleProviderName(for id: String) -> String {
+        self.viewModel.cachedProviderItems.first { $0.id == id }?.name ?? self.viewModel.providerDisplayName(for: id)
     }
 
     private var defaultExternalPromptProviderID: String {
@@ -564,76 +243,6 @@ extension AIEnhancementSettingsView {
         self.viewModel.openDefaultPromptViewer(for: mode)
     }
 
-    private func promptEditorAssignments(mode: PromptEditorMode) -> PromptCardAssignments? {
-        if case .newPrompt = mode {
-            return PromptCardAssignments(
-                isDefault: false,
-                isReady: self.isPromptEditorConfigurationReady(),
-                shortcutDisplay: self.promptEditorShortcutDraft?.displayString,
-                modelPicker: self.promptEditorModelPicker(),
-                onMakeDefault: {
-                    // New prompts can't be the default key until saved
-                }
-            )
-        }
-
-        guard let selection = self.promptEditorSelection(for: mode) else { return nil }
-
-        return PromptCardAssignments(
-            isDefault: self.promptEditorPrimarySelectionDraft == selection,
-            isReady: mode.isPrivateAI
-                ? self.viewModel.isPrivateAIPromptAvailable()
-                : self.isPromptEditorConfigurationReady(),
-            shortcutDisplay: self.promptEditorShortcutDraft?.displayString,
-            modelPicker: self.promptEditorModelPicker(),
-            onMakeDefault: {
-                self.promptEditorPrimarySelectionDraft = selection
-            }
-        )
-    }
-
-    private func isPromptEditorConfigurationReady() -> Bool {
-        let providerID = self.promptEditorProviderIDDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let model = self.promptEditorModelDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !providerID.isEmpty && !model.isEmpty && self.viewModel.connectionStatus(for: providerID) == .success
-    }
-
-    private func promptEditorModelPicker() -> PromptCardModelPicker? {
-        let providerID = self.promptEditorProviderIDDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !providerID.isEmpty else {
-            return PromptCardModelPicker(
-                summary: "Choose provider first",
-                selectedModel: "",
-                models: [],
-                providerName: "",
-                onSelectModel: { _ in },
-                onOpenProviders: {
-                    self.selectedConfigurationSection = .providers
-                    self.expandedProviderID = nil
-                }
-            )
-        }
-
-        let providerName = self.viewModel.providerDisplayName(for: providerID)
-        let selectedModel = self.promptEditorModelDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let summary = selectedModel.isEmpty ? providerName : "\(providerName) - \(ModelDisplayName.forID(selectedModel))"
-
-        return PromptCardModelPicker(
-            summary: summary,
-            selectedModel: selectedModel,
-            models: self.viewModel.models(for: providerID),
-            providerName: providerName,
-            onSelectModel: { modelName in
-                self.promptEditorModelDraft = modelName
-                self.syncDraftToPendingConfig()
-            },
-            onOpenProviders: {
-                self.selectedConfigurationSection = .providers
-                self.expandedProviderID = providerID
-            }
-        )
-    }
-
     private func syncDraftToPendingConfig() {
         guard self.viewModel.promptEditorMode?.isNewPrompt == true else { return }
         self.viewModel.pendingNewPromptConfiguration = SettingsStore.DictationPromptConfiguration(
@@ -654,136 +263,96 @@ extension AIEnhancementSettingsView {
     }
 
     private func promptEditorConfigurationPanel(mode: PromptEditorMode) -> some View {
-        Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 12) {
+        let providers = self.viewModel.verifiedPromptProviders()
+        return FluidSettingsGroup(title: mode.isPrivateAI ? nil : "Setup") {
             self.promptEditorShortcutRow(mode: mode)
-            if mode.isPrivateAI {
-                GridRow {
-                    Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-                    HStack(spacing: 3) {
-                        Text("Also available in")
-                            .foregroundStyle(self.theme.palette.secondaryText)
-                        Button("Settings") {
-                            self.viewModel.closePromptEditor()
-                            AppNavigationRouter.shared.request(.dictationShortcuts)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(self.theme.palette.accent)
-                    }
-                    .font(self.theme.typography.caption)
-                }
-            }
             if !mode.isPrivateAI {
                 self.promptEditorProviderRow
                 self.promptEditorModelRow
-                self.promptEditorProviderGuidance
+                if providers.isEmpty {
+                    FluidSettingsRow(title: "An AI provider is required") {
+                        Button("Set up AI provider") { self.showingPromptProviderSetup = true }
+                            .fluidAction()
+                    }
+                }
             }
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(self.theme.palette.contentBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder, lineWidth: 1)
-                )
-        )
+        .sheet(isPresented: self.$showingPromptProviderSetup) {
+            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+                HStack {
+                    Text("AI providers")
+                        .fluidText(.detailTitle)
+                        .foregroundStyle(self.theme.look.text)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button("Done") { self.showingPromptProviderSetup = false }
+                        .keyboardShortcut(.cancelAction)
+                        .fluidAction()
+                }
+                FluidScrollView { self.addedExternalProvidersSection() }
+            }
+            .padding(self.theme.metrics.spacing.xxl)
+            .frame(width: 640, height: 520)
+            .background(self.theme.look.sheet)
+            .appTheme(self.theme)
+        }
+    }
+
+    private func promptEditorRecordingTarget(for mode: PromptEditorMode) -> ShortcutRecordingTarget? {
+        if mode.isNewPrompt { return .newPrompt }
+        guard let selection = self.promptEditorSelection(for: mode),
+              let key = self.settings.dictationPromptConfigurationKey(for: selection)
+        else { return nil }
+        return .dictationPrompt(key)
+    }
+
+    private func stopPromptEditorShortcutRecording(for mode: PromptEditorMode) {
+        guard let target = self.promptEditorRecordingTarget(for: mode),
+              self.activeShortcutRecordingTarget == target
+        else { return }
+        self.activeShortcutRecordingTarget = nil
+        self.shortcutRecordingMessage = nil
     }
 
     private func promptEditorShortcutRow(mode: PromptEditorMode) -> some View {
-        let isNewPrompt: Bool = {
-            if case .newPrompt = mode { return true }
-            return false
-        }()
-        let selection = self.promptEditorSelection(for: mode)
-        let configurationKey = selection.flatMap { self.settings.dictationPromptConfigurationKey(for: $0) }
-        let isRecording: Bool = {
-            if isNewPrompt {
-                return self.activeShortcutRecordingTarget == .newPrompt
-            }
-            return configurationKey.map { self.activeShortcutRecordingTarget == .dictationPrompt($0) } ?? false
-        }()
-        let hasShortcut = self.promptEditorShortcutDraft != nil
+        let target = self.promptEditorRecordingTarget(for: mode)
+        let isRecording = target != nil && self.activeShortcutRecordingTarget == target
 
-        return self.promptEditorConfigRow(title: "Shortcut", description: "") {
-            HStack(spacing: 8) {
-                HStack(spacing: 6) {
+        return FluidSettingsRow(
+            title: "Shortcut",
+            description: isRecording ? "Press a shortcut…" : self.promptEditorShortcutDraft?.displayString,
+            error: isRecording ? self.shortcutRecordingMessage : nil
+        ) {
+            HStack(spacing: self.theme.metrics.spacing.sm) {
+                if self.promptEditorShortcutDraft != nil && !isRecording {
+                    Button("Clear") { self.promptEditorShortcutDraft = nil }
+                        .fluidAction()
+                }
+                Button(isRecording ? "Stop recording" : (self.promptEditorShortcutDraft == nil ? "Add shortcut" : "Change")) {
                     if isRecording {
-                        Image(systemName: "keyboard")
-                            .font(.fluidSystem(size: 11, weight: .semibold))
-                            .foregroundStyle(.orange)
-                        Text("Press shortcut…")
-                            .font(.fluidSystem(size: 12, weight: .semibold))
-                            .foregroundStyle(.orange)
-                            .lineLimit(1)
-                    } else if let shortcut = self.promptEditorShortcutDraft {
-                        Image(systemName: "keyboard")
-                            .font(.fluidSystem(size: 11, weight: .semibold))
-                            .foregroundStyle(self.theme.palette.secondaryText)
-                        Text(shortcut.displayString)
-                            .font(.fluidSystem(size: 12, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(self.theme.palette.primaryText)
-                            .lineLimit(1)
+                        self.stopPromptEditorShortcutRecording(for: mode)
                     } else {
-                        Image(systemName: "keyboard")
-                            .font(.fluidSystem(size: 11, weight: .semibold))
-                            .foregroundStyle(self.theme.palette.tertiaryText)
-                        Text("None")
-                            .font(.fluidSystem(size: 12, weight: .semibold))
-                            .foregroundStyle(self.theme.palette.tertiaryText)
+                        self.shortcutRecordingMessage = nil
+                        self.activeShortcutRecordingTarget = target
                     }
-                    Spacer(minLength: 4)
                 }
-                .searchablePickerControlChrome(
-                    width: isRecording ? 192 : 114,
-                    height: AISettingsLayout.controlHeight
-                )
-
-                Button {
-                    self.shortcutRecordingMessage = nil
-                    if isRecording {
-                        self.activeShortcutRecordingTarget = nil
-                    } else if isNewPrompt {
-                        self.activeShortcutRecordingTarget = .newPrompt
-                    } else if let configurationKey {
-                        self.activeShortcutRecordingTarget = .dictationPrompt(configurationKey)
+                .fluidAction()
+                .disabled(target == nil)
+                if mode.isPrivateAI {
+                    Button("Settings") {
+                        self.stopPromptEditorShortcutRecording(for: mode)
+                        self.viewModel.closePromptEditor()
+                        AppNavigationRouter.shared.request(.dictationShortcuts)
                     }
-                } label: {
-                    Text(isRecording ? "Cancel" : "Change")
-                        .font(.fluidSystem(size: 12, weight: .semibold))
-                        .lineLimit(1)
-                        .frame(width: 70, height: AISettingsLayout.controlHeight)
-                }
-                .fluidCompactButton(isReady: true)
-
-                if hasShortcut && !isRecording {
-                    Button {
-                        self.promptEditorShortcutDraft = nil
-                        if isNewPrompt {
-                            if self.activeShortcutRecordingTarget == .newPrompt {
-                                self.activeShortcutRecordingTarget = nil
-                            }
-                        } else if let configurationKey, self.activeShortcutRecordingTarget == .dictationPrompt(configurationKey) {
-                            self.activeShortcutRecordingTarget = nil
-                        }
-                    } label: {
-                        Text("Clear")
-                            .font(.fluidSystem(size: 12, weight: .semibold))
-                            .lineLimit(1)
-                            .frame(width: 70, height: AISettingsLayout.controlHeight)
-                    }
-                    .fluidCompactButton(foreground: .red, borderColor: .red.opacity(0.5))
-                } else if !isRecording {
-                    Color.clear
-                        .frame(width: 70, height: AISettingsLayout.controlHeight)
+                    .fluidAction()
                 }
             }
-            .frame(width: AISettingsLayout.promptEditorControlColumnWidth, alignment: .leading)
+            .fixedSize()
         }
     }
 
     private var promptEditorProviderRow: some View {
-        self.promptEditorConfigRow(title: "AI provider", description: "Verified providers only.") {
+        FluidSettingsRow(title: "AI provider") {
             Menu {
                 let providers = self.viewModel.verifiedPromptProviders()
                 if providers.isEmpty {
@@ -802,48 +371,17 @@ extension AIEnhancementSettingsView {
                         }
                     }
                 }
-            } label: { Text(self.viewModel.providerDisplayName(for: self.promptEditorProviderIDDraft)) }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fluidDropdownStyle()
-                .frame(width: AISettingsLayout.promptEditorControlColumnWidth)
-                .buttonStyle(.plain)
-        }
-    }
-
-    private var promptEditorProviderGuidance: some View {
-        GridRow {
-            Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Custom cleanup styles require an external AI provider. Fluid Intelligence isn’t supported here.")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-                if self.viewModel.verifiedPromptProviders().isEmpty {
-                    Button("Set up AI provider") { self.showingPromptProviderSetup = true }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(self.theme.palette.accent)
-                }
+            } label: {
+                Text(self.promptEditorProviderIDDraft.isEmpty ? "Choose provider" : self.styleProviderName(for: self.promptEditorProviderIDDraft))
             }
-            .frame(width: AISettingsLayout.promptEditorControlColumnWidth, alignment: .leading)
-        }
-        .sheet(isPresented: self.$showingPromptProviderSetup) {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Text("AI Settings").font(self.theme.typography.title)
-                    Spacer()
-                    Button("Done") { self.showingPromptProviderSetup = false }
-                        .fluidGlassAction()
-                }
-                FluidScrollView { self.addedExternalProvidersSection }
-            }
-            .padding(24)
-            .frame(width: 640, height: 520)
-            .appTheme(self.theme)
+            .fluidDropdownStyle(fillsWidth: true)
+            .frame(width: AISettingsLayout.promptEditorControlColumnWidth)
+            .accessibilityLabel("AI provider")
         }
     }
 
     private var promptEditorModelRow: some View {
-        self.promptEditorConfigRow(title: "Model", description: "") {
+        FluidSettingsRow(title: "Model") {
             HStack(spacing: 8) {
                 SearchableModelPicker(
                     models: self.viewModel.models(for: self.promptEditorProviderIDDraft),
@@ -879,286 +417,12 @@ extension AIEnhancementSettingsView {
         )
     }
 
-    private func promptEditorConfigRow<Content: View>(
-        title: String,
-        description: String,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        GridRow(alignment: .center) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.fluidSystem(size: 13, weight: .semibold))
-                    .foregroundStyle(self.theme.palette.primaryText)
-                if !description.isEmpty {
-                    Text(description)
-                        .font(.fluidSystem(size: 11))
-                        .foregroundStyle(self.theme.palette.secondaryText)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .gridColumnAlignment(.leading)
-            .frame(width: AISettingsLayout.promptEditorLabelColumnWidth, alignment: .leading)
-
-            content()
-                .gridColumnAlignment(.leading)
-                .frame(width: AISettingsLayout.promptEditorControlColumnWidth, alignment: .leading)
-        }
-    }
-
-    private func promptModelPicker(
-        selection: SettingsStore.DictationPromptSelection,
-        isPrivateAI: Bool
-    ) -> PromptCardModelPicker? {
-        if isPrivateAI {
-            return PromptCardModelPicker(
-                summary: ModelDisplayName.forID(PrivateAIIntegrationService.configuredModelID),
-                selectedModel: PrivateAIIntegrationService.configuredModelID,
-                models: PrivateAIModelRegistry.modelIDs(),
-                providerName: PrivateAIProviderFeature.displayName,
-                onSelectModel: { _ in
-                    self.selectedConfigurationSection = .providers
-                    self.expandedProviderID = PrivateAIProviderFeature.shared.providerID
-                },
-                onOpenProviders: {
-                    self.selectedConfigurationSection = .providers
-                    self.expandedProviderID = PrivateAIProviderFeature.shared.providerID
-                }
-            )
-        }
-
-        let configuration = self.settings.dictationPromptConfiguration(for: selection)
-        let configuredProviderID = configuration.providerID.trimmingCharacters(in: .whitespacesAndNewlines)
-        let providerID = configuredProviderID.isEmpty
-            ? self.defaultExternalPromptProviderID
-            : configuredProviderID
-        guard !providerID.isEmpty else {
-            return PromptCardModelPicker(
-                summary: "Choose provider first",
-                selectedModel: "",
-                models: [],
-                providerName: "",
-                onSelectModel: { _ in },
-                onOpenProviders: {
-                    self.selectedConfigurationSection = .providers
-                    self.expandedProviderID = nil
-                }
-            )
-        }
-
-        let providerName = self.viewModel.providerDisplayName(for: providerID)
-        let configuredModel = configuration.modelName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let selectedModel = configuredModel.isEmpty ? self.viewModel.selectedModel(for: providerID) : configuredModel
-        let summary = selectedModel.isEmpty ? providerName : "\(providerName) - \(ModelDisplayName.forID(selectedModel))"
-
-        return PromptCardModelPicker(
-            summary: summary,
-            selectedModel: selectedModel,
-            models: self.viewModel.models(for: providerID),
-            providerName: providerName,
-            onSelectModel: { modelName in
-                var updated = self.settings.dictationPromptConfiguration(for: selection)
-                updated.providerID = providerID
-                updated.modelName = modelName
-                self.settings.setDictationPromptConfiguration(updated, for: selection)
-            },
-            onOpenProviders: {
-                self.selectedConfigurationSection = .providers
-                self.expandedProviderID = providerID
-            }
-        )
-    }
-
-    private var promptModeTabSelector: some View {
-        HStack(spacing: 2) {
-            ForEach(SettingsStore.PromptMode.visiblePromptModes) { mode in
-                self.promptModeTabButton(mode: mode)
-            }
-        }
-        .padding(3)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(self.theme.palette.contentBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder, lineWidth: 1)
-                )
-        )
-    }
-
-    private func promptModeTabButton(mode: SettingsStore.PromptMode) -> some View {
-        let isSelected = mode.normalized == self.selectedPromptMode.normalized
-        let isHovering = self.hoveredPromptModeKey == mode.normalized.rawValue
-        let tone = self.modeAccentColor(mode)
-        let cornerRadius: CGFloat = 12
-
-        return Button {
-            self.selectedPromptMode = mode.normalized
-        } label: {
-            HStack(spacing: 7) {
-                Image(systemName: self.modeSymbol(mode))
-                    .font(.fluidSystem(size: 11, weight: .semibold))
-                Text(self.friendlyModeName(mode))
-                    .font(.fluidSystem(size: 12, weight: .semibold))
-            }
-            .foregroundStyle(isSelected ? tone : (isHovering ? self.theme.palette.primaryText : self.theme.palette.secondaryText))
-            .frame(width: self.promptTabWidth(for: mode), height: 32)
-            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .fluidControlSurface(
-                isSelected: isSelected,
-                isHovered: isHovering,
-                tone: tone,
-                cornerRadius: cornerRadius
-            )
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            self.hoveredPromptModeKey = hovering ? mode.normalized.rawValue : nil
-        }
-    }
-
-    private func promptTabWidth(for mode: SettingsStore.PromptMode) -> CGFloat {
-        switch mode.normalized {
-        case .dictate:
-            return 116
-        case .edit, .write, .rewrite:
-            return 124
-        }
-    }
-
-    @ViewBuilder
-    private func promptModeSection(mode: SettingsStore.PromptMode) -> some View {
-        let customProfiles = self.viewModel.dictationPromptProfiles
-            .filter { $0.mode.normalized == mode }
-        let privateAIAvailable = mode.normalized == .dictate && self.viewModel.isPrivateAIPromptAvailable()
-        let isSelectedAppsOnly = self.viewModel.promptRoutingScope(for: mode) == .selectedAppsOnly
-
-        VStack(alignment: .leading, spacing: AISettingsLayout.stylesSectionSpacing) {
-            self.stylesSection(
-                title: "When you dictate",
-                subtitle: "How your words get cleaned up. Switch anytime from the dictation pop-up."
-            ) {
-                FluidGlassControlGroup {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: AISettingsLayout.builtInStyleMinWidth), spacing: 16)], spacing: 16) {
-                        self.builtInStyleCard(
-                            title: "Basic",
-                            symbol: "text.alignleft",
-                            description: "Transcribes your words without AI cleanup.",
-                            configuration: "No cleanup model needed",
-                            isEnabled: true
-                        )
-                        if privateAIAvailable {
-                            let assignments = self.promptAssignments(selection: .privateAI, isPrivateAI: true)
-                            self.builtInStyleCard(
-                                title: SettingsStore.DictationModeLabels.smart,
-                                symbol: "sparkles",
-                                description: "Cleans up on this Mac. Nothing leaves your computer.",
-                                configuration: "On-device · \(assignments.modelPicker.map { ModelDisplayName.forID($0.selectedModel) } ?? "Fluid Intelligence")",
-                                assignments: assignments,
-                                isEnabled: true,
-                                action: ("Edit shortcut", { self.viewModel.openPrivateAIPromptEditor() })
-                            )
-                        }
-                        let assignments = self.promptAssignments(selection: .default)
-                        self.builtInStyleCard(
-                            title: SettingsStore.DictationModeLabels.externalDefault,
-                            symbol: "textformat",
-                            description: assignments.isReady
-                                ? "Uses your AI provider. You can change its instructions."
-                                : "Needs an AI provider before it can run.",
-                            configuration: assignments.isReady ? self.styleConfigurationSummary(assignments) : "External AI provider",
-                            assignments: assignments,
-                            isEnabled: true,
-                            action: (assignments.isReady ? "Edit style" : "Set up", { self.viewModel.openDefaultPromptViewer(for: mode) })
-                        )
-                    }
-                }
-            }
-
-            self.stylesSection(
-                title: "Custom instructions",
-                subtitle: "Your own rules for how text should read. They show up in the dictation pop-up.",
-                trailing: {
-                    Button {
-                        self.viewModel.openNewPromptEditor(prefillMode: mode)
-                    } label: {
-                        Label("Add instruction", systemImage: "plus")
-                    }
-                    .fluidGlassAction(prominent: true)
-                }
-            ) {
-                ThemedCard(style: .subtle, padding: 16) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        if customProfiles.isEmpty {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("No custom instructions yet")
-                                    .font(self.theme.typography.bodyStrong)
-                                    .foregroundStyle(self.theme.palette.primaryText)
-                                Text("For example: keep it casual in Slack, or formal in email.")
-                                    .font(self.theme.typography.bodySmall)
-                                    .foregroundStyle(self.theme.palette.secondaryText)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        } else {
-                            ForEach(customProfiles) { profile in
-                                if profile.id != customProfiles.first?.id { Divider() }
-                                let profileSelection = SettingsStore.DictationPromptSelection.profile(profile.id)
-                                self.promptProfileCard(
-                                    title: profile.name.isEmpty ? "Untitled Prompt" : profile.name,
-                                    subtitle: self.styleConfigurationSummary(self.promptAssignments(selection: profileSelection)),
-                                    mode: profile.mode,
-                                    assignments: profile.mode.normalized == .dictate
-                                        ? self.promptAssignments(selection: profileSelection)
-                                        : nil,
-                                    onManage: { self.viewModel.openEditor(for: profile) },
-                                    manageTitle: "Edit style",
-                                    onDelete: { self.viewModel.requestDeletePrompt(profile) },
-                                    isEnabled: true
-                                )
-                            }
-                        }
-
-                        Divider()
-                        DisclosureGroup(isExpanded: self.$showsAppSpecificStyles) {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Text("Where custom styles apply")
-                                    .font(self.theme.typography.bodyStrong)
-                                self.promptRoutingScopeRow(mode: mode)
-                                Text(
-                                    isSelectedAppsOnly
-                                        ? "Custom styles run only in the apps listed below. Other apps use the built-in prompt for the selected mode."
-                                        : "Your chosen custom style can run in any app. Add an app rule below to use a different style there."
-                                )
-                                .font(.fluidSystem(.caption))
-                                .foregroundStyle(self.theme.palette.secondaryText)
-                                .fixedSize(horizontal: false, vertical: true)
-                                self.appPromptBindingsSection(mode: mode, isEmphasized: isSelectedAppsOnly, isEnabled: true)
-                            }
-                            .padding(.top, 12)
-                        } label: {
-                            HStack {
-                                Text("Use different styles in different apps").font(self.theme.typography.bodyStrong)
-                                Spacer()
-                                if isSelectedAppsOnly {
-                                    Text("Listed apps only")
-                                        .font(.fluidSystem(.caption))
-                                        .foregroundStyle(self.theme.palette.secondaryText)
-                                }
-                                let ruleCount = self.viewModel.appBindings(for: mode).count
-                                if ruleCount > 0 {
-                                    Text("\(ruleCount) app \(ruleCount == 1 ? "rule" : "rules")")
-                                        .font(.fluidSystem(.caption))
-                                        .foregroundStyle(self.theme.palette.secondaryText)
-                                }
-                            }
-                        }
-                        .disclosureGroupStyle(PromptAdvancedDisclosureStyle())
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-        }
-        .padding(.top, 2)
+    private func shortcutKeycap(_ shortcut: String) -> some View {
+        Text(shortcut)
+            .fluidText(.label)
+            .foregroundStyle(self.theme.look.secondaryText)
+            .fluidFieldChrome(isFocused: false, padding: self.theme.metrics.spacing.xs)
+            .accessibilityLabel("Shortcut \(shortcut)")
     }
 
     /// One titled part of the page. The title says what the part is for, so people
@@ -1185,167 +449,6 @@ extension AIEnhancementSettingsView {
             }
             content()
         }
-    }
-
-    private func shortcutKeycap(_ shortcut: String) -> some View {
-        Text(shortcut)
-            .font(self.theme.typography.captionStrong)
-            .foregroundStyle(self.theme.palette.secondaryText)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .frame(minWidth: 24)
-            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .accessibilityLabel("Shortcut \(shortcut)")
-    }
-
-    private func builtInStyleCard(
-        title: String,
-        symbol: String,
-        description: String,
-        configuration: String,
-        assignments: PromptCardAssignments? = nil,
-        isEnabled: Bool,
-        action: (title: String, perform: () -> Void)? = nil
-    ) -> some View {
-        ThemedCard(style: .subtle, padding: 16) {
-            HStack(alignment: .center, spacing: 16) {
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: symbol)
-                        .font(.fluidSystem(size: 18, weight: .medium))
-                        .foregroundStyle(symbol == "sparkles" ? self.theme.palette.accent : self.theme.palette.secondaryText)
-                        .frame(width: 24, height: 24)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 8) {
-                            Text(title)
-                                .font(self.theme.typography.sectionTitle)
-                                .foregroundStyle(self.theme.palette.primaryText)
-                            if let shortcut = assignments?.shortcutDisplay {
-                                self.shortcutKeycap(shortcut)
-                            }
-                        }
-                        .frame(minHeight: 22)
-                        Text(description)
-                            .font(self.theme.typography.bodySmall)
-                            .foregroundStyle(self.theme.palette.secondaryText)
-                        Text(configuration)
-                            .font(self.theme.typography.caption)
-                            .foregroundStyle(assignments?.isReady != false ? self.theme.palette.tertiaryText : self.theme.palette.warning)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxHeight: .infinity, alignment: .top)
-                Spacer(minLength: 0)
-                if let action {
-                    Button(action.title, action: action.perform)
-                        .fluidGlassAction()
-                        .fixedSize()
-                        .disabled(!isEnabled)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        }
-    }
-
-    private func styleConfigurationSummary(_ assignments: PromptCardAssignments) -> String {
-        guard let picker = assignments.modelPicker, !picker.providerName.isEmpty else {
-            return "External provider required"
-        }
-        guard assignments.isReady else { return "\(picker.providerName) · Setup required" }
-        return "\(picker.providerName) · \(ModelDisplayName.forID(picker.selectedModel))"
-    }
-
-    private func promptModeHintRow(mode: SettingsStore.PromptMode) -> some View {
-        HStack {
-            if mode.normalized == .dictate {
-                Text("Default uses the main dictation shortcut. Add a custom shortcut only when a prompt needs one.")
-                    .font(.fluidSystem(.caption2))
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(height: AISettingsLayout.promptModeHintHeight, alignment: .topLeading)
-        .padding(.horizontal, 4)
-    }
-
-    private func promptRoutingScopeRow(mode: SettingsStore.PromptMode) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 10) {
-                self.promptRoutingScopeButton(title: "Everywhere", scope: .allApps, mode: mode)
-                self.promptRoutingScopeButton(title: "Only in listed apps", scope: .selectedAppsOnly, mode: mode)
-            }
-
-            Spacer(minLength: 12)
-        }
-        .frame(minHeight: AISettingsLayout.controlHeight)
-        .padding(.top, 2)
-        .padding(.horizontal, 4)
-    }
-
-    private func promptRoutingScopeButton(
-        title: String,
-        scope: SettingsStore.PromptRoutingScope,
-        mode: SettingsStore.PromptMode
-    ) -> some View {
-        let selectedScope = self.viewModel.promptRoutingScope(for: mode)
-        let key = "\(mode.normalized.rawValue)-\(scope.rawValue)"
-        let isSelected = selectedScope == scope
-        let isEnabled = true
-        let isHovering = isEnabled && self.hoveredPromptScopeKey == key
-        let tone = self.modeAccentColor(mode)
-
-        return Button {
-            guard isEnabled else { return }
-            self.viewModel.setPromptRoutingScope(scope, for: mode)
-        } label: {
-            HStack(spacing: 9) {
-                Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
-                    .font(.fluidSystem(size: 17))
-                    .foregroundStyle(isSelected ? tone : self.theme.palette.secondaryText)
-                Text(title)
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(isHovering ? self.theme.palette.primaryText : self.theme.palette.secondaryText)
-            }
-            .padding(.vertical, 3)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!isEnabled)
-        .opacity(isEnabled ? 1 : 0.48)
-        .onHover { hovering in
-            self.hoveredPromptScopeKey = hovering && isEnabled ? key : nil
-        }
-    }
-
-    private func selectedAppsOnlySummary(mode: SettingsStore.PromptMode) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "target")
-                .font(.fluidSystem(size: 12, weight: .semibold))
-                .foregroundStyle(self.theme.palette.accent)
-                .frame(width: 18, height: 18)
-
-            Text(
-                mode.normalized == .dictate
-                    ? "No default enhancement. Add app overrides to use prompts in selected apps."
-                    : "Default edit stays built-in. App overrides can use custom prompts."
-            )
-            .font(.fluidSystem(.caption2))
-            .foregroundStyle(self.theme.palette.secondaryText)
-            .lineLimit(1)
-
-            Spacer(minLength: 8)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(self.theme.palette.cardBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder, lineWidth: 1)
-                )
-        )
     }
 
     /// Edit Mode picks its own model, apart from dictation's. Every choice gets its own
@@ -1451,174 +554,137 @@ extension AIEnhancementSettingsView {
         )
     }
 
-    @ViewBuilder
-    private func appPromptBindingsSection(mode: SettingsStore.PromptMode, isEmphasized: Bool = false, isEnabled: Bool = true) -> some View {
-        let bindings = self.viewModel.appBindings(for: mode)
-        let appTargets = self.viewModel.appBindingTargets(for: mode)
-        let modeProfiles = self.viewModel.dictationPromptProfiles
-            .filter { $0.mode.normalized == mode.normalized }
-
-        VStack(alignment: .leading, spacing: 10) {
-            Divider()
-
-            HStack(alignment: .center, spacing: 10) {
-                Image(systemName: "app.dashed")
-                    .font(.fluidSystem(size: 12, weight: .semibold))
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                Text("App-specific styles")
-                    .font(.fluidSystem(size: 13, weight: .semibold))
-                    .foregroundStyle(self.theme.palette.secondaryText)
-
-                Spacer(minLength: 8)
-
-                Menu {
-                    if appTargets.isEmpty {
-                        Text("No unassigned running apps")
-                    } else {
-                        ForEach(appTargets) { target in
-                            Button(self.appBindingTargetMenuTitle(target)) {
-                                self.viewModel.addAppPromptBinding(
-                                    for: mode,
-                                    appBundleID: target.bundleID,
-                                    appName: target.name
-                                )
-                            }
-                        }
-                    }
-
-                    Divider()
-
-                    Button("Choose App…") {
-                        self.viewModel.addAppPromptBindingFromFilePicker(for: mode)
-                    }
-                } label: {
-                    Text("+ Add App")
-                }
-                .fluidDropdownStyle()
-                .frame(minHeight: AISettingsLayout.controlHeight)
-                .disabled(!isEnabled)
-                .opacity(isEnabled ? 1 : 0.48)
-            }
-
-            if bindings.isEmpty {
-                Text("No app overrides yet. Add one to use a different prompt for a specific app.")
-                    .font(.fluidSystem(.caption2))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
-            } else {
-                ForEach(bindings) { binding in
-                    self.appPromptBindingRow(
-                        binding: binding,
-                        mode: mode,
-                        modeProfiles: modeProfiles,
-                        isEnabled: isEnabled
-                    )
-                }
-            }
-        }
-        .padding(.top, 4)
-    }
-
-    @ViewBuilder
-    private func appPromptBindingRow(
-        binding: SettingsStore.AppPromptBinding,
+    private func appPromptBindingsSection(
         mode: SettingsStore.PromptMode,
-        modeProfiles: [SettingsStore.DictationPromptProfile],
-        isEnabled: Bool = true
+        profiles: [SettingsStore.DictationPromptProfile]
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-
-        return VStack(spacing: 10) {
-            HStack(alignment: .center, spacing: 12) {
-                self.appIconView(bundleID: binding.appBundleID)
-                    .frame(width: 34, height: 34)
-
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(binding.appName)
-                        .font(.fluidSystem(size: 14, weight: .semibold))
-                        .foregroundStyle(self.theme.palette.primaryText)
-                        .lineLimit(1)
-                    Text(binding.appBundleID)
-                        .font(.fluidSystem(.caption2))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+        let bindings = self.viewModel.appBindings(for: mode)
+        let scope = self.viewModel.promptRoutingScope(for: mode)
+        return FluidSettingsGroup {
+            Button {
+                self.showsAppSpecificStyles.toggle()
+            } label: {
+                FluidSettingsBlock {
+                    HStack(spacing: self.theme.metrics.spacing.sm) {
+                        Text("App rules")
+                            .fluidText(.rowTitle)
+                            .foregroundStyle(self.theme.look.text)
+                        Spacer(minLength: self.theme.metrics.spacing.sm)
+                        if scope == .selectedAppsOnly {
+                            Text("Listed apps only")
+                                .fluidText(.label)
+                                .foregroundStyle(self.theme.look.secondaryText)
+                        }
+                        if !bindings.isEmpty {
+                            Text(bindings.count == 1 ? "1 app" : "\(bindings.count) apps")
+                                .fluidText(.label)
+                                .foregroundStyle(self.theme.look.secondaryText)
+                        }
+                        Image(systemName: self.showsAppSpecificStyles ? "chevron.down" : "chevron.right")
+                            .fluidText(.label)
+                            .foregroundStyle(self.theme.look.secondaryText)
+                            .accessibilityHidden(true)
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .fluidSelectableRow(isSelected: false)
+            .accessibilityValue(self.showsAppSpecificStyles ? "Expanded" : "Collapsed")
 
-                Spacer(minLength: 10)
-
-                HStack(spacing: 8) {
+            if self.showsAppSpecificStyles {
+                FluidSettingsRow(
+                    title: "Where custom styles apply",
+                    description: scope == .selectedAppsOnly ? "Other apps use a built-in style." : nil
+                ) {
+                    FluidDropdownPicker(
+                        "Where custom styles apply",
+                        selectedTitle: scope == .selectedAppsOnly ? "Listed apps only" : "All apps",
+                        selection: Binding(
+                            get: { self.viewModel.promptRoutingScope(for: mode) },
+                            set: { self.viewModel.setPromptRoutingScope($0, for: mode) }
+                        )
+                    ) {
+                        Text("All apps").tag(SettingsStore.PromptRoutingScope.allApps)
+                        Text("Listed apps only").tag(SettingsStore.PromptRoutingScope.selectedAppsOnly)
+                    }
+                    .fluidDropdownStyle()
+                    .fixedSize()
+                }
+                FluidSettingsRow(
+                    title: "Apps with their own style",
+                    description: bindings.isEmpty ? "Add an app to give it its own style." : nil
+                ) {
                     Menu {
-                        Button(SettingsStore.DictationModeLabels.externalDefault) {
-                            self.viewModel.setPromptID(nil, for: binding)
-                        }
-
-                        Divider()
-
-                        Button("Create New Prompt…") {
-                            self.viewModel.openNewPromptEditor(prefillMode: mode)
-                        }
-
-                        if !modeProfiles.isEmpty {
-                            Divider()
-                            ForEach(modeProfiles) { profile in
-                                Button(profile.name.isEmpty ? "Untitled Prompt" : profile.name) {
-                                    self.viewModel.setPromptID(profile.id, for: binding)
+                        let targets = self.viewModel.appBindingTargets(for: mode)
+                        if targets.isEmpty {
+                            Text("No unassigned running apps")
+                        } else {
+                            ForEach(targets) { target in
+                                Button(self.appBindingTargetMenuTitle(target)) {
+                                    self.viewModel.addAppPromptBinding(for: mode, appBundleID: target.bundleID, appName: target.name)
                                 }
                             }
                         }
-                    } label: { Text(self.viewModel.promptName(for: mode, promptID: binding.promptID)) }
-                        .fluidDropdownStyle()
-                        .frame(width: 224)
-                        .buttonStyle(.plain)
-                        .disabled(!isEnabled)
-
-                    Button {
-                        guard isEnabled else { return }
-                        self.viewModel.removeAppPromptBinding(binding)
+                        Divider()
+                        Button("Choose App…") { self.viewModel.addAppPromptBindingFromFilePicker(for: mode) }
                     } label: {
-                        Image(systemName: "trash")
-                            .font(.fluidSystem(size: 12, weight: .semibold))
-                            .frame(width: AISettingsLayout.providerRowControlHeight, height: AISettingsLayout.providerRowControlHeight)
+                        Text("Add App")
                     }
-                    .buttonStyle(SquareIconButtonStyle(foreground: .red, borderColor: .red.opacity(0.5)))
-                    .disabled(!isEnabled)
-                    .help("Remove app-specific override")
+                    .fluidDropdownStyle()
+                    .fixedSize()
                 }
-                .fixedSize(horizontal: true, vertical: false)
+                ForEach(bindings) { binding in
+                    self.appPromptBindingRow(binding, mode: mode, profiles: profiles)
+                }
             }
         }
-        .padding(.horizontal, 13)
-        .padding(.vertical, 9)
-        .frame(minHeight: 86)
-        .opacity(isEnabled ? 1 : 0.68)
-        .background(
-            shape
-                .fill(self.theme.palette.cardBackground.opacity(0.7))
-                .overlay(
-                    shape
-                        .stroke(self.theme.palette.cardBorder.opacity(0.3), lineWidth: 1)
-                )
-        )
     }
 
-    @ViewBuilder
-    private func appIconView(bundleID: String) -> some View {
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: 24, height: 24)
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-        } else {
-            Image(systemName: "app.dashed")
-                .font(.fluidSystem(size: 15, weight: .semibold))
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .frame(width: 24, height: 24)
-                .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(self.theme.palette.cardBackground)
-                )
+    private func appPromptBindingRow(
+        _ binding: SettingsStore.AppPromptBinding,
+        mode: SettingsStore.PromptMode,
+        profiles: [SettingsStore.DictationPromptProfile]
+    ) -> some View {
+        FluidSettingsRow(title: binding.appName) {
+            HStack(spacing: self.theme.metrics.spacing.sm) {
+                Menu {
+                    Button {
+                        self.viewModel.setPromptID(nil, for: binding)
+                    } label: {
+                        Label(
+                            SettingsStore.DictationModeLabels.externalDefault,
+                            systemImage: binding.promptID == nil ? "checkmark" : ""
+                        )
+                    }
+                    ForEach(profiles) { profile in
+                        Button {
+                            self.viewModel.setPromptID(profile.id, for: binding)
+                        } label: {
+                            Label(
+                                profile.name.isEmpty ? "Untitled Style" : profile.name,
+                                systemImage: binding.promptID == profile.id ? "checkmark" : ""
+                            )
+                        }
+                    }
+                    Divider()
+                    Button("Add Style…") { self.viewModel.openNewPromptEditor(prefillMode: mode) }
+                } label: {
+                    Text(self.viewModel.promptName(for: mode, promptID: binding.promptID))
+                        .lineLimit(2)
+                }
+                .fluidDropdownStyle(fillsWidth: true)
+                .frame(maxWidth: AISettingsLayout.pickerWidth)
+                .accessibilityLabel("Cleanup style for \(binding.appName)")
+                .help(self.viewModel.promptName(for: mode, promptID: binding.promptID))
+
+                Button(role: .destructive) {
+                    self.viewModel.removeAppPromptBinding(binding)
+                } label: {
+                    Image(systemName: "trash").fluidToolbarIcon()
+                }
+                .buttonStyle(FluidHoverIconButtonStyle())
+                .help("Remove app rule")
+                .accessibilityLabel("Remove app rule for \(binding.appName)")
+            }
         }
     }
 
@@ -1713,20 +779,6 @@ extension AIEnhancementSettingsView {
         return isLocal ? !trimmedBaseURL.isEmpty : (hasAPIKey && !trimmedBaseURL.isEmpty)
     }
 
-    private func promptSectionDescription(for mode: SettingsStore.PromptMode) -> String {
-        switch mode {
-        case .dictate:
-            return "Each prompt can have its own provider, model, and optional shortcut."
-        case .edit, .write, .rewrite:
-            return "Uses selected text as context (when text is selected) - Edit or rewrite selected text - answer questions, summarize, convert to bullets etc."
-        }
-    }
-
-    private func modeAccentColor(_ mode: SettingsStore.PromptMode) -> Color {
-        _ = mode
-        return self.theme.palette.accent
-    }
-
     private func appBindingTargetMenuTitle(_ target: AIEnhancementSettingsViewModel.AppBindingTarget) -> String {
         if target.name.caseInsensitiveCompare(target.bundleID) == .orderedSame {
             return target.bundleID
@@ -1734,291 +786,93 @@ extension AIEnhancementSettingsView {
         return "\(target.name) (\(target.bundleID))"
     }
 
-    private func modeSymbol(_ mode: SettingsStore.PromptMode) -> String {
-        switch mode.normalized {
-        case .dictate:
-            return "mic.fill"
-        case .edit, .write, .rewrite:
-            return "square.and.pencil"
-        }
-    }
-
-    private func friendlyModeName(_ mode: SettingsStore.PromptMode) -> String {
-        switch mode.normalized {
-        case .dictate:
-            return "Dictate"
-        case .edit, .write, .rewrite:
-            return "Edit Text"
-        }
-    }
-
     func promptEditorSheet(mode: PromptEditorMode) -> some View {
-        VStack(spacing: 0) {
-            FluidScrollView {
-                VStack(spacing: 14) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text({
-                                switch mode {
-                                case let .defaultPrompt(promptMode): return "Default \(self.friendlyModeName(promptMode)) Prompt"
-                                case let .newPrompt(prefillMode): return "New \(self.friendlyModeName(prefillMode)) Prompt"
-                                case .edit: return "Edit Prompt"
-                                case .privateAI: return PrivateAIProviderFeature.displayName
-                                }
-                            }())
-                                .font(.fluidSystem(.headline))
-                            if mode.isPrivateAI {
-                                Text("Built-in cleanup.")
-                                    .font(.fluidSystem(.caption))
-                                    .foregroundStyle(.secondary)
-                            } else if mode.isDefault {
-                                Text("This is the built-in prompt. Create a custom prompt to override it.")
-                                    .font(.fluidSystem(.caption))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        Spacer()
-                    }
+        let spacing = self.theme.metrics.spacing
+        let target = self.promptEditorRecordingTarget(for: mode)
+        let isRecording = target != nil && self.activeShortcutRecordingTarget == target
+        let title: String
+        switch mode {
+        case .defaultPrompt: title = "Edit \(SettingsStore.DictationModeLabels.externalDefault)"
+        case .newPrompt: title = "Add Style"
+        case .edit: title = "Edit Style"
+        case .privateAI: title = "\(SettingsStore.DictationModeLabels.smart) shortcut"
+        }
 
+        return VStack(spacing: 0) {
+            Text(title)
+                .fluidText(.detailTitle)
+                .foregroundStyle(self.theme.look.text)
+                .accessibilityAddTraits(.isHeader)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, spacing.xxl)
+                .padding(.vertical, spacing.lg)
+
+            FluidScrollView {
+                VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+                    if !mode.isPrivateAI {
+                        self.promptEditorInstructions(mode: mode)
+                    }
                     if self.shouldShowPromptEditorConfigurationPanel(for: mode) {
                         self.promptEditorConfigurationPanel(mode: mode)
                     }
-
-                    if !mode.isPrivateAI {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Name")
-                                .font(.fluidSystem(.caption))
-                                .foregroundStyle(.secondary)
-                            let isDefaultNameLocked = mode.isDefault
-                            TextField("Prompt name", text: self.$viewModel.draftPromptName)
-                                .textFieldStyle(.roundedBorder)
-                                .disabled(isDefaultNameLocked)
-                        }
-                    }
-
-                    if !mode.isPrivateAI {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Prompt")
-                                .font(.fluidSystem(.caption))
-                                .foregroundStyle(.secondary)
-                            PromptTextView(
-                                text: self.$viewModel.draftPromptText,
-                                isEditable: true,
-                                font: NSFont.fluidMonospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
-                            )
-                            .id(self.viewModel.promptEditorSessionID)
-                            .frame(minHeight: 180)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(self.theme.palette.contentBackground)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .stroke(self.theme.palette.cardBorder, lineWidth: 1)
-                                    )
-                            )
-                            .onChange(of: self.viewModel.draftPromptText) { _, newValue in
-                                guard self.viewModel.draftPromptMode == .dictate else { return }
-                                let combined = self.viewModel.combinedDraftPrompt(newValue, mode: self.viewModel.draftPromptMode)
-                                self.promptTest.updateDraftPromptText(combined)
-                            }
-                        }
-                    }
-
-                    if self.viewModel.draftPromptMode != .dictate {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Selected text is added automatically when text is selected.")
-                                .font(.fluidSystem(.caption))
-                                .foregroundStyle(self.theme.palette.secondaryText)
-
-                            Text("Context block added automatically:")
-                                .font(.fluidSystem(.caption2))
-                                .foregroundStyle(.secondary)
-
-                            Text(SettingsStore.contextTemplateText())
-                                .font(.fluidSystem(.caption2, design: .monospaced))
-                                .padding(8)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(self.theme.palette.contentBackground)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                .stroke(self.theme.palette.cardBorder, lineWidth: 1)
-                                        )
-                                )
-                        }
-                    }
-
-                    // MARK: - Test Mode
-
                     if self.viewModel.draftPromptMode == .dictate && !mode.isPrivateAI {
-                        VStack(alignment: .leading, spacing: 8) {
-                            let hotkeyDisplay = self.settings.primaryDictationShortcutDisplayString
-                            let canTest = DictationAIPostProcessingGate.isProviderConfigured(
-                                providerID: self.promptEditorProviderIDDraft,
-                                model: self.promptEditorModelDraft
-                            )
-
-                            Toggle(isOn: Binding(
-                                get: { self.promptTest.isActive },
-                                set: { enabled in
-                                    if enabled {
-                                        let combined = self.viewModel.combinedDraftPrompt(self.viewModel.draftPromptText, mode: self.viewModel.draftPromptMode)
-                                        self.promptTest.activate(
-                                            draftPromptText: combined,
-                                            providerID: self.promptEditorProviderIDDraft,
-                                            model: self.promptEditorModelDraft
-                                        )
-                                    } else {
-                                        self.promptTest.deactivate()
-                                    }
-                                }
-                            )) {
-                                Text("Test prompt · \(hotkeyDisplay)")
-                                    .font(.fluidSystem(.caption))
-                            }
-                            .fluidSwitch()
-                            .disabled(!canTest)
-
-                            if !canTest {
-                                Text("Choose a provider and model to test your prompt.")
-                                    .font(.fluidSystem(.caption2))
-                                    .foregroundStyle(.secondary)
-                            } else if self.promptTest.isActive {
-                                Text(
-                                    "Press the hotkey to start/stop recording. The transcription will be post-processed using your draft prompt and shown below (nothing will be typed into other apps)."
-                                )
-                                .font(.fluidSystem(.caption2))
-                                .foregroundStyle(.secondary)
-                            }
-
-                            if self.promptTest.isActive {
-                                if self.promptTest.isProcessing {
-                                    HStack(spacing: 8) {
-                                        ProgressView().controlSize(.small).fixedSize()
-                                        Text("Processing…")
-                                            .font(.fluidSystem(.caption))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-
-                                if !self.promptTest.lastError.isEmpty {
-                                    Text(self.promptTest.lastError)
-                                        .font(.fluidSystem(.caption2))
-                                        .foregroundStyle(.red)
-                                        .textSelection(.enabled)
-                                }
-
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("Raw transcription")
-                                        .font(.fluidSystem(.caption2))
-                                        .foregroundStyle(.secondary)
-                                    TextEditor(text: Binding(
-                                        get: { self.promptTest.lastTranscriptionText },
-                                        set: { _ in }
-                                    ))
-                                    .fluidSmallScrollbars()
-                                    .font(.fluidSystem(.caption, design: .monospaced))
-                                    .frame(minHeight: 70)
-                                    .scrollContentBackground(.hidden)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .fill(self.theme.palette.contentBackground)
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                    .stroke(self.theme.palette.cardBorder, lineWidth: 1)
-                                            )
-                                    )
-                                }
-
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("Post-processed output")
-                                        .font(.fluidSystem(.caption2))
-                                        .foregroundStyle(.secondary)
-                                    TextEditor(text: Binding(
-                                        get: { self.promptTest.lastOutputText },
-                                        set: { _ in }
-                                    ))
-                                    .fluidSmallScrollbars()
-                                    .font(.fluidSystem(.caption, design: .monospaced))
-                                    .frame(minHeight: 110)
-                                    .scrollContentBackground(.hidden)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .fill(self.theme.palette.contentBackground)
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                    .stroke(self.theme.palette.cardBorder, lineWidth: 1)
-                                            )
-                                    )
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(self.theme.palette.contentBackground)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .stroke(self.theme.palette.cardBorder, lineWidth: 1)
-                                )
-                        )
+                        self.promptEditorTest
                     } else if self.promptTest.isActive {
-                        Text("Prompt test mode is available only for Dictate prompts.")
-                            .font(.fluidSystem(.caption2))
-                            .foregroundStyle(.secondary)
+                        Text("Testing is available for dictation styles.")
+                            .fluidText(.label)
+                            .foregroundStyle(self.theme.look.secondaryText)
                             .onAppear { self.promptTest.deactivate() }
                     }
                 }
-                .padding()
+                .padding(.horizontal, spacing.xxl)
+                .padding(.bottom, spacing.lg)
             }
 
-            Divider()
+            FluidHairline()
 
-            HStack(spacing: 10) {
+            HStack(spacing: spacing.sm) {
                 if mode.isDefault,
                    let promptMode = mode.mode,
                    self.hasDefaultPromptCustomization(for: promptMode)
                 {
-                    Button("Reset Default") {
-                        self.resetDefaultPrompt(for: promptMode)
-                    }
-                    .fluidButton(.compact, size: .compact)
-                    .frame(minWidth: AISettingsLayout.primaryActionMinWidth, minHeight: AISettingsLayout.controlHeight)
-                    .help("Clear the custom prompt, provider, model, and shortcut")
+                    Button("Reset Default") { self.resetDefaultPrompt(for: promptMode) }
+                        .fluidAction()
+                        .disabled(isRecording)
+                        .help("Clear the custom instructions, provider, model, and shortcut")
                 }
 
                 Spacer(minLength: 0)
 
                 Button("Cancel") {
+                    self.stopPromptEditorShortcutRecording(for: mode)
                     self.restorePromptEditorConfigurationDraft(mode: mode)
                     self.viewModel.closePromptEditor()
                 }
-                .fluidButton(.compact, size: .compact)
-                .frame(minWidth: AISettingsLayout.actionMinWidth, minHeight: AISettingsLayout.controlHeight)
+                .keyboardShortcut(.cancelAction)
+                .fluidAction()
 
                 Button("Save") {
                     self.applyPromptEditorConfigurationDraft(mode: mode)
                     self.viewModel.savePromptEditor(mode: mode)
                 }
-                .fluidButton(.glass, size: .compact)
-                .frame(minWidth: AISettingsLayout.actionMinWidth, minHeight: AISettingsLayout.controlHeight)
-                .disabled(!mode.isDefault && self.viewModel.draftPromptName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .fluidAction(.primary)
+                .disabled(isRecording || (!mode.isDefault && self.viewModel.draftPromptName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             }
-            .padding()
+            .padding(.horizontal, spacing.xxl)
+            .padding(.vertical, spacing.lg)
         }
+        .frame(width: mode.isPrivateAI ? 620 : FluidPageLayout.Width.form.maximum)
         .frame(
-            minWidth: mode.isPrivateAI ? 620 : 780,
-            idealWidth: mode.isPrivateAI ? 620 : 820,
-            minHeight: mode.isPrivateAI ? 230 : 420,
+            minHeight: mode.isPrivateAI ? 220 : 420,
             idealHeight: mode.isPrivateAI ? 230 : 700,
             maxHeight: mode.isPrivateAI ? 260 : 720
         )
+        .background(self.theme.look.sheet)
         .onAppear {
             self.preparePromptEditorConfigurationDraft(mode: mode)
         }
         .onDisappear {
+            self.stopPromptEditorShortcutRecording(for: mode)
             self.promptTest.deactivate()
         }
         .onChange(of: self.viewModel.promptEditorSessionID) { _, _ in
@@ -2056,6 +910,126 @@ extension AIEnhancementSettingsView {
         }
         .onChange(of: self.viewModel.savedProviders) { _, _ in
             self.autoDisablePromptTestIfNeeded()
+        }
+    }
+
+    private func promptEditorInstructions(mode: PromptEditorMode) -> some View {
+        FluidSettingsGroup {
+            if !mode.isDefault {
+                FluidSettingsRow(title: "Name") {
+                    TextField("Style name", text: self.$viewModel.draftPromptName)
+                        .textFieldStyle(.plain)
+                        .fluidText(.body)
+                        .foregroundStyle(self.theme.look.text)
+                        .focused(self.$isPromptNameFocused)
+                        .fluidFieldChrome(isFocused: self.isPromptNameFocused)
+                        .frame(width: AISettingsLayout.promptEditorControlColumnWidth)
+                        .accessibilityLabel("Style name")
+                }
+            }
+            FluidSettingsBlock {
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                    Text("Instructions")
+                        .fluidText(.rowTitle)
+                        .foregroundStyle(self.theme.look.text)
+                    PromptTextView(
+                        text: self.$viewModel.draftPromptText,
+                        contentInset: self.theme.metrics.spacing.md
+                    )
+                    .id(self.viewModel.promptEditorSessionID)
+                    .frame(height: 144)
+                    .fluidFieldChrome(isFocused: false, padding: 0)
+                    .accessibilityLabel("Instructions")
+                    .onChange(of: self.viewModel.draftPromptText) { _, newValue in
+                        guard self.viewModel.draftPromptMode == .dictate else { return }
+                        let combined = self.viewModel.combinedDraftPrompt(newValue, mode: self.viewModel.draftPromptMode)
+                        self.promptTest.updateDraftPromptText(combined)
+                    }
+                }
+            }
+            if self.viewModel.draftPromptMode != .dictate {
+                FluidSettingsBlock {
+                    VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                        Text("Selected text is added automatically.")
+                            .fluidText(.body)
+                            .foregroundStyle(self.theme.look.secondaryText)
+                        Text(SettingsStore.contextTemplateText())
+                            .fluidText(.label)
+                            .fontDesign(.monospaced)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fluidFieldChrome(isFocused: false)
+                    }
+                }
+            }
+        }
+    }
+
+    private var promptEditorTest: some View {
+        let shortcut = self.settings.primaryDictationShortcutDisplayString
+        let canTest = DictationAIPostProcessingGate.isProviderConfigured(
+            providerID: self.promptEditorProviderIDDraft,
+            model: self.promptEditorModelDraft
+        )
+        return FluidSettingsGroup {
+            FluidSettingsRow(
+                title: "Test this style",
+                description: canTest
+                    ? (self.promptTest.isActive ? "Press \(shortcut) to dictate a sample. The result appears here." : nil)
+                    : "Choose an AI provider and model to test."
+            ) {
+                Toggle("Test this style", isOn: Binding(
+                    get: { self.promptTest.isActive },
+                    set: { enabled in
+                        if enabled {
+                            let combined = self.viewModel.combinedDraftPrompt(self.viewModel.draftPromptText, mode: self.viewModel.draftPromptMode)
+                            self.promptTest.activate(
+                                draftPromptText: combined,
+                                providerID: self.promptEditorProviderIDDraft,
+                                model: self.promptEditorModelDraft
+                            )
+                        } else {
+                            self.promptTest.deactivate()
+                        }
+                    }
+                ))
+                .labelsHidden()
+                .fluidSwitch()
+                .fixedSize()
+                .disabled(!canTest)
+            }
+            if self.promptTest.isActive {
+                if self.promptTest.isProcessing {
+                    FluidSettingsBlock {
+                        ProgressView("Cleaning up text…").controlSize(.small)
+                    }
+                }
+                if !self.promptTest.lastError.isEmpty {
+                    FluidSettingsBlock {
+                        Label(self.promptTest.lastError, systemImage: "exclamationmark.triangle")
+                            .fluidText(.label)
+                            .foregroundStyle(self.theme.look.text)
+                            .textSelection(.enabled)
+                    }
+                }
+                FluidSettingsBlock {
+                    VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
+                        self.promptTestResult("Raw transcription", text: self.promptTest.lastTranscriptionText)
+                        self.promptTestResult("Cleaned-up text", text: self.promptTest.lastOutputText)
+                    }
+                }
+            }
+        }
+    }
+
+    private func promptTestResult(_ title: String, text: String) -> some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+            Text(title)
+                .fluidText(.rowTitle)
+                .foregroundStyle(self.theme.look.text)
+            PromptTextView(text: .constant(text), isEditable: false, contentInset: self.theme.metrics.spacing.md)
+                .frame(height: 96)
+                .fluidFieldChrome(isFocused: false, padding: 0)
+                .accessibilityLabel(title)
         }
     }
 

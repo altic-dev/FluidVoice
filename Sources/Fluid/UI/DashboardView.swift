@@ -426,7 +426,7 @@ struct DashboardView: View {
                         .disabled(self.busy)
                         Divider().padding(.leading, 46).padding(.trailing, 12)
                         DashboardQuickAction(title: "Writing style", detail: "Make it sound like you", icon: "wand.and.stars") {
-                            self.selectedSidebarItem = .cleanupStyles
+                            AppNavigationRouter.shared.request(.cleanupStyles)
                         }
                         .disabled(self.busy)
                     }

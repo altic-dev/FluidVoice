@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// One page for the speech model and the cleanup model. Both pop-ups drive the same view models
-/// as Voice Engine and AI Settings, so every page stays in step.
+/// One page for model selection, provider setup and modes.
 struct ModelsScreen: View {
     /// The open pop-up carries its own data, so a sheet can never open before its content exists.
     private enum Picker: Identifiable {
@@ -17,6 +16,10 @@ struct ModelsScreen: View {
     }
 
     @Environment(\.theme) private var theme
+    @Binding var section: ModelsSection
+    @Binding var cleanupStyleToReveal: String?
+    @Binding var activeShortcutRecordingTarget: ShortcutRecordingTarget?
+    @Binding var shortcutRecordingMessage: String?
     let openFeedback: (FeedbackDraft) -> Void
 
     @StateObject private var speech: VoiceEngineSettingsViewModel
@@ -29,7 +32,19 @@ struct ModelsScreen: View {
     @State private var recommendedCleanupModelID: String?
     @State private var selectedCleanupFiles: PrivateAIModelFiles?
 
-    init(appServices: AppServices, menuBarManager: MenuBarManager, openFeedback: @escaping (FeedbackDraft) -> Void) {
+    init(
+        appServices: AppServices,
+        menuBarManager: MenuBarManager,
+        section: Binding<ModelsSection>,
+        cleanupStyleToReveal: Binding<String?>,
+        activeShortcutRecordingTarget: Binding<ShortcutRecordingTarget?>,
+        shortcutRecordingMessage: Binding<String?>,
+        openFeedback: @escaping (FeedbackDraft) -> Void
+    ) {
+        _section = section
+        _cleanupStyleToReveal = cleanupStyleToReveal
+        _activeShortcutRecordingTarget = activeShortcutRecordingTarget
+        _shortcutRecordingMessage = shortcutRecordingMessage
         self.openFeedback = openFeedback
         _speech = StateObject(wrappedValue: VoiceEngineSettingsViewModel(settings: SettingsStore.shared, appServices: appServices))
         let enhancement = AIEnhancementSettingsViewModel(
@@ -44,17 +59,17 @@ struct ModelsScreen: View {
     private var isCleanupAvailable: Bool { PrivateAIProviderFeature.shared.isAvailable }
 
     var body: some View {
-        ScrollView(.vertical) {
-            // No headline: each card already says what its model does.
-            ViewThatFits(in: .horizontal) {
-                // Side by side, both cards take the taller one's height.
-                HStack(alignment: .top, spacing: self.theme.metrics.spacing.md) { self.cards }
-                    .fixedSize(horizontal: false, vertical: true)
-                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) { self.cards }
-                    .fixedSize(horizontal: false, vertical: true)
+        Group {
+            switch self.section {
+            case .overview:
+                self.cardsPage
+            case .cloudProviders:
+                self.modelsDetail {
+                    self.enhancementContent(.cloudProviders)
+                }
+            case .cleanupStyles:
+                self.cleanupStylesPage
             }
-            // Same width rule as Voice Engine and AI Settings: fill the page with even margins.
-            .fluidPageContent(width: .expanding)
         }
         .fluidCanvas()
         .onAppear {
@@ -95,14 +110,73 @@ struct ModelsScreen: View {
         }
     }
 
+    private var cardsPage: some View {
+        let spacing = self.theme.metrics.spacing.md
+        return ScrollView(.vertical) {
+            ViewThatFits(in: .horizontal) {
+                VStack(alignment: .leading, spacing: spacing) {
+                    HStack(alignment: .top, spacing: spacing) { self.modelCards }
+                    HStack(alignment: .top, spacing: spacing) { self.settingsCards }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: spacing) {
+                    self.modelCards
+                    self.settingsCards
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .fluidPageContent(width: .expanding)
+        }
+    }
+
+    private var cleanupStylesPage: some View {
+        self.modelsDetail {
+            self.enhancementContent(.cleanupStyles)
+        }
+        .task(id: self.cleanupStyleToReveal) {
+            guard let id = self.cleanupStyleToReveal else { return }
+            self.cleanupStyleToReveal = nil
+            guard let profile = self.settings.dictationPromptProfiles.first(where: { $0.id == id }) else { return }
+            self.enhancement.openEditor(for: profile)
+        }
+    }
+
+    private func enhancementContent(_ content: AIEnhancementSettingsView.Content) -> some View {
+        AIEnhancementSettingsView(
+            content: content,
+            viewModel: self.enhancement,
+            privateAIController: self.cleanup,
+            settings: self.settings,
+            promptTest: self.enhancement.promptTest,
+            theme: self.theme,
+            activeShortcutRecordingTarget: self.$activeShortcutRecordingTarget,
+            shortcutRecordingMessage: self.$shortcutRecordingMessage
+        )
+    }
+
+    private func modelsDetail<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let page = content()
+        return FluidScrollView {
+            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+                Button("Back to Models", systemImage: "chevron.left") {
+                    self.section = .overview
+                }
+                .fluidAction()
+
+                page
+            }
+            .fluidPageContent()
+        }
+    }
+
     @ViewBuilder
-    private var cards: some View {
+    private var modelCards: some View {
         ModelsCard(
             icon: "waveform",
             label: "Turns your voice into text",
             name: self.settings.selectedSpeechModel.humanReadableName,
             status: self.speechStatus,
-            canChange: true
+            actionTitle: "Change"
         ) {
             self.openPicker = .speech
         }
@@ -112,8 +186,8 @@ struct ModelsScreen: View {
                 label: "Tidies up your words",
                 name: self.cleanup.selectedPrivateAIModel.displayName,
                 status: self.cleanupStatus,
-                canChange: true,
-                change: self.openCleanupPicker
+                actionTitle: "Change",
+                onActivate: self.openCleanupPicker
             )
         } else {
             ModelsCard(
@@ -121,8 +195,31 @@ struct ModelsScreen: View {
                 label: "Tidies up your words",
                 name: "Not in this build",
                 status: "Fluid Intelligence isn’t included here.",
-                canChange: false
+                actionTitle: nil
             ) {}
+        }
+    }
+
+    private var settingsCards: some View {
+        Group {
+            ModelsCard(
+                icon: "cloud",
+                label: "For cleanup, Edit Mode, and Command Mode",
+                name: "Cloud AI Providers",
+                status: nil,
+                actionTitle: "Open"
+            ) {
+                self.section = .cloudProviders
+            }
+            ModelsCard(
+                icon: "text.alignleft",
+                label: "Tone, formatting, and app rules",
+                name: "Cleanup Styles",
+                status: nil,
+                actionTitle: "Open"
+            ) {
+                self.section = .cleanupStyles
+            }
         }
     }
 
@@ -181,19 +278,18 @@ private struct ModelsCard: View {
     let name: String
     /// Shown only when the model is not simply working.
     let status: String?
-    let canChange: Bool
-    let change: () -> Void
+    let actionTitle: String?
+    let onActivate: () -> Void
 
     var body: some View {
         let padding = self.theme.metrics.spacing.xl
         Group {
-            if self.canChange {
-                // The whole card opens the picker; "Change" names the action.
-                Button(action: self.change) { self.content }
+            if let actionTitle = self.actionTitle {
+                Button(action: self.onActivate) { self.content }
                     .fluidCardButton(padding: padding)
                     .accessibilityLabel(self.label)
                     .accessibilityValue([self.name, self.status].compactMap(\.self).joined(separator: ", "))
-                    .accessibilityHint("Change")
+                    .accessibilityHint(actionTitle)
             } else {
                 FluidSurfaceCard(padding: padding) { self.content }
             }
@@ -201,15 +297,15 @@ private struct ModelsCard: View {
         .frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// A tile: the symbol and "Change" on top, what the card is and the model's name at the bottom.
+    /// The symbol and action sit above the description and name.
     /// Fills the height the row gives it, so side-by-side cards stay level.
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: self.theme.metrics.spacing.md) {
                 FluidGlyphTile(systemImage: self.icon, size: 44)
                 Spacer(minLength: 0)
-                if self.canChange {
-                    FluidActionLabel(title: "Change")
+                if let actionTitle = self.actionTitle {
+                    FluidActionLabel(title: actionTitle)
                 }
             }
             Spacer(minLength: self.theme.metrics.spacing.xxl)

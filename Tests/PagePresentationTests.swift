@@ -82,7 +82,12 @@ struct PagePresentationTests {
         environment.fluidPageToolbarVisible = false
         check(!environment.fluidPageToolbarVisible, "Mounted hidden pages must suppress toolbar contribution")
         check(EnvironmentValues().fluidPageToolbarVisible, "Toolbar visibility must not leak into another view environment")
-        check(SidebarItem.prewarmedPages.contains(.cleanupStyles), "Cleanup Styles needs its own built page")
+        let sidebarTitles = SidebarItem.allCases.map(\.title)
+        check(sidebarTitles.contains("Models"), "Models is available in the sidebar")
+        check(!sidebarTitles.contains("Modes") && !sidebarTitles.contains("Cleanup Styles"), "Cleanup Styles belongs inside Models")
+        var modelSettings = SettingsNavigationState()
+        modelSettings.present(.shortcuts, returningTo: .models)
+        check(modelSettings.dismiss() == .models, "Settings opened from a Models detail returns to Models")
         let store = FluidPageToolbarStore()
         store.publish(AnyView(EmptyView()), for: .stats)
         store.publish(AnyView(EmptyView()), for: .changelog)

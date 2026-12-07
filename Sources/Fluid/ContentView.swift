@@ -332,6 +332,8 @@ struct ContentView: View {
     @FocusState private var isTranscriptionFocused: Bool
 
     @State private var selectedSidebarItem: SidebarItem?
+    @State private var modelsSection: ModelsSection = .overview
+    @State private var cleanupStyleToReveal: String?
     @State private var previousSidebarItem: SidebarItem? = nil // Track previous for mode transitions
     @State private var toolbarActions = MainToolbarActions()
     @State private var pageToolbarStore = FluidPageToolbarStore()
@@ -343,7 +345,7 @@ struct ContentView: View {
     @State private var settingsRevealTarget: SettingsSearchTarget?
     @ObservedObject private var appSearch = AppSearchService.shared
     @State private var appSearchCursor: AppSearchHit.Target?
-    /// A dictionary, vocabulary, punctuation or prompt row chosen from the sidebar
+    /// A dictionary, vocabulary, or punctuation row chosen from the sidebar
     /// search. The screen it belongs to opens that row and clears this.
     @State private var appSearchRevealTarget: AppSearchHit.Target?
     @State private var appSearchExpanded: Set<AppSearchKind> = []
@@ -578,7 +580,7 @@ struct ContentView: View {
                 isEligible: !self.settings.shouldShowOnboarding && !self.showsFluidIntelligenceDemo &&
                     !self.asr.isRunningOrStarting && self.asr.activeExclusiveActivity == nil &&
                     !self.asr.showError && !self.showRestartPrompt,
-                onExplore: self.navigateToApp
+                onExplore: { self.navigateToApp($0) }
             ))
             .sheet(isPresented: self.$showsFluidIntelligenceDemo) {
                 FluidIntelligenceDemoView(
@@ -1251,7 +1253,7 @@ struct ContentView: View {
         case .aiSettings:
             self.navigateToApp(.aiEnhancements)
         case .cleanupStyles:
-            self.navigateToApp(.cleanupStyles)
+            self.navigateToApp(.models, modelsSection: .cleanupStyles)
         }
     }
 
@@ -1261,6 +1263,8 @@ struct ContentView: View {
         switch destination {
         case .aiEnhancements:
             self.navigateToApp(.aiEnhancements)
+        case .cleanupStyles:
+            self.navigateToApp(.models, modelsSection: .cleanupStyles)
         case .history:
             self.navigateToApp(.history)
         case .dictationShortcuts:
@@ -1270,7 +1274,7 @@ struct ContentView: View {
         }
     }
 
-    private func navigateToApp(_ destination: SidebarItem) {
+    private func navigateToApp(_ destination: SidebarItem, modelsSection: ModelsSection = .overview) {
         guard destination != .meetingTranscription || self.settings.fluidMeetEnabled else {
             self.openSettings(.fluidMeet)
             return
@@ -1278,6 +1282,9 @@ struct ContentView: View {
         self.clearShortcutRecordingMode()
         self.resetSettingsSearch()
         self.settingsNavigation.leaveForApp()
+        if destination == .models {
+            self.modelsSection = modelsSection
+        }
         self.selectedSidebarItem = destination
     }
 
@@ -1596,7 +1603,6 @@ struct ContentView: View {
                     self.sidebarNavigationLink(.models, title: "Models", systemImage: "square.stack.3d.up")
                     self.sidebarNavigationLink(.voiceEngine, title: "Voice Engine", systemImage: "waveform")
                     self.sidebarNavigationLink(.aiEnhancements, title: "AI Settings", systemImage: "cpu")
-                    self.sidebarNavigationLink(.cleanupStyles, title: "Cleanup Styles", systemImage: "wand.and.stars")
                     self.sidebarNavigationLink(.customDictionary, title: "Custom Dictionary", systemImage: "text.book.closed.fill")
                 } header: {
                     self.sidebarSectionHeader("Configure")
@@ -1667,9 +1673,9 @@ struct ContentView: View {
         case .dictionaryEntry, .vocabulary, .punctuation:
             self.appSearchRevealTarget = hit.target
             self.navigateToApp(.customDictionary)
-        case .prompt:
-            self.appSearchRevealTarget = hit.target
-            self.navigateToApp(.cleanupStyles)
+        case let .prompt(id):
+            self.cleanupStyleToReveal = id
+            self.navigateToApp(.models, modelsSection: .cleanupStyles)
         case let .settings(target):
             self.openSettings(target.section)
             self.settingsRevealTarget = target
@@ -1835,6 +1841,10 @@ struct ContentView: View {
     private func sidebarNavigationLink(_ item: SidebarItem, title: String, systemImage: String) -> some View {
         let isSelected = self.selectedSidebarItem == item
         return Button {
+            if item == .models {
+                self.cleanupStyleToReveal = nil
+                self.modelsSection = .overview
+            }
             self.selectedSidebarItem = item
         } label: {
             MainSidebarLabel(title: title, systemImage: systemImage, isCollapsed: self.isSidebarCollapsed, isSelected: isSelected)
@@ -1941,6 +1951,10 @@ struct ContentView: View {
             return AnyView(ModelsScreen(
                 appServices: self.appServices,
                 menuBarManager: self.menuBarManager,
+                section: self.$modelsSection,
+                cleanupStyleToReveal: self.$cleanupStyleToReveal,
+                activeShortcutRecordingTarget: self.$activeShortcutRecordingTarget,
+                shortcutRecordingMessage: self.$shortcutRecordingMessage,
                 openFeedback: { draft in
                     self.pendingFeedbackDraft = draft
                     self.navigateToApp(.feedback)
@@ -1951,14 +1965,10 @@ struct ContentView: View {
                 appServices: self.appServices,
                 theme: self.theme
             ))
-        case .aiEnhancements, .cleanupStyles:
+        case .aiEnhancements:
             return AnyView(AIEnhancementSettingsScreen(
                 menuBarManager: self.menuBarManager,
-                theme: self.theme,
-                selectedConfigurationSection: self.aiEnhancementConfigurationSectionBinding(for: page),
-                activeShortcutRecordingTarget: self.$activeShortcutRecordingTarget,
-                shortcutRecordingMessage: self.$shortcutRecordingMessage,
-                revealTarget: self.$appSearchRevealTarget
+                theme: self.theme
             ))
         case .fileTranscription:
             return AnyView(self.fileTranscriptionView)
@@ -1979,19 +1989,6 @@ struct ContentView: View {
         case .history:
             return AnyView(TranscriptionHistoryView())
         }
-    }
-
-    /// Each cached page keeps its own section; reading the current selection would go stale.
-    private func aiEnhancementConfigurationSectionBinding(for page: SidebarItem) -> Binding<AIEnhancementConfigurationSection> {
-        Binding(
-            get: {
-                page.aiEnhancementConfigurationSection ?? .providers
-            },
-            set: { section in
-                guard page != section.sidebarItem else { return }
-                self.navigateToApp(section.sidebarItem)
-            }
-        )
     }
 
     private var onboardingOnlyView: some View {

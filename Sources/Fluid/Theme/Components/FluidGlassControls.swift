@@ -169,18 +169,32 @@ private final class FluidRecordInvitationLayerView: NSView {
 }
 
 struct ProviderDefaultButton: View {
+    @Environment(\.theme) private var theme
     let isCurrent: Bool
     let isEnabled: Bool
+    var usesFlatStyle = false
     let action: () -> Void
 
     var body: some View {
+        if self.usesFlatStyle && self.isCurrent {
+            Text("Default")
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
+                .help("Used by your main dictation shortcut. App-specific cleanup styles can override it.")
+        } else if self.usesFlatStyle {
+            self.defaultButton.fluidAction()
+        } else {
+            self.defaultButton.fluidGlassAction()
+        }
+    }
+
+    private var defaultButton: some View {
         Button(action: self.action) {
             HStack(spacing: 6) {
                 if self.isCurrent { Image(systemName: "checkmark.circle.fill") }
                 Text(self.isCurrent ? "Current default" : "Set as default")
             }
         }
-        .fluidGlassAction()
         .disabled(self.isCurrent || !self.isEnabled)
         .help(
             self.isCurrent ? "Used by your main dictation shortcut. App-specific cleanup styles can override it."

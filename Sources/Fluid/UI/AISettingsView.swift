@@ -95,15 +95,7 @@ enum AISettingsLayout {
     static let compactActionMinWidth: CGFloat = 96
     static let wideActionMinWidth: CGFloat = 140
     static let primaryActionMinWidth: CGFloat = 150
-    static let promptActionMinWidth: CGFloat = 90
-    static let promptModeMinHeight: CGFloat = 260
-    static let promptModeHintHeight: CGFloat = 18
-    static let promptInlinePickerWidth: CGFloat = 145
-    static let promptInlineModelWidth: CGFloat = 180
-    static let promptScopeLabelWidth: CGFloat = 110
-    static let promptEditorLabelColumnWidth: CGFloat = 140
     static let promptEditorControlColumnWidth: CGFloat = 340
-    static let builtInStyleMinWidth: CGFloat = 300
     static let stylesSectionSpacing: CGFloat = 28
     static let editModeControlWidth: CGFloat = 260
     static let rowLeadingIndent: CGFloat = labelWidth + 12
@@ -117,7 +109,6 @@ struct AISettingsView: View {
     @StateObject private var voiceViewModel: VoiceEngineSettingsViewModel
     @StateObject private var enhancementViewModel: AIEnhancementSettingsViewModel
     @StateObject private var privateAIController: PrivateAISettingsController
-    @State private var selectedEnhancementSection: AIEnhancementConfigurationSection = .providers
 
     init(appServices: AppServices, menuBarManager: MenuBarManager, theme: AppTheme) {
         self.appServices = appServices
@@ -150,7 +141,6 @@ struct AISettingsView: View {
                     settings: self.enhancementViewModel.settings,
                     promptTest: self.enhancementViewModel.promptTest,
                     theme: self.theme,
-                    selectedConfigurationSection: self.$selectedEnhancementSection,
                     activeShortcutRecordingTarget: .constant(nil),
                     shortcutRecordingMessage: .constant(nil)
                 )

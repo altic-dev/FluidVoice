@@ -92,14 +92,12 @@ final class SettingsNavigationStateTests: XCTestCase {
         XCTAssertFalse(state.isLeaving(.dictation, for: .dictation))
     }
 
-    func testAIProviderAndCleanupRoutesMapToSeparateSections() {
-        XCTAssertEqual(SidebarItem.aiEnhancements.aiEnhancementConfigurationSection, .providers)
-        XCTAssertEqual(SidebarItem.cleanupStyles.aiEnhancementConfigurationSection, .advancedPrompts)
-    }
-
-    func testUnrelatedRoutesDoNotSelectAIConfigurationSections() {
-        XCTAssertNil(SidebarItem.voiceEngine.aiEnhancementConfigurationSection)
-        XCTAssertNil(SidebarItem.customDictionary.aiEnhancementConfigurationSection)
+    func testCleanupStylesIsNoLongerASidebarPage() {
+        let sidebarTitles = SidebarItem.allCases.map(\.title)
+        XCTAssertTrue(sidebarTitles.contains("Models"))
+        XCTAssertTrue(sidebarTitles.contains("AI Settings"))
+        XCTAssertFalse(sidebarTitles.contains("Modes"))
+        XCTAssertFalse(sidebarTitles.contains("Cleanup Styles"))
     }
 
     func testInactiveSettingsSearchResignsFirstResponder() {
@@ -164,9 +162,9 @@ final class SettingsNavigationStateTests: XCTestCase {
         XCTAssertEqual(SettingsSearchIndex.results(for: "Copy to Clipboard").first?.section, .dictation)
         XCTAssertEqual(SettingsSearchTarget.commandModeShortcut.section, .shortcuts)
         var state = SettingsNavigationState()
-        state.present(.shortcuts, returningTo: .cleanupStyles)
+        state.present(.shortcuts, returningTo: .models)
         XCTAssertTrue(state.isLeaving(.shortcuts, for: .dictation))
-        XCTAssertEqual(state.dismiss(), .cleanupStyles)
+        XCTAssertEqual(state.dismiss(), .models)
     }
 
     func testFormattingSearchRoutesToDedicatedSection() {
