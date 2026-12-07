@@ -195,9 +195,9 @@ struct ModelsScreen: View {
     @ViewBuilder
     private var modelCards: some View {
         ModelsCard(
-            icon: "waveform",
-            label: self.settings.selectedSpeechModel.humanReadableName,
-            name: "Speech model & language",
+            symbol: .logo(.speech(self.settings.selectedSpeechModel)),
+            label: "Speech model & language",
+            name: self.settings.selectedSpeechModel.humanReadableName,
             status: self.speechStatus,
             actionTitle: "Change"
         ) {
@@ -205,7 +205,7 @@ struct ModelsScreen: View {
         }
         if self.isCleanupAvailable {
             ModelsCard(
-                icon: "wand.and.stars",
+                symbol: .logo(.cleanup),
                 label: "Tidies up your words",
                 name: self.cleanup.selectedPrivateAIModel.displayName,
                 status: self.cleanupStatus,
@@ -214,7 +214,7 @@ struct ModelsScreen: View {
             )
         } else {
             ModelsCard(
-                icon: "wand.and.stars",
+                symbol: .logo(.cleanup),
                 label: "Tidies up your words",
                 name: "Not in this build",
                 status: "Fluid Intelligence isn’t included here.",
@@ -226,7 +226,7 @@ struct ModelsScreen: View {
     private var settingsCards: some View {
         Group {
             ModelsCard(
-                icon: "cloud",
+                symbol: .glyph("cloud"),
                 label: "For cleanup, Edit Mode, and Command Mode",
                 name: "Cloud AI Providers",
                 status: nil,
@@ -235,7 +235,7 @@ struct ModelsScreen: View {
                 self.section = .cloudProviders
             }
             ModelsCard(
-                icon: "text.alignleft",
+                symbol: .glyph("text.alignleft"),
                 label: "Tone, formatting, and app rules",
                 name: "Cleanup Styles",
                 status: nil,
@@ -248,7 +248,7 @@ struct ModelsScreen: View {
 
     private var editModeCard: some View {
         ModelsCard(
-            icon: "pencil.line",
+            symbol: .glyph("pencil.line"),
             label: "Edit selected text with your voice",
             name: "Edit Mode (Beta)",
             status: nil,
@@ -307,8 +307,14 @@ struct ModelsScreen: View {
 }
 
 private struct ModelsCard: View {
+    /// A model shows its maker's logo; a settings page shows a symbol.
+    enum Symbol {
+        case logo(FluidModelLogo.Mark)
+        case glyph(String)
+    }
+
     @Environment(\.theme) private var theme
-    let icon: String
+    let symbol: Symbol
     let label: String
     let name: String
     /// Shown only when the model is not simply working.
@@ -337,7 +343,10 @@ private struct ModelsCard: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: self.theme.metrics.spacing.md) {
-                FluidGlyphTile(systemImage: self.icon, size: 44)
+                switch self.symbol {
+                case let .logo(mark): FluidModelLogo(mark: mark, size: 44)
+                case let .glyph(name): FluidGlyphTile(systemImage: name, size: 44)
+                }
                 Spacer(minLength: 0)
                 if let actionTitle = self.actionTitle {
                     FluidActionLabel(title: actionTitle)
