@@ -2,16 +2,22 @@ import SwiftUI
 
 /// Sample-quote extraction, kept separate from the view so it stays trivially testable.
 nonisolated enum MeetingAssignSpeakersQuoteSource {
+    /// Keeps the source paragraph so the sheet can play the quote's audio.
+    nonisolated struct Quote: Hashable {
+        let segmentID: MeetingTranscriptSegmentID
+        let text: String
+    }
+
     private static let maxQuoteLength = 180
 
     /// First two things a speaker actually said: final, non-echo, in time order.
-    static func sampleQuotes(for speakerID: SessionSpeakerID, in segments: [MeetingTranscriptSegment]) -> [String] {
+    static func sampleQuotes(for speakerID: SessionSpeakerID, in segments: [MeetingTranscriptSegment]) -> [Quote] {
         segments
             .filter { $0.speakerID == speakerID && !$0.isEcho && $0.status == .final }
             .sorted { $0.start.seconds < $1.start.seconds }
-            .compactMap { segment -> String? in
+            .compactMap { segment -> Quote? in
                 let trimmed = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                return trimmed.isEmpty ? nil : Self.truncated(trimmed)
+                return trimmed.isEmpty ? nil : Quote(segmentID: segment.id, text: Self.truncated(trimmed))
             }
             .prefix(2)
             .map { $0 }
@@ -60,7 +66,9 @@ struct MeetingAssignSpeakersSheet: View {
     }
 
     let speakers: [MeetingSessionSpeaker]
-    let quotesBySpeaker: [SessionSpeakerID: [String]]
+    let quotesBySpeaker: [SessionSpeakerID: [MeetingAssignSpeakersQuoteSource.Quote]]
+    /// Nil when the meeting's audio is deleted or not ready, so quotes show no play button.
+    let audioPlayback: (player: MeetingSegmentPlayback, sessionID: MeetingSessionID)?
     let tints: [SessionSpeakerID: Color]
     let accentColor: Color
     let focusedSpeakerID: SessionSpeakerID?
@@ -77,7 +85,8 @@ struct MeetingAssignSpeakersSheet: View {
 
     init(
         speakers: [MeetingSessionSpeaker],
-        quotesBySpeaker: [SessionSpeakerID: [String]],
+        quotesBySpeaker: [SessionSpeakerID: [MeetingAssignSpeakersQuoteSource.Quote]],
+        audioPlayback: (player: MeetingSegmentPlayback, sessionID: MeetingSessionID)? = nil,
         tints: [SessionSpeakerID: Color],
         accentColor: Color,
         focusedSpeakerID: SessionSpeakerID? = nil,
@@ -87,6 +96,7 @@ struct MeetingAssignSpeakersSheet: View {
     ) {
         self.speakers = speakers
         self.quotesBySpeaker = quotesBySpeaker
+        self.audioPlayback = audioPlayback
         self.tints = tints
         self.accentColor = accentColor
         self.focusedSpeakerID = focusedSpeakerID
@@ -116,6 +126,10 @@ struct MeetingAssignSpeakersSheet: View {
                     proxy.scrollTo(focusedSpeakerID, anchor: .center)
                     self.focusedField = focusedSpeakerID
                 }
+            }
+
+            if let audioPlayback = self.audioPlayback {
+                MeetingSamplePlaybackError(playback: audioPlayback.player)
             }
 
             if let errorMessage {
@@ -242,14 +256,27 @@ struct MeetingAssignSpeakersSheet: View {
                     }
             } else {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-                    ForEach(Array(quotes.enumerated()), id: \.offset) { _, quote in
-                        Text(quote)
-                            .font(self.theme.typography.bodySmall)
-                            .foregroundStyle(self.theme.palette.secondaryText)
-                            .padding(.leading, self.theme.metrics.spacing.md)
-                            .overlay(alignment: .leading) {
-                                Rectangle().fill(tint.opacity(0.35)).frame(width: 2)
+                    ForEach(quotes, id: \.self) { quote in
+                        HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
+                            Text(quote.text)
+                                .font(self.theme.typography.bodySmall)
+                                .foregroundStyle(self.theme.palette.secondaryText)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if let audioPlayback = self.audioPlayback {
+                                MeetingQuotePlayButton(
+                                    playback: audioPlayback.player,
+                                    progress: audioPlayback.player.progress,
+                                    sessionID: audioPlayback.sessionID,
+                                    segmentID: quote.segmentID,
+                                    speakerName: self.speakerName(speaker.id)
+                                )
+                                .disabled(self.isSaving)
                             }
+                        }
+                        .padding(.leading, self.theme.metrics.spacing.md)
+                        .overlay(alignment: .leading) {
+                            Rectangle().fill(tint.opacity(0.35)).frame(width: 2)
+                        }
                     }
                 }
             }
@@ -342,6 +369,61 @@ struct MeetingAssignSpeakersSheet: View {
         } else {
             // No separate "dismiss" callback: onCancel is just "close the sheet" either way.
             self.onCancel()
+        }
+    }
+}
+
+/// Plays the whole source paragraph of a quote; shares the transcript's single player.
+private struct MeetingQuotePlayButton: View {
+    @ObservedObject var playback: MeetingSegmentPlayback
+    /// The player keeps the segment active after it ends; only progress says it stopped sounding.
+    @ObservedObject var progress: MeetingPlaybackProgress
+    let sessionID: MeetingSessionID
+    let segmentID: MeetingTranscriptSegmentID
+    let speakerName: String
+
+    private var isSounding: Bool {
+        self.playback.activeSegmentID == self.segmentID && (self.playback.isLoading || self.progress.isPlaying)
+    }
+
+    var body: some View {
+        Button {
+            if self.isSounding {
+                self.playback.stop()
+            } else {
+                // For a finished sample this replays it from the start.
+                self.playback.toggle(sessionID: self.sessionID, segmentID: self.segmentID)
+            }
+        } label: {
+            Group {
+                if self.isSounding, self.playback.isLoading {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: self.isSounding ? "stop.fill" : "play.fill")
+                }
+            }
+            .frame(width: 16, height: 16)
+        }
+        .meetingGlassAction(circular: true)
+        .help(self.isSounding ? "Stop" : "Play this sample")
+        .accessibilityLabel(self.isSounding ? "Stop sample from \(self.speakerName)" : "Play sample from \(self.speakerName)")
+    }
+}
+
+/// The transcript behind the sheet shows playback errors too, but the sheet covers it.
+private struct MeetingSamplePlaybackError: View {
+    @Environment(\.theme) private var theme
+    @ObservedObject var playback: MeetingSegmentPlayback
+
+    var body: some View {
+        if let errorMessage = self.playback.errorMessage {
+            Divider()
+            Label(errorMessage, systemImage: "exclamationmark.triangle")
+                .font(self.theme.typography.caption)
+                .foregroundStyle(self.theme.palette.warning)
+                .padding(.horizontal, self.theme.metrics.spacing.xl)
+                .padding(.vertical, self.theme.metrics.spacing.sm)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
