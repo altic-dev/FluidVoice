@@ -132,7 +132,7 @@ struct DashboardView: View {
                             self.actionColumn(horizontal: layout.hasHorizontalActions)
                         }
                     }
-                    .fluidPageContent()
+                    .fluidPageContent(width: .overview)
                 }
             }
         }
@@ -248,9 +248,12 @@ struct DashboardView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading).padding(24)
                 } else {
-                    VStack(spacing: 2) {
-                        ForEach(Array(self.history.entries.prefix(4))) { entry in
-                            DashboardRecentRow(entry: entry)
+                    // "6m ago" stays true while the cached page sits open.
+                    TimelineView(.everyMinute) { _ in
+                        VStack(spacing: 2) {
+                            ForEach(Array(self.history.entries.prefix(4))) { entry in
+                                DashboardRecentRow(entry: entry)
+                            }
                         }
                     }
                 }
@@ -291,10 +294,12 @@ struct DashboardView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading).padding(24)
                 } else {
-                    VStack(spacing: 2) {
-                        ForEach(sessions) { session in
-                            DashboardRecentMeetingRow(session: session) { self.openMeetings(.meeting(session.id)) }
-                                .disabled(self.busy)
+                    TimelineView(.everyMinute) { _ in
+                        VStack(spacing: 2) {
+                            ForEach(sessions) { session in
+                                DashboardRecentMeetingRow(session: session) { self.openMeetings(.meeting(session.id)) }
+                                    .disabled(self.busy)
+                            }
                         }
                     }
                 }
@@ -388,37 +393,17 @@ struct DashboardView: View {
             FluidGlassControlGroup {
                 layout {
                     if !self.shortcut.isEmpty {
-                        VStack(spacing: 18) {
-                            Text("YOUR SHORTCUT")
-                                .font(.fluidSystem(size: 10, weight: .semibold))
-                                .tracking(1.4).foregroundStyle(.secondary)
-                            self.shortcutKey
-                            if self.settings.primaryDictationShortcuts.count > 1 {
-                                Text("+\(self.settings.primaryDictationShortcuts.count - 1) more")
-                                    .font(self.theme.typography.caption).foregroundStyle(.secondary)
-                            }
-                            Button(action: self.openShortcutSettings) {
-                                HStack(spacing: 6) {
-                                    Text("Change shortcut")
-                                    Image(systemName: "arrow.up.right").font(.fluidSystem(size: 10, weight: .medium))
-                                }
-                                .font(self.theme.typography.captionStrong)
-                            }
-                            .fluidGlassAction()
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 16).padding(.horizontal, 14)
-                        .disabled(self.busy)
-                        .frame(width: horizontal ? 220 : nil)
+                        self.shortcutCard
+                            .disabled(self.busy)
                     }
                     FluidSurfaceCard(padding: 0) {
                         VStack(alignment: .leading, spacing: 0) {
-                            DashboardQuickAction(title: "Vocabulary", detail: "Names & terms", icon: "text.book.closed") {
+                            FluidNavigationRow(title: "Vocabulary", detail: "Names & terms") {
                                 self.selectedSidebarItem = .customDictionary
                             }
                             .disabled(self.busy)
-                            Divider().padding(.leading, 46).padding(.trailing, 12)
-                            DashboardQuickAction(title: "Writing style", detail: "Make it sound like you", icon: "wand.and.stars") {
+                            FluidNavigationRow.separator()
+                            FluidNavigationRow(title: "Writing style", detail: "Make it sound like you") {
                                 AppNavigationRouter.shared.request(.cleanupStyles)
                             }
                             .disabled(self.busy)
@@ -455,20 +440,38 @@ struct DashboardView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder
-    private var shortcutKey: some View {
-        Button(action: self.openShortcutSettings) {
-            Text(self.settings.primaryDictationShortcuts.first?.displayString ?? "Off")
-                .font(.fluidSystem(size: 25, weight: .medium))
-                .lineLimit(2).minimumScaleFactor(0.5)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 12)
-                .frame(width: 126, height: 64)
-                .contentShape(RoundedRectangle(cornerRadius: 18))
+    /// The key that starts dictation, with any extra shortcuts counted beside it.
+    private var shortcutCard: some View {
+        let look = self.theme.look
+        let spacing = self.theme.metrics.spacing
+        let extra = self.settings.primaryDictationShortcuts.count - 1
+        return Button(action: self.openShortcutSettings) {
+            HStack(spacing: spacing.md) {
+                VStack(alignment: .leading, spacing: spacing.xs) {
+                    Text("Dictation shortcut")
+                        .fluidText(.label)
+                        .foregroundStyle(look.secondaryText)
+                    HStack(alignment: .firstTextBaseline, spacing: spacing.sm) {
+                        Text(self.settings.primaryDictationShortcuts.first?.displayString ?? "Off")
+                            .fluidText(.itemTitle)
+                            .foregroundStyle(look.text)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                        if extra > 0 {
+                            Text("+\(extra) more")
+                                .fluidText(.label)
+                                .foregroundStyle(look.tertiaryText)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+                FluidActionLabel(title: "Change")
+            }
         }
-        .fluidCardButton(padding: 0)
-        .help("\(self.shortcut) — Change your dictation shortcuts")
+        .fluidCardButton()
+        .help("Change your dictation shortcuts")
         .accessibilityLabel("Dictation shortcuts: \(self.shortcut)")
+        .accessibilityHint("Change")
     }
 }
 
@@ -494,7 +497,7 @@ private struct DashboardRecentRow: View {
                     HStack(spacing: 6) {
                         Text(self.entry.appName.isEmpty ? "Unknown app" : self.entry.appName)
                         Text("·")
-                        Text(self.entry.timestamp, style: .date)
+                        Text(self.entry.relativeTimeString)
                     }
                     .font(self.theme.typography.caption).foregroundStyle(.secondary)
                 }
@@ -536,9 +539,9 @@ private struct DashboardRecentMeetingRow: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(self.session.title).font(self.theme.typography.bodySmallStrong).lineLimit(1)
                     HStack(spacing: 6) {
-                        Text(Duration.seconds(max(0, self.session.duration)).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 2)))
+                        Text(MeetingTimeText.duration(self.session.duration))
                         Text("·")
-                        Text(self.session.startedAt, style: .date)
+                        Text(MeetingTimeText.relative(self.session.startedAt))
                     }
                     .font(self.theme.typography.caption).foregroundStyle(.secondary)
                 }
@@ -553,39 +556,6 @@ private struct DashboardRecentMeetingRow: View {
         .help("Open meeting transcript")
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens the meeting transcript in FluidMeet")
-    }
-}
-
-private struct DashboardQuickAction: View {
-    let title: String
-    let detail: String
-    let icon: String
-    let action: () -> Void
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        Button(action: self.action) {
-            HStack(spacing: 12) {
-                Image(systemName: self.icon)
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 22)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(self.title).font(self.theme.typography.bodySmallStrong).lineLimit(1)
-                    Text(self.detail).font(self.theme.typography.caption).foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.fluidSystem(size: 10, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 16)
-            .contentShape(RoundedRectangle(cornerRadius: 12))
-        }
-        .fluidSelectableRow(isSelected: false, cornerRadius: FluidSurfaceCard<EmptyView>.cornerRadius)
     }
 }
 

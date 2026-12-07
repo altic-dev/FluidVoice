@@ -26,6 +26,11 @@ enum SidebarItem: Hashable, CaseIterable {
         .customDictionary, .stats, .history, .changelog, .commandMode,
     ]
 
+    /// Pages that already show today's words and time saved, so the toolbar doesn't repeat them.
+    var showsTodaySummary: Bool {
+        self == .welcome || self == .stats
+    }
+
     var title: String {
         switch self {
         case .welcome: "Dashboard"

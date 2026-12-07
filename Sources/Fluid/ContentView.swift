@@ -2148,6 +2148,7 @@ struct ContentView: View {
                 .toolbar {
                     MainWindowToolbar(
                         isSidebarCollapsed: self.isSidebarCollapsed,
+                        showsTodaySummary: !(self.selectedSidebarItem ?? .welcome).showsTodaySummary,
                         pageWithActions: self.hasPageToolbarActions ? (self.selectedSidebarItem ?? .welcome) : nil,
                         actions: self.toolbarActions,
                         pageToolbarStore: self.pageToolbarStore
@@ -6400,6 +6401,7 @@ private final class MainToolbarActions {
 
 private struct MainWindowToolbar: ToolbarContent {
     let isSidebarCollapsed: Bool
+    let showsTodaySummary: Bool
     let pageWithActions: SidebarItem?
     let actions: MainToolbarActions
     let pageToolbarStore: FluidPageToolbarStore
@@ -6424,8 +6426,10 @@ private struct MainWindowToolbar: ToolbarContent {
             ToolbarItemGroup(placement: .primaryAction) {
                 UpdateAvailableToolbarButton()
 
-                TodayStatsToolbarButton { self.actions.openStats() }
-                    .buttonStyle(.automatic)
+                if self.showsTodaySummary {
+                    TodayStatsToolbarButton { self.actions.openStats() }
+                        .buttonStyle(.automatic)
+                }
 
                 ThemePreferenceToolbarButton()
                     .buttonStyle(.automatic)
