@@ -19,6 +19,7 @@ struct VoiceEngineLanguageRoute: Identifiable, Equatable {
         case automatic
         case appleSpeech(localeIdentifier: String)
         case cohere(SettingsStore.CohereLanguage)
+        case cohereV2(SettingsStore.CohereV2Language)
         case nemotron(SettingsStore.NemotronLanguage)
         case whisper(languageCode: String)
 
@@ -30,6 +31,8 @@ struct VoiceEngineLanguageRoute: Identifiable, Equatable {
                 return "apple-\(localeIdentifier)"
             case let .cohere(language):
                 return "cohere-\(language.rawValue)"
+            case let .cohereV2(language):
+                return "cohere-v2-\(language.rawValue)"
             case let .nemotron(language):
                 return "nemotron-\(language.rawValue)"
             case let .whisper(languageCode):
@@ -134,6 +137,9 @@ enum VoiceEngineLanguageCatalog {
             return settings.selectedAppleSpeechLocaleIdentifier.split(separator: "-").first.map(String.init)
         case .cohereTranscribeSixBit:
             return settings.selectedCohereLanguage.rawValue
+        case .cohereV2, .cohereV2Nano:
+            let language = settings.selectedCohereV2Language
+            return language == .auto ? nil : language.rawValue
         case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
             return self.languageID(forNemotronLanguage: settings.selectedNemotronLanguage)
         default:
@@ -193,6 +199,8 @@ enum VoiceEngineLanguageCatalog {
             settings.selectedAppleSpeechLocaleIdentifier = localeIdentifier
         case let .cohere(language):
             settings.selectedCohereLanguage = language
+        case let .cohereV2(language):
+            settings.selectedCohereV2Language = language
         case let .nemotron(language):
             settings.selectedNemotronLanguage = language
         }
@@ -215,6 +223,11 @@ enum VoiceEngineLanguageCatalog {
 
         if let cohereLanguage = Self.cohereLanguage(for: language.id) {
             routes.append(Self.route(language, .cohereTranscribeSixBit, .cohere(cohereLanguage)))
+        }
+
+        if let cohereV2Language = Self.cohereV2Language(for: language.id) {
+            routes.append(Self.route(language, .cohereV2, .cohereV2(cohereV2Language)))
+            routes.append(Self.route(language, .cohereV2Nano, .cohereV2(cohereV2Language)))
         }
 
         if let nemotronLanguage = Self.nemotronLanguage(for: language.id) {
@@ -253,6 +266,11 @@ enum VoiceEngineLanguageCatalog {
 
     private static func cohereLanguage(for languageID: String) -> SettingsStore.CohereLanguage? {
         self.cohereLanguageMap[languageID]
+    }
+
+    private static func cohereV2Language(for languageID: String) -> SettingsStore.CohereV2Language? {
+        guard languageID != SettingsStore.CohereV2Language.auto.rawValue else { return nil }
+        return SettingsStore.CohereV2Language(rawValue: languageID)
     }
 
     private static func nemotronLanguage(for languageID: String) -> SettingsStore.NemotronLanguage? {

@@ -547,6 +547,23 @@ extension VoiceEngineSettingsView {
                 }
             } label: { Label(self.settings.selectedCohereLanguage.displayName, systemImage: "globe") }
                 .fluidDropdownStyle()
+        } else if model.isCohereV2Model {
+            Menu {
+                ForEach(SettingsStore.CohereV2Language.allCases) { language in
+                    Button {
+                        guard language != self.settings.selectedCohereV2Language else { return }
+                        self.settings.selectedCohereV2Language = language
+                    } label: {
+                        HStack {
+                            Text(language.displayName)
+                            if language == self.settings.selectedCohereV2Language {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            } label: { Label(self.settings.selectedCohereV2Language.displayName, systemImage: "globe") }
+                .fluidDropdownStyle()
         } else if model == .nemotronOffline || model == .nemotronStreaming || model == .nemotronStreaming320 {
             self.nemotronLanguagePickerButton
         } else if model == .appleSpeechAnalyzer {
@@ -738,7 +755,7 @@ extension VoiceEngineSettingsView {
     }
 
     private func speechModelSubtitle(for model: SettingsStore.SpeechModel) -> String {
-        if [.fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro].contains(model) {
+        if [.fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro].contains(model) || model.isCohereV2Model {
             return model.languageSupport
         }
         switch model {

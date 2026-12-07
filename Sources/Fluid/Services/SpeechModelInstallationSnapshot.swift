@@ -19,6 +19,7 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
             case parakeet(ParakeetSpeechModelCatalog.Descriptor)
             case realtime(folder: String, requiredModels: [String])
             case cohere(ExternalCoreMLASRModelSpec, storedPath: String?)
+            case cohereV2(CohereV2SpeechModelCatalog.Descriptor)
             case nemotron(folder: String)
             case whisper(file: String, expectedBytes: Int64)
             case unavailable
@@ -189,6 +190,8 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
             let kind: Probe.Kind
             if let descriptor = CompactSpeechModelReleaseCatalog.shared.descriptor(for: model) ?? model.parakeetDescriptor {
                 kind = .parakeet(descriptor)
+            } else if let descriptor = model.cohereV2Descriptor {
+                kind = .cohereV2(descriptor)
             } else if let spec = model.externalCoreMLSpec {
                 kind = .cohere(spec, storedPath: SettingsStore.shared.storedExternalCoreMLArtifactsPath(for: model))
             } else if let file = model.whisperModelFile {
@@ -266,6 +269,8 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
             case let .cohere(spec, storedPath):
                 let directory = storedPath.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? spec.defaultCacheDirectory
                 exists = directory.map { spec.validatesInstalledArtifacts(at: $0) } ?? false
+            case let .cohereV2(descriptor):
+                exists = models.map { descriptor.artifactsAreComplete(at: descriptor.cacheDirectory(in: $0)) } ?? false
             case let .nemotron(folder):
                 #if arch(arm64)
                 exists = caches.map { NemotronProvider.artifactsAreComplete(at: $0.appendingPathComponent(folder, isDirectory: true)) } ?? false

@@ -19,6 +19,7 @@ struct SettingsBackupPayload: Codable, Equatable {
     let selectedSpeechModel: SettingsStore.SpeechModel
     let selectedWhisperLanguageCode: String?
     let selectedCohereLanguage: SettingsStore.CohereLanguage
+    var selectedCohereV2Language: SettingsStore.CohereV2Language? = nil
     let selectedNemotronLanguage: SettingsStore.NemotronLanguage?
     let selectedAppleSpeechLocaleIdentifier: String?
     /// Stable final-meeting backend ID. Optional so backups from before backend selection decode.

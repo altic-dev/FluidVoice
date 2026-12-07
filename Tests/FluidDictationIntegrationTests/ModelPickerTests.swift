@@ -84,8 +84,34 @@ final class ModelPickerTests: XCTestCase {
         XCTAssertEqual(SpeechModelPickerContent(languageID: "en", memoryBytes: 8 * self.gib, availableModels: all).recommended, .fluidParakeetMini)
     }
 
-    func testOnlyFluidSpeechProIsMarkedNew() {
-        XCTAssertEqual(SettingsStore.SpeechModel.allCases.filter(\.isNew), [.fluidParakeetPro])
+    func testCoherePickerRoutesBindEachVariantToTheChosenLanguage() throws {
+        let settings = SettingsStore.shared
+        let savedLanguage = settings.onboardingSelectedLanguageID
+        let saved = (settings.selectedSpeechModel, settings.selectedCohereLanguage, settings.selectedCohereV2Language)
+        defer {
+            settings.selectedSpeechModel = saved.0
+            settings.selectedCohereLanguage = saved.1
+            settings.selectedCohereV2Language = saved.2
+            settings.onboardingSelectedLanguageID = savedLanguage
+        }
+        let models: [SettingsStore.SpeechModel] = [.cohereV2, .cohereV2Nano, .whisperSmall]
+        let japanese = SpeechModelPickerContent(languageID: "ja", memoryBytes: nil, availableModels: models)
+        let tamil = SpeechModelPickerContent(languageID: "ta", memoryBytes: nil, availableModels: models)
+        XCTAssertFalse(tamil.routes.contains { $0.model.isCohereV2Model })
+        for model in [SettingsStore.SpeechModel.cohereV2, .cohereV2Nano] {
+            let routes = japanese.routes.filter { $0.model == model }
+            XCTAssertEqual(routes.count, 1)
+            let route = try XCTUnwrap(routes.first)
+            VoiceEngineLanguageCatalog.apply(route, to: settings)
+            XCTAssertEqual(settings.selectedSpeechModel, model)
+            XCTAssertEqual(settings.selectedCohereV2Language, .japanese)
+            XCTAssertEqual(settings.selectedCohereLanguage, saved.1)
+            XCTAssertTrue(SpeechModelPickerContent.isInUse(route, settings: settings))
+        }
+    }
+
+    func testNewModelBadgesIncludeBothCohereVariants() {
+        XCTAssertEqual(SettingsStore.SpeechModel.allCases.filter(\.isNew), [.fluidParakeetPro, .cohereV2, .cohereV2Nano])
         XCTAssertEqual(SettingsStore.SpeechModel.fluidParakeetPro.badgeText, "New")
         XCTAssertNil(SettingsStore.SpeechModel.fluidParakeetMini.badgeText)
         XCTAssertEqual(SettingsStore.SpeechModel.parakeetTDTv2.badgeText, "FluidVoice Pick")

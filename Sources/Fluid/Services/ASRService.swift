@@ -1093,6 +1093,7 @@ final class ASRService: ObservableObject {
     private var fluidAudioProvider: FluidAudioProvider?
     private var parakeetRealtimeProvider: ParakeetRealtimeProvider?
     private var externalCoreMLProvider: ExternalCoreMLTranscriptionProvider?
+    private var cohereV2Providers: [SettingsStore.SpeechModel: CohereV2Provider] = [:]
     private var nemotronProviders: [NemotronProvider.Mode: NemotronProvider] = [:]
     private var whisperProvider: WhisperProvider?
     private var appleSpeechProvider: AppleSpeechProvider?
@@ -1201,6 +1202,7 @@ final class ASRService: ObservableObject {
         self.fluidAudioProvider = nil
         self.parakeetRealtimeProvider = nil
         self.externalCoreMLProvider = nil
+        self.cohereV2Providers.removeAll()
         self.nemotronProviders.removeAll()
         self.whisperProvider = nil
         self.appleSpeechProvider = nil
@@ -1235,6 +1237,8 @@ final class ASRService: ObservableObject {
             return self.getParakeetRealtimeProvider()
         case .cohereTranscribeSixBit:
             return self.getExternalCoreMLProvider()
+        case .cohereV2, .cohereV2Nano:
+            return self.getCohereV2Provider(for: model)
         case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
             return self.getNemotronProvider(mode: model.nemotronProviderMode)
         case .qwen3Asr:
@@ -1276,6 +1280,16 @@ final class ASRService: ObservableObject {
         let provider = ExternalCoreMLTranscriptionProvider()
         self.externalCoreMLProvider = provider
         DebugLogger.shared.info("ASRService: Created external CoreML provider", source: "ASRService")
+        return provider
+    }
+
+    private func getCohereV2Provider(for model: SettingsStore.SpeechModel) -> CohereV2Provider {
+        if let existing = self.cohereV2Providers[model] {
+            return existing
+        }
+        let provider = CohereV2Provider(model: model)
+        self.cohereV2Providers[model] = provider
+        DebugLogger.shared.info("ASRService: Created \(provider.name) provider", source: "ASRService")
         return provider
     }
 
@@ -1368,6 +1382,8 @@ final class ASRService: ObservableObject {
             return ParakeetRealtimeProvider()
         case .cohereTranscribeSixBit:
             return ExternalCoreMLTranscriptionProvider(modelOverride: model)
+        case .cohereV2, .cohereV2Nano:
+            return CohereV2Provider(model: model)
         case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
             return NemotronProvider(mode: model.nemotronProviderMode)
         case .qwen3Asr:
@@ -1574,6 +1590,8 @@ final class ASRService: ObservableObject {
         self.fluidAudioProvider = nil
         self.parakeetRealtimeProvider = nil
         self.externalCoreMLProvider = nil
+        self.cohereV2Providers.removeAll()
+        self.nemotronProviders.removeAll()
         self.whisperProvider = nil
         self.appleSpeechProvider = nil
         self._appleSpeechAnalyzerProvider = nil
@@ -4262,6 +4280,7 @@ final class ASRService: ObservableObject {
         self.fluidAudioProvider = nil
         self.parakeetRealtimeProvider = nil
         self.externalCoreMLProvider = nil
+        self.cohereV2Providers.removeAll()
         self.nemotronProviders.removeAll()
         self.whisperProvider = nil
         self.appleSpeechProvider = nil
@@ -4498,6 +4517,9 @@ final class ASRService: ObservableObject {
         }
 
         // NOW it's safe to clear the buffer
+        if #available(macOS 15.0, *), let cohereV2 = self.transcriptionProvider as? CohereV2Provider {
+            await cohereV2.cancelStreamingSession()
+        }
         self.audioBuffer.clear()
         self.streamingWorkState.endSession(stoppingSessionID)
         self.recordingBufferHandoffGate.complete(bufferHandoffToken)
@@ -6883,6 +6905,9 @@ final class ASRService: ObservableObject {
                 // checkpoint. Explicit Update/Delete owns that choice instead.
                 throw error
             }
+            if #available(macOS 15.0, *), let cohereV2 = provider as? CohereV2Provider, cohereV2.preservesInstalledWeights {
+                throw error
+            }
             firstError = error
             DebugLogger.shared.error("ASRService: First prepare attempt for \(provider.name) failed after \(String(format: "%.2f", Date().timeIntervalSince(start)))s", source: "ASRService")
             DebugLogger.shared.warning(
@@ -7025,6 +7050,9 @@ final class ASRService: ObservableObject {
         if model == .nemotronOffline || model == .nemotronStreaming || model == .nemotronStreaming320,
            let cached = self.nemotronProviders[model.nemotronProviderMode]
         {
+            return cached
+        }
+        if model.isCohereV2Model, let cached = self.cohereV2Providers[model] {
             return cached
         }
         return self.getProvider(for: model)

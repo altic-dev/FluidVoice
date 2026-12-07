@@ -39,7 +39,13 @@ nonisolated enum ParakeetArchiveInstaller {
     }
 
     /// Unpacks into `staging` and returns the model folder. With a manifest hash, every file is proven against it.
-    static func unpack(archive: URL, folderName: String, staging: URL, manifestSHA256: String?) throws -> URL {
+    static func unpack(
+        archive: URL,
+        folderName: String,
+        staging: URL,
+        manifestSHA256: String?,
+        maximumBytes: Int64 = maximumPayloadBytes
+    ) throws -> URL {
         try Task.checkCancellation()
         let fileManager = FileManager.default
         guard staging.isFileURL, self.isComponent(folderName),
@@ -49,19 +55,24 @@ nonisolated enum ParakeetArchiveInstaller {
         else { throw InstallError.invalidStaging }
         // Only a new, private staging folder may be unpacked. Never remove a caller's existing cache.
         try fileManager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        try TarExtractor.extract(archive: archive, to: staging)
+        try TarExtractor.extract(archive: archive, to: staging, maximumArchiveBytes: maximumBytes)
 
         let extracted = staging.appendingPathComponent(folderName, isDirectory: true)
         guard (try? fileManager.attributesOfItem(atPath: extracted.path)[.type] as? FileAttributeType) == .typeDirectory,
               try fileManager.contentsOfDirectory(atPath: staging.path) == [folderName]
         else { throw InstallError.missingFolder }
         if let manifestSHA256 {
-            try self.verify(folder: extracted, folderName: folderName, manifestSHA256: manifestSHA256)
+            try self.verify(folder: extracted, folderName: folderName, manifestSHA256: manifestSHA256, maximumPayloadBytes: maximumBytes)
         }
         return extracted
     }
 
-    static func verify(folder: URL, folderName: String, manifestSHA256: String) throws {
+    static func verify(
+        folder: URL,
+        folderName: String,
+        manifestSHA256: String,
+        maximumPayloadBytes: Int64 = maximumPayloadBytes
+    ) throws {
         try Task.checkCancellation()
         let manager = FileManager.default
         guard self.isComponent(folderName), self.isSHA256(manifestSHA256),
@@ -82,7 +93,7 @@ nonisolated enum ParakeetArchiveInstaller {
         var total: Int64 = 0
         for file in manifest.files {
             try Task.checkCancellation()
-            guard file.size >= 0, file.size <= self.maximumPayloadBytes - total else { throw InstallError.manifestMismatch }
+            guard file.size >= 0, file.size <= maximumPayloadBytes - total else { throw InstallError.manifestMismatch }
             total += file.size
         }
         guard total == manifest.totalSize else { throw InstallError.manifestMismatch }
@@ -202,14 +213,14 @@ nonisolated enum ParakeetArchiveInstaller {
 }
 
 nonisolated enum TarExtractor {
-    static func extract(archive: URL, to destination: URL) throws {
+    static func extract(archive: URL, to destination: URL, maximumArchiveBytes: Int64 = 1_073_741_824) throws {
         let manager = FileManager.default
         guard (try? manager.attributesOfItem(atPath: destination.path)[.type] as? FileAttributeType) == .typeDirectory,
               try manager.contentsOfDirectory(atPath: destination.path).isEmpty,
               let archiveAttributes = try? manager.attributesOfItem(atPath: archive.path),
               archiveAttributes[.type] as? FileAttributeType == .typeRegular,
               let archiveBytes = archiveAttributes[.size] as? NSNumber,
-              archiveBytes.int64Value >= 512, archiveBytes.int64Value <= 1_073_741_824
+              archiveBytes.int64Value >= 512, archiveBytes.int64Value <= maximumArchiveBytes
         else { throw Error.truncatedArchive }
         let input = try FileHandle(forReadingFrom: archive)
         defer { try? input.close() }

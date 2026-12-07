@@ -22,6 +22,14 @@ nonisolated enum CompactSpeechModelArchiveTransport {
         }
     }
 
+    struct ArchiveSpec: Sendable {
+        let url: URL
+        let folderName: String
+        let sha256: String
+        let expectedBytes: Int64
+        let maximumBytes: Int64
+    }
+
     static func download(
         descriptor: ParakeetSpeechModelCatalog.Descriptor,
         in modelsDirectory: URL,
@@ -30,7 +38,49 @@ nonisolated enum CompactSpeechModelArchiveTransport {
         chunkBytes: Int64 = rangeBytes
     ) async throws -> (URL, URLResponse) {
         let task = Task.detached(priority: .utility) {
-            try await self.assemble(descriptor: descriptor, in: modelsDirectory, progress: progress, transport: transport, chunkBytes: chunkBytes)
+            guard descriptor.isHostedPack,
+                  descriptor.folderName == ParakeetSpeechModelCatalog.descriptor(for: descriptor.variant).folderName,
+                  let url = descriptor.archiveURL,
+                  let hash = descriptor.archiveSHA256
+            else { throw Failure.invalidDescriptor }
+            let spec = ArchiveSpec(
+                url: url,
+                folderName: descriptor.folderName,
+                sha256: hash,
+                expectedBytes: descriptor.expectedDownloadBytes,
+                maximumBytes: 1_000_000_000
+            )
+            return try await self.assemble(
+                spec: spec,
+                in: modelsDirectory,
+                progress: progress,
+                transport: transport,
+                chunkBytes: chunkBytes
+            )
+        }
+        return try await withTaskCancellationHandler {
+            do { return try await task.value } catch {
+                if Task.isCancelled || error is CancellationError { throw CancellationError() }
+                throw error
+            }
+        } onCancel: { task.cancel() }
+    }
+
+    static func downloadArchive(
+        _ spec: ArchiveSpec,
+        in modelsDirectory: URL,
+        progress: @escaping Progress,
+        transport: ChunkTransport? = nil,
+        chunkBytes: Int64 = rangeBytes
+    ) async throws -> (URL, URLResponse) {
+        let task = Task.detached(priority: .utility) {
+            try await self.assemble(
+                spec: spec,
+                in: modelsDirectory,
+                progress: progress,
+                transport: transport,
+                chunkBytes: chunkBytes
+            )
         }
         return try await withTaskCancellationHandler {
             do { return try await task.value } catch {
@@ -41,42 +91,46 @@ nonisolated enum CompactSpeechModelArchiveTransport {
     }
 
     private static func assemble(
-        descriptor: ParakeetSpeechModelCatalog.Descriptor,
+        spec: ArchiveSpec,
         in modelsDirectory: URL,
         progress: @escaping Progress,
         transport: ChunkTransport?,
         chunkBytes: Int64
     ) async throws -> (URL, URLResponse) {
+        let url = spec.url
+        let folderName = spec.folderName
+        let hash = spec.sha256
+        let expectedBytes = spec.expectedBytes
+        let maximumBytes = spec.maximumBytes
         try Task.checkCancellation()
-        guard descriptor.isHostedPack,
-              descriptor.folderName == ParakeetSpeechModelCatalog.descriptor(for: descriptor.variant).folderName,
+        guard !folderName.isEmpty, folderName != ".", folderName != "..", !folderName.contains("/"), !folderName.contains("\0"),
               modelsDirectory.isFileURL,
-              let url = descriptor.archiveURL, url.scheme == "https", url.host == SpeechModelFeed.host,
+              url.scheme == "https", url.host == SpeechModelFeed.host,
               url.port == nil, url.user == nil, url.password == nil,
-              let hash = descriptor.archiveSHA256, self.validHash(hash),
-              descriptor.expectedDownloadBytes > 0, descriptor.expectedDownloadBytes <= 1_000_000_000,
+              self.validHash(hash),
+              expectedBytes > 0, expectedBytes <= maximumBytes,
               chunkBytes > 0, chunkBytes <= self.rangeBytes
         else { throw Failure.invalidDescriptor }
         try self.requireDirectory(modelsDirectory)
         let retainedRoot = modelsDirectory.appendingPathComponent(".compact-downloads", isDirectory: true)
         try self.createOwnedDirectory(retainedRoot)
-        let directory = retainedRoot.appendingPathComponent(descriptor.folderName, isDirectory: true)
+        let directory = retainedRoot.appendingPathComponent(folderName, isDirectory: true)
         try self.createOwnedDirectory(directory)
         let claim = try Claim(directory.appendingPathComponent("claim.lock"))
         defer { claim.close() }
         try self.removeAbandonedReadyArchives(in: directory)
         let marker = directory.appendingPathComponent("release.sha256")
         let partial = directory.appendingPathComponent("archive.partial")
-        var completed = try self.preparePartial(partial, marker: marker, hash: hash, total: descriptor.expectedDownloadBytes, chunkBytes: chunkBytes)
+        var completed = try self.preparePartial(partial, marker: marker, hash: hash, total: expectedBytes, chunkBytes: chunkBytes)
         let transfer: ChunkTransport = transport ?? { request, maximumBytes, progress in
             try await ChunkLoader.download(request: request, maximumBytes: maximumBytes, progress: progress)
         }
-        progress(completed, descriptor.expectedDownloadBytes)
+        progress(completed, expectedBytes)
         var chunkRetries = 0
-        while completed < descriptor.expectedDownloadBytes {
+        while completed < expectedBytes {
             try Task.checkCancellation()
             let start = completed
-            let end = min(start + chunkBytes, descriptor.expectedDownloadBytes) - 1
+            let end = min(start + chunkBytes, expectedBytes) - 1
             var request = URLRequest(url: url)
             request.timeoutInterval = 60
             request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
@@ -85,13 +139,13 @@ nonisolated enum CompactSpeechModelArchiveTransport {
             var downloaded: URL?
             do {
                 let (chunk, response) = try await transfer(request, end - start + 1) { bytes in
-                    progress(start + max(0, min(bytes, end - start + 1)), descriptor.expectedDownloadBytes)
+                    progress(start + max(0, min(bytes, end - start + 1)), expectedBytes)
                 }
                 downloaded = chunk
                 try Task.checkCancellation()
                 guard let response = response as? HTTPURLResponse,
                       response.statusCode == 206, response.url == url,
-                      response.value(forHTTPHeaderField: "Content-Range") == "bytes \(start)-\(end)/\(descriptor.expectedDownloadBytes)",
+                      response.value(forHTTPHeaderField: "Content-Range") == "bytes \(start)-\(end)/\(expectedBytes)",
                       response.value(forHTTPHeaderField: "Content-Encoding").map({ $0.lowercased() == "identity" }) ?? true,
                       try self.fileSize(chunk) == end - start + 1
                 else { throw Failure.invalidRange }
@@ -101,14 +155,14 @@ nonisolated enum CompactSpeechModelArchiveTransport {
                 chunkRetries = 0
                 try FileManager.default.removeItem(at: chunk)
                 downloaded = nil
-                progress(completed, descriptor.expectedDownloadBytes)
+                progress(completed, expectedBytes)
             } catch {
                 // Join transport cancellation before touching its file. Only complete ranges survive.
                 if let downloaded { try? FileManager.default.removeItem(at: downloaded) }
                 try self.truncate(partial, to: completed)
                 if !Task.isCancelled, self.isRetryable(error), chunkRetries < self.maximumChunkRetries {
                     chunkRetries += 1
-                    progress(completed, descriptor.expectedDownloadBytes)
+                    progress(completed, expectedBytes)
                     try await Task.sleep(nanoseconds: UInt64(chunkRetries) * 500_000_000)
                     continue
                 }
@@ -122,7 +176,7 @@ nonisolated enum CompactSpeechModelArchiveTransport {
         try FileManager.default.moveItem(at: partial, to: ready)
         // This 200 represents an assembled file, not an HTTP range response. The outer
         // installer still verifies its whole size/SHA before any extraction/publication.
-        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Length": String(descriptor.expectedDownloadBytes)]) else {
+        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Length": String(expectedBytes)]) else {
             try? FileManager.default.removeItem(at: ready)
             throw Failure.invalidRange
         }

@@ -2013,6 +2013,8 @@ struct OnboardingFlowView: View {
             return "Parakeet Flash"
         case .cohereTranscribeSixBit:
             return "Cohere"
+        case .cohereV2, .cohereV2Nano:
+            return model.displayName
         case .nemotronStreaming:
             return "Nemotron Streaming"
         case .nemotronOffline:
@@ -2132,6 +2134,8 @@ struct OnboardingFlowView: View {
             return self.settings.selectedAppleSpeechLocaleIdentifier == localeIdentifier
         case let .cohere(language):
             return self.settings.selectedCohereLanguage == language
+        case let .cohereV2(language):
+            return self.settings.selectedCohereV2Language == language
         case let .nemotron(language):
             return self.settings.selectedNemotronLanguage == language
         }
@@ -2141,6 +2145,7 @@ struct OnboardingFlowView: View {
         let oldModel = self.settings.selectedSpeechModel
         let oldAppleSpeechLocaleIdentifier = self.settings.selectedAppleSpeechLocaleIdentifier
         let oldCohereLanguage = self.settings.selectedCohereLanguage
+        let oldCohereV2Language = self.settings.selectedCohereV2Language
         let oldNemotronLanguage = self.settings.selectedNemotronLanguage
 
         self.selectedModelRouteID = route.id
@@ -2154,6 +2159,8 @@ struct OnboardingFlowView: View {
             languageChanged = oldAppleSpeechLocaleIdentifier != self.settings.selectedAppleSpeechLocaleIdentifier
         case .cohere:
             languageChanged = oldCohereLanguage != self.settings.selectedCohereLanguage
+        case .cohereV2:
+            languageChanged = oldCohereV2Language != self.settings.selectedCohereV2Language
         case .nemotron:
             languageChanged = oldNemotronLanguage != self.settings.selectedNemotronLanguage
         }
@@ -2363,6 +2370,8 @@ private extension OnboardingFlowView {
             return self.settings.selectedAppleSpeechLocaleIdentifier == localeIdentifier
         case let .cohere(language):
             return self.settings.selectedCohereLanguage == language
+        case let .cohereV2(language):
+            return self.settings.selectedCohereV2Language == language
         case let .nemotron(language):
             return self.settings.selectedNemotronLanguage == language
         }

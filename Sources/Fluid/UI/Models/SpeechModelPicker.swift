@@ -219,6 +219,14 @@ struct SpeechModelPicker: View {
             Button("Cancel download", action: self.viewModel.cancelSpeechModelDownload)
                 .fluidAction(size: .large)
                 .disabled(self.viewModel.isCancellingModelDownload)
+        } else if model.cohereV2Descriptor?.hasPinnedArchive == false, !self.viewModel.isSpeechModelInstalled(model) {
+            Text("This model needs to be installed locally.")
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
+            Spacer(minLength: 0)
+            Button("Done", action: self.close)
+                .fluidAction(size: .large)
+                .keyboardShortcut(.cancelAction)
         } else if inUse {
             if self.viewModel.isPreparingSelectedModel {
                 Text("Preparing…").fluidText(.label).foregroundStyle(self.theme.look.secondaryText)
