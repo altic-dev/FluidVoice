@@ -5,70 +5,22 @@ import SwiftUI
 enum MainWindowChrome {
     static let margin: CGFloat = 10
     static let cornerRadius: CGFloat = 12
-
-    /// Solid stand-in for the sidebar material. Light and dark values sit apart
-    /// from the content panel so the inset card still reads when translucency is off.
-    static func opaqueChromeColor(dark: Bool) -> NSColor {
-        if dark {
-            return NSColor(srgbRed: 0.22, green: 0.22, blue: 0.22, alpha: 1)
-        }
-        return NSColor(srgbRed: 0.93, green: 0.93, blue: 0.93, alpha: 1)
-    }
-
-    static let opaqueChromeColor = NSColor(name: nil) { appearance in
-        let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        return Self.opaqueChromeColor(dark: dark)
-    }
 }
 
-struct MainWindowChromeBackground: View {
-    var reduceTransparency: Bool
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        if self.reduceTransparency {
-            Color(nsColor: MainWindowChrome.opaqueChromeColor(dark: self.colorScheme == .dark))
-        } else {
-            MainWindowBehindMaterial()
-        }
-    }
-}
-
-/// Samples the desktop behind the window so the wallpaper tints the chrome.
-struct MainWindowBehindMaterial: NSViewRepresentable {
-    func makeNSView(context _: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .sidebar
-        view.blendingMode = .behindWindow
-        view.state = .followsWindowActiveState
-        view.isEmphasized = false
-        return view
-    }
-
-    func updateNSView(_ view: NSVisualEffectView, context _: Context) {
-        view.material = .sidebar
-        view.blendingMode = .behindWindow
-        view.state = .followsWindowActiveState
-        view.isEmphasized = false
-    }
-}
-
-/// Blends the title bar into the window chrome outside onboarding.
+/// Continues the solid sidebar color through the title bar outside onboarding.
 struct MainWindowChromeConfigurator: NSViewRepresentable {
-    var enabled: Bool
-    var reduceTransparency: Bool
+    let enabled: Bool
+    let backgroundColor: NSColor
 
-    func makeNSView(context _: Context) -> MainWindowChromeConfiguratorView {
+    func makeNSView(context: Context) -> MainWindowChromeConfiguratorView {
         let view = MainWindowChromeConfiguratorView()
-        view.enabled = self.enabled
-        view.reduceTransparency = self.reduceTransparency
+        self.updateNSView(view, context: context)
         return view
     }
 
     func updateNSView(_ view: MainWindowChromeConfiguratorView, context _: Context) {
         view.enabled = self.enabled
-        view.reduceTransparency = self.reduceTransparency
+        view.chromeColor = self.backgroundColor
     }
 }
 
@@ -80,9 +32,9 @@ final class MainWindowChromeConfiguratorView: NSView {
         }
     }
 
-    var reduceTransparency = false {
+    var chromeColor = NSColor.windowBackgroundColor {
         didSet {
-            guard self.reduceTransparency != oldValue else { return }
+            guard self.chromeColor != oldValue else { return }
             self.scheduleApply()
         }
     }
@@ -112,13 +64,8 @@ final class MainWindowChromeConfiguratorView: NSView {
             window.titlebarAppearsTransparent = true
             window.titlebarSeparatorStyle = .none
             window.isMovableByWindowBackground = true
-            if self.reduceTransparency {
-                window.isOpaque = true
-                window.backgroundColor = MainWindowChrome.opaqueChromeColor
-            } else {
-                window.isOpaque = false
-                window.backgroundColor = .clear
-            }
+            window.isOpaque = true
+            window.backgroundColor = self.chromeColor
             window.contentView?.wantsLayer = true
             window.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
         } else {

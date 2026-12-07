@@ -290,7 +290,6 @@ struct ContentView: View {
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var accessibilityReduceTransparency
     @State private var hotkeyManager: GlobalHotkeyManager? = nil
     @State private var hotkeyManagerInitialized: Bool = false
     @State private var processingDictationLifecycleID: UInt64?
@@ -492,7 +491,7 @@ struct ContentView: View {
                     self.onboardingOnlyView
                 } else {
                     HStack(spacing: 0) {
-                        self.sidebarContent
+                        self.appSidebarView
                             .frame(width: self.isSidebarCollapsed ? MainSidebarLayout.collapsedWidth : MainSidebarLayout.expandedWidth)
                             .clipped()
                         self.detailView
@@ -500,9 +499,7 @@ struct ContentView: View {
                             .mainWindowContentPanel()
                     }
                     .background {
-                        // One material under the sidebar and, via the safe area, the title-bar strip.
-                        MainWindowChromeBackground(reduceTransparency: self.accessibilityReduceTransparency)
-                            .ignoresSafeArea()
+                        self.theme.palette.sidebarBackground.ignoresSafeArea()
                     }
                     .fluidPopup(isPresented: Binding(
                         get: { self.settingsNavigation.isPresented },
@@ -524,7 +521,7 @@ struct ContentView: View {
         let sized = nav.fluidWindowSizing(self.windowSizing)
             .background(MainWindowChromeConfigurator(
                 enabled: !self.settings.shouldShowOnboarding,
-                reduceTransparency: self.accessibilityReduceTransparency
+                backgroundColor: NSColor(self.theme.palette.sidebarBackground)
             ))
 
         let observed = self.applyShortcutStateChanges(to: sized)
@@ -1509,25 +1506,6 @@ struct ContentView: View {
         NSWorkspace.shared.open(url)
     }
 
-    private var sidebarContent: some View {
-        VStack(spacing: 0) {
-            Button(action: self.toggleSidebar) {
-                MainSidebarLabel(title: "", systemImage: "sidebar.left", isCollapsed: true)
-                    .frame(width: 40)
-            }
-            .buttonStyle(MainSidebarButtonStyle())
-            .help(self.isSidebarCollapsed ? "Expand sidebar" : "Collapse sidebar")
-            .accessibilityLabel(self.isSidebarCollapsed ? "Expand sidebar" : "Collapse sidebar")
-            .accessibilityIdentifier("FluidVoice.SidebarToggle")
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
-
-            self.appSidebarView
-        }
-        .clipped()
-    }
-
     private var appSidebarView: some View {
         VStack(spacing: 0) {
             self.appSidebarSearch
@@ -1868,6 +1846,7 @@ struct ContentView: View {
     }
 
     private func configureToolbarActions() {
+        self.toolbarActions.toggleSidebar = self.toggleSidebar
         self.toolbarActions.openStats = { self.navigateToApp(.stats) }
         self.toolbarActions.reportIssue = self.openIssueReportingPage
     }
@@ -2173,6 +2152,7 @@ struct ContentView: View {
             content
                 .toolbar {
                     MainWindowToolbar(
+                        isSidebarCollapsed: self.isSidebarCollapsed,
                         pageWithActions: self.hasPageToolbarActions ? (self.selectedSidebarItem ?? .welcome) : nil,
                         actions: self.toolbarActions,
                         pageToolbarStore: self.pageToolbarStore
@@ -6433,16 +6413,33 @@ private extension ContentView {
 /// A stable reference, so page switches leave `MainWindowToolbar`'s inputs unchanged.
 @MainActor
 private final class MainToolbarActions {
+    var toggleSidebar: () -> Void = {}
     var openStats: () -> Void = {}
     var reportIssue: () -> Void = {}
 }
 
 private struct MainWindowToolbar: ToolbarContent {
+    let isSidebarCollapsed: Bool
     let pageWithActions: SidebarItem?
     let actions: MainToolbarActions
     let pageToolbarStore: FluidPageToolbarStore
 
     var body: some ToolbarContent {
+        self.blended {
+            ToolbarItem(placement: .navigation) {
+                let label = self.isSidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"
+                Button {
+                    self.actions.toggleSidebar()
+                } label: {
+                    Image(systemName: "sidebar.left")
+                        .fluidToolbarIcon()
+                }
+                .buttonStyle(.automatic)
+                .help(label)
+                .accessibilityLabel(label)
+                .accessibilityIdentifier("FluidVoice.SidebarToggle")
+            }
+        }
         self.blended {
             ToolbarItemGroup(placement: .primaryAction) {
                 UpdateAvailableToolbarButton()
