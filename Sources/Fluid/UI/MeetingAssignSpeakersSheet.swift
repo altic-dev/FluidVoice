@@ -3,7 +3,7 @@ import SwiftUI
 /// Sample-quote extraction, kept separate from the view so it stays trivially testable.
 nonisolated enum MeetingAssignSpeakersQuoteSource {
     /// Keeps the source paragraph so the sheet can play the quote's audio.
-    nonisolated struct Quote: Hashable, Sendable {
+    nonisolated struct Quote: Hashable {
         let segmentID: MeetingTranscriptSegmentID
         let text: String
     }
