@@ -1600,7 +1600,7 @@ struct ContentView: View {
                 }
 
                 Section {
-                    self.sidebarNavigationLink(.models, title: "Models", systemImage: "square.stack.3d.up")
+                    self.sidebarNavigationLink(.models, title: SidebarItem.models.title, systemImage: "square.stack.3d.up")
                     self.sidebarNavigationLink(.voiceEngine, title: "Voice Engine", systemImage: "waveform")
                     self.sidebarNavigationLink(.aiEnhancements, title: "AI Settings", systemImage: "cpu")
                     self.sidebarNavigationLink(.customDictionary, title: "Custom Dictionary", systemImage: "text.book.closed.fill")

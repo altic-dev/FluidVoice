@@ -66,13 +66,13 @@ struct DictionaryWordWizard: View {
             HStack {
                 if self.step == .recording, self.captureActive, let onPauseRecording {
                     Button("Pause learning", action: onPauseRecording)
-                        .fluidGlassAction(quiet: true)
+                        .fluidAction()
                         .keyboardShortcut(.cancelAction)
                         .disabled(self.processing || self.starting)
                         .help("Pause automatic recording to review or edit spellings (Esc)")
                 } else if self.step != .spelling, self.step != .saved {
                     Button(action: self.onBack) { Label("Change word", systemImage: "chevron.left") }
-                        .fluidGlassAction()
+                        .fluidAction()
                         .disabled(self.busy)
                 }
                 Spacer()
@@ -87,19 +87,17 @@ struct DictionaryWordWizard: View {
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .allowsHitTesting(false)
             }
-            FluidGlassControlGroup {
-                VStack(spacing: self.theme.metrics.spacing.lg) {
-                    switch self.step {
-                    case .spelling: self.spelling
-                    case .recording, .review: self.capture
-                    case .saved: self.saved
-                    case .manual: EmptyView()
-                    }
+            VStack(spacing: self.theme.metrics.spacing.lg) {
+                switch self.step {
+                case .spelling: self.spelling
+                case .recording, .review: self.capture
+                case .saved: self.saved
+                case .manual: EmptyView()
                 }
-                .frame(maxWidth: self.step == .recording || self.step == .review ? .infinity : 420)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, self.theme.metrics.spacing.sm)
             }
+            .frame(maxWidth: self.step == .recording || self.step == .review ? .infinity : 420)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, self.theme.metrics.spacing.sm)
         }
         .alert("Discard these recordings and try again?", isPresented: self.$confirmingRedo) {
             Button("Cancel", role: .cancel) {}
@@ -240,7 +238,7 @@ struct DictionaryWordWizard: View {
                     .accessibilityHidden(true)
             }
         }
-        .fluidGlassAction()
+        .fluidAction()
         .accessibilityValue(self.showingRecordingTips ? "Expanded" : "Collapsed")
         .accessibilityHint("Shows or hides guidance beside the learning area")
     }
@@ -352,7 +350,7 @@ struct DictionaryWordWizard: View {
                     } label: {
                         Label(DictionaryCaptureAction.title(failed: self.error != nil, count: self.count), systemImage: "mic.fill")
                     }
-                    .fluidGlassAction(prominent: true, tone: self.theme.palette.accent)
+                    .fluidAction(.primary)
                     .disabled(self.busy)
                 }
             }
@@ -376,7 +374,7 @@ struct DictionaryWordWizard: View {
 
     private var redoButton: some View {
         Button("Redo recordings") { self.confirmingRedo = true }
-            .fluidGlassAction()
+            .fluidAction()
             .disabled(self.busy)
     }
 
@@ -384,7 +382,7 @@ struct DictionaryWordWizard: View {
         Button(action: self.onManual) {
             Label("Add manually", systemImage: "keyboard")
         }
-        .fluidGlassAction()
+        .fluidAction()
     }
 
     private var reviewActions: some View {
@@ -403,7 +401,7 @@ struct DictionaryWordWizard: View {
                 Text(self.busy ? "Saving…" : (self.pronunciationIncomplete ? "Save spelling corrections" : "Add to dictionary"))
             }
         }
-        .fluidGlassAction(prominent: true, tone: self.theme.palette.accent)
+        .fluidAction(.primary)
         .disabled(self.busy || !self.canSave)
         if self.count < CustomDictionaryTrainingMerge.maxSamples {
             VStack(spacing: self.theme.metrics.spacing.sm) {
@@ -425,7 +423,7 @@ struct DictionaryWordWizard: View {
         VStack(spacing: self.theme.metrics.spacing.lg) {
             DictionaryWordPlayground(word: self.savedWord, onPracticeMore: self.onPracticeMore, busy: self.$playgroundBusy)
             Button("Add another word", action: self.onNewWord)
-                .fluidGlassAction()
+                .fluidAction()
                 .disabled(self.playgroundBusy)
         }
     }
@@ -451,7 +449,7 @@ struct DictionaryWordWizard: View {
                     } label: {
                         Label("Add spelling", systemImage: "plus")
                     }
-                    .fluidGlassAction(quiet: true)
+                    .fluidAction()
                     .disabled(self.busy || self.captureActive || self.capturedSpellings.count >= CustomDictionaryTrainingMerge.maxSamples)
                     .help("Pause learning to edit spelling corrections")
                     .popover(isPresented: self.$showingAddSpelling) { self.addSpellingPopover }
@@ -470,7 +468,7 @@ struct DictionaryWordWizard: View {
                                 Button { onRemoveSpelling(variant) } label: {
                                     Image(systemName: "xmark").font(self.theme.typography.caption)
                                 }
-                                .fluidGlassAction(circular: true, quiet: true)
+                                .fluidAction()
                                 .disabled(self.busy || self.captureActive)
                                 .accessibilityLabel("Remove spelling \(variant)")
                                 .help("Remove this spelling correction; keep the voice examples")
@@ -502,10 +500,10 @@ struct DictionaryWordWizard: View {
                     .foregroundStyle(self.theme.palette.warning)
             }
             HStack {
-                Button("Cancel") { self.showingAddSpelling = false }.fluidGlassAction()
+                Button("Cancel") { self.showingAddSpelling = false }.fluidAction()
                 Spacer()
                 Button("Add") { self.addSpelling() }
-                    .fluidGlassAction(prominent: true)
+                    .fluidAction(.primary)
                     .disabled(self.newSpelling.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || self.busy || self.captureActive)
             }
         }
@@ -535,7 +533,7 @@ struct DictionaryWordWizard: View {
         Button(action: action) {
             Text(title)
         }
-        .fluidGlassAction(prominent: true, tone: self.theme.palette.accent)
+        .fluidAction(.primary)
     }
 }
 
@@ -816,7 +814,7 @@ struct DictionaryWordPlayground: View {
                     .foregroundStyle(self.theme.palette.secondaryText)
                 if let onPracticeMore {
                     Button("Record more examples", action: onPracticeMore)
-                        .fluidGlassAction()
+                        .fluidAction()
                         .disabled(self.busy)
                 }
             case .empty:

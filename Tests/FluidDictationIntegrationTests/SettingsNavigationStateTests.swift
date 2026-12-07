@@ -94,7 +94,7 @@ final class SettingsNavigationStateTests: XCTestCase {
 
     func testCleanupStylesIsNoLongerASidebarPage() {
         let sidebarTitles = SidebarItem.allCases.map(\.title)
-        XCTAssertTrue(sidebarTitles.contains("Models"))
+        XCTAssertTrue(sidebarTitles.contains("Speech & AI"))
         XCTAssertTrue(sidebarTitles.contains("AI Settings"))
         XCTAssertFalse(sidebarTitles.contains("Modes"))
         XCTAssertFalse(sidebarTitles.contains("Cleanup Styles"))

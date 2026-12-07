@@ -31,7 +31,7 @@ enum SidebarItem: Hashable, CaseIterable {
     var title: String {
         switch self {
         case .welcome: "Dashboard"
-        case .models: "Models"
+        case .models: "Speech & AI"
         case .voiceEngine: "Voice Engine"
         case .aiEnhancements: "AI Settings"
         case .fileTranscription: "File Transcription"

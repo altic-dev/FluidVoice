@@ -158,7 +158,7 @@ struct ModelsScreen: View {
         let page = content()
         return FluidScrollView {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-                Button("Back to Models", systemImage: "chevron.left") {
+                Button("Back to \(SidebarItem.models.title)", systemImage: "chevron.left") {
                     self.section = .overview
                 }
                 .fluidAction()

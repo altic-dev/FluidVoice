@@ -451,7 +451,7 @@ struct CustomDictionaryView: View {
                 Button(action: self.closeAddWord) {
                     Label("Dictionary", systemImage: "chevron.left")
                 }
-                .fluidGlassAction()
+                .fluidAction()
                 .disabled(self.isTrainingBusy)
                 .help(self.isTrainingBusy ? "Pause learning before leaving" : "Back to your words")
                 self.trainReplacementSection
@@ -506,7 +506,7 @@ struct CustomDictionaryView: View {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
                     Button { self.wizardStep = self.manualReturnStep } label: {
                         Label("Back", systemImage: "chevron.left")
-                    }.fluidGlassAction()
+                    }.fluidAction()
                     Text("Add a correction").font(self.theme.typography.sectionTitle)
                     Text("When FluidVoice types the wrong version, we’ll change it to your word.")
                         .font(self.theme.typography.bodySmall)
@@ -728,7 +728,7 @@ struct CustomDictionaryView: View {
             } label: {
                 Label("Save correction", systemImage: "checkmark")
             }
-            .fluidGlassAction(prominent: true, tone: self.theme.palette.accent)
+            .fluidAction(.primary)
             .disabled(!self.canAddManualReplacement)
             .opacity(self.canAddManualReplacement ? 1 : 0.45)
         }
@@ -1022,7 +1022,7 @@ struct CustomDictionaryView: View {
             } label: {
                 Label("Modify", systemImage: "slider.horizontal.3")
             }
-            .fluidGlassAction()
+            .fluidAction()
             .help("Modify dictionary replacements")
             .popover(isPresented: self.$isYourDictionaryPresented, arrowEdge: .top) {
                 self.yourDictionaryPopover
@@ -1217,7 +1217,7 @@ struct CustomDictionaryView: View {
             } label: {
                 Label("Modify", systemImage: "slider.horizontal.3")
             }
-            .fluidGlassAction()
+            .fluidAction()
             .disabled(!self.vocabBoostingEnabled)
             .opacity(self.vocabBoostingEnabled ? 1 : 0.45)
             .help(self.vocabBoostingEnabled ? "Modify custom words" : "Turn on Boosting to modify custom words.")
@@ -1262,7 +1262,7 @@ struct CustomDictionaryView: View {
                         .font(.fluidSystem(size: 11, weight: .bold))
                         .frame(width: 28, height: 28)
                 }
-                .fluidGlassAction(circular: true)
+                .fluidAction()
                 .help("Close")
             }
 
@@ -1285,7 +1285,7 @@ struct CustomDictionaryView: View {
                     } label: {
                         Label("Add Word", systemImage: "plus")
                     }
-                    .fluidGlassAction(prominent: true, tone: self.theme.palette.accent)
+                    .fluidAction(.primary)
 
                     Spacer()
                 }
@@ -1378,19 +1378,19 @@ struct CustomDictionaryView: View {
                 Button("Clear") {
                     self.clearBoostTermFields()
                 }
-                .fluidGlassAction()
+                .fluidAction()
 
                 Spacer()
 
                 Button("Cancel") {
                     self.dismissBoostTermEditor()
                 }
-                .fluidGlassAction()
+                .fluidAction()
 
                 Button("Save Word") {
                     self.saveBoostTermIfValid()
                 }
-                .fluidGlassAction(prominent: true, tone: self.theme.palette.accent)
+                .fluidAction(.primary)
                 .disabled(!self.canSaveBoostTerm)
                 .opacity(self.canSaveBoostTerm ? 1 : 0.45)
             }
@@ -3904,7 +3904,7 @@ struct AddDictionaryEntrySheet: View {
                     .font(.fluidSystem(.headline))
                 Spacer()
                 Button("Cancel") { self.dismiss() }
-                    .fluidGlassAction()
+                    .fluidAction()
                     .keyboardShortcut(.cancelAction)
             }
 
@@ -3969,7 +3969,7 @@ struct AddDictionaryEntrySheet: View {
             HStack {
                 Spacer()
                 Button("Add Replacement") { self.saveIfValid() }
-                    .fluidGlassAction(prominent: true, tone: self.theme.palette.accent)
+                    .fluidAction(.primary)
                     .disabled(!self.canSave)
                     .keyboardShortcut(.return, modifiers: [])
             }
@@ -4098,7 +4098,7 @@ struct EditDictionaryEntrySheet: View {
                     .font(.fluidSystem(.headline))
                 Spacer()
                 Button("Cancel") { self.dismiss() }
-                    .fluidGlassAction()
+                    .fluidAction()
                     .keyboardShortcut(.cancelAction)
             }
 
@@ -4185,12 +4185,12 @@ struct EditDictionaryEntrySheet: View {
                 Button(self.isTestingWord ? "Hide test" : "Test word") {
                     self.isTestingWord.toggle()
                 }
-                .fluidGlassAction(quiet: true)
+                .fluidAction()
                 .disabled(self.hasUnsavedChanges || self.isCaptureBusy || self.isTestBusy)
                 .help(self.hasUnsavedChanges ? "Save your changes before testing this word." : "Try this word with your dictation shortcut.")
                 Spacer()
                 Button("Save Changes") { self.saveIfValid() }
-                    .fluidGlassAction(prominent: true, tone: self.theme.palette.accent)
+                    .fluidAction(.primary)
                     .disabled(!self.canSave || self.isTestBusy)
                     .keyboardShortcut(.return, modifiers: [])
             }

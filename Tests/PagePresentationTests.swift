@@ -83,7 +83,7 @@ struct PagePresentationTests {
         check(!environment.fluidPageToolbarVisible, "Mounted hidden pages must suppress toolbar contribution")
         check(EnvironmentValues().fluidPageToolbarVisible, "Toolbar visibility must not leak into another view environment")
         let sidebarTitles = SidebarItem.allCases.map(\.title)
-        check(sidebarTitles.contains("Models"), "Models is available in the sidebar")
+        check(sidebarTitles.contains("Speech & AI"), "Speech & AI is available in the sidebar")
         check(!sidebarTitles.contains("Modes") && !sidebarTitles.contains("Cleanup Styles"), "Cleanup Styles belongs inside Models")
         var modelSettings = SettingsNavigationState()
         modelSettings.present(.shortcuts, returningTo: .models)

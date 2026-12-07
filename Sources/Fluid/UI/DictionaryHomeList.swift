@@ -63,6 +63,7 @@ struct DictionaryHomeList<CustomWords: View>: View {
             self.content
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .fluidCanvas()
         .alert("Remove word?", isPresented: Binding(
             get: { self.pendingDeletion != nil },
             set: { if !$0 { self.pendingDeletion = nil } }
@@ -101,31 +102,24 @@ struct DictionaryHomeList<CustomWords: View>: View {
     }
 
     private var titleRow: some View {
-        HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
-            MeetingDocumentTitle(title: "Dictionary")
-            Text("\(self.entries.count)")
-                .font(self.theme.typography.badge)
-                .foregroundStyle(self.theme.palette.secondaryText)
+        HStack(alignment: .center, spacing: self.theme.metrics.spacing.sm) {
+            Text("\(self.entries.count) saved \(self.entries.count == 1 ? "word" : "words")")
+                .fluidText(.groupTitle)
+                .foregroundStyle(self.theme.look.text)
             Spacer()
-            FluidGlassControlGroup {
-                HStack(spacing: self.theme.metrics.spacing.sm) {
-                    Button(action: self.actions.addWord) {
-                        Label("Add word", systemImage: "plus")
-                    }
-                    .meetingGlassAction(prominent: true, spacious: true)
+            HStack(spacing: self.theme.metrics.spacing.sm) {
+                Button(action: self.actions.addWord) {
+                    Label("Add word", systemImage: "plus")
+                }
+                .fluidAction(.primary)
 
-                    Button { self.isMoreMenuPresented.toggle() } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(self.theme.palette.primaryText)
-                    }
-                    .fluidGlassAction(circular: true, spacious: true)
+                Button("More") { self.isMoreMenuPresented.toggle() }
+                    .fluidAction()
                     .accessibilityLabel("More dictionary actions")
                     .help("Import, export, and advanced options")
                     .popover(isPresented: self.$isMoreMenuPresented, arrowEdge: .bottom) {
                         self.moreMenu
                     }
-                }
             }
             .fixedSize()
             // Anchored apart from the More button so the two popovers never compete for one anchor.
@@ -163,20 +157,7 @@ struct DictionaryHomeList<CustomWords: View>: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: self.theme.metrics.spacing.sm) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search words", text: self.$searchText).textFieldStyle(.plain)
-            if !self.searchText.isEmpty {
-                Button { self.searchText = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .meetingHoverFeedback()
-                .accessibilityLabel("Clear word search")
-            }
-        }
-        .padding(self.theme.metrics.spacing.md)
-        .fluidDropdownSurface()
+        FluidSearchField(text: self.$searchText, placeholder: "Search words")
     }
 
     @ViewBuilder
@@ -190,7 +171,7 @@ struct DictionaryHomeList<CustomWords: View>: View {
                 Button(action: self.actions.addWord) {
                     Label("Add your first word", systemImage: "plus")
                 }
-                .fluidGlassAction(prominent: true, tone: self.theme.palette.accent)
+                .fluidAction(.primary)
             }
             .frame(maxHeight: .infinity)
         } else {
@@ -258,6 +239,11 @@ private struct DictionaryHomeRow: View {
 
     private static let visibleTriggerLimit = 2
 
+    /// Reserve the same space for two spellings and the overflow count in every row.
+    private var spellingsColumnWidth: CGFloat {
+        CGFloat(Self.visibleTriggerLimit) * (DictionaryTriggerChip.maximumWidth + self.theme.metrics.spacing.sm) + self.theme.metrics.spacing.xxl
+    }
+
     private var hiddenTriggerCount: Int {
         max(0, self.entry.triggers.count - Self.visibleTriggerLimit)
     }
@@ -278,6 +264,7 @@ private struct DictionaryHomeRow: View {
             Button(action: self.onSelect) {
                 HStack(spacing: self.theme.metrics.spacing.md) {
                     self.heardSide
+                        .frame(minWidth: 0, maxWidth: self.spellingsColumnWidth, alignment: .leading)
                     Image(systemName: "arrow.right")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(self.theme.palette.secondaryText)
@@ -298,13 +285,13 @@ private struct DictionaryHomeRow: View {
                                 }
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, self.theme.metrics.spacing.md)
                 .padding(.vertical, 12)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .fluidSelectableRow(isSelected: false, cornerRadius: self.theme.metrics.corners.md)
             .accessibilityLabel(self.accessibilitySummary)
             .accessibilityHint("Opens the word for editing")
 
@@ -314,7 +301,7 @@ private struct DictionaryHomeRow: View {
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .fluidSelectableRow(isSelected: false, cornerRadius: self.theme.metrics.corners.md, fillsWidth: false)
             .foregroundStyle(self.highlighted ? self.theme.palette.primaryText : self.theme.palette.secondaryText)
             .accessibilityLabel("Remove \(self.entry.replacement)")
             .padding(.trailing, self.theme.metrics.spacing.sm)
@@ -351,6 +338,8 @@ private struct DictionaryHomeRow: View {
 }
 
 private struct DictionaryTriggerChip: View {
+    static let maximumWidth: CGFloat = 106
+
     let text: String
 
     @Environment(\.theme) private var theme
@@ -362,14 +351,14 @@ private struct DictionaryTriggerChip: View {
             .foregroundStyle(self.theme.palette.secondaryText)
             .lineLimit(1)
             .truncationMode(.tail)
-            .frame(maxWidth: 92, alignment: .leading)
-            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .background(
                 self.theme.palette.primaryText.opacity(0.06),
                 in: RoundedRectangle(cornerRadius: 5, style: .continuous)
             )
+            .frame(maxWidth: Self.maximumWidth, alignment: .leading)
+            .fixedSize(horizontal: true, vertical: false)
     }
 }
 
