@@ -3,7 +3,7 @@ import Foundation
 import Speech
 #endif
 
-struct VoiceEngineLanguage: Identifiable, Equatable {
+nonisolated struct VoiceEngineLanguage: Identifiable, Equatable {
     let id: String
     let displayName: String
     let aliases: [String]
@@ -70,6 +70,21 @@ enum VoiceEngineLanguageCatalog {
         return uniqueIdentifiers
             .map { AppleSpeechLocaleOption(id: $0, displayName: displayLocale.localizedString(forIdentifier: $0) ?? $0) }
             .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+    }
+
+    /// Every language the catalog knows, independent of which engines are installed.
+    nonisolated static let allLanguageIDs: Set<String> = Set(languageDefinitions.map(\.id))
+
+    /// Catalog entries for the given codes, in catalog order; unknown codes are skipped.
+    nonisolated static func languages(withIDs ids: Set<String>) -> [VoiceEngineLanguage] {
+        self.languageDefinitions.filter { ids.contains($0.id) }
+    }
+
+    /// Display name for any language code, including ones only a custom model declares.
+    static func displayName(forLanguageID id: String) -> String {
+        self.languageDefinitions.first { $0.id == id }?.displayName
+            ?? Locale.current.localizedString(forLanguageCode: id)
+            ?? id
     }
 
     static func allLanguages(
@@ -247,7 +262,7 @@ enum VoiceEngineLanguageCatalog {
         return preferredLocales.first { supportedLocales.contains($0) }
     }
 
-    private static let popularLanguageIDs: Set<String> = [
+    private nonisolated static let popularLanguageIDs: Set<String> = [
         "en",
         "es",
         "fr",
@@ -400,7 +415,7 @@ enum VoiceEngineLanguageCatalog {
         "tr", "tt", "uk", "ur", "uz", "vi", "yi", "yo", "zh",
     ]
 
-    private static let languageDefinitions: [VoiceEngineLanguage] = [
+    private nonisolated static let languageDefinitions: [VoiceEngineLanguage] = [
         Self.language("af", "Afrikaans"),
         Self.language("am", "Amharic"),
         Self.language("ar", "Arabic", aliases: ["Arab"]),
@@ -502,7 +517,7 @@ enum VoiceEngineLanguageCatalog {
         Self.language("zh", "Mandarin Chinese", aliases: ["Chinese", "Mandarin"]),
     ]
 
-    private static func language(
+    private nonisolated static func language(
         _ id: String,
         _ displayName: String,
         aliases: [String] = []

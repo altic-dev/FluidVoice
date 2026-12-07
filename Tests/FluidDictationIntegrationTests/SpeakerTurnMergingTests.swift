@@ -1516,7 +1516,11 @@ final class MeetingSessionModelTests: XCTestCase {
 
         configuration.languageCode = "fr"
         XCTAssertNoThrow(try configuration.validate())
+        // Any catalog language may be configured (a custom voice engine can supply it); the setup
+        // picker limits choices to installed engines. Codes outside the catalog are rejected.
         configuration.languageCode = "zh"
+        XCTAssertNoThrow(try configuration.validate())
+        configuration.languageCode = "xx-not-a-language"
         self.assertConfigurationValidationError(.unsupportedLanguage, configuration: configuration)
 
         configuration = MeetingModelFixture.makeOnlineConfiguration()

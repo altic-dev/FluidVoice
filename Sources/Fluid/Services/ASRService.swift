@@ -1095,6 +1095,8 @@ final class ASRService: ObservableObject {
     private var externalCoreMLProvider: ExternalCoreMLTranscriptionProvider?
     private var nemotronProviders: [NemotronProvider.Mode: NemotronProvider] = [:]
     private var whisperProvider: WhisperProvider?
+    /// Bound to one custom entry; reused only while that entry stays selected.
+    private var customGGUFProvider: CustomGGUFProvider?
     private var appleSpeechProvider: AppleSpeechProvider?
     /// Stored as Any? because @available cannot be applied to stored properties
     private var _appleSpeechAnalyzerProvider: Any?
@@ -1203,6 +1205,7 @@ final class ASRService: ObservableObject {
         self.externalCoreMLProvider = nil
         self.nemotronProviders.removeAll()
         self.whisperProvider = nil
+        self.customGGUFProvider = nil
         self.appleSpeechProvider = nil
         self._appleSpeechAnalyzerProvider = nil
         self.isAsrReady = false
@@ -1239,9 +1242,32 @@ final class ASRService: ObservableObject {
             return self.getNemotronProvider(mode: model.nemotronProviderMode)
         case .qwen3Asr:
             return self.getFluidAudioProvider()
+        case .customGGUF:
+            return self.getCustomGGUFProvider()
         default:
             return self.getWhisperProvider()
         }
+    }
+
+    private func getCustomGGUFProvider() -> TranscriptionProvider {
+        // The selection getter already falls back to the default model when the entry is gone.
+        guard let model = SettingsStore.shared.selectedCustomSpeechModel else {
+            return self.getProvider(for: SettingsStore.SpeechModel.defaultModel)
+        }
+        // Whole-entry equality: a restored file with new capabilities also gets a fresh provider.
+        if let existing = self.customGGUFProvider, existing.model == model {
+            return existing
+        }
+        let provider = CustomGGUFProvider(model: model, fileURL: CustomSpeechModelLibrary.fileURL(for: model))
+        self.customGGUFProvider = provider
+        DebugLogger.shared.info("ASRService: Created custom GGUF provider for \(model.displayName) (\(model.id))", source: "ASRService")
+        return provider
+    }
+
+    /// Single-flight key for ensure-ready. Uses the voice engine ID because every custom model
+    /// shares `SpeechModel.customGGUF`.
+    static func providerKey(voiceEngineID: String, provider: TranscriptionProvider) -> String {
+        "\(voiceEngineID):\(type(of: provider)):\(provider.name)"
     }
 
     private func getFluidAudioProvider() -> FluidAudioProvider {
@@ -1373,6 +1399,8 @@ final class ASRService: ObservableObject {
         case .qwen3Asr:
             // Qwen support removed; route legacy requests to Parakeet v3.
             return FluidAudioProvider(modelOverride: .parakeetTDT, configureWordBoosting: false)
+        case .customGGUF:
+            return self.getCustomGGUFProvider()
         default:
             // Whisper models - create provider with specific model override
             return WhisperProvider(modelOverride: model)
@@ -1534,6 +1562,7 @@ final class ASRService: ObservableObject {
             return
         }
         let newModel = SettingsStore.shared.selectedSpeechModel
+        let newEngineID = SettingsStore.shared.selectedVoiceEngineID
         DebugLogger.shared.info("ASRService: Switching to '\(newModel.displayName)', resetting provider state...", source: "ASRService")
 
         // Any in-flight preview belongs to the provider being retired. Its operation
@@ -1575,6 +1604,7 @@ final class ASRService: ObservableObject {
         self.parakeetRealtimeProvider = nil
         self.externalCoreMLProvider = nil
         self.whisperProvider = nil
+        self.customGGUFProvider = nil
         self.appleSpeechProvider = nil
         self._appleSpeechAnalyzerProvider = nil
 
@@ -1585,7 +1615,7 @@ final class ASRService: ObservableObject {
             guard let self = self else { return }
             defer { self.releaseExclusiveActivity(resetLease) }
             _ = await retiringTask?.result
-            guard SettingsStore.shared.selectedSpeechModel == newModel else { return }
+            guard SettingsStore.shared.selectedVoiceEngineID == newEngineID else { return }
             await self.checkIfModelsExistAsync()
             await MainActor.run {
                 self.refreshWordBoostStatus()
@@ -2577,6 +2607,7 @@ final class ASRService: ObservableObject {
     /// (e.g., `AppleSpeechAnalyzerProvider` uses `SpeechTranscriber.installedLocales`).
     func checkIfModelsExistAsync() async {
         let model = SettingsStore.shared.selectedSpeechModel
+        let engineID = SettingsStore.shared.selectedVoiceEngineID
         let checkID = UUID()
         self.modelExistenceCheckID = checkID
         let exists: Bool
@@ -2591,13 +2622,17 @@ final class ASRService: ObservableObject {
             }
         } else if model == .fluidParakeetMini || model == .fluidParakeetPico {
             exists = (try? await self.modelArtifactsExist(provider: self.transcriptionProvider)) ?? false
+        } else if model == .customGGUF {
+            // A missing or damaged file reads as not installed, so prepare reports it instead of the UI showing ready.
+            exists = SettingsStore.shared.selectedCustomSpeechModel
+                .map { CustomSpeechModelLibrary.fileStatus(for: $0) == .present } ?? false
         } else {
             exists = model.isInstalled
         }
 
         guard
             self.modelExistenceCheckID == checkID,
-            SettingsStore.shared.selectedSpeechModel == model
+            SettingsStore.shared.selectedVoiceEngineID == engineID
         else {
             return
         }
@@ -4169,12 +4204,12 @@ final class ASRService: ObservableObject {
             },
             restore: { [weak self] model in
                 guard let self, !self.isTerminating,
-                      SettingsStore.shared.selectedSpeechModel.id == model.id else { return }
+                      SettingsStore.shared.selectedVoiceEngineID == model.id else { return }
                 // Never download a missing model just to restore residency.
                 guard try await self.modelArtifactsExist(provider: self.transcriptionProvider),
-                      !self.isTerminating, SettingsStore.shared.selectedSpeechModel.id == model.id else { return }
+                      !self.isTerminating, SettingsStore.shared.selectedVoiceEngineID == model.id else { return }
                 try await self.ensureAsrReady()
-                if SettingsStore.shared.selectedSpeechModel.id != model.id,
+                if SettingsStore.shared.selectedVoiceEngineID != model.id,
                    let lease = self.activeActivityLease
                 {
                     try await self.retireDictationASRResourcesForMeeting(lease: lease)
@@ -4228,7 +4263,14 @@ final class ASRService: ObservableObject {
             },
             makeProvider: { configuration in
                 // The frozen request selects the model; preparation never rereads dictation settings.
-                try FluidAudioProvider(meetingConfiguration: configuration)
+                if let custom = configuration.customSpeechModel {
+                    return CustomGGUFProvider(
+                        model: custom,
+                        fileURL: CustomSpeechModelLibrary.fileURL(for: custom),
+                        languageCodeOverride: configuration.languageCode
+                    )
+                }
+                return try FluidAudioProvider(meetingConfiguration: configuration)
             },
             prepareProvider: { provider, _, progress in
                 try await provider.prepare(progressHandler: progress)
@@ -4264,6 +4306,7 @@ final class ASRService: ObservableObject {
         self.externalCoreMLProvider = nil
         self.nemotronProviders.removeAll()
         self.whisperProvider = nil
+        self.customGGUFProvider = nil
         self.appleSpeechProvider = nil
         self._appleSpeechAnalyzerProvider = nil
         self.residentDictationModelID = nil
@@ -6467,7 +6510,7 @@ final class ASRService: ObservableObject {
             throw ASRActivityError.activityInProgress(.settingsRestore)
         }
         let admission = try self.meetingModelResidency.beginOperation(
-            owner: "speech", modelID: SettingsStore.shared.selectedSpeechModel.id
+            owner: "speech", modelID: SettingsStore.shared.selectedVoiceEngineID
         )
         defer { self.meetingModelResidency.endOperation(admission) }
         try self.requireStreamingProviderAvailable()
@@ -6490,7 +6533,8 @@ final class ASRService: ObservableObject {
         }
         let provider = self.transcriptionProvider
         let model = SettingsStore.shared.selectedSpeechModel
-        let providerKey = "\(model.id):\(type(of: provider)):\(provider.name)"
+        let engineID = SettingsStore.shared.selectedVoiceEngineID
+        let providerKey = Self.providerKey(voiceEngineID: engineID, provider: provider)
         DebugLogger.shared.info(
             "ensureAsrReady() requested for model=\(model.id) [supportsStreaming=\(model.supportsStreaming)] provider=\(providerKey)",
             source: "ASRService"
@@ -6522,7 +6566,7 @@ final class ASRService: ObservableObject {
         guard self.activeExclusiveActivity != .settingsRestore else {
             throw ASRActivityError.activityInProgress(.settingsRestore)
         }
-        guard self.deletingModelID == nil, SettingsStore.shared.selectedSpeechModel == model else {
+        guard self.deletingModelID == nil, SettingsStore.shared.selectedVoiceEngineID == engineID else {
             throw CancellationError()
         }
 
@@ -6558,8 +6602,8 @@ final class ASRService: ObservableObject {
         } onCancel: {
             task.cancel()
         }
-        if self.isAsrReady, SettingsStore.shared.selectedSpeechModel == model {
-            self.residentDictationModelID = model.id
+        if self.isAsrReady, SettingsStore.shared.selectedVoiceEngineID == engineID {
+            self.residentDictationModelID = engineID
         }
     }
 

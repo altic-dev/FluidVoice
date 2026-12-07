@@ -304,7 +304,7 @@ nonisolated struct MeetingCaptureConfiguration: Codable, Equatable {
     }
 
     func validate() throws {
-        guard VoiceEngineLanguageCatalog.parakeetV3LanguageIDs.contains(self.languageCode) else {
+        guard MeetingLanguageSupport.persistableLanguageIDs.contains(self.languageCode) else {
             throw MeetingModelValidationError.unsupportedLanguage
         }
         guard !self.microphone.captureDeviceID.isEmpty else {
@@ -1167,7 +1167,7 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
         else {
             throw MeetingModelValidationError.unsupportedSchema(self.schemaVersion)
         }
-        guard VoiceEngineLanguageCatalog.parakeetV3LanguageIDs.contains(self.languageCode) else {
+        guard MeetingLanguageSupport.persistableLanguageIDs.contains(self.languageCode) else {
             throw MeetingModelValidationError.unsupportedLanguage
         }
         guard !self.selectedMicrophone.captureDeviceID.isEmpty else {
@@ -1281,7 +1281,7 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
         // attempt metadata records that ownership on the replacement attempt instead.
         for attempt in self.processingAttempts {
             for code in [attempt.languageCode, attempt.retainedTranscriptLanguageCode].compactMap({ $0 }) {
-                guard VoiceEngineLanguageCatalog.parakeetV3LanguageIDs.contains(code) else {
+                guard MeetingLanguageSupport.persistableLanguageIDs.contains(code) else {
                     throw MeetingModelValidationError.unsupportedLanguage
                 }
             }

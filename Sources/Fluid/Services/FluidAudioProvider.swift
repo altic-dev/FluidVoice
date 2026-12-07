@@ -124,10 +124,24 @@ nonisolated enum MeetingProviderOptionsError: Error, Equatable {
     case unsupportedFeature(String)
 }
 
-/// Immutable provider options for meeting post-processing. Pro is the default;
-/// v3 is the installed fallback. Other models are not supported for meetings.
-/// Unsupported model/language combinations and enhancement features are rejected.
+/// Immutable provider options for meeting post-processing. Pro is the default; v3 is the
+/// installed fallback. A selected custom GGUF model is used when it supports the meeting language
+/// with word timings. Unsupported model/language combinations and enhancement features are rejected.
 nonisolated struct MeetingProviderOptions: Equatable {
+    /// `asrModel` prefix for a frozen custom model; the rest is the entry's UUID.
+    static let customASRModelPrefix = "custom-gguf:"
+
+    /// Speaker attribution assigns words to speakers, so a meeting engine must return word timings.
+    static func isMeetingCapable(_ model: CustomSpeechModel, languageCode: String) -> Bool {
+        model.providesWordTimings && model.supportsLanguage(languageCode)
+    }
+
+    /// Whether any engine can transcribe a meeting in this language right now.
+    static func canTranscribe(languageCode: String, customModel: CustomSpeechModel?) -> Bool {
+        if VoiceEngineLanguageCatalog.parakeetV3LanguageIDs.contains(languageCode) { return true }
+        return customModel.map { Self.isMeetingCapable($0, languageCode: languageCode) } ?? false
+    }
+
     private static let supportedModels: Set<SettingsStore.SpeechModel> = [
         .parakeetTDT, .fluidParakeetPro,
     ]
@@ -155,10 +169,15 @@ nonisolated struct MeetingProviderOptions: Equatable {
     let pronunciationMatchingEnabled: Bool
     let customDictionaryRewritingEnabled: Bool
     let experimentalUnifiedFinalEnabled: Bool
+    /// The frozen custom entry when `model == .customGGUF`.
+    var customModel: CustomSpeechModel? = nil
 
     static func resolve(
         _ configuration: MeetingFinalProcessingConfiguration
     ) throws -> MeetingProviderOptions {
+        if configuration.asrModel.hasPrefix(self.customASRModelPrefix) {
+            return try self.resolveCustom(configuration)
+        }
         guard let model = SettingsStore.SpeechModel(rawValue: configuration.asrModel),
               self.supportedModels.contains(model)
         else {
@@ -169,6 +188,37 @@ nonisolated struct MeetingProviderOptions: Equatable {
         else {
             throw MeetingProviderOptionsError.unsupportedLanguageCode(configuration.languageCode)
         }
+        try Self.rejectEnhancements(configuration)
+        return MeetingProviderOptions(
+            model: model,
+            vocabularyBoostingEnabled: false,
+            pronunciationMatchingEnabled: false,
+            customDictionaryRewritingEnabled: false,
+            experimentalUnifiedFinalEnabled: false
+        )
+    }
+
+    private static func resolveCustom(_ configuration: MeetingFinalProcessingConfiguration) throws -> MeetingProviderOptions {
+        guard let custom = configuration.customSpeechModel,
+              configuration.asrModel == Self.customASRModelPrefix + custom.id.uuidString
+        else {
+            throw MeetingProviderOptionsError.unsupportedASRModel(configuration.asrModel)
+        }
+        guard Self.isMeetingCapable(custom, languageCode: configuration.languageCode) else {
+            throw MeetingProviderOptionsError.unsupportedLanguageCode(configuration.languageCode)
+        }
+        try Self.rejectEnhancements(configuration)
+        return MeetingProviderOptions(
+            model: .customGGUF,
+            vocabularyBoostingEnabled: false,
+            pronunciationMatchingEnabled: false,
+            customDictionaryRewritingEnabled: false,
+            experimentalUnifiedFinalEnabled: false,
+            customModel: custom
+        )
+    }
+
+    private static func rejectEnhancements(_ configuration: MeetingFinalProcessingConfiguration) throws {
         guard !configuration.vocabularyBoostingEnabled else {
             throw MeetingProviderOptionsError.unsupportedFeature("vocabularyBoosting")
         }
@@ -180,13 +230,6 @@ nonisolated struct MeetingProviderOptions: Equatable {
         guard !configuration.experimentalUnifiedFinalEnabled else {
             throw MeetingProviderOptionsError.unsupportedFeature("experimentalUnifiedFinal")
         }
-        return MeetingProviderOptions(
-            model: model,
-            vocabularyBoostingEnabled: false,
-            pronunciationMatchingEnabled: false,
-            customDictionaryRewritingEnabled: false,
-            experimentalUnifiedFinalEnabled: false
-        )
     }
 }
 
@@ -366,6 +409,10 @@ final class FluidAudioProvider: TranscriptionProvider {
     /// live settings. Unsupported configurations are rejected, never silently coerced.
     init(meetingConfiguration configuration: MeetingFinalProcessingConfiguration) throws {
         let options = try MeetingProviderOptions.resolve(configuration)
+        // Custom GGUF meetings run through CustomGGUFProvider, never FluidAudio.
+        guard options.customModel == nil else {
+            throw MeetingProviderOptionsError.unsupportedASRModel(configuration.asrModel)
+        }
         self.modelOverride = options.model
         self.configureWordBoosting = false
         self.updateCompactWeights = false
