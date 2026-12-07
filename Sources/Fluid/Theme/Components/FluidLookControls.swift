@@ -226,9 +226,11 @@ private struct FluidCanvas: ViewModifier {
 
 struct FluidSurfaceCard<Content: View>: View {
     static var cornerRadius: CGFloat { 14 }
+    /// Inner padding of an ordinary card; rows inside a padding-less card inset by the same amount.
+    static var standardPadding: CGFloat { 14 }
 
     @Environment(\.theme) private var theme
-    var padding: CGFloat = 14
+    var padding: CGFloat = Self.standardPadding
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -279,6 +281,8 @@ struct FluidSearchField: View {
     @Environment(\.theme) private var theme
     @Binding var text: String
     let placeholder: String
+    /// Spoken instead of the placeholder when the placeholder alone is too short.
+    var accessibilityLabel: String?
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -291,6 +295,7 @@ struct FluidSearchField: View {
                 .textFieldStyle(.plain)
                 .foregroundStyle(look.text)
                 .focused(self.$isFocused)
+                .accessibilityLabel(self.accessibilityLabel ?? self.placeholder)
             if !self.text.isEmpty {
                 Button { self.text = "" } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -303,6 +308,94 @@ struct FluidSearchField: View {
         .padding(.leading, self.theme.metrics.spacing.sm + 2)
         .frame(height: 32)
         .fluidFieldChrome(isFocused: self.isFocused, padding: 0)
+    }
+}
+
+/// The row right above a list: search on the left, the page's actions on the right. The toolbar
+/// already names the page, so the row never repeats the name; the count lives in the search box.
+struct FluidListHeader<Actions: View>: View {
+    @Environment(\.theme) private var theme
+    @Binding var searchText: String
+    /// How many items the list holds before searching.
+    let total: Int
+    let itemName: String
+    let itemsName: String
+    var searchAccessibilityLabel: String?
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        HStack(spacing: self.theme.metrics.spacing.sm) {
+            // Nothing to search in an empty list.
+            if !self.isEmpty {
+                FluidSearchField(text: self.$searchText, placeholder: self.placeholder, accessibilityLabel: self.searchAccessibilityLabel)
+            } else {
+                Spacer(minLength: 0)
+            }
+            self.actions()
+                .fixedSize()
+        }
+        // A hidden search box must not keep filtering the next items to arrive.
+        .onChange(of: self.isEmpty) { _, isEmpty in
+            if isEmpty { self.searchText = "" }
+        }
+    }
+
+    private var isEmpty: Bool {
+        self.total < 1
+    }
+
+    private var placeholder: String {
+        guard !self.isEmpty else { return "Search \(self.itemsName)" }
+        return "Search \(self.total.formatted()) \(self.total == 1 ? self.itemName : self.itemsName)"
+    }
+}
+
+/// A row inside a card that opens another page: its name, one line about it, and a chevron.
+/// The whole row is the button. Stack rows in `FluidSurfaceCard(padding: 0)` with
+/// `FluidNavigationRow.separator()` between them.
+struct FluidNavigationRow: View {
+    @Environment(\.theme) private var theme
+    let title: String
+    let detail: String
+    let action: () -> Void
+
+    /// Rows inset like an ordinary card, so their text lines up with the cards beside them.
+    private static var inset: CGFloat {
+        FluidSurfaceCard<EmptyView>.standardPadding
+    }
+
+    /// Starts and ends where the rows' text does.
+    static func separator() -> some View {
+        FluidHairline().padding(.horizontal, self.inset)
+    }
+
+    var body: some View {
+        let spacing = self.theme.metrics.spacing
+        Button(action: self.action) {
+            HStack(spacing: spacing.md) {
+                VStack(alignment: .leading, spacing: spacing.xs) {
+                    Text(self.title)
+                        .fluidText(.rowTitle)
+                        .foregroundStyle(self.theme.look.text)
+                        .lineLimit(1)
+                    Text(self.detail)
+                        .fluidText(.label)
+                        .foregroundStyle(self.theme.look.secondaryText)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.tertiaryText)
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Self.inset)
+            .padding(.vertical, spacing.lg)
+            .contentShape(Rectangle())
+        }
+        .fluidSelectableRow(isSelected: false, cornerRadius: FluidSurfaceCard<EmptyView>.cornerRadius)
+        .accessibilityHint(self.detail)
     }
 }
 

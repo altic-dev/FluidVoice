@@ -55,7 +55,7 @@ struct FeedbackView: View {
 
                 self.footer
             }
-            .fluidPageContent(width: .form, alignment: .center)
+            .fluidPageContent(width: .form)
         }
         .fluidCanvas()
         .onAppear(perform: self.takePendingDraft)

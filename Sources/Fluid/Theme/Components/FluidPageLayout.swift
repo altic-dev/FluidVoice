@@ -203,10 +203,17 @@ extension View {
             .frame(width: 22, height: 22)
     }
 
-    func fluidPageContent(width: FluidPageLayout.Width = .expanding, alignment: Alignment = .leading) -> some View {
+    /// A page narrower than the window sits in its middle, so every page shares one center line.
+    func fluidPageContent(width: FluidPageLayout.Width = .expanding) -> some View {
         self.padding(FluidPageLayout.inset)
             .frame(maxWidth: width.maximum, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: alignment)
+            .frame(maxWidth: .infinity)
+    }
+
+    /// A page that scrolls its own list: capped at `width`, centered, filling the window's height.
+    func fluidPageColumn(_ width: FluidPageLayout.Width) -> some View {
+        self.frame(maxWidth: width.maximum)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     func fluidPageActions<Actions: View>(enabled: Bool = true, @ViewBuilder actions: () -> Actions) -> some View {

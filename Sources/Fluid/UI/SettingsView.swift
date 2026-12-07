@@ -254,7 +254,7 @@ struct SettingsView: View {
                     searchScrollRequest: self.searchScrollRequest
                 ) {
                     self.meetingSettingsEditor()
-                        .fluidPageContent(width: .form, alignment: .center)
+                        .fluidPageContent(width: .form)
                         .environment(\.settingsSearchPresentation, self.settingsSearchPresentation)
                 }
             } else {
@@ -686,7 +686,7 @@ struct SettingsView: View {
             }
             .padding(.bottom, 28)
             // Settings read best at a fixed width; a bigger popup adds margin, not longer rows.
-            .fluidPageContent(width: .form, alignment: .center)
+            .fluidPageContent(width: .form)
             .settingsSearchTarget(self.selectedSection.searchTarget)
             .environment(\.settingsSearchPresentation, self.settingsSearchPresentation)
         }

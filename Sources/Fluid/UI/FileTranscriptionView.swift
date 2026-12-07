@@ -412,13 +412,6 @@ struct FileTranscriptionView: View {
     private var transcriptHome: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-                MeetingListHeader(title: "Transcripts", count: self.fileHistoryStore.entries.count) {
-                    Button("Delete all", systemImage: "trash", role: .destructive) {
-                        self.showingDeleteAllConfirmation = true
-                    }
-                    .fluidGlassAction(tone: self.theme.palette.secondaryText, quiet: true)
-                    .disabled(self.fileHistoryStore.entries.isEmpty)
-                }
                 self.fileSelectionCard
                 if let activity = self.conflictingActivity {
                     self.activityConflictCard(activity: activity)
@@ -432,22 +425,21 @@ struct FileTranscriptionView: View {
                 if let message = self.dropErrorMessage {
                     self.dropErrorCard(message: message)
                 }
-                HStack(spacing: self.theme.metrics.spacing.sm) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Search transcripts", text: self.$searchQuery)
-                        .textFieldStyle(.plain)
-                        .accessibilityLabel("Search filenames and transcript text")
-                    if !self.searchQuery.isEmpty {
-                        Button { self.searchQuery = "" } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                // Sits right above the list it searches.
+                FluidListHeader(
+                    searchText: self.$searchQuery,
+                    total: self.fileHistoryStore.entries.count,
+                    itemName: "transcript",
+                    itemsName: "transcripts",
+                    searchAccessibilityLabel: "Search filenames and transcript text"
+                ) {
+                    if !self.fileHistoryStore.entries.isEmpty {
+                        Button("Delete all", systemImage: "trash", role: .destructive) {
+                            self.showingDeleteAllConfirmation = true
                         }
-                        .buttonStyle(.plain)
-                        .meetingHoverFeedback()
-                        .accessibilityLabel("Clear transcript search")
+                        .fluidGlassAction(tone: self.theme.palette.secondaryText, quiet: true)
                     }
                 }
-                .padding(self.theme.metrics.spacing.md)
-                .fluidDropdownSurface()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, FluidPageLayout.inset)
@@ -465,6 +457,7 @@ struct FileTranscriptionView: View {
                 onDelete: { self.pendingDeleteEntry = $0 }
             )
         }
+        .fluidPageColumn(.standard)
     }
 
     private func exportTranscript(_ entry: FileTranscriptionEntry, format: ExportFormat) {

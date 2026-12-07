@@ -74,7 +74,7 @@ struct MeetingHomeList: View {
             self.header
             self.content
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .fluidPageColumn(.standard)
         .background(self.theme.palette.windowBackground)
         .alert("Rename Meeting", isPresented: Binding(
             get: { self.renameSessionID != nil },
@@ -96,9 +96,9 @@ struct MeetingHomeList: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-            self.titleRow
             MeetingCalendarConnectBanner(connection: self.calendarConnection)
-            self.searchField
+            // Sits right above the list it searches.
+            self.controlRow
             if let actionErrorMessage, !actionErrorMessage.isEmpty {
                 Label(actionErrorMessage, systemImage: "exclamationmark.triangle.fill")
                     .font(self.theme.typography.bodySmall)
@@ -121,8 +121,13 @@ struct MeetingHomeList: View {
         }
     }
 
-    private var titleRow: some View {
-        MeetingListHeader(title: "Meetings", count: self.sessions.count) {
+    private var controlRow: some View {
+        FluidListHeader(
+            searchText: self.$searchText,
+            total: self.sessions.count,
+            itemName: "meeting",
+            itemsName: "meetings"
+        ) {
             FluidGlassControlGroup {
                 HStack(spacing: self.theme.metrics.spacing.sm) {
                     Button(action: self.actions.startRecording) {
@@ -144,23 +149,6 @@ struct MeetingHomeList: View {
             }
             .fixedSize()
         }
-    }
-
-    private var searchField: some View {
-        HStack(spacing: self.theme.metrics.spacing.sm) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search meetings", text: self.$searchText).textFieldStyle(.plain)
-            if !self.searchText.isEmpty {
-                Button { self.searchText = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .meetingHoverFeedback()
-                .accessibilityLabel("Clear meeting search")
-            }
-        }
-        .padding(self.theme.metrics.spacing.md)
-        .fluidDropdownSurface()
     }
 
     @ViewBuilder
@@ -390,7 +378,7 @@ private struct MeetingHomeRow: View {
     private var secondaryTextParts: [String] {
         switch self.session.state {
         case .completed:
-            var parts = [self.timeText, Self.durationText(self.session.duration)]
+            var parts = [self.timeText, MeetingTimeText.duration(self.session.duration)]
             if !self.session.activeSpeakers.isEmpty {
                 parts.append(self.session.activeSpeakers.count == 1 ? "1 speaker" : "\(self.session.activeSpeakers.count) speakers")
             }
@@ -460,14 +448,6 @@ private struct MeetingHomeRow: View {
         case .failed: Color(nsColor: .systemRed)
         default: self.theme.palette.secondaryText
         }
-    }
-
-    private static func durationText(_ duration: TimeInterval) -> String {
-        let totalMinutes = max(0, Int(duration / 60))
-        if totalMinutes >= 60 {
-            return "\(totalMinutes / 60)h \(totalMinutes % 60)m"
-        }
-        return "\(max(1, totalMinutes))m"
     }
 }
 
