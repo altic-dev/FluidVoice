@@ -163,13 +163,16 @@ extension View {
     }
 }
 
-private final class SettingsPersistentScroller: NSScroller {
+final class SettingsPersistentScroller: NSScroller {
+    // Pinned settings above the scroll view share its document column.
+    static let gutterWidth = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+
     override static var isCompatibleWithOverlayScrollers: Bool {
         false
     }
 }
 
-struct SettingsPersistentScrollView<Content: View>: NSViewRepresentable {
+struct SettingsPersistentScrollView<Content: View>: View {
     private let theme: AppTheme
     private let colorScheme: ColorScheme
     private let searchScrollCoordinator: SettingsSearchScrollCoordinator
@@ -193,16 +196,32 @@ struct SettingsPersistentScrollView<Content: View>: NSViewRepresentable {
         self.content = content()
     }
 
-    private var hostedContent: AnyView {
-        AnyView(
-            self.content
-                // A page always starts at the top. The hosting view can be taller than the page, and
-                // SwiftUI would otherwise center the page in it, leaving a gap above the first group.
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .appTheme(self.theme)
-                .environment(\.colorScheme, self.colorScheme)
-        )
+    var body: some View {
+        GeometryReader { viewport in
+            // AppKit asks the document for its ideal height without proposing a width.
+            // Give SwiftUI the real column width so wrapped rows are counted at their full height.
+            let width = max(0, viewport.size.width - SettingsPersistentScroller.gutterWidth)
+            SettingsScrollHost(
+                hostedContent: AnyView(
+                    self.content
+                        .frame(width: width, alignment: .topLeading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .appTheme(self.theme)
+                        .environment(\.colorScheme, self.colorScheme)
+                ),
+                searchScrollCoordinator: self.searchScrollCoordinator,
+                searchScrollTarget: self.searchScrollTarget,
+                searchScrollRequest: self.searchScrollRequest
+            )
+        }
     }
+}
+
+private struct SettingsScrollHost: NSViewRepresentable {
+    let hostedContent: AnyView
+    let searchScrollCoordinator: SettingsSearchScrollCoordinator
+    let searchScrollTarget: SettingsSearchTarget?
+    let searchScrollRequest: Int
 
     func makeNSView(context _: Context) -> NSScrollView {
         let scrollView = NSScrollView()

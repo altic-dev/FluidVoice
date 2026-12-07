@@ -46,6 +46,7 @@ struct ModelPickerRow: Identifiable, Equatable {
 /// builds, recommended first.
 enum ModelPickerSort: Hashable {
     case suggested
+    case provider
     case name
     case first
     case second
@@ -56,6 +57,7 @@ enum ModelPickerSort: Hashable {
     func title(_ columns: ModelPickerColumns) -> String {
         switch self {
         case .suggested: "Recommended"
+        case .provider: "Provider"
         case .name: "Name"
         case .first: columns.first
         case .second: columns.second
@@ -68,6 +70,12 @@ enum ModelPickerSort: Hashable {
         let ordered: [(offset: Int, element: ModelPickerRow)] = switch self {
         case .suggested:
             indexed
+        case .provider:
+            indexed.sorted { lhs, rhs in
+                guard case let .speech(left) = lhs.element.logo, case let .speech(right) = rhs.element.logo else { return lhs.offset < rhs.offset }
+                let order = left.brandName.localizedStandardCompare(right.brandName)
+                return order == .orderedSame ? lhs.offset < rhs.offset : order == .orderedAscending
+            }
         case .name:
             indexed.sorted { lhs, rhs in
                 let order = lhs.element.name.localizedStandardCompare(rhs.element.name)
@@ -176,10 +184,11 @@ struct ModelPickerSortMenu: View {
     @Environment(\.theme) private var theme
     let columns: ModelPickerColumns
     @Binding var sort: ModelPickerSort
+    var offersProvider = false
 
     var body: some View {
         FluidDropdownPicker("Sort by", selectedTitle: self.sort.title(self.columns), selection: self.$sort) {
-            ForEach(ModelPickerSort.menuOrder, id: \.self) { Text($0.title(self.columns)).tag($0) }
+            ForEach(self.offersProvider ? ModelPickerSort.menuOrder + [.provider] : ModelPickerSort.menuOrder, id: \.self) { Text($0.title(self.columns)).tag($0) }
         }
         .fluidDropdownStyle(appearance: .text, tone: self.theme.look.secondaryText)
         .fixedSize()

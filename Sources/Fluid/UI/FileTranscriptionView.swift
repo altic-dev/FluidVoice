@@ -264,15 +264,7 @@ struct FileTranscriptionView: View {
         .font(self.theme.typography.bodySmall)
         .foregroundStyle(self.theme.palette.secondaryText)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
-        .background(
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.lg, style: .continuous)
-                .fill(self.theme.palette.cardBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.lg, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder.opacity(0.45), lineWidth: 1)
-                )
-        )
+        .padding(.vertical, self.theme.metrics.spacing.xs)
         .accessibilityLabel(
             "File transcription unavailable. Wait for the active \(activity.displayName) to finish."
         )
@@ -369,7 +361,7 @@ struct FileTranscriptionView: View {
                     .frame(maxWidth: .infinity, minHeight: 88)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .fluidSelectableRow(isSelected: false, cornerRadius: self.theme.metrics.corners.md)
                 .keyboardShortcut("n", modifiers: .command)
                 .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.md))
                 .overlay {
@@ -420,20 +412,11 @@ struct FileTranscriptionView: View {
     private var transcriptHome: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-                HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
-                    MeetingDocumentTitle(title: "Transcripts")
-                    Text("\(self.fileHistoryStore.entries.count)")
-                        .font(self.theme.typography.badge)
-                        .foregroundStyle(self.theme.palette.secondaryText)
-                    Spacer()
+                MeetingListHeader(title: "Transcripts", count: self.fileHistoryStore.entries.count) {
                     Button("Delete all", systemImage: "trash", role: .destructive) {
                         self.showingDeleteAllConfirmation = true
                     }
-                    .font(self.theme.typography.bodySmall)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .padding(self.theme.metrics.spacing.sm)
-                    .meetingHoverFeedback()
+                    .fluidGlassAction(tone: self.theme.palette.secondaryText, quiet: true)
                     .disabled(self.fileHistoryStore.entries.isEmpty)
                 }
                 self.fileSelectionCard

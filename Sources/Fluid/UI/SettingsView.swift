@@ -24,6 +24,7 @@ struct SettingsView: View {
     let selectedSection: SettingsSection
     let searchResults: [SettingsSearchResult]
     let searchScrollRequest: Int
+    let meetingSettingsEditor: () -> AnyView
     @ObservedObject var microphonePreferenceCoordinator: MicrophonePreferenceCoordinator
     @Binding var appear: Bool
     @Binding var visualizerNoiseThreshold: Double
@@ -42,7 +43,6 @@ struct SettingsView: View {
     @Binding var commandModeShortcutEnabled: Bool
     @Binding var rewriteShortcutEnabled: Bool
     @Binding var pasteLastTranscriptionShortcutEnabled: Bool
-    @Binding var hotkeyManagerInitialized: Bool
     @Binding var hotkeyMode: HotkeyActivationMode
     @Binding var enableStreamingPreview: Bool
     @Binding var copyToClipboard: Bool
@@ -199,6 +199,89 @@ struct SettingsView: View {
     }
 
     var body: some View {
+        Group {
+            if self.selectedSection == .fluidMeet {
+                self.fluidMeetPage
+            } else {
+                self.settingsScrollView
+            }
+        }
+        .id(self.selectedSection)
+        .sheet(isPresented: self.$showAnalyticsPrivacy) {
+            AnalyticsPrivacyView()
+                .frame(minWidth: 520, minHeight: 520)
+                .appTheme(self.theme)
+        }
+        .sheet(isPresented: self.detailedAnalyticsConfirmationBinding) {
+            AnalyticsConfirmationView(
+                onConfirm: {
+                    if let pending = pendingDetailedAnalyticsValue {
+                        self.shareDetailedAnalytics = pending
+                        self.applyAnalyticsConsentChange(pending)
+                    }
+                    self.pendingDetailedAnalyticsValue = nil
+                    self.showDetailedAnalyticsConfirmation = false
+                },
+                onCancel: {
+                    self.pendingDetailedAnalyticsValue = nil
+                    self.showDetailedAnalyticsConfirmation = false
+                }
+            )
+        }
+        .task(id: self.selectedSection) {
+            await self.prepareSelectedSection()
+        }
+        .onChange(of: self.visualizerNoiseThreshold) { _, newValue in
+            SettingsStore.shared.visualizerNoiseThreshold = newValue
+        }
+    }
+
+    private var fluidMeetPage: some View {
+        VStack(spacing: 0) {
+            self.fluidMeetEnableCard
+                .padding([.horizontal, .top], FluidPageLayout.inset)
+                .padding(.bottom, self.theme.metrics.spacing.sm)
+                .frame(maxWidth: FluidPageLayout.Width.form.maximum)
+                .frame(maxWidth: .infinity)
+                .padding(.trailing, SettingsPersistentScroller.gutterWidth)
+
+            if self.settings.fluidMeetEnabled {
+                SettingsPersistentScrollView(
+                    theme: self.theme,
+                    colorScheme: self.colorScheme,
+                    searchScrollCoordinator: self.searchScrollCoordinator,
+                    searchScrollTarget: self.selectedSectionSearchResults.first?.target == .meetingIntegrations ? .meetingIntegrations : nil,
+                    searchScrollRequest: self.searchScrollRequest
+                ) {
+                    self.meetingSettingsEditor()
+                        .fluidPageContent(width: .form, alignment: .center)
+                        .environment(\.settingsSearchPresentation, self.settingsSearchPresentation)
+                }
+            } else {
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private var fluidMeetEnableCard: some View {
+        FluidSettingsGroup {
+            self.switchRow(
+                title: "Enable FluidMeet",
+                description: "Record and transcribe meetings. Turning this off hides FluidMeet and stops meeting detection. Your saved meetings are kept.",
+                footnote: self.appServices.hasActiveMeetingSessionActivity
+                    ? "Finish the current meeting recording or processing before turning FluidMeet off." : nil,
+                isOn: Binding(
+                    get: { self.settings.fluidMeetEnabled },
+                    set: { self.appServices.setFluidMeetEnabled($0) }
+                )
+            )
+            .disabled(self.appServices.hasActiveMeetingSessionActivity)
+        }
+        .settingsSearchTarget(.fluidMeet)
+        .environment(\.settingsSearchPresentation, self.settingsSearchPresentation)
+    }
+
+    private var settingsScrollView: some View {
         SettingsPersistentScrollView(
             theme: self.theme,
             colorScheme: self.colorScheme,
@@ -207,24 +290,6 @@ struct SettingsView: View {
             searchScrollRequest: self.searchScrollRequest
         ) {
             VStack(spacing: 16) {
-                if self.selectedSection == .fluidMeet {
-                    // The page title already names FluidMeet, so the group carries no title of its own.
-                    FluidSettingsGroup {
-                        self.switchRow(
-                            title: "Enable FluidMeet",
-                            description: "Record and transcribe meetings. Turning this off hides FluidMeet and stops meeting detection. Your saved meetings are kept.",
-                            footnote: self.appServices.hasActiveMeetingSessionActivity
-                                ? "Finish the current meeting recording or processing before turning FluidMeet off." : nil,
-                            isOn: Binding(
-                                get: { self.settings.fluidMeetEnabled },
-                                set: { self.appServices.setFluidMeetEnabled($0) }
-                            )
-                        )
-                        .disabled(self.appServices.hasActiveMeetingSessionActivity)
-                    }
-                    .settingsSearchTarget(.fluidMeet)
-                }
-
                 self.generalPage
                     .shownInSettingsSection(.general, selectedSection: self.selectedSection)
 
@@ -625,34 +690,6 @@ struct SettingsView: View {
             .settingsSearchTarget(self.selectedSection.searchTarget)
             .environment(\.settingsSearchPresentation, self.settingsSearchPresentation)
         }
-        .id(self.selectedSection)
-        .sheet(isPresented: self.$showAnalyticsPrivacy) {
-            AnalyticsPrivacyView()
-                .frame(minWidth: 520, minHeight: 520)
-                .appTheme(self.theme)
-        }
-        .sheet(isPresented: self.detailedAnalyticsConfirmationBinding) {
-            AnalyticsConfirmationView(
-                onConfirm: {
-                    if let pending = pendingDetailedAnalyticsValue {
-                        self.shareDetailedAnalytics = pending
-                        self.applyAnalyticsConsentChange(pending)
-                    }
-                    self.pendingDetailedAnalyticsValue = nil
-                    self.showDetailedAnalyticsConfirmation = false
-                },
-                onCancel: {
-                    self.pendingDetailedAnalyticsValue = nil
-                    self.showDetailedAnalyticsConfirmation = false
-                }
-            )
-        }
-        .task(id: self.selectedSection) {
-            await self.prepareSelectedSection()
-        }
-        .onChange(of: self.visualizerNoiseThreshold) { _, newValue in
-            SettingsStore.shared.visualizerNoiseThreshold = newValue
-        }
     }
 
     private func openIssueReportingPage() {
@@ -978,14 +1015,7 @@ struct SettingsView: View {
 
     private var shortcutsPage: some View {
         VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
-            if !self.hotkeyManagerInitialized {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small).fixedSize()
-                    Text("Shortcuts are starting…")
-                        .fluidText(.body)
-                        .foregroundStyle(self.theme.look.secondaryText)
-                }
-            }
+            if let hotkeyManager { ShortcutListenerStatusRow(manager: hotkeyManager) }
             self.shortcutsSection(
                 title: "Dictation",
                 hint: "Hold or tap a key to dictate",
@@ -1167,6 +1197,7 @@ struct SettingsView: View {
             target: .meeting,
             onClear: { self.settings.meetingRecordingHotkeyShortcut = nil }
         )
+        .disabled(!self.settings.fluidMeetEnabled)
         .settingsSearchTarget(.meetingRecordingShortcut)
     }
 
@@ -2828,6 +2859,27 @@ private struct LegacyHistoryRecoveryControls: View {
                 failure.messageText = "Audio cleanup remains paused"
                 failure.informativeText = error.localizedDescription
                 failure.runModal()
+            }
+        }
+    }
+}
+
+private struct ShortcutListenerStatusRow: View {
+    @ObservedObject var manager: GlobalHotkeyManager
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        switch self.manager.listenerStatus {
+        case .ready:
+            EmptyView()
+        case .starting:
+            HStack(spacing: self.theme.metrics.spacing.sm) {
+                ProgressView().controlSize(.small)
+                Text("Starting shortcuts…").fluidText(.body)
+            }
+        case .unavailable:
+            FluidSettingsRow(title: "Keyboard shortcuts are unavailable", description: "Check FluidVoice in macOS Accessibility settings, then try again.") {
+                Button("Try again") { self.manager.reinitialize() }.fluidGlassAction()
             }
         }
     }

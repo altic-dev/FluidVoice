@@ -35,6 +35,18 @@ final class MeetingOverlayGeometryTests: XCTestCase {
     private let captions = MeetingOverlayPresentation.captions.visibleSize
     private let screen = CGRect(x: 100, y: 50, width: 1440, height: 900)
 
+    @MainActor
+    func testCalendarExampleFitsTheRealPanelWithoutPresentingAMeeting() {
+        let controller = MeetingDetectionPromptController.shared
+        let episode = controller.request?.episodeID
+        let starting = controller.isStarting
+        let view = NSHostingView(rootView: MeetingDetectionPromptExample())
+
+        XCTAssertEqual(view.fittingSize, MeetingDetectionPromptController.panelSize)
+        XCTAssertEqual(controller.request?.episodeID, episode)
+        XCTAssertEqual(controller.isStarting, starting)
+    }
+
     func testNewMeetingPillStartsAtScreenCenterAndDictationOffset() {
         let full = CGRect(x: -1920, y: 200, width: 1920, height: 1080)
         let visible = CGRect(x: -1860, y: 250, width: 1860, height: 1000)

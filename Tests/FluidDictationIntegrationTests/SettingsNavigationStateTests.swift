@@ -1,14 +1,62 @@
 import AppKit
 import Combine
 @testable import FluidVoice_Debug
+import SwiftUI
 import XCTest
 
 @MainActor
 final class SettingsNavigationStateTests: XCTestCase {
+    func testSettingsDocumentHeightFollowsWrappedRowsOnResize() throws {
+        let viewport = SettingsPersistentScrollView(
+            theme: .dark, colorScheme: .dark, searchScrollCoordinator: SettingsSearchScrollCoordinator(),
+            searchScrollTarget: nil, searchScrollRequest: 0
+        ) {
+            VStack(alignment: .leading) {
+                Text("Recording")
+                ForEach(0..<12) { _ in
+                    Text("Select the audio sources that should be included when you record this meeting.")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding()
+        }
+        let host = NSHostingView(rootView: viewport)
+        let window = NSWindow(
+            contentRect: NSRect(x: -10_000, y: -10_000, width: 650, height: 240),
+            styleMask: .borderless,
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+
+        func scrollView(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+        }
+
+        func documentHeight(at width: CGFloat) throws -> CGFloat {
+            window.setContentSize(NSSize(width: width, height: 240))
+            host.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            host.layoutSubtreeIfNeeded()
+            let scroll = try XCTUnwrap(scrollView(in: host))
+            let document = try XCTUnwrap(scroll.documentView)
+            XCTAssertEqual(document.bounds.width, scroll.contentSize.width, accuracy: 1)
+            XCTAssertEqual(scroll.documentVisibleRect.minY, 0, accuracy: 1)
+            return document.bounds.height
+        }
+
+        let wideHeight = try documentHeight(at: 650)
+        XCTAssertGreaterThan(try documentHeight(at: 330), wideHeight)
+        XCTAssertEqual(try documentHeight(at: 650), wideHeight, accuracy: 1)
+    }
+
     func testFluidMeetHasASettingsDestinationEvenWhenDisabled() {
         var state = SettingsNavigationState()
         state.present(.fluidMeet, returningTo: .history)
-        XCTAssertEqual(state.selectedSection?.title, "FluidMeet Settings")
+        XCTAssertEqual(state.selectedSection?.title, "FluidMeet")
         XCTAssertEqual(SettingsSection.fluidMeet.searchTarget, .fluidMeet)
         XCTAssertEqual(SettingsSearchTarget.fluidMeet.section, .fluidMeet)
         XCTAssertEqual(SettingsSearchIndex.results(for: "disable meetings").first?.section, .fluidMeet)
@@ -75,7 +123,7 @@ final class SettingsNavigationStateTests: XCTestCase {
 
     func testLeavingForAppDismissesSettings() {
         var state = SettingsNavigationState()
-        state.present(.overlay, returningTo: .voiceEngine)
+        state.present(.overlay, returningTo: .models)
 
         state.leaveForApp()
 
@@ -95,7 +143,7 @@ final class SettingsNavigationStateTests: XCTestCase {
     func testCleanupStylesIsNoLongerASidebarPage() {
         let sidebarTitles = SidebarItem.allCases.map(\.title)
         XCTAssertTrue(sidebarTitles.contains("Speech & AI"))
-        XCTAssertTrue(sidebarTitles.contains("AI Settings"))
+        XCTAssertFalse(sidebarTitles.contains("AI Settings"))
         XCTAssertFalse(sidebarTitles.contains("Modes"))
         XCTAssertFalse(sidebarTitles.contains("Cleanup Styles"))
     }
@@ -151,7 +199,7 @@ final class SettingsNavigationStateTests: XCTestCase {
     func testSettingsSectionsHaveStableTitlesAndIcons() {
         XCTAssertEqual(
             SettingsSection.allCases.map(\.title),
-            ["General", "FluidMeet Settings", "Dictation", "Dictation Formatting", "Shortcuts", "Notifications", "Audio", "Overlay", "Data & Diagnostics", "Experimental"]
+            ["General", "FluidMeet", "Dictation", "Dictation Formatting", "Shortcuts", "Notifications", "Audio", "Overlay", "Data & Diagnostics", "Experimental"]
         )
         XCTAssertTrue(SettingsSection.allCases.allSatisfy { !$0.systemImage.isEmpty })
         XCTAssertEqual(SettingsSection.overlay.systemImage, "rectangle.on.rectangle")

@@ -28,3 +28,21 @@ enum CommandWorkspaceLayout {
         preferred && width >= self.dockedHistoryMinimumWidth
     }
 }
+
+/// Existing chats store provider errors as text. Inspect only the prefix to decide how to
+/// present them. Keep short, actionable messages (such as cancellation) visible as written.
+enum CommandFailurePresentation {
+    static func summary(for message: String) -> String? {
+        let prefix = message.prefix(180).lowercased()
+        if prefix.hasPrefix("error: network error:") || prefix.hasPrefix("network error:") {
+            return "Couldn’t reach the model provider"
+        }
+        if prefix.hasPrefix("error: http ") || prefix.hasPrefix("http ") {
+            return "The model provider returned an error"
+        }
+        if prefix.hasPrefix("error:") || prefix.contains("\n") || message.prefix(181).count > 180 {
+            return "Couldn’t complete this step"
+        }
+        return nil
+    }
+}

@@ -8,6 +8,7 @@ struct CommandMessageView: View {
     var onExpand: () -> Void = {}
     @Environment(\.theme) private var theme
     @ObservedObject private var settings = SettingsStore.shared
+    @State private var failureExpanded = false
     @State private var thinkingExpanded = false
     @State private var commandExpanded = false
     @State private var outputExpanded = false
@@ -70,12 +71,14 @@ struct CommandMessageView: View {
                 self.command(tool)
             } else {
                 if !self.message.content.isEmpty {
-                    if self.message.stepType == .failure {
-                        Label("Couldn’t complete this step", systemImage: "exclamationmark.circle")
-                            .font(self.theme.typography.captionStrong)
-                            .foregroundStyle(self.theme.palette.warning)
+                    if self.message.stepType == .failure, let summary = CommandFailurePresentation.summary(for: self.message.content) {
+                        self.disclosure(title: summary, symbol: "exclamationmark.circle", expanded: self.$failureExpanded, failed: true)
+                        if self.failureExpanded {
+                            CommandMarkdownContent(text: self.message.content)
+                        }
+                    } else {
+                        CommandMarkdownContent(text: self.message.content)
                     }
-                    CommandMarkdownContent(text: self.message.content)
                 }
                 if !self.message.content.isEmpty {
                     HStack(spacing: 8) {
@@ -150,14 +153,6 @@ struct CommandMessageView: View {
                         .fixedSize()
                 }
             }
-            if failed, !self.outputExpanded, let error = self.toolOutput?.error, !error.isEmpty {
-                Text(error)
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.warning)
-                    .lineLimit(3)
-                    .textSelection(.enabled)
-                    .padding(.leading, 24)
-            }
             if self.outputExpanded {
                 if let attachment = self.message.image, let image = NSImage(data: attachment.jpeg) {
                     Image(nsImage: image)
@@ -174,7 +169,7 @@ struct CommandMessageView: View {
                     if let error = parsed.error, !error.isEmpty {
                         Text(verbatim: error)
                             .font(self.theme.typography.bodySmall)
-                            .foregroundStyle(self.theme.palette.warning)
+                            .foregroundStyle(self.theme.palette.primaryText)
                             .textSelection(.enabled)
                     }
                     if parsed.output.isEmpty, parsed.error?.isEmpty != false {
@@ -203,11 +198,11 @@ struct CommandMessageView: View {
                 Spacer(minLength: 0)
             }
             .font(self.theme.typography.bodySmall)
-            .foregroundStyle(failed ? self.theme.palette.warning : self.theme.palette.secondaryText)
+            .foregroundStyle(failed ? self.theme.palette.primaryText : self.theme.palette.secondaryText)
             .padding(.vertical, 5)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .fluidSelectableRow(isSelected: false, cornerRadius: self.theme.metrics.corners.sm)
         .accessibilityLabel(title)
         .accessibilityValue(expanded.wrappedValue ? "Expanded" : "Collapsed")
         .help(expanded.wrappedValue ? "Hide details" : "Show details")

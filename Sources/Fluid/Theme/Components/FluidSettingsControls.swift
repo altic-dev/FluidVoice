@@ -110,6 +110,7 @@ extension FluidGroupHeader where Accessory == EmptyView {
 struct FluidSettingsRow<Control: View>: View {
     @Environment(\.theme) private var theme
     let title: String
+    var icon: Image?
     var description: String?
     var footnote: String?
     var error: String?
@@ -120,6 +121,13 @@ struct FluidSettingsRow<Control: View>: View {
     var body: some View {
         let look = self.theme.look
         HStack(alignment: .center, spacing: self.theme.metrics.spacing.md + 2) {
+            if let icon {
+                icon
+                    .renderingMode(.original)
+                    .clipShape(RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm, style: .continuous))
+                    .fixedSize()
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 Text(self.title)
                     .fluidText(.rowTitle)

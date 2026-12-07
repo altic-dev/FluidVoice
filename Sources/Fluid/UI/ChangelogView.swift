@@ -224,7 +224,7 @@ private struct ChangelogReleaseCard: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
                     ForEach(self.noteBlocks, id: \.self) { block in
                         ChangelogNoteBlock(block: block, theme: self.theme)
                     }
@@ -312,7 +312,7 @@ private struct ChangelogNoteBlock: View {
             Text(self.block.text)
                 .fluidText(.rowTitle)
                 .foregroundStyle(self.theme.look.text)
-                .padding(.top, 2)
+                .padding(.top, self.theme.metrics.spacing.sm)
         case .bullet, .paragraph:
             // Each note is its own line; the look has no decorative bullets.
             Text(self.markdownAttributedString(from: self.block.text))

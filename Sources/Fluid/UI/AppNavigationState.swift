@@ -11,8 +11,6 @@ import Foundation
 enum SidebarItem: Hashable, CaseIterable {
     case welcome
     case models
-    case voiceEngine
-    case aiEnhancements
     case fileTranscription
     case meetingTranscription
     case customDictionary
@@ -24,7 +22,7 @@ enum SidebarItem: Hashable, CaseIterable {
     case rewriteMode
 
     static let prewarmedPages: [SidebarItem] = [
-        .voiceEngine, .aiEnhancements, .fileTranscription, .meetingTranscription,
+        .fileTranscription, .meetingTranscription,
         .customDictionary, .stats, .history, .changelog, .commandMode,
     ]
 
@@ -32,8 +30,6 @@ enum SidebarItem: Hashable, CaseIterable {
         switch self {
         case .welcome: "Dashboard"
         case .models: "Speech & AI"
-        case .voiceEngine: "Voice Engine"
-        case .aiEnhancements: "AI Settings"
         case .fileTranscription: "File Transcription"
         case .meetingTranscription: "FluidMeet"
         case .customDictionary: "Custom Dictionary"
@@ -48,9 +44,11 @@ enum SidebarItem: Hashable, CaseIterable {
 }
 
 enum ModelsSection {
+    case speechPicker
     case overview
     case cloudProviders
     case cleanupStyles
+    case editMode
 }
 
 enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
@@ -72,7 +70,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     var title: String {
         switch self {
         case .general: return "General"
-        case .fluidMeet: return "FluidMeet Settings"
+        case .fluidMeet: return "FluidMeet"
         case .dictation: return "Dictation"
         case .dictationFormatting: return "Dictation Formatting"
         case .shortcuts: return "Shortcuts"

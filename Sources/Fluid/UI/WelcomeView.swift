@@ -633,7 +633,7 @@ struct OnboardingFlowView: View {
                                     .padding(.top, 18)
                             }
 
-                            Text("You can change this later in Voice Engine settings.")
+                            Text("You can change this later in Speech & AI.")
                                 .font(.fluidSystem(size: 12, weight: .medium))
                                 .foregroundStyle(Color.white.opacity(0.44))
                                 .padding(.top, 18)
@@ -1141,7 +1141,7 @@ struct OnboardingFlowView: View {
                                     .padding(.top, 14)
                             }
 
-                            Text("You can switch models later in Voice Engine settings.")
+                            Text("You can switch models later in Speech & AI.")
                                 .font(.fluidSystem(size: 12, weight: .medium))
                                 .foregroundStyle(Color.white.opacity(0.44))
                                 .padding(.top, self.isModelPreparationInProgress ? 8 : 18)

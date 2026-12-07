@@ -1,31 +1,13 @@
 import AppKit
 import SwiftUI
 
-enum MeetingSettingsSection: String, CaseIterable, Identifiable {
+enum MeetingSettingsSection: String {
     case recording = "Recording"
     case automation = "Automation & storage"
     case integrations = "Integrations"
-
-    var id: String { self.rawValue }
-
-    var symbol: String {
-        switch self {
-        case .recording: "waveform"
-        case .automation: "slider.horizontal.3"
-        case .integrations: "link"
-        }
-    }
-
-    var guidance: String {
-        switch self {
-        case .recording: "Choose your audio sources and transcript language."
-        case .automation: "Choose when to see a recording prompt and how long to keep audio."
-        case .integrations: "Connect your calendar and the AI assistants you already use."
-        }
-    }
 }
 
-struct MeetingRecordingSettingsSheet: View {
+struct MeetingRecordingSettings: View {
     @Binding var draft: MeetingTranscriptionSetupDraft
     @Binding var retentionPolicy: MeetingAudioRetentionPolicy
     @ObservedObject private var dismissalAdvisor = MeetingAutoDetectDismissalAdvisor.shared
@@ -41,16 +23,15 @@ struct MeetingRecordingSettingsSheet: View {
     let onOpenScreenRecordingSettings: @MainActor @Sendable () -> Void
     let onOpenVoiceEngine: () -> Void
     let onCancel: () -> Void
-    let onSave: () -> Void
+    let onSave: () -> Bool
 
     @Environment(\.theme) private var theme
 
-    @State private var selectedSection: MeetingSettingsSection
-    /// What the sheet opened with, to tell whether leaving it would throw edits away.
+    /// The most recently loaded or saved recording preferences.
     @State private var openedDraft: MeetingTranscriptionSetupDraft
     @State private var openedRetentionPolicy: MeetingAudioRetentionPolicy
 
-    // Keeps the existing sheet's bindings and callbacks together at its presentation boundary.
+    /// The caller owns the recording preferences and applies changes when saved.
     init(
         draft: Binding<MeetingTranscriptionSetupDraft>,
         retentionPolicy: Binding<MeetingAudioRetentionPolicy>,
@@ -63,9 +44,8 @@ struct MeetingRecordingSettingsSheet: View {
         onOpenScreenRecordingSettings: @escaping @MainActor @Sendable () -> Void,
         onOpenVoiceEngine: @escaping () -> Void,
         onCancel: @escaping () -> Void,
-        onSave: @escaping () -> Void,
-        onModelImported: @escaping @MainActor () -> Void = {},
-        initialSection: MeetingSettingsSection = .recording
+        onSave: @escaping () -> Bool,
+        onModelImported: @escaping @MainActor () -> Void = {}
     ) {
         self._draft = draft
         self._retentionPolicy = retentionPolicy
@@ -80,7 +60,6 @@ struct MeetingRecordingSettingsSheet: View {
         self.onOpenVoiceEngine = onOpenVoiceEngine
         self.onCancel = onCancel
         self.onSave = onSave
-        self._selectedSection = State(initialValue: initialSection)
         self._openedDraft = State(initialValue: draft.wrappedValue)
         self._openedRetentionPolicy = State(initialValue: retentionPolicy.wrappedValue)
     }
@@ -89,11 +68,8 @@ struct MeetingRecordingSettingsSheet: View {
         self.draft != self.openedDraft || self.retentionPolicy != self.openedRetentionPolicy
     }
 
-    /// Nothing on Integrations waits for Save, so the button there only closes. With edits made
-    /// on another tab still unsaved it would discard them, and has to say so.
-    static func dismissTitle(isFirstSetup: Bool, section: MeetingSettingsSection, hasUnsavedChanges: Bool) -> String {
-        if isFirstSetup { return "Not now" }
-        return section == .integrations && !hasUnsavedChanges ? "Close" : "Cancel"
+    static func showsSaveActions(isFirstSetup: Bool, hasUnsavedChanges: Bool) -> Bool {
+        hasUnsavedChanges || isFirstSetup
     }
 
     private var canSave: Bool {
@@ -118,157 +94,118 @@ struct MeetingRecordingSettingsSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            self.header
-            FluidHairline()
-
-            HStack(spacing: 0) {
-                self.sectionRail
-                FluidHairline(axis: .vertical)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
-                        self.sectionHeading
-                        switch self.selectedSection {
-                        case .recording:
-                            self.recordingSettings
-                        case .automation:
-                            self.automationSettings
-                        case .integrations:
-                            self.integrationSettings
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(self.theme.metrics.spacing.xl)
-                }
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
+            self.sectionHeading(.recording)
+            self.recordingSettings
+            self.sectionHeading(.automation)
+            self.automationSettings
+            if Self.showsSaveActions(isFirstSetup: self.isFirstSetup, hasUnsavedChanges: self.hasUnsavedChanges) {
+                self.settingsActions
             }
-
-            FluidHairline()
-            self.footer
-        }
-        .frame(width: 820)
-        .frame(minHeight: 540, idealHeight: 640)
-        .background(self.theme.look.sheet)
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-            Text("FluidMeet settings")
-                .fluidText(.groupTitle)
-                .foregroundStyle(self.theme.look.text)
-            Text("Audio and transcripts stay on this Mac.")
-                .fluidText(.label)
-                .foregroundStyle(self.theme.look.secondaryText)
+            self.sectionHeading(.integrations)
+                .settingsSearchTarget(.meetingIntegrations)
+            self.integrationSettings
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, self.theme.metrics.spacing.xxl)
-        .padding(.vertical, self.theme.metrics.spacing.lg)
     }
 
-    private var sectionRail: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-            ForEach(MeetingSettingsSection.allCases) { section in
-                Button {
-                    self.selectedSection = section
-                } label: {
-                    HStack(spacing: self.theme.metrics.spacing.sm) {
-                        Image(systemName: section.symbol)
-                            .frame(width: self.theme.metrics.spacing.lg)
-                            .foregroundStyle(self.selectedSection == section ? self.theme.look.text : self.theme.look.secondaryText)
-                        Text(section.rawValue)
-                            .fluidText(self.selectedSection == section ? .rowTitle : .body)
-                            .foregroundStyle(self.theme.look.text)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, self.theme.metrics.spacing.md)
-                    .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
-                    .padding(.vertical, self.theme.metrics.spacing.xs)
-                    .contentShape(RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm))
-                }
-                // The selected tab keeps the shared selected fill, so it reads as "you are here".
-                .fluidSelectableRow(isSelected: self.selectedSection == section, cornerRadius: self.theme.metrics.corners.sm)
-                // The keyboard focus ring otherwise sits on the first tab whichever tab is open.
-                .focusEffectDisabled()
-                .accessibilityAddTraits(self.selectedSection == section ? .isSelected : [])
+    private func sectionHeading(_ section: MeetingSettingsSection) -> some View {
+        Text(section.rawValue)
+            .fluidText(.groupTitle)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var settingsActions: some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+            if let saveHelp {
+                Text(saveHelp)
+                    .font(self.theme.typography.caption)
+                    .foregroundStyle(self.theme.palette.secondaryText)
             }
-            Spacer(minLength: 0)
-        }
-        .padding(self.theme.metrics.spacing.sm)
-        .padding(.top, self.theme.metrics.spacing.sm)
-        .frame(width: 164)
-        .frame(maxHeight: .infinity)
-        .background(self.theme.look.surface)
-    }
-
-    private var sectionHeading: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-            Text(self.selectedSection.rawValue)
-                .fluidText(.groupTitle)
-                .foregroundStyle(self.theme.look.text)
-            Text(self.selectedSection.guidance)
-                .fluidText(.body)
-                .foregroundStyle(self.theme.look.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: self.theme.metrics.spacing.sm) {
+                Spacer(minLength: 0)
+                if self.hasUnsavedChanges {
+                    Button("Cancel") {
+                        self.onCancel()
+                        self.openedDraft = self.draft
+                        self.openedRetentionPolicy = self.retentionPolicy
+                    }
+                    .fluidAction()
+                }
+                Button(self.isFirstSetup ? "Save setup" : "Save") {
+                    guard self.onSave() else { return }
+                    self.openedDraft = self.draft
+                    self.openedRetentionPolicy = self.retentionPolicy
+                }
+                .fluidAction(.primary)
+                .disabled(!self.canSave)
+                .keyboardShortcut(.defaultAction)
+            }
         }
     }
 
     private var recordingSettings: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
-            MeetingSettingsGroup(title: "Audio sources") {
-                VStack(spacing: 0) {
-                    Group {
-                        MeetingAdaptiveSetupRow(
-                            title: "Meeting audio",
-                            detail: "Saved for future recordings. Automatic captures all computer audio, including music and notifications."
-                        ) {
-                            Menu {
-                                self.applicationMenuEntry(title: "Automatic · all computer audio + mic", id: nil)
-                                ForEach(self.meetingApplications) { option in
-                                    self.applicationMenuEntry(title: self.applicationDisplayName(option), id: option.id)
-                                }
-                                if !self.otherApplications.isEmpty {
-                                    Divider()
-                                    Menu("Other audio sources") {
-                                        ForEach(self.otherApplications) { option in
-                                            self.applicationMenuEntry(title: self.applicationDisplayName(option), id: option.id)
+            VStack(alignment: .leading, spacing: 0) {
+                FluidGroupHeader(title: "Audio sources") {
+                    Button(action: self.onRefreshSources) {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .fluidGlassAction(circular: true, quiet: true)
+                    .disabled(self.readiness.isCheckingSources)
+                    .accessibilityLabel("Refresh audio sources")
+                    .accessibilityValue(self.readiness.isCheckingSources ? "Refreshing" : "")
+                    .help("Rescan meeting apps and microphones.")
+                }
+                MeetingSettingsGroup {
+                    VStack(spacing: 0) {
+                        Group {
+                            MeetingAdaptiveSetupRow(
+                                title: "Meeting audio",
+                                detail: "Saved for future recordings. Automatic captures all computer audio, including music and notifications."
+                            ) {
+                                Menu {
+                                    self.applicationMenuEntry(title: "Automatic · all computer audio + mic", id: nil)
+                                    ForEach(self.meetingApplications) { option in
+                                        self.applicationMenuEntry(title: self.applicationDisplayName(option), id: option.id)
+                                    }
+                                    if !self.otherApplications.isEmpty {
+                                        Divider()
+                                        Menu("Other audio sources") {
+                                            ForEach(self.otherApplications) { option in
+                                                self.applicationMenuEntry(title: self.applicationDisplayName(option), id: option.id)
+                                            }
                                         }
                                     }
+                                } label: {
+                                    Text(self.selectedApplicationName)
                                 }
+                                .fluidDropdownStyle(fillsWidth: true)
+                                .accessibilityLabel("Meeting audio source")
+                            }
+                        }
+
+                        FluidHairline()
+                        MeetingAdaptiveSetupRow(
+                            title: "Microphone",
+                            detail: "Capture your side of the conversation."
+                        ) {
+                            Menu {
+                                Picker("Microphone", selection: self.$draft.selectedMicrophoneID) {
+                                    Text("Choose microphone…").tag(String?.none)
+                                    ForEach(self.microphones) { option in
+                                        Text(option.identity.displayName).tag(Optional(option.id))
+                                    }
+                                }
+                                .pickerStyle(.inline)
                             } label: {
-                                Text(self.selectedApplicationName)
+                                Text(self.microphones.first(where: { $0.id == self.draft.selectedMicrophoneID })?.identity.displayName ?? "Choose microphone…")
                             }
                             .fluidDropdownStyle(fillsWidth: true)
-                            .accessibilityLabel("Meeting audio source")
+                            .accessibilityLabel("Default meeting microphone")
                         }
-                    }
-
-                    FluidHairline()
-                    MeetingAdaptiveSetupRow(
-                        title: "Microphone",
-                        detail: "Capture your side of the conversation."
-                    ) {
-                        Menu {
-                            Picker("Microphone", selection: self.$draft.selectedMicrophoneID) {
-                                Text("Choose microphone…").tag(String?.none)
-                                ForEach(self.microphones) { option in
-                                    Text(option.identity.displayName).tag(Optional(option.id))
-                                }
-                            }
-                            .pickerStyle(.inline)
-                        } label: {
-                            Text(self.microphones.first(where: { $0.id == self.draft.selectedMicrophoneID })?.identity.displayName ?? "Choose microphone…")
-                        }
-                        .fluidDropdownStyle(fillsWidth: true)
-                        .accessibilityLabel("Default meeting microphone")
                     }
                 }
-            }
-            .overlay(alignment: .topTrailing) {
-                Button(self.readiness.isCheckingSources ? "Refreshing…" : "Refresh", action: self.onRefreshSources)
-                    .fluidGlassAction(quiet: true)
-                    .disabled(self.readiness.isCheckingSources)
-                    .help("Rescan meeting apps and microphones.")
-                    .accessibilityLabel("Refresh audio sources")
             }
 
             MeetingSettingsGroup(title: "Transcript language") {
@@ -459,38 +396,6 @@ struct MeetingRecordingSettingsSheet: View {
         }
     }
 
-    private var footer: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
-            if let saveHelp {
-                Label(saveHelp, systemImage: "exclamationmark.circle")
-                    .fluidText(.label)
-                    .foregroundStyle(self.theme.look.text)
-            }
-            FluidGlassControlGroup {
-                HStack(spacing: self.theme.metrics.spacing.md) {
-                    Spacer(minLength: self.theme.metrics.spacing.md)
-                    Button(action: self.onCancel) {
-                        Text(Self.dismissTitle(
-                            isFirstSetup: self.isFirstSetup,
-                            section: self.selectedSection,
-                            hasUnsavedChanges: self.hasUnsavedChanges
-                        )).frame(minWidth: 72)
-                    }
-                    .meetingGlassAction()
-                    .keyboardShortcut(.cancelAction)
-                    Button(action: self.onSave) {
-                        Text(self.isFirstSetup ? "Save setup" : "Save").frame(minWidth: 72)
-                    }
-                    .meetingGlassAction(prominent: true)
-                    .disabled(!self.canSave)
-                    .keyboardShortcut(.defaultAction)
-                }
-            }
-        }
-        .padding(.horizontal, self.theme.metrics.spacing.xxl)
-        .padding(.vertical, self.theme.metrics.spacing.lg)
-    }
-
     @ViewBuilder
     private var repairActions: some View {
         if self.readiness.showMicrophoneSettingsAction {
@@ -565,7 +470,7 @@ private struct MeetingAdaptiveSetupRow<Content: View>: View {
 /// A titled card of meeting settings on the shared look.
 private struct MeetingSettingsGroup<Content: View>: View {
     @Environment(\.theme) private var theme
-    let title: String
+    var title: String? = nil
     @ViewBuilder let content: () -> Content
 
     var body: some View {

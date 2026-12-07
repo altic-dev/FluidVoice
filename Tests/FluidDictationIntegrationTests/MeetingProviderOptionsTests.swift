@@ -227,7 +227,7 @@ final class MeetingProviderOptionsTests: XCTestCase {
         }
         var draft = MeetingTranscriptionSetupDraft()
         draft.languageCode = "de"
-        let view = MeetingRecordingSettingsSheet(
+        let view = MeetingRecordingSettings(
             draft: .constant(draft),
             retentionPolicy: .constant(SettingsStore.shared.meetingAudioRetentionPolicy),
             applications: [],
@@ -239,7 +239,7 @@ final class MeetingProviderOptionsTests: XCTestCase {
             onOpenScreenRecordingSettings: {},
             onOpenVoiceEngine: {},
             onCancel: {},
-            onSave: {}
+            onSave: { true }
         )
         for (name, scheme) in [("light", ColorScheme.light), ("dark", ColorScheme.dark)] {
             let host = NSHostingView(rootView: view.appTheme(.adaptive(accent: FluidBrandColors.blue, colorScheme: scheme)).environment(\.colorScheme, scheme))

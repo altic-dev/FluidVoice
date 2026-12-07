@@ -14,26 +14,26 @@ struct CleanupModelPickerContent: Equatable {
     let listed: [PrivateAIRegisteredModel]
     /// Models whose language list leaves out the user's language.
     let hidden: [PrivateAIRegisteredModel]
-    /// No model is trained for the language, so every model is listed to try.
-    let isUntrained: Bool
+    /// At least one model lists languages, but none lists this one.
+    let hasNoListedMatch: Bool
     let suggestedModelID: String?
 
     init(languageID: String, languageName: String, models: [PrivateAIRegisteredModel], recommendedModelID: String?) {
         let support = { (model: PrivateAIRegisteredModel) in Self.support(model, languageID: languageID) }
-        let isUntrained = !models.contains { support($0) == .yes }
-        let visible = isUntrained ? models : models.filter { support($0) != .no }
+        let hasNoListedMatch = models.contains { support($0) == .no } && !models.contains { support($0) == .yes }
+        let visible = hasNoListedMatch ? models : models.filter { support($0) != .no }
         let suggested = visible.first { model in
-            model.id == recommendedModelID && (isUntrained || support(model) == .yes)
+            model.id == recommendedModelID && (hasNoListedMatch || support(model) == .yes)
         }
         self.languageID = languageID
         self.languageName = languageName
-        self.isUntrained = isUntrained
+        self.hasNoListedMatch = hasNoListedMatch
         self.suggestedModelID = suggested?.id
         self.listed = visible.filter { $0.id == suggested?.id } + visible.filter { $0.id != suggested?.id }
-        self.hidden = isUntrained ? [] : models.filter { support($0) == .no }
+        self.hidden = hasNoListedMatch ? [] : models.filter { support($0) == .no }
     }
 
-    var tag: ModelPickerTag { self.isUntrained ? .tryFirst : .recommended }
+    var tag: ModelPickerTag { self.hasNoListedMatch ? .tryFirst : .recommended }
 
     static func support(_ model: PrivateAIRegisteredModel, languageID: String) -> Support {
         if model.supportedLanguageIDs.isEmpty { return .notListed }
@@ -52,19 +52,22 @@ extension PrivateAIRegisteredModel {
     }
 }
 
-struct CleanupModelPicker: View {
+struct CleanupModelPicker<Management: View>: View {
     @Environment(\.theme) private var theme
     @ObservedObject var controller: PrivateAISettingsController
     let content: CleanupModelPickerContent
     let memoryBytes: UInt64?
+    @State var showsManagement: Bool
     let close: () -> Void
     let sendFeedback: (PrivateAIRegisteredModel) -> Void
+
+    @ViewBuilder let management: () -> Management
 
     @State private var selectedModelID: String?
     @State private var files: [String: PrivateAIModelFiles] = [:]
     @State private var sort = ModelPickerSort.suggested
 
-    private static let columns = ModelPickerColumns(first: "Speed", second: "Quality", scale: 5)
+    private static var columns: ModelPickerColumns { ModelPickerColumns(first: "Speed", second: "Quality", scale: 5) }
 
     private struct ReadIdentity: Equatable {
         let selectedID: String
@@ -85,7 +88,7 @@ struct CleanupModelPicker: View {
                 logo: .cleanup,
                 firstValue: presentation.speed,
                 secondValue: presentation.intelligence,
-                notListedNote: !self.content.isUntrained && support == .notListed,
+                notListedNote: !self.content.hasNoListedMatch && support == .notListed,
                 badge: presentation.badge,
                 isInUse: self.controller.isActive(model, installed: self.files[model.id]?.installed == true),
                 tag: model.id == self.content.suggestedModelID ? self.content.tag : nil
@@ -94,15 +97,45 @@ struct CleanupModelPicker: View {
     }
 
     var body: some View {
+        if self.showsManagement {
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Manage cleanup models").fluidText(.sheetTitle)
+                    Spacer()
+                    Button("Back to models") { self.showsManagement = false }
+                        .fluidAction()
+                        .keyboardShortcut(.cancelAction)
+                }
+                .padding(.horizontal, self.theme.metrics.spacing.xl)
+                .padding(.vertical, self.theme.metrics.spacing.md)
+                FluidHairline()
+                FluidScrollView {
+                    self.management().fluidPageContent()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(self.theme.look.sheet)
+            .tint(self.theme.look.text)
+            .appTheme(self.theme)
+        } else {
+            self.picker
+        }
+    }
+
+    private var picker: some View {
         let rows = self.sort.apply(self.rows)
         let best = ModelPickerColumns.bestValues(rows)
-        ModelPickerSheet(title: "Cleanup model", close: self.close) {
+        return ModelPickerSheet(title: "Cleanup model", close: self.close) {
             if let memory = self.memoryText { Text("This Mac: \(memory) ·") }
             Text("Your language: \(self.content.languageName) · Sort by:")
             ModelPickerSortMenu(columns: Self.columns, sort: self.$sort)
+            Button("Manage") { self.showsManagement = true }
+                .fluidAction()
+                .padding(.leading, self.theme.metrics.spacing.sm)
+                .help("Manage cleanup models")
         } notice: {
-            if self.content.isUntrained {
-                self.untrainedNotice
+            if self.content.hasNoListedMatch {
+                self.languageNotice
             }
         } list: {
             ModelPickerListHeader(columns: Self.columns)
@@ -149,9 +182,9 @@ struct CleanupModelPicker: View {
         return notes.isEmpty ? nil : notes.joined(separator: " ")
     }
 
-    private var untrainedNotice: some View {
+    private var languageNotice: some View {
         FluidNoticeBanner(
-            title: "No cleanup model is trained for \(self.content.languageName) yet",
+            title: "No cleanup model lists support for \(self.content.languageName)",
             message: "You can still try one, and it may work well. If it doesn’t, tell us and we’ll work on it."
         ) {
             Button("Send feedback") {
@@ -190,8 +223,8 @@ struct CleanupModelPicker: View {
 
     private func summary(_ model: PrivateAIRegisteredModel, presentation: PrivateAIModelPresentation, isSuggested: Bool) -> String {
         guard isSuggested else { return presentation.useCase }
-        if self.content.isUntrained {
-            return "Not trained for \(self.content.languageName), but it’s the best fit for your Mac, so try it first."
+        if self.content.hasNoListedMatch {
+            return "Fits your Mac. Support for \(self.content.languageName) isn’t listed."
         }
         // The header already shows this Mac's memory, so the reason does not repeat it.
         guard self.memoryBytes != nil else { return "Recommended for \(self.content.languageName)." }
@@ -237,8 +270,8 @@ struct CleanupModelPicker: View {
 
     private func primaryTitle(installed: Bool, needsDownload: Bool) -> String {
         if needsDownload { return "Download again" }
-        let verb = self.content.isUntrained ? "try" : "use"
-        return installed ? (self.content.isUntrained ? "Try this model" : "Use this model") : "Download and \(verb)"
+        let verb = self.content.hasNoListedMatch ? "try" : "use"
+        return installed ? (self.content.hasNoListedMatch ? "Try this model" : "Use this model") : "Download and \(verb)"
     }
 
     private func status(_ text: String) -> some View {

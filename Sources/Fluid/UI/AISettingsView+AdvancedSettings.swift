@@ -512,7 +512,7 @@ extension AIEnhancementSettingsView {
         let models = self.editModeModels(for: providerID)
         if providerID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             FluidManagementRow(title: "Model", detail: "Add an AI provider to use Edit Mode.") {
-                Button("AI Settings") { AppNavigationRouter.shared.request(.aiEnhancements) }
+                Button("Cloud AI Providers") { AppNavigationRouter.shared.request(.cloudProviders) }
                     .fluidGlassAction()
             }
         } else {

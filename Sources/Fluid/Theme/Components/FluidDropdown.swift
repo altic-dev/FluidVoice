@@ -29,14 +29,14 @@ struct FluidDropdownSurface: ViewModifier {
                         .fill(self.theme.palette.elevatedCardBackground)
                         .overlay {
                             RoundedRectangle(cornerRadius: self.cornerRadius, style: .continuous)
-                                .fill(self.theme.palette.accent.opacity(highlighted ? 0.08 : 0))
+                                .fill(self.theme.look.text.opacity(highlighted ? 0.08 : 0))
                         }
                 }
             }
             .overlay {
                 if self.appearance == .standard {
                     RoundedRectangle(cornerRadius: self.cornerRadius, style: .continuous)
-                        .strokeBorder(highlighted ? self.theme.palette.accent.opacity(0.45) : self.theme.palette.cardBorder, lineWidth: 1)
+                        .strokeBorder(highlighted ? self.theme.look.tertiaryText : self.theme.look.edge, lineWidth: 1)
                         .allowsHitTesting(false)
                 }
             }

@@ -46,27 +46,15 @@ extension AIEnhancementSettingsView {
 
     // MARK: - AI Configuration Card
 
-    var aiConfigurationCard: some View {
-        VStack(alignment: .leading, spacing: AISettingsLayout.stylesSectionSpacing) {
-            if PrivateAIProviderFeature.shared.isAvailable {
-                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
-                    FluidIntelligenceLiveSection(
-                        controller: self.privateAIController,
-                        backendID: self.settings.privateAIBackendPreference.rawValue,
-                        isPrimary: self.primaryDefaultProviderID == PrivateAIProviderFeature.shared.providerID,
-                        isVerified: self.isPrivateAIModelVerified(self.privateAIController.selectedPrivateAIModel),
-                        makePrimary: { self.makePrimaryDefaultProvider(PrivateAIProviderFeature.shared.providerID, isPrivateAI: true) }
-                    ) {
-                        self.privateAIManagementSettings(isBusy: self.privateAIController.isBusy)
-                    }
-                    self.addedExternalProvidersSection()
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                self.providerConfigurationContent
-            }
-            Divider()
-            self.editModeSection
+    var cleanupManagementContent: some View {
+        FluidIntelligenceLiveSection(
+            controller: self.privateAIController,
+            backendID: self.settings.privateAIBackendPreference.rawValue,
+            isPrimary: self.primaryDefaultProviderID == PrivateAIProviderFeature.shared.providerID,
+            isVerified: self.isPrivateAIModelVerified(self.privateAIController.selectedPrivateAIModel),
+            makePrimary: { self.makePrimaryDefaultProvider(PrivateAIProviderFeature.shared.providerID, isPrivateAI: true) }
+        ) {
+            self.privateAIManagementSettings(isBusy: self.privateAIController.isBusy)
         }
     }
 
@@ -210,7 +198,7 @@ extension AIEnhancementSettingsView {
         }
     }
 
-    private var providerConfigurationContent: some View {
+    var providerConfigurationContent: some View {
         VStack(alignment: .leading, spacing: 16) {
             self.aiSetupSummaryBar
 
@@ -1873,12 +1861,12 @@ extension AIEnhancementSettingsView {
                         }
                         Divider()
                         FluidManagementRow(title: "Free memory when idle", detail: "Experimental. Unloads the model after a quiet period and reloads it as you start speaking.") {
-                            Picker("Free memory when idle", selection: self.privateAIIdleUnloadBinding) {
+                            FluidDropdownPicker("Free memory when idle", selectedTitle: self.privateAIIdleUnloadBinding.wrappedValue.title, selection: self.privateAIIdleUnloadBinding) {
                                 ForEach(SettingsStore.PrivateAIIdleUnload.allCases) { option in
                                     Text(option.title).tag(option)
                                 }
                             }
-                            .labelsHidden().frame(width: 200)
+                            .fluidDropdownStyle().frame(width: 200)
                         }
                         if self.privateAIShowsBoostRow {
                             Divider()

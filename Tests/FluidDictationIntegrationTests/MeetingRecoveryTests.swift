@@ -766,17 +766,11 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(decoded.displayTitle, "original.wav")
     }
 
-    func testSettingsSheetOnlySaysCloseWhenLeavingDiscardsNothing() {
-        typealias Sheet = MeetingRecordingSettingsSheet
-        XCTAssertEqual(Sheet.dismissTitle(isFirstSetup: false, section: .integrations, hasUnsavedChanges: false), "Close")
-        XCTAssertEqual(
-            Sheet.dismissTitle(isFirstSetup: false, section: .integrations, hasUnsavedChanges: true),
-            "Cancel",
-            "edits made on another tab would be thrown away"
-        )
-        XCTAssertEqual(Sheet.dismissTitle(isFirstSetup: false, section: .recording, hasUnsavedChanges: false), "Cancel")
-        XCTAssertEqual(Sheet.dismissTitle(isFirstSetup: false, section: .automation, hasUnsavedChanges: true), "Cancel")
-        XCTAssertEqual(Sheet.dismissTitle(isFirstSetup: true, section: .integrations, hasUnsavedChanges: false), "Not now")
+    func testFluidMeetSettingsOnlyShowSaveForEditsOrFirstRecordingSetup() {
+        typealias Settings = MeetingRecordingSettings
+        XCTAssertFalse(Settings.showsSaveActions(isFirstSetup: false, hasUnsavedChanges: false))
+        XCTAssertTrue(Settings.showsSaveActions(isFirstSetup: true, hasUnsavedChanges: false))
+        XCTAssertTrue(Settings.showsSaveActions(isFirstSetup: false, hasUnsavedChanges: true))
     }
 
     func testNotesSetupDraftDoesNotPersistDetectionChanges() {
@@ -1037,30 +1031,22 @@ final class MeetingRecoveryTests: XCTestCase {
         let preferences = MeetingUIPreferences()
         let actions = MeetingUIActionRecorder()
         let fixture = self.makeMeetingUISetupFixture()
-        let sections: [(String, MeetingSettingsSection)] = [
-            ("recording", .recording),
-            ("automation", .automation),
-            ("integrations", .integrations),
-        ]
-        for (name, section) in sections {
-            let sheet = MeetingRecordingSettingsSheet(
-                draft: Binding(get: { fixture.draft }, set: { _ in actions.record() }),
-                retentionPolicy: Binding(get: { .days7 }, set: { _ in actions.record() }),
-                applications: fixture.applications,
-                microphones: fixture.microphones,
-                readiness: fixture.readiness,
-                isFirstSetup: false,
-                onRefreshSources: { actions.record() },
-                onOpenMicrophoneSettings: { actions.record() },
-                onOpenScreenRecordingSettings: { actions.record() },
-                onOpenVoiceEngine: { actions.record() },
-                onCancel: { actions.record() },
-                onSave: { actions.record() },
-                initialSection: section
-            )
-            for scheme in [ColorScheme.dark, .light] {
-                try self.renderMeetingUI(sheet, name: "settings-\(name)", width: 820, height: 700, scheme: scheme)
-            }
+        let sheet = MeetingRecordingSettings(
+            draft: Binding(get: { fixture.draft }, set: { _ in actions.record() }),
+            retentionPolicy: Binding(get: { .days7 }, set: { _ in actions.record() }),
+            applications: fixture.applications,
+            microphones: fixture.microphones,
+            readiness: fixture.readiness,
+            isFirstSetup: false,
+            onRefreshSources: { actions.record() },
+            onOpenMicrophoneSettings: { actions.record() },
+            onOpenScreenRecordingSettings: { actions.record() },
+            onOpenVoiceEngine: { actions.record() },
+            onCancel: { actions.record() },
+            onSave: { actions.record(); return true }
+        )
+        for scheme in [ColorScheme.dark, .light] {
+            try self.renderMeetingUI(sheet, name: "fluidmeet-settings", width: 570, height: 700, scheme: scheme)
         }
         XCTAssertEqual(actions.count, 0, "Opening settings sections must not save, request permissions, or write draft bindings")
         XCTAssertEqual(MeetingUIPreferences(), preferences, "Opening settings must not change retention, detection, or audio routing")

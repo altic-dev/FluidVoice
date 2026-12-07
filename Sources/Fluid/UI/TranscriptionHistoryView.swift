@@ -26,6 +26,22 @@ nonisolated enum HistorySelectionRevealPolicy {
     }
 }
 
+nonisolated struct HistoryColumnLayout {
+    static let regularListMinimum: CGFloat = 280
+    let listMinimum: CGFloat
+    let listIdeal: CGFloat
+    let detailMinimum: CGFloat
+
+    init(width: CGFloat) {
+        let divider: CGFloat = 1
+        let regularDetail: CGFloat = 400
+        let compact = width < Self.regularListMinimum + regularDetail + divider
+        self.listMinimum = compact ? 200 : Self.regularListMinimum
+        self.listIdeal = compact ? self.listMinimum : 408
+        self.detailMinimum = min(regularDetail, max(0, width - self.listMinimum - divider))
+    }
+}
+
 struct TranscriptionHistoryView: View {
     @ObservedObject private var historyStore = TranscriptionHistoryStore.shared
     @ObservedObject private var settings = SettingsStore.shared
@@ -73,61 +89,22 @@ struct TranscriptionHistoryView: View {
     }
 
     var body: some View {
-        HSplitView {
-            // MARK: - Left Panel: Entry List
-
-            VStack(spacing: 0) {
-                HStack(spacing: self.theme.metrics.spacing.sm) {
-                    FluidSearchField(text: self.$searchQuery, placeholder: "Search transcriptions...")
-                    FluidDropdownPicker("History filter", selectedTitle: self.pinnedOnly ? "Pinned" : "All", selection: self.$pinnedOnly) {
-                        Text("All").tag(false)
-                        Text("Pinned").tag(true)
+        GeometryReader { geometry in
+            // Preserve the native divider and both panes as the window resizes.
+            let columns = HistoryColumnLayout(width: geometry.size.width)
+            HSplitView {
+                GeometryReader { list in
+                    self.listPanel(compact: list.size.width < HistoryColumnLayout.regularListMinimum)
+                }
+                .frame(minWidth: columns.listMinimum, idealWidth: columns.listIdeal, maxWidth: 480)
+                Group {
+                    if let entry = self.selectedEntry {
+                        self.entryDetailView(entry)
+                    } else {
+                        self.noSelectionView
                     }
-                    .fluidDropdownStyle()
-                    .fixedSize()
                 }
-                .padding(self.theme.metrics.spacing.md)
-
-                if self.historyStore.isLoading {
-                    ProgressView("Loading history…")
-                        .controlSize(.small)
-                        .padding(self.theme.metrics.spacing.md)
-                } else if let error = self.historyStore.persistenceError {
-                    VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                        Label(error, systemImage: "exclamationmark.triangle")
-                            .fluidText(.label)
-                            .foregroundStyle(self.theme.look.text)
-                        Button("Retry saving history") {
-                            self.historyStore.retryPersistence()
-                        }
-                        .fluidAction()
-                    }
-                    .padding(self.theme.metrics.spacing.md)
-                }
-
-                FluidHairline()
-
-                // Entry List
-                if self.filteredEntries.isEmpty {
-                    self.emptyStateView
-                } else {
-                    self.entryListView
-                }
-
-                // Footer with stats and clear button
-                self.footerView
-                    .disabled(self.historyStore.isLoading)
-            }
-            .frame(minWidth: 280, idealWidth: 408, maxWidth: 480)
-
-            // MARK: - Right Panel: Entry Detail
-
-            if let entry = selectedEntry {
-                self.entryDetailView(entry)
-                    .frame(minWidth: 400)
-            } else {
-                self.noSelectionView
-                    .frame(minWidth: 400)
+                .frame(minWidth: columns.detailMinimum)
             }
         }
         .fluidCanvas()
@@ -196,12 +173,57 @@ struct TranscriptionHistoryView: View {
 
     // MARK: - Entry List
 
-    private var entryListView: some View {
+    private func listPanel(compact: Bool) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: self.theme.metrics.spacing.sm) {
+                FluidSearchField(text: self.$searchQuery, placeholder: compact ? "Search" : "Search transcriptions...")
+                FluidDropdownPicker("History filter", selectedTitle: self.pinnedOnly ? "Pinned" : "All", selection: self.$pinnedOnly) {
+                    Text("All").tag(false)
+                    Text("Pinned").tag(true)
+                }
+                .fluidDropdownStyle()
+                .fixedSize()
+            }
+            .padding(self.theme.metrics.spacing.md)
+
+            if self.historyStore.isLoading {
+                ProgressView("Loading history…")
+                    .controlSize(.small)
+                    .padding(self.theme.metrics.spacing.md)
+            } else if let error = self.historyStore.persistenceError {
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .fluidText(.label)
+                        .foregroundStyle(self.theme.look.text)
+                    Button("Retry saving history") {
+                        self.historyStore.retryPersistence()
+                    }
+                    .fluidAction()
+                }
+                .padding(self.theme.metrics.spacing.md)
+            }
+
+            FluidHairline()
+
+            // Entry List
+            if self.filteredEntries.isEmpty {
+                self.emptyStateView
+            } else {
+                self.entryListView(compact: compact)
+            }
+
+            // Footer with stats and clear button
+            self.footerView
+                .disabled(self.historyStore.isLoading)
+        }
+    }
+
+    private func entryListView(compact: Bool) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: self.theme.metrics.spacing.xs) {
                     ForEach(self.filteredEntries) { entry in
-                        self.entryRow(entry)
+                        self.entryRow(entry, compact: compact)
                             .id(entry.id)
                     }
                 }
@@ -256,7 +278,7 @@ struct TranscriptionHistoryView: View {
         }
     }
 
-    private func entryRow(_ entry: TranscriptionHistoryEntry) -> some View {
+    private func entryRow(_ entry: TranscriptionHistoryEntry, compact: Bool) -> some View {
         let isSelected = self.selectedEntryID == entry.id
         let look = self.theme.look
         let isCopied = self.copiedEntryID == entry.id
@@ -298,18 +320,20 @@ struct TranscriptionHistoryView: View {
                                     .accessibilityLabel("AI cleanup failed")
                             }
                             Spacer(minLength: 0)
-                            if self.settings.showHistoryPerformanceMetrics, let speed = entry.aiTokensPerSecond {
-                                Text(TranscriptionHistoryEntry.formattedTokensPerSecond(speed, compact: true))
-                                    .foregroundStyle(look.secondaryText)
-                                    .monospacedDigit()
-                                    .fixedSize()
-                                    .help("AI generation speed, in tokens per second—not total processing time")
-                            }
+                            if !compact { self.speedLabel(entry) }
                         }
                         .fluidText(.label)
                         .foregroundStyle(look.tertiaryText)
-                        .padding(.trailing, 84)
+                        .padding(.trailing, compact ? 0 : 84)
                         .frame(minHeight: 28)
+                        if compact {
+                            HStack {
+                                self.speedLabel(entry)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.trailing, 2 * FluidButtonSize.small.controlHeight + self.theme.metrics.spacing.xs)
+                            .frame(minHeight: FluidButtonSize.small.controlHeight)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
@@ -382,6 +406,17 @@ struct TranscriptionHistoryView: View {
         }
         .padding(self.theme.metrics.spacing.md)
         .contextMenu { self.entryActions(entry) }
+    }
+
+    @ViewBuilder private func speedLabel(_ entry: TranscriptionHistoryEntry) -> some View {
+        if self.settings.showHistoryPerformanceMetrics, let speed = entry.aiTokensPerSecond {
+            Text(TranscriptionHistoryEntry.formattedTokensPerSecond(speed, compact: true))
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
+                .monospacedDigit()
+                .fixedSize()
+                .help("AI generation speed, in tokens per second—not total processing time")
+        }
     }
 
     @ViewBuilder
@@ -540,11 +575,16 @@ struct TranscriptionHistoryView: View {
                     HStack(spacing: spacing.lg) {
                         self.detailHeading(entry)
                         Spacer(minLength: spacing.md)
-                        self.detailActions(entry)
+                        HStack(spacing: spacing.sm) { self.detailButtons(entry) }
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                     VStack(alignment: .leading, spacing: spacing.lg) {
                         self.detailHeading(entry)
-                        self.detailActions(entry)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: spacing.sm) { self.detailButtons(entry) }.fixedSize()
+                            HStack(spacing: spacing.sm) { self.detailButtons(entry, compact: true) }.fixedSize()
+                            FlowLayout(spacing: spacing.sm) { self.detailButtons(entry, compact: true) }
+                        }
                     }
                 }
                 if self.audioEntryID == entry.id {
@@ -630,25 +670,29 @@ struct TranscriptionHistoryView: View {
         return ModelDisplayName.forID(model)
     }
 
-    private func detailActions(_ entry: TranscriptionHistoryEntry) -> some View {
-        HStack(spacing: self.theme.metrics.spacing.sm) {
+    @ViewBuilder private func detailButtons(_ entry: TranscriptionHistoryEntry, compact: Bool = false) -> some View {
+        if compact {
+            Button("Report issue", systemImage: "flag") { self.openFeedbackReport(for: entry) }
+                .labelStyle(.iconOnly)
+                .fluidGlassAction(circular: true)
+                .help("Report issue")
+        } else {
             Button("Report issue") { self.openFeedbackReport(for: entry) }
                 .fluidAction()
-            Button(self.copiedEntryID == entry.id ? "Copied" : "Copy text") { self.copyFinalText(entry) }
-                .fluidAction(.primary)
-                .disabled(entry.clipboardText == nil)
-            if self.hasAudio(entry) {
-                Button(self.audioEntryID == entry.id ? "Close audio" : "Audio") {
-                    self.audioEntryID = self.audioEntryID == entry.id ? nil : entry.id
-                }
-                .fluidAction()
-            }
-            Menu { self.entryActions(entry) } label: { Image(systemName: "ellipsis") }
-                .menuIndicator(.hidden)
-                .fluidGlassAction(circular: true, quiet: true)
-                .accessibilityLabel("Dictation actions")
         }
-        .fixedSize()
+        Button(self.copiedEntryID == entry.id ? "Copied" : "Copy text") { self.copyFinalText(entry) }
+            .fluidAction(.primary)
+            .disabled(entry.clipboardText == nil)
+        if self.hasAudio(entry) {
+            Button(self.audioEntryID == entry.id ? "Close audio" : "Audio") {
+                self.audioEntryID = self.audioEntryID == entry.id ? nil : entry.id
+            }
+            .fluidAction()
+        }
+        Menu { self.entryActions(entry) } label: { Image(systemName: "ellipsis") }
+            .menuIndicator(.hidden)
+            .fluidGlassAction(circular: true, quiet: true)
+            .accessibilityLabel("Dictation actions")
     }
 
     private func metadataItem(label: String, value: String) -> some View {

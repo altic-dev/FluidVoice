@@ -163,3 +163,29 @@ extension MeetingSession {
         if declined { self.calendarLinkDeclined = true }
     }
 }
+
+/// Only the fields displayed before a recording. No attendee names or invitation body leave the query.
+nonisolated struct MeetingInviteSummary: Equatable, Identifiable {
+    let id: String
+    let title: String
+    let start: Date
+    let end: Date
+
+    init(_ event: MeetingCalendarEvent) {
+        self.init(id: event.id, title: event.title, start: event.start, end: event.end)
+    }
+
+    init(id: String, title: String, start: Date, end: Date) {
+        self.id = id
+        self.title = title
+        self.start = start
+        self.end = end
+    }
+
+    static func upcoming(_ invites: [Self], at now: Date) -> [Self] {
+        var seen = Set<String>()
+        return Array(invites.filter { $0.end > now && $0.end > $0.start }
+            .sorted { ($0.start, $0.title, $0.id) < ($1.start, $1.title, $1.id) }
+            .filter { seen.insert($0.id).inserted }.prefix(3))
+    }
+}

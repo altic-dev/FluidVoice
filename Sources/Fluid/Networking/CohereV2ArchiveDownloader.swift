@@ -24,7 +24,7 @@ nonisolated enum CohereV2ArchiveDownloader {
             case .incompleteModel:
                 return "The voice model archive is incomplete."
             case .targetExists:
-                return "A different or incomplete voice model is already cached. Delete this model in Voice Engine settings, then download it again."
+                return "A different or incomplete voice model is already cached. Delete this model in Speech & AI, then download it again."
             case .insufficientSpace:
                 return "There is not enough free disk space to safely install this voice model. Free some space and try again."
             case .capacityUnavailable:

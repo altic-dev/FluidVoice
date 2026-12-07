@@ -62,6 +62,7 @@ struct DictionaryHomeList<CustomWords: View>: View {
             self.header
             self.content
         }
+        .frame(maxWidth: FluidPageLayout.Width.reading.maximum)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .fluidCanvas()
         .alert("Remove word?", isPresented: Binding(
@@ -244,10 +245,6 @@ private struct DictionaryHomeRow: View {
         CGFloat(Self.visibleTriggerLimit) * (DictionaryTriggerChip.maximumWidth + self.theme.metrics.spacing.sm) + self.theme.metrics.spacing.xxl
     }
 
-    private var hiddenTriggerCount: Int {
-        max(0, self.entry.triggers.count - Self.visibleTriggerLimit)
-    }
-
     private var accessibilitySummary: String {
         let base = self.entry.triggers.isEmpty
             ? "\(self.entry.replacement), learned from your voice"
@@ -294,6 +291,7 @@ private struct DictionaryHomeRow: View {
             .fluidSelectableRow(isSelected: false, cornerRadius: self.theme.metrics.corners.md)
             .accessibilityLabel(self.accessibilitySummary)
             .accessibilityHint("Opens the word for editing")
+            .accessibilityAction(named: "Remove word", self.onDelete)
 
             Button(action: self.onDelete) {
                 Image(systemName: "trash")
@@ -302,7 +300,10 @@ private struct DictionaryHomeRow: View {
                     .contentShape(Rectangle())
             }
             .fluidSelectableRow(isSelected: false, cornerRadius: self.theme.metrics.corners.md, fillsWidth: false)
-            .foregroundStyle(self.highlighted ? self.theme.palette.primaryText : self.theme.palette.secondaryText)
+            .foregroundStyle(self.theme.palette.primaryText)
+            .opacity(self.highlighted ? 1 : 0)
+            .disabled(!self.highlighted)
+            .accessibilityHidden(!self.highlighted)
             .accessibilityLabel("Remove \(self.entry.replacement)")
             .padding(.trailing, self.theme.metrics.spacing.sm)
         }
@@ -311,6 +312,7 @@ private struct DictionaryHomeRow: View {
                 .fill(self.highlighted ? self.theme.palette.primaryText.opacity(0.06) : .clear)
                 .allowsHitTesting(false)
         }
+        .contentShape(Rectangle())
         .onHover { self.isHovered = $0 && self.isEnabled }
         .onDisappear { self.isHovered = false }
     }
@@ -323,15 +325,23 @@ private struct DictionaryHomeRow: View {
                 .foregroundStyle(self.theme.palette.tertiaryText)
                 .lineLimit(1)
         } else {
-            HStack(spacing: 6) {
-                ForEach(Array(self.entry.triggers.prefix(Self.visibleTriggerLimit).enumerated()), id: \.offset) { _, trigger in
-                    DictionaryTriggerChip(text: trigger)
-                }
-                if self.hiddenTriggerCount > 0 {
-                    Text("+\(self.hiddenTriggerCount)")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.tertiaryText)
-                }
+            ViewThatFits(in: .horizontal) {
+                self.spellings(limit: Self.visibleTriggerLimit)
+                self.spellings(limit: 1)
+            }
+        }
+    }
+
+    private func spellings(limit: Int) -> some View {
+        HStack(spacing: self.theme.metrics.spacing.sm) {
+            ForEach(Array(self.entry.triggers.prefix(limit).enumerated()), id: \.offset) { _, trigger in
+                DictionaryTriggerChip(text: trigger)
+            }
+            if self.entry.triggers.count > limit {
+                Text("+\(self.entry.triggers.count - limit)")
+                    .font(self.theme.typography.caption)
+                    .foregroundStyle(self.theme.palette.tertiaryText)
+                    .fixedSize()
             }
         }
     }

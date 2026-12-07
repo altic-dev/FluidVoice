@@ -13,6 +13,7 @@ import SwiftUI
 enum SettingsSearchTarget: Hashable {
     case general
     case fluidMeet
+    case meetingIntegrations
     case launchAtStartup
     case showWindowAtLogin
     case dockVisibility
@@ -77,7 +78,7 @@ enum SettingsSearchTarget: Hashable {
 
     var section: SettingsSection {
         switch self {
-        case .fluidMeet:
+        case .fluidMeet, .meetingIntegrations:
             return .fluidMeet
 
         case .general,

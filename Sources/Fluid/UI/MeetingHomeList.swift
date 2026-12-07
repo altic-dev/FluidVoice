@@ -28,7 +28,7 @@ struct MeetingHomeList: View {
     @State private var renameSessionID: MeetingSessionID?
     @State private var renameDraft = ""
     @State private var searchText = ""
-    @StateObject private var calendarConnection = MeetingCalendarConnection()
+    @ObservedObject private var calendarConnection = MeetingCalendarConnection.shared
 
     @Environment(\.theme) private var theme
 
@@ -122,18 +122,13 @@ struct MeetingHomeList: View {
     }
 
     private var titleRow: some View {
-        HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
-            MeetingDocumentTitle(title: "Meetings")
-            Text("\(self.sessions.count)")
-                .font(self.theme.typography.badge)
-                .foregroundStyle(self.theme.palette.secondaryText)
-            Spacer()
+        MeetingListHeader(title: "Meetings", count: self.sessions.count) {
             FluidGlassControlGroup {
                 HStack(spacing: self.theme.metrics.spacing.sm) {
                     Button(action: self.actions.startRecording) {
                         Label("Start recording", systemImage: "record.circle")
                     }
-                    .meetingGlassAction(prominent: true, spacious: true)
+                    .meetingGlassAction(prominent: true)
                     .disabled(!self.canStartRecording)
                     .keyboardShortcut("n", modifiers: .command)
 

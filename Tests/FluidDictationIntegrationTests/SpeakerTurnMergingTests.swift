@@ -1,6 +1,7 @@
 import CoreMedia
 @testable import FluidVoice_Debug
 import Foundation
+import SwiftUI
 import XCTest
 
 #if arch(arm64)
@@ -2823,6 +2824,85 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
                 result.append(state)
             }
         }
+    }
+}
+
+@MainActor
+final class MeetingCalendarConnectionTests: XCTestCase {
+    func testCalendarChooserShowsBundledProviderIconsAtTheSameSize() throws {
+        for name in ["AppleCalendar", "GoogleCalendar", "MicrosoftOutlook"] {
+            let icon = try XCTUnwrap(NSImage(named: name), name)
+            XCTAssertEqual(icon.size, NSSize(width: 28, height: 28), name)
+        }
+
+        let provider = FakeCalendarProvider(events: [])
+        let connection = MeetingCalendarConnection(provider: provider)
+        for scheme in [ColorScheme.light, .dark] {
+            let sheet = MeetingCalendarProviderSheet(connection: connection)
+                .environment(\.theme, scheme == .dark ? .dark : .light)
+                .environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: sheet)
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.nsImage)
+            XCTAssertLessThanOrEqual(image.size.width, 800)
+            XCTAssertLessThanOrEqual(image.size.height, 500)
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "Calendar providers - \(scheme)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        XCTAssertEqual(provider.readCount, 0)
+    }
+
+    func testUpcomingMeetingsFitInNarrowAndWidePanes() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let titles = ["Design review", "A longer meeting title that needs to wrap on a narrow screen", "Friday planning"]
+        let invites = titles.enumerated().map { index, title in
+            MeetingInviteSummary(id: String(index), title: title, start: start, end: start.addingTimeInterval(3600))
+        }
+        for (width, scheme) in [(CGFloat(340), ColorScheme.dark), (CGFloat(780), ColorScheme.light)] {
+            for items in [invites, []] {
+                let card = MeetingUpcomingMeetingsContent(invites: items, isLoading: false)
+                    .environment(\.theme, scheme == .dark ? .dark : .light)
+                    .environment(\.colorScheme, scheme)
+                    .frame(width: width)
+                let renderer = ImageRenderer(content: card)
+                renderer.scale = 2
+                let image = try XCTUnwrap(renderer.nsImage)
+                XCTAssertEqual(image.size.width, width)
+                XCTAssertLessThan(image.size.height, 240)
+                let attachment = XCTAttachment(image: image)
+                attachment.name = "Upcoming-\(scheme)-\(items.count)"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+        }
+    }
+
+    func testShowingOptionsPreservesSettingsUntilAppleIsChosen() async {
+        let settings = SettingsStore.shared
+        let previous = (settings.meetingCalendarEnabled, settings.meetingCalendarPromptDismissed)
+        defer {
+            settings.meetingCalendarEnabled = previous.0
+            settings.meetingCalendarPromptDismissed = previous.1
+        }
+        settings.meetingCalendarEnabled = false
+        settings.meetingCalendarPromptDismissed = false
+        let provider = FakeCalendarProvider(events: [])
+        let connection = MeetingCalendarConnection(provider: provider, settings: settings)
+        await connection.refresh()
+        XCTAssertTrue(MeetingCalendarConnectBanner.isShown(connection: connection, settings: settings))
+        XCTAssertFalse(settings.meetingCalendarEnabled)
+        XCTAssertEqual(provider.readCount, 0)
+        await connection.connect()
+        XCTAssertTrue(connection.isConnected)
+        XCTAssertFalse(MeetingCalendarConnectBanner.isShown(connection: connection, settings: settings))
+        XCTAssertEqual(provider.readCount, 0)
+
+        connection.disconnect()
+        XCTAssertTrue(MeetingCalendarConnectBanner.isShown(connection: connection, settings: settings))
+        settings.meetingCalendarPromptDismissed = true
+        XCTAssertFalse(MeetingCalendarConnectBanner.isShown(connection: connection, settings: settings))
     }
 }
 

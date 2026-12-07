@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 struct MeetingCalendarSettings: View {
     @ObservedObject private var settings = SettingsStore.shared
-    @StateObject private var connection = MeetingCalendarConnection()
+    @ObservedObject private var connection = MeetingCalendarConnection.shared
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion

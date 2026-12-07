@@ -7015,7 +7015,7 @@ final class ASRService: ObservableObject {
                 NSLocalizedDescriptionKey: "Another model operation is already in progress. Try deleting again when it finishes.",
             ])
         }
-        guard !model.usesAppleLogo, model != .qwen3Asr else {
+        guard model.canRemoveDownloadedFiles else {
             throw NSError(domain: "ASRService", code: -2003, userInfo: [
                 NSLocalizedDescriptionKey: "This model cannot be deleted from FluidVoice.",
             ])

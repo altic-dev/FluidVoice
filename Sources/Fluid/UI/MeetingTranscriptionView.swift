@@ -252,6 +252,8 @@ struct MeetingTranscriptionView: View {
     @ObservedObject private var appServices = AppServices.shared
     @ObservedObject private var summaryActivity = MeetingSummaryActivityCoordinator.shared
     let onOpenVoiceEngine: () -> Void
+    let onOpenSettings: (MeetingSettingsSection) -> Void
+    let isSettingsEditor: Bool
     let resumingSummarySessionID: MeetingSessionID?
 
     @Environment(\.theme) private var theme
@@ -259,12 +261,10 @@ struct MeetingTranscriptionView: View {
 
     @State private var setupDraft: MeetingTranscriptionSetupDraft
     @State private var setupDraftBeforeEditing: MeetingTranscriptionSetupDraft
+    @State private var didLoadSettingsSources = false
     @State private var pendingBackupSetupRefresh = false
     @State private var pendingSourceChoiceRefresh = false
     @State private var cachedSystemDefaultMicrophoneUID: String?
-    @State private var isShowingMeetingSettings: Bool
-    /// Which tab the settings sheet opens on; set just before it is shown.
-    @State private var meetingSettingsInitialSection: MeetingSettingsSection = .recording
     @State private var applications: [MeetingApplicationOption] = []
     @State private var microphones: [MeetingMicrophoneOption] = []
     @State private var isRefreshingSources = false
@@ -296,7 +296,9 @@ struct MeetingTranscriptionView: View {
         historySnapshot: MeetingHistorySnapshot,
         requestedRoute: Binding<MeetingRoute?> = .constant(nil),
         resumingSummarySessionID: MeetingSessionID? = nil,
-        onOpenVoiceEngine: @escaping () -> Void
+        onOpenVoiceEngine: @escaping () -> Void,
+        onOpenSettings: @escaping (MeetingSettingsSection) -> Void,
+        isSettingsEditor: Bool = false
     ) {
         self.coordinator = coordinator
         self.asrService = asrService
@@ -310,6 +312,8 @@ struct MeetingTranscriptionView: View {
         self._requestedRoute = requestedRoute
         self.resumingSummarySessionID = resumingSummarySessionID
         self.onOpenVoiceEngine = onOpenVoiceEngine
+        self.onOpenSettings = onOpenSettings
+        self.isSettingsEditor = isSettingsEditor
         if let resumingSummarySessionID, coordinator.state != .completed(resumingSummarySessionID) {
             self._route = State(initialValue: .meeting(resumingSummarySessionID))
         } else {
@@ -319,13 +323,20 @@ struct MeetingTranscriptionView: View {
         let initialDraft = MeetingTranscriptionSetupDraft(settings: .shared)
         self._setupDraft = State(initialValue: initialDraft)
         self._setupDraftBeforeEditing = State(initialValue: initialDraft)
-        self._isShowingMeetingSettings = State(initialValue: false)
     }
 
     var body: some View {
+        if self.isSettingsEditor {
+            self.settingsEditor()
+        } else {
+            self.workspace
+        }
+    }
+
+    private var workspace: some View {
         let screen = self.screen
         let isShowingHome = if case .home = screen { true } else { false }
-        ZStack {
+        return ZStack {
             switch screen {
             case .home:
                 self.homeList
@@ -354,7 +365,9 @@ struct MeetingTranscriptionView: View {
         .animation(self.pageAnimation, value: isShowingHome)
         .background(self.theme.palette.contentBackground)
         .clipped()
-        .onFluidPagePresented { MeetingDiarizationModelStore.shared.prepareInBackground() }
+        .onFluidPagePresented {
+            MeetingDiarizationModelStore.shared.prepareInBackground()
+        }
         .task { await self.refreshPageData() }
         .task(id: self.requestedRoute) {
             guard let requestedRoute = self.requestedRoute else { return }
@@ -378,6 +391,11 @@ struct MeetingTranscriptionView: View {
         .onReceive(NotificationCenter.default.publisher(for: .settingsBackupDidRestore)) { _ in
             self.pendingBackupSetupRefresh = true
             self.applyPendingBackupSetupRefresh()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .meetingRecordingSetupDidSave)) { _ in
+            self.pendingBackupSetupRefresh = true
+            self.applyPendingBackupSetupRefresh()
+            Task { await self.refreshModelReadiness() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .meetingRecordingSourceChoiceDidChange)) { _ in
             self.pendingSourceChoiceRefresh = true
@@ -421,26 +439,6 @@ struct MeetingTranscriptionView: View {
                 await self.loadMeetingHistory()
                 await sources
             }
-        }
-        .sheet(isPresented: self.$isShowingMeetingSettings) {
-            MeetingRecordingSettingsSheet(
-                draft: self.$setupDraft,
-                retentionPolicy: self.$draftMeetingAudioRetentionPolicy,
-                applications: self.applications,
-                microphones: self.microphones,
-                readiness: self.readiness,
-                isFirstSetup: !SettingsStore.shared.meetingRecordingDefaults.isConfigured,
-                onRefreshSources: self.refreshSourcesFromUserAction,
-                onOpenMicrophoneSettings: { Self.openMicrophoneSettings() },
-                onOpenScreenRecordingSettings: { self.openScreenRecordingSettings() },
-                onOpenVoiceEngine: self.onOpenVoiceEngine,
-                onCancel: self.cancelMeetingSettings,
-                onSave: self.saveMeetingSettings,
-                onModelImported: { Task { await self.refreshModelReadiness() } },
-                initialSection: self.meetingSettingsInitialSection
-            )
-            .background(FluidSheetOutsideDismiss(onCancel: self.cancelMeetingSettings))
-            .interactiveDismissDisabled()
         }
         .alert(
             "Delete Meeting?",
@@ -748,7 +746,7 @@ struct MeetingTranscriptionView: View {
 
     @MainActor
     private func refreshSources(requestPermissions: Bool) async {
-        guard !self.isRefreshingSources else { return }
+        guard SettingsStore.shared.fluidMeetEnabled, !self.isRefreshingSources else { return }
         self.isRefreshingSources = true
         await self.refreshModelReadiness()
         self.refreshCachedReadiness()
@@ -1344,11 +1342,11 @@ struct MeetingTranscriptionView: View {
         }
     }
 
-    /// Restore updates future setup only; a running meeting and an open editing sheet
-    /// keep their draft until the existing activity/dismissal events reach a safe point.
+    /// Restore updates future setup only; a running meeting
+    /// keeps its draft until the existing activity/dismissal events reach a safe point.
     private var canRefreshSetupAfterBackupRestore: Bool {
         self.coordinator.isQuiescent && !self.isStarting && !self.isStopping &&
-            !self.isRetrying && !self.isRefreshingSources && !self.isShowingMeetingSettings
+            !self.isRetrying && !self.isRefreshingSources
     }
 
     /// Refresh only the future app choice. An open sheet or active capture keeps
@@ -1369,6 +1367,10 @@ struct MeetingTranscriptionView: View {
     private func applyPendingBackupSetupRefresh() {
         guard self.pendingBackupSetupRefresh, self.canRefreshSetupAfterBackupRestore else { return }
         self.pendingBackupSetupRefresh = false
+        self.loadSavedSetup()
+    }
+
+    private func loadSavedSetup() {
         var restoredDraft = MeetingTranscriptionSetupDraft(settings: .shared)
         if self.setupDraft.titleWasEdited {
             restoredDraft.title = self.setupDraft.title
@@ -1387,30 +1389,72 @@ struct MeetingTranscriptionView: View {
 
     private func finishRestoredMeetingSettingsIfPending() -> Bool {
         guard self.pendingBackupSetupRefresh else { return false }
-        // A backup imported in another window supersedes this older sheet. Closing
-        // it must not write its stale language/mode over the restored preferences.
-        self.isShowingMeetingSettings = false
-        self.applyPendingBackupSetupRefresh()
+        // A restored backup supersedes the recording preferences currently being edited.
+        self.pendingBackupSetupRefresh = false
+        self.loadSavedSetup()
+        self.actionErrorMessage = "Settings were restored from a backup. Review them before saving."
         return true
     }
 
-    /// Opens FluidMeet settings on the Integrations tab, from a meeting's More menu.
+    private func settingsEditor() -> some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
+            if let actionErrorMessage {
+                Text(actionErrorMessage)
+                    .font(self.theme.typography.bodySmall)
+                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if self.didLoadSettingsSources {
+                self.recordingSettings
+            } else {
+                ProgressView("Loading FluidMeet settings")
+            }
+        }
+        .task {
+            guard !self.didLoadSettingsSources else { return }
+            await self.refreshSources(requestPermissions: false)
+            guard !Task.isCancelled else { return }
+            self.setupDraftBeforeEditing = self.setupDraft
+            self.didLoadSettingsSources = true
+        }
+        .onChange(of: self.setupDraft.mode) { _, _ in
+            Task { await self.refreshSources(requestPermissions: false) }
+        }
+        .onChange(of: self.setupDraft.usesAutomaticApplication) { _, automatic in
+            if automatic { self.selectPreferredApplication(from: self.applications.map(\.identity)) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await self.refreshSources(requestPermissions: false) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .settingsBackupDidRestore)) { _ in
+            self.pendingBackupSetupRefresh = true
+        }
+    }
+
+    private var recordingSettings: some View {
+        MeetingRecordingSettings(
+            draft: self.$setupDraft,
+            retentionPolicy: self.$draftMeetingAudioRetentionPolicy,
+            applications: self.applications,
+            microphones: self.microphones,
+            readiness: self.readiness,
+            isFirstSetup: !SettingsStore.shared.meetingRecordingDefaults.isConfigured,
+            onRefreshSources: self.refreshSourcesFromUserAction,
+            onOpenMicrophoneSettings: { Self.openMicrophoneSettings() },
+            onOpenScreenRecordingSettings: { self.openScreenRecordingSettings() },
+            onOpenVoiceEngine: self.onOpenVoiceEngine,
+            onCancel: self.cancelMeetingSettings,
+            onSave: self.saveMeetingSettings,
+            onModelImported: { Task { await self.refreshModelReadiness() } }
+        )
+    }
+
     private func openMeetingIntegrations() {
-        self.openMeetingSettings(section: .integrations)
+        self.onOpenSettings(.integrations)
     }
 
     private func openMeetingSettings() {
-        self.openMeetingSettings(section: .recording)
-    }
-
-    private func openMeetingSettings(section: MeetingSettingsSection) {
-        self.meetingSettingsInitialSection = section
-        self.setupDraft.autoDetectEnabled = SettingsStore.shared.meetingAutoDetectEnabled
-        self.setupDraft.browserDetectionEnabled = SettingsStore.shared.meetingAutoDetectBrowserEnabled
-        self.setupDraft.applicationSelectionWasEdited = false
-        self.setupDraftBeforeEditing = self.setupDraft
-        self.draftMeetingAudioRetentionPolicy = SettingsStore.shared.meetingAudioRetentionPolicy
-        self.isShowingMeetingSettings = true
+        self.onOpenSettings(.recording)
     }
 
     private func repairRecordingSetup() {
@@ -1427,15 +1471,14 @@ struct MeetingTranscriptionView: View {
         if self.finishRestoredMeetingSettingsIfPending() { return }
         self.setupDraft = self.setupDraftBeforeEditing
         self.draftMeetingAudioRetentionPolicy = SettingsStore.shared.meetingAudioRetentionPolicy
-        self.isShowingMeetingSettings = false
         Task { await self.refreshSources(requestPermissions: false) }
     }
 
-    private func saveMeetingSettings() {
-        if self.finishRestoredMeetingSettingsIfPending() { return }
+    private func saveMeetingSettings() -> Bool {
+        guard SettingsStore.shared.fluidMeetEnabled, !self.finishRestoredMeetingSettingsIfPending() else { return false }
         guard let microphone = self.microphones.first(where: { $0.id == self.setupDraft.selectedMicrophoneID }) else {
             self.actionErrorMessage = "Choose an available microphone before saving."
-            return
+            return false
         }
 
         // Save only the explicitly chosen app; automatic suggestions stay temporary.
@@ -1445,7 +1488,7 @@ struct MeetingTranscriptionView: View {
            self.setupDraft.mode == .onlineCall, !self.setupDraft.usesAutomaticApplication, application == nil
         {
             self.actionErrorMessage = "Choose an available audio source or Automatic before saving."
-            return
+            return false
         }
 
         // A source chosen elsewhere while this sheet is open wins unless this sheet edited it.
@@ -1464,8 +1507,8 @@ struct MeetingTranscriptionView: View {
         settings.saveMeetingRecordingSource(defaults, recentApplication: recentApplication)
 
         let previousRetentionPolicy = settings.meetingAudioRetentionPolicy
-        // A detection prompt can change these preferences while this sheet is open.
-        // Only save switches that were changed in this sheet.
+        // A detection prompt can change these preferences while Settings is open.
+        // Save only switches changed in the current settings visit.
         if self.setupDraft.autoDetectEnabled != self.setupDraftBeforeEditing.autoDetectEnabled {
             settings.meetingAutoDetectEnabled = self.setupDraft.autoDetectEnabled
         }
@@ -1473,6 +1516,7 @@ struct MeetingTranscriptionView: View {
             settings.meetingAutoDetectBrowserEnabled = self.setupDraft.browserDetectionEnabled
         }
         settings.meetingAudioRetentionPolicy = self.draftMeetingAudioRetentionPolicy
+        NotificationCenter.default.post(name: .meetingRecordingSetupDidSave, object: nil)
         if previousRetentionPolicy != self.draftMeetingAudioRetentionPolicy {
             Task { await self.coordinator.sweepExpiredAudio() }
         }
@@ -1480,11 +1524,11 @@ struct MeetingTranscriptionView: View {
         self.setupDraft.applicationSelectionWasEdited = false
         self.setupDraftBeforeEditing = self.setupDraft
         self.actionErrorMessage = nil
-        self.isShowingMeetingSettings = false
         self.selectPreferredApplication(from: self.applications.map(\.identity))
-        // Import is applied immediately inside the sheet; Save must rediscover the installed
+        // Import is applied immediately inside Settings; Save must rediscover the installed
         // model even when no source selection changed and no app-activation event follows.
         Task { await self.refreshSources(requestPermissions: false) }
+        return true
     }
 
     private func copyTranscript(_ session: MeetingSession, includeEchoes: Bool) {
@@ -2192,4 +2236,8 @@ private struct MeetingHomeStatus: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(self.title). \(self.detail)")
     }
+}
+
+private extension Notification.Name {
+    static let meetingRecordingSetupDidSave = Self("MeetingRecordingSetupDidSave")
 }

@@ -2,12 +2,13 @@ import SwiftUI
 
 struct AIEnhancementSettingsView: View {
     enum Content {
-        case settings
+        case cleanupManagement
         case cloudProviders
         case cleanupStyles
+        case editMode
     }
 
-    var content = Content.settings
+    let content: Content
     @ObservedObject var viewModel: AIEnhancementSettingsViewModel
     @ObservedObject var privateAIController: PrivateAISettingsController
     @ObservedObject var settings: SettingsStore
@@ -32,11 +33,7 @@ struct AIEnhancementSettingsView: View {
     var body: some View {
         self.configurationContent
             .onAppear {
-                let didReload = self.viewModel.onAppear()
-                guard self.content == .settings else { return }
-                if didReload { self.privateAIController.synchronizeSelection() }
-                self.privateAIController.refreshPrivateAILoadState()
-                self.privateAIController.refreshPrivateAIModelUpdateStatus(self.privateAIController.selectedPrivateAIModel)
+                self.viewModel.onAppear()
             }
             .onChange(of: self.viewModel.connectionStatus) { oldValue, newValue in
                 if oldValue == .success && newValue != .success {
@@ -84,12 +81,18 @@ struct AIEnhancementSettingsView: View {
     @ViewBuilder
     private var configurationContent: some View {
         switch self.content {
-        case .settings:
-            self.aiConfigurationCard
+        case .cleanupManagement:
+            self.cleanupManagementContent
         case .cloudProviders:
-            self.addedExternalProvidersSection(title: "Cloud AI Providers")
+            if PrivateAIProviderFeature.shared.isAvailable {
+                self.addedExternalProvidersSection(title: "Cloud AI Providers")
+            } else {
+                self.providerConfigurationContent
+            }
         case .cleanupStyles:
             self.advancedSettingsCard
+        case .editMode:
+            self.editModeSection
         }
     }
 }

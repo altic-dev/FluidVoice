@@ -145,8 +145,8 @@ struct ReleaseHighlightsPresenter: ViewModifier {
             switch destination {
             case .meetings: self.onExplore(.meetingTranscription)
             case .dashboard: self.onExplore(.welcome)
-            case .aiProviders: self.onExplore(.aiEnhancements)
-            case .voiceEngine: self.onExplore(.voiceEngine)
+            case .aiProviders: self.onExplore(.models)
+            case .voiceEngine: AppNavigationRouter.shared.request(.speechModel)
             }
         } else if result == false {
             self.presentIfNeeded()

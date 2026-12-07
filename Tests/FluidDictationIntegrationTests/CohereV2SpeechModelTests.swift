@@ -4,6 +4,19 @@ import XCTest
 
 @MainActor
 final class CohereV2SpeechModelTests: XCTestCase {
+    func testPublicArchivesMatchTheirVariantAndFitTheDownloader() throws {
+        for model in CohereV2SpeechModelCatalog.descriptors {
+            let url = try XCTUnwrap(model.archiveURL)
+            XCTAssertEqual(url.scheme, "https")
+            XCTAssertEqual(url.host, SpeechModelFeed.host)
+            XCTAssertEqual(url.path, "/cohere/v2/\(model.folderName).tar")
+            XCTAssertEqual(model.expectedDownloadBytes, model.variant == .standard ? 1_530_961_920 : 402_995_200)
+            XCTAssertLessThanOrEqual(model.expectedDownloadBytes, CohereV2SpeechModelCatalog.maximumArchiveBytes)
+            XCTAssertNotNil(model.archiveSHA256?.range(of: "^[0-9a-f]{64}$", options: .regularExpression))
+        }
+        XCTAssertNotEqual(CohereV2SpeechModelCatalog.standard.archiveSHA256, CohereV2SpeechModelCatalog.nano.archiveSHA256)
+    }
+
     func testCohereV2DescriptorsAndSettingsMetadataStaySeparateFromCohereV1() throws {
         let v2 = SettingsStore.SpeechModel.cohereV2
         let nano = SettingsStore.SpeechModel.cohereV2Nano

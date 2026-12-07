@@ -122,7 +122,7 @@ struct MeetingSummaryView: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 if !self.catalog.isEmpty {
-                    Button("Manage providers") { AppNavigationRouter.shared.request(.aiEnhancements) }
+                    Button("Manage providers") { AppNavigationRouter.shared.request(.cloudProviders) }
                         .buttonStyle(.link)
                         .disabled(self.busy)
                 }
@@ -184,11 +184,11 @@ struct MeetingSummaryView: View {
 
     private var setupPrompt: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            Text("Summaries use a provider from AI Settings. Add and verify one to summarize this meeting.")
+            Text("Summaries use a provider from Speech & AI. Add and verify one to summarize this meeting.")
                 .font(self.theme.typography.bodySmall)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Set up a provider", systemImage: "gearshape") { AppNavigationRouter.shared.request(.aiEnhancements) }
+            Button("Set up a provider", systemImage: "gearshape") { AppNavigationRouter.shared.request(.cloudProviders) }
                 .fluidGlassAction(prominent: true)
         }
     }

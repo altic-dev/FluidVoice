@@ -70,44 +70,41 @@ final class ModelPickerTests: XCTestCase {
 
     // MARK: - Speech list
 
+    func testBuiltInAndUnmanagedSpeechModelsCannotBeRemoved() {
+        XCTAssertFalse(SettingsStore.SpeechModel.appleSpeech.canRemoveDownloadedFiles)
+        XCTAssertFalse(SettingsStore.SpeechModel.appleSpeechAnalyzer.canRemoveDownloadedFiles)
+        XCTAssertFalse(SettingsStore.SpeechModel.qwen3Asr.canRemoveDownloadedFiles)
+        XCTAssertTrue(SettingsStore.SpeechModel.whisperSmall.canRemoveDownloadedFiles)
+        XCTAssertTrue(SettingsStore.SpeechModel.cohereTranscribeSixBit.canRemoveDownloadedFiles)
+    }
+
     func testSpeechListPutsTheRecommendationFirstAndListsEachModelOnce() {
         let all = SettingsStore.SpeechModel.allCases
         let japanese = SpeechModelPickerContent(languageID: "ja", memoryBytes: 16 * self.gib, availableModels: all)
         XCTAssertEqual(japanese.recommended, .qwen3Asr17B)
-        XCTAssertEqual(japanese.routes.first?.model, .qwen3Asr17B)
-        XCTAssertEqual(Set(japanese.unsupportedFluidModels), [.fluidParakeetPro, .fluidParakeetMini, .fluidParakeetPico])
-        XCTAssertEqual(japanese.routes.count, Set(japanese.routes.map(\.model)).count)
-
+        XCTAssertEqual(japanese.models.first, .qwen3Asr17B)
+        XCTAssertTrue(japanese.models.contains(.fluidParakeetPro))
+        XCTAssertEqual(japanese.models.count, Set(japanese.models).count)
         let english = SpeechModelPickerContent(languageID: "en", memoryBytes: 16 * self.gib, availableModels: all)
-        XCTAssertEqual(english.routes.first?.model, .fluidParakeetPro)
-        XCTAssertTrue(english.unsupportedFluidModels.isEmpty)
+        XCTAssertEqual(english.models.first, .fluidParakeetPro)
+        XCTAssertEqual(Set(english.models), Set(japanese.models))
         XCTAssertEqual(SpeechModelPickerContent(languageID: "en", memoryBytes: 8 * self.gib, availableModels: all).recommended, .fluidParakeetMini)
     }
 
-    func testCoherePickerRoutesBindEachVariantToTheChosenLanguage() throws {
-        let settings = SettingsStore.shared
-        let savedLanguage = settings.onboardingSelectedLanguageID
-        let saved = (settings.selectedSpeechModel, settings.selectedCohereLanguage, settings.selectedCohereV2Language)
-        defer {
-            settings.selectedSpeechModel = saved.0
-            settings.selectedCohereLanguage = saved.1
-            settings.selectedCohereV2Language = saved.2
-            settings.onboardingSelectedLanguageID = savedLanguage
-        }
-        let models: [SettingsStore.SpeechModel] = [.cohereV2, .cohereV2Nano, .whisperSmall]
-        let japanese = SpeechModelPickerContent(languageID: "ja", memoryBytes: nil, availableModels: models)
-        let tamil = SpeechModelPickerContent(languageID: "ta", memoryBytes: nil, availableModels: models)
-        XCTAssertFalse(tamil.routes.contains { $0.model.isCohereV2Model })
-        for model in [SettingsStore.SpeechModel.cohereV2, .cohereV2Nano] {
-            let routes = japanese.routes.filter { $0.model == model }
-            XCTAssertEqual(routes.count, 1)
-            let route = try XCTUnwrap(routes.first)
-            VoiceEngineLanguageCatalog.apply(route, to: settings)
-            XCTAssertEqual(settings.selectedSpeechModel, model)
-            XCTAssertEqual(settings.selectedCohereV2Language, .japanese)
-            XCTAssertEqual(settings.selectedCohereLanguage, saved.1)
-            XCTAssertTrue(SpeechModelPickerContent.isInUse(route, settings: settings))
-        }
+    func testLanguageMenuOffersOnlyChoicesTheSelectedModelCanApply() async {
+        let old = await VoiceEngineLanguageCatalog.dictationChoices(for: .cohereTranscribeSixBit)
+        XCTAssertEqual(Set(old), Set(SettingsStore.CohereLanguage.allCases.map(VoiceEngineLanguageRoute.LanguageBinding.cohere)))
+        let v2 = await VoiceEngineLanguageCatalog.dictationChoices(for: .cohereV2)
+        XCTAssertEqual(v2.first, .cohereV2(.auto))
+        XCTAssertTrue(v2.contains(.cohereV2(.japanese)))
+        let whisper = await VoiceEngineLanguageCatalog.dictationChoices(for: .whisperSmall)
+        XCTAssertTrue(whisper.contains(.whisper(languageCode: nil)))
+        XCTAssertTrue(whisper.contains(.whisper(languageCode: "ta")))
+        let nemotron = await VoiceEngineLanguageCatalog.dictationChoices(for: .nemotronStreaming)
+        XCTAssertTrue(nemotron.contains(.nemotron(.auto)))
+        let fixed = await VoiceEngineLanguageCatalog.dictationChoices(for: .parakeetTDTv2)
+        XCTAssertTrue(fixed.isEmpty)
+        XCTAssertEqual(VoiceEngineLanguageCatalog.languages(supportedBy: .parakeetTDTv2, availableModels: [.parakeetTDTv2]).map(\.id), ["en"])
     }
 
     func testNewModelBadgesIncludeBothCohereVariants() {
@@ -122,23 +119,28 @@ final class ModelPickerTests: XCTestCase {
         let all = SettingsStore.SpeechModel.allCases
         XCTAssertNil(SpeechModelPickerContent(languageID: "en", memoryBytes: nil, availableModels: all).recommended)
         XCTAssertNil(SpeechModelPickerContent(languageID: "ja", memoryBytes: 4 * self.gib, availableModels: all).recommended)
-        XCTAssertEqual(SpeechModelPickerContent(languageID: "unknown", memoryBytes: 16 * self.gib, availableModels: all).language.id, "en")
+        XCTAssertEqual(SpeechModelPickerContent(languageID: "unknown", memoryBytes: 16 * self.gib, availableModels: all).recommended, nil)
     }
 
-    func testRouteIsInUseOnlyForTheLanguageAModelIsSetTo() {
+    func testApplyingModelLanguagePreservesTheGlobalChoiceAndOtherProviders() {
         let settings = SettingsStore.shared
-        let saved = (settings.selectedSpeechModel, settings.selectedWhisperLanguageCode)
+        let before = (settings.selectedCohereLanguage, settings.selectedWhisperLanguageCode)
         defer {
-            settings.selectedSpeechModel = saved.0
-            settings.selectedWhisperLanguageCode = saved.1
+            settings.selectedCohereLanguage = before.0
+            settings.selectedWhisperLanguageCode = before.1
         }
-        settings.selectedWhisperLanguageCode = "de"
-        settings.selectedSpeechModel = .whisperLargeTurbo
-        let models: [SettingsStore.SpeechModel] = [.whisperLargeTurbo]
-        let german = VoiceEngineLanguageCatalog.routes(forLanguageID: "de", availableModels: models)[0]
-        let english = VoiceEngineLanguageCatalog.routes(forLanguageID: "en", availableModels: models)[0]
-        XCTAssertTrue(SpeechModelPickerContent.isInUse(german, settings: settings))
-        XCTAssertFalse(SpeechModelPickerContent.isInUse(english, settings: settings))
+        let active = settings.selectedSpeechModel
+        let preferred = settings.onboardingSelectedLanguageID
+        let v2 = settings.selectedCohereV2Language
+        VoiceEngineLanguageCatalog.apply(.cohere(.japanese), to: settings)
+        XCTAssertEqual(VoiceEngineLanguageCatalog.binding(for: .cohereTranscribeSixBit, settings: settings), .cohere(.japanese))
+        XCTAssertEqual(settings.selectedWhisperLanguageCode, before.1)
+        VoiceEngineLanguageCatalog.apply(.whisper(languageCode: nil), to: settings)
+        XCTAssertNil(settings.selectedWhisperLanguageCode)
+        XCTAssertEqual(settings.selectedCohereLanguage, .japanese)
+        XCTAssertEqual(settings.selectedCohereV2Language, v2)
+        XCTAssertEqual(settings.selectedSpeechModel, active)
+        XCTAssertEqual(settings.onboardingSelectedLanguageID, preferred)
     }
 
     func testProFallsBackToMiniWhenProIsNotAvailable() {
@@ -174,6 +176,7 @@ final class ModelPickerTests: XCTestCase {
         for (id, name) in [("fluid-1.1-ripple", "Ripple"), ("fluid-1.1-splash", "Splash")] {
             let model = try XCTUnwrap(PrivateAIModelRegistry.model(id: id), id)
             XCTAssertEqual(model.displayName, name)
+            XCTAssertTrue(model.supportedLanguageIDs.contains("en"), id)
             XCTAssertEqual(model.presentation?.badge, "New", id)
         }
         for (id, name) in [("fluid-1-pico-96k-dflash", "Fluid 1 Pico"), ("fluid-1-mini-96k-dflash", "Fluid 1 Mini")] {
@@ -183,9 +186,18 @@ final class ModelPickerTests: XCTestCase {
         }
     }
 
+    func testMissingLanguageListsDoNotWarnAboutEnglish() {
+        for models in [[], [self.cleanupModel("unknown", [])]] {
+            let picker = CleanupModelPickerContent(languageID: "en", languageName: "English", models: models, recommendedModelID: "unknown")
+            XCTAssertFalse(picker.hasNoListedMatch)
+            XCTAssertEqual(picker.listed, models)
+            XCTAssertNil(picker.suggestedModelID)
+        }
+    }
+
     func testCleanupListShowsSupportingAndUnlistedModelsAndHidesTheRest() {
         let german = CleanupModelPickerContent(languageID: "de", languageName: "German", models: self.cleanupModels, recommendedModelID: "splash")
-        XCTAssertFalse(german.isUntrained)
+        XCTAssertFalse(german.hasNoListedMatch)
         XCTAssertEqual(german.listed.map(\.id), ["splash", "pico", "ripple"])
         XCTAssertEqual(german.hidden.map(\.id), ["english"])
         XCTAssertEqual(german.suggestedModelID, "splash")
@@ -201,7 +213,7 @@ final class ModelPickerTests: XCTestCase {
 
     func testUntrainedLanguageListsEveryModelAndSuggestsOneToTryFirst() {
         let japanese = CleanupModelPickerContent(languageID: "ja", languageName: "Japanese", models: self.cleanupModels, recommendedModelID: "splash")
-        XCTAssertTrue(japanese.isUntrained)
+        XCTAssertTrue(japanese.hasNoListedMatch)
         XCTAssertEqual(japanese.listed.count, self.cleanupModels.count)
         XCTAssertTrue(japanese.hidden.isEmpty)
         XCTAssertEqual(japanese.suggestedModelID, "splash")

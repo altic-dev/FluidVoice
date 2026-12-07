@@ -100,7 +100,7 @@ struct ReleaseFeaturePreview: View {
 
     private var speech: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Voice Engine", systemImage: "waveform")
+            Label("Speech & AI", systemImage: "waveform")
                 .font(.system(size: 11, weight: .semibold))
             self.model("Fluid Speech Pro", detail: "Most accurate", symbol: "star")
             self.model("Fluid Speech Mini", detail: "Half the size", symbol: "waveform")

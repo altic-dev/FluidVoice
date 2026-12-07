@@ -37,7 +37,7 @@ nonisolated enum AIProcessingError: LocalizedError {
         }
     }
 
-    /// Configuration errors the user can fix in AI Settings.
+    /// Configuration errors the user can fix in Speech & AI.
     var isConfigurationError: Bool {
         switch self {
         case .noVerifiedProvider, .missingAPIKey, .missingModel:
@@ -55,7 +55,7 @@ nonisolated enum DictationAIFailurePresentationPolicy {
 
     static func notificationMessage(for error: Error) -> String {
         if let aiError = error as? AIProcessingError, aiError.isConfigurationError {
-            return "\(aiError.localizedDescription). Open AI Settings to configure a provider."
+            return "\(aiError.localizedDescription). Open Cloud AI Providers in Speech & AI."
         }
         return error.localizedDescription
     }
@@ -291,7 +291,8 @@ struct ContentView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @State private var hotkeyManager: GlobalHotkeyManager? = nil
-    @State private var hotkeyManagerInitialized: Bool = false
+    @Environment(\.controlActiveState) private var windowActivity
+    @State private var shortcutWindowID = UUID()
     @State private var processingDictationLifecycleID: UInt64?
     @State private var pendingVoiceCommandLifecycleID: UInt64?
     @State private var cancelledOutputLifecycleID: UInt64?
@@ -590,7 +591,7 @@ struct ContentView: View {
                     onCancel: { _ = self.handleCancelShortcut() },
                     onSetup: {
                         self.showsFluidIntelligenceDemo = false
-                        self.navigateToApp(.aiEnhancements)
+                        self.navigateToApp(.models)
                     },
                     runExample: { text, model in
                         try await self.processTextWithAI(text, overrideProviderID: PrivateAIProviderFeature.shared.providerID, overrideModel: model, dictationSlot: .primary)
@@ -626,7 +627,10 @@ struct ContentView: View {
                 self.rewriteModeService.cancelOutdatedWindowCapture()
             }
             .onDisappear {
-                Task { await self.asr.stopWithoutTranscription() }
+                self.hotkeyManager?.windowDidDisappear(self.shortcutWindowID)
+                if self.hotkeyManager?.windowOwner == self.shortcutWindowID {
+                    Task { await self.asr.stopWithoutTranscription() }
+                }
                 self.cancelPrewarmDictationIfNeeded()
                 self.cancelDictationContextCapture()
                 // Note: Overlay lifecycle is now managed by MenuBarManager
@@ -649,15 +653,6 @@ struct ContentView: View {
                 let display = storedShortcuts.map(\.displayString).joined(separator: ", ")
                 DebugLogger.shared.debug("Primary dictation shortcuts changed to \(display)", source: "ContentView")
                 self.hotkeyManager?.updatePrimaryShortcuts(storedShortcuts)
-
-                // Update initialization status after shortcut change
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    self.hotkeyManagerInitialized = self.hotkeyManager?.validateEventTapHealth() ?? false
-                    DebugLogger.shared.debug(
-                        "Hotkey manager initialized: \(self.hotkeyManagerInitialized)",
-                        source: "ContentView"
-                    )
-                }
             }
             .onChange(of: self.selectedSidebarItem) { oldValue, newValue in
                 if oldValue == .meetingTranscription {
@@ -670,16 +665,19 @@ struct ContentView: View {
     }
 
     private func applyShortcutStateChanges<Content: View>(to view: Content) -> some View {
-        view
+        let windowEvents = view
             .onAppear {
                 self.handleContentAppear()
+            }
+            .onChange(of: self.windowActivity) { _, state in
+                if state == .key { self.initializeHotkeyManagerIfNeeded() }
             }
             .onChange(of: self.accessibilityEnabled) { _, enabled in
                 if enabled {
                     self.finishAccessibilityPermissionFlow()
                 }
 
-                if enabled && self.hotkeyManager != nil && !self.hotkeyManagerInitialized {
+                if enabled, self.hotkeyManager?.validateEventTapHealth() == false {
                     DebugLogger.shared.debug("Accessibility enabled, reinitializing hotkey manager", source: "ContentView")
                     self.hotkeyManager?.reinitialize()
                 }
@@ -693,9 +691,11 @@ struct ContentView: View {
             .onChange(of: self.selectedProviderID) { _, newValue in
                 SettingsStore.shared.selectedProviderID = newValue
             }
-            .onChange(of: self.activeShortcutRecordingTarget) { _, _ in
-                self.hotkeyManager?.resetModifierOnlyShortcutTracking()
+            .onChange(of: self.activeShortcutRecordingTarget) { _, target in
+                self.updateShortcutEditor(target)
             }
+
+        return windowEvents
             .onChange(of: self.commandModeHotkeyShortcut) { _, newValue in
                 SettingsStore.shared.commandModeHotkeyShortcut = newValue
                 self.hotkeyManager?.updateCommandModeShortcut(newValue)
@@ -822,7 +822,6 @@ struct ContentView: View {
 
         self.menuBarManager.initializeMenuBar()
         self.scheduleDelayedAudioInitialization()
-        self.configureNotchCallbacks()
         self.startAccessibilityPolling()
         self.initializeHotkeyManagerIfNeeded()
 
@@ -955,6 +954,15 @@ struct ContentView: View {
         } else if let first = availableModels.first {
             self.selectedModel = first
         }
+    }
+
+    private func updateShortcutEditor(_ target: ShortcutRecordingTarget?) {
+        if target != nil {
+            self.hotkeyManager?.setShortcutEditor(for: self.shortcutWindowID) { self.handleShortcutCaptureEvent($0) }
+        } else {
+            self.hotkeyManager?.setShortcutEditor(for: self.shortcutWindowID, handler: nil)
+        }
+        self.hotkeyManager?.resetModifierOnlyShortcutTracking()
     }
 
     private func installShortcutCaptureMonitor() {
@@ -1250,8 +1258,8 @@ struct ContentView: View {
             self.navigateToApp(.meetingTranscription)
         case .preferences:
             self.openSettings(.general)
-        case .aiSettings:
-            self.navigateToApp(.aiEnhancements)
+        case .editModeSettings:
+            self.navigateToApp(.models, modelsSection: .editMode)
         case .cleanupStyles:
             self.navigateToApp(.models, modelsSection: .cleanupStyles)
         }
@@ -1261,8 +1269,10 @@ struct ContentView: View {
         guard let destination = AppNavigationRouter.shared.consumePendingDestination() else { return }
 
         switch destination {
-        case .aiEnhancements:
-            self.navigateToApp(.aiEnhancements)
+        case .speechModel:
+            self.navigateToApp(.models, modelsSection: .speechPicker)
+        case .cloudProviders:
+            self.navigateToApp(.models, modelsSection: .cloudProviders)
         case .cleanupStyles:
             self.navigateToApp(.models, modelsSection: .cleanupStyles)
         case .history:
@@ -1601,8 +1611,6 @@ struct ContentView: View {
 
                 Section {
                     self.sidebarNavigationLink(.models, title: SidebarItem.models.title, systemImage: "square.stack.3d.up")
-                    self.sidebarNavigationLink(.voiceEngine, title: "Voice Engine", systemImage: "waveform")
-                    self.sidebarNavigationLink(.aiEnhancements, title: "AI Settings", systemImage: "cpu")
                     self.sidebarNavigationLink(.customDictionary, title: "Custom Dictionary", systemImage: "text.book.closed.fill")
                 } header: {
                     self.sidebarSectionHeader("Configure")
@@ -1960,16 +1968,6 @@ struct ContentView: View {
                     self.navigateToApp(.feedback)
                 }
             ))
-        case .voiceEngine:
-            return AnyView(VoiceEngineSettingsScreen(
-                appServices: self.appServices,
-                theme: self.theme
-            ))
-        case .aiEnhancements:
-            return AnyView(AIEnhancementSettingsScreen(
-                menuBarManager: self.menuBarManager,
-                theme: self.theme
-            ))
         case .fileTranscription:
             return AnyView(self.fileTranscriptionView)
         case .meetingTranscription:
@@ -2165,7 +2163,7 @@ struct ContentView: View {
     private var hasPageToolbarActions: Bool {
         guard !self.settingsNavigation.isPresented else { return false }
         return switch self.selectedSidebarItem ?? .welcome {
-        case .stats, .commandMode, .customDictionary, .changelog: true
+        case .models, .stats, .commandMode, .customDictionary, .changelog: true
         default: false
         }
     }
@@ -2183,7 +2181,7 @@ struct ContentView: View {
                     }
                 }
                 .buttonStyle(GlassButtonStyle())
-                .buttonHoverEffect()
+
             } else if self.asr.micStatus == .denied {
                 Button {
                     self.asr.openSystemSettingsForMic()
@@ -2195,7 +2193,6 @@ struct ContentView: View {
                     }
                 }
                 .buttonStyle(GlassButtonStyle())
-                .buttonHoverEffect()
             }
         }
     }
@@ -2259,6 +2256,7 @@ struct ContentView: View {
                 selectedSection: self.settingsNavigation.selectedSection ?? .general,
                 searchResults: self.settingsSearchResults,
                 searchScrollRequest: self.settingsSearchScrollRequest,
+                meetingSettingsEditor: { AnyView(self.meetingSettingsEditor) },
                 microphonePreferenceCoordinator: self.appServices.microphonePreferenceCoordinator,
                 appear: self.$appear,
                 visualizerNoiseThreshold: self.$visualizerNoiseThreshold,
@@ -2277,7 +2275,6 @@ struct ContentView: View {
                 commandModeShortcutEnabled: self.$isCommandModeShortcutEnabled,
                 rewriteShortcutEnabled: self.$isRewriteModeShortcutEnabled,
                 pasteLastTranscriptionShortcutEnabled: self.$isPasteLastTranscriptionShortcutEnabled,
-                hotkeyManagerInitialized: self.$hotkeyManagerInitialized,
                 hotkeyMode: self.$hotkeyMode,
                 enableStreamingPreview: self.$enableStreamingPreview,
                 copyToClipboard: self.$copyToClipboard,
@@ -2336,8 +2333,25 @@ struct ContentView: View {
             historySnapshot: self.meetingHistorySnapshot,
             requestedRoute: self.$requestedMeetingRoute,
             resumingSummarySessionID: runningSessionID ?? self.meetingSummaryToResume,
-            onOpenVoiceEngine: { self.selectedSidebarItem = .voiceEngine }
+            onOpenVoiceEngine: { self.navigateToApp(.models, modelsSection: .speechPicker) },
+            onOpenSettings: self.openMeetingSettings
         )
+    }
+
+    private var meetingSettingsEditor: some View {
+        MeetingTranscriptionView(
+            coordinator: self.appServices.meetingSessionCoordinator,
+            asrService: self.asr,
+            historySnapshot: self.meetingHistorySnapshot,
+            onOpenVoiceEngine: { self.navigateToApp(.models, modelsSection: .speechPicker) },
+            onOpenSettings: self.openMeetingSettings,
+            isSettingsEditor: true
+        )
+    }
+
+    private func openMeetingSettings(_ section: MeetingSettingsSection) {
+        self.openSettings(.fluidMeet)
+        if section == .integrations { self.settingsRevealTarget = .meetingIntegrations }
     }
 
     // MARK: - Stats View
@@ -3963,7 +3977,7 @@ struct ContentView: View {
             canRetry: false,
             downloadAction: needsModel ? {
                 EditModeModelController.shared.download()
-                self.menuBarManager.openAISettings()
+                self.menuBarManager.openEditModeSettings()
             } : nil
         )
         self.menuBarManager.finishProcessingKeepingOverlayVisible()
@@ -5182,6 +5196,14 @@ struct ContentView: View {
     }
 
     private func initializeHotkeyManagerIfNeeded() {
+        let manager = self.appServices.hotkeyManager
+        self.hotkeyManager = manager
+        guard manager.windowOwner == nil || self.windowActivity == .key else { return }
+        manager.preferWindowActions(for: self.shortcutWindowID) { self.bindGlobalShortcutActions(to: manager) }
+    }
+
+    private func bindGlobalShortcutActions(to manager: GlobalHotkeyManager) {
+        self.configureNotchCallbacks()
         NotchContentState.shared.onPromptModeSwitchRequested = { mode in
             self.handleLivePromptModeSwitch(mode)
         }
@@ -5219,18 +5241,7 @@ struct ContentView: View {
             self.prewarmPrivateAIDictationIfNeeded(for: slot)
         }
 
-        guard self.hotkeyManager == nil else { return }
-
-        self.hotkeyManager = GlobalHotkeyManager(
-            asrService: self.asr,
-            primaryShortcuts: self.primaryDictationShortcuts,
-            promptModeShortcut: self.promptModeHotkeyShortcut,
-            commandModeShortcut: self.commandModeHotkeyShortcut,
-            rewriteModeShortcut: self.rewriteModeHotkeyShortcut,
-            promptShortcutAssignments: SettingsStore.shared.dictationPromptShortcutAssignments(),
-            promptModeShortcutEnabled: self.isPromptModeShortcutEnabled,
-            commandModeShortcutEnabled: self.isCommandModeShortcutEnabled,
-            rewriteModeShortcutEnabled: self.isRewriteModeShortcutEnabled,
+        manager.bindWindowActions(
             startRecordingCallback: {
                 DebugLogger.shared.debug("ContentView: startRecordingCallback invoked by hotkey", source: "ContentView")
                 await self.awaitCaptureStart(self.startRecording(autoSend: self.autoSendForCurrentHotkey(.transcription)))
@@ -5284,11 +5295,6 @@ struct ContentView: View {
                 self.handleShortcutCaptureEvent($0)
             }
         )
-        self.hotkeyManager?.registerDebugToggleTriggerIfEnabled()
-
-        self.hotkeyManagerInitialized = self.hotkeyManager?.validateEventTapHealth() ?? false
-
-        self.hotkeyManager?.setHotkeyMode(self.hotkeyMode)
 
         // Set cancel callback for Escape key handling (closes transient UI, resets recording state)
         // Distinguishes suggestion dismissal from recording cancellation.
@@ -5307,29 +5313,6 @@ struct ContentView: View {
         // Re-insert the most recent transcription on demand (no clipboard involved).
         self.hotkeyManager?.setPasteLastTranscriptionCallback {
             self.pasteLastDictationFromHistory()
-        }
-
-        // Monitor initialization status
-        Task {
-            // Give some time for initialization
-            try? await Task.sleep(nanoseconds: 3_000_000_000) // 3 seconds
-
-            await MainActor.run {
-                self.hotkeyManagerInitialized = self.hotkeyManager?.validateEventTapHealth() ?? false
-                DebugLogger.shared.debug("Initial hotkey manager health check: \(self.hotkeyManagerInitialized)", source: "ContentView")
-
-                // If still not initialized and accessibility is enabled, try reinitializing
-                if !self.hotkeyManagerInitialized && self.accessibilityEnabled {
-                    self.hotkeyManagerInitialized = self.hotkeyManager?.validateEventTapHealth() ?? false
-                    DebugLogger.shared.debug("Initial hotkey manager health check: \(self.hotkeyManagerInitialized)", source: "ContentView")
-
-                    // If still not initialized and accessibility is enabled, try reinitializing
-                    if !self.hotkeyManagerInitialized && self.accessibilityEnabled {
-                        DebugLogger.shared.debug("Hotkey manager not healthy, attempting reinitalization", source: "ContentView")
-                        self.hotkeyManager?.reinitialize()
-                    }
-                }
-            }
         }
     }
 

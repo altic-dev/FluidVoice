@@ -5,7 +5,7 @@ struct ModelsScreen: View {
     /// The open pop-up carries its own data, so a sheet can never open before its content exists.
     private enum Picker: Identifiable {
         case speech
-        case cleanup(CleanupModelPickerContent)
+        case cleanup(CleanupModelPickerContent, managing: Bool)
 
         var id: String {
             switch self {
@@ -61,7 +61,7 @@ struct ModelsScreen: View {
     var body: some View {
         Group {
             switch self.section {
-            case .overview:
+            case .overview, .speechPicker:
                 self.cardsPage
             case .cloudProviders:
                 self.modelsDetail {
@@ -69,9 +69,27 @@ struct ModelsScreen: View {
                 }
             case .cleanupStyles:
                 self.cleanupStylesPage
+            case .editMode:
+                self.modelsDetail {
+                    self.enhancementContent(.editMode)
+                }
+            }
+        }
+        .onChange(of: self.section, initial: true) { _, section in
+            if section == .speechPicker {
+                self.section = .overview
+                self.openPicker = .speech
             }
         }
         .fluidCanvas()
+        .fluidPageActions(enabled: self.section == .overview && self.isCleanupAvailable) {
+            Button("Manage") { self.openCleanupPicker(managing: true) }
+                .help("Manage cleanup models")
+                .accessibilityLabel("Manage cleanup models")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openScreenContextSettings)) { _ in
+            self.openPicker = nil
+        }
         .onAppear {
             self.speech.onAppear()
             self.enhancement.onAppear()
@@ -98,14 +116,17 @@ struct ModelsScreen: View {
                 SpeechModelPicker(viewModel: self.speech, settings: self.settings, memoryBytes: self.memoryBytes) {
                     self.openPicker = nil
                 }
-            case let .cleanup(content):
+            case let .cleanup(content, managing):
                 CleanupModelPicker(
                     controller: self.cleanup,
                     content: content,
                     memoryBytes: self.memoryBytes,
+                    showsManagement: managing,
                     close: { self.openPicker = nil },
                     sendFeedback: { model in self.sendCleanupFeedback(model, content: content) }
-                )
+                ) {
+                    self.enhancementContent(.cleanupManagement)
+                }
             }
         }
     }
@@ -114,14 +135,16 @@ struct ModelsScreen: View {
         let spacing = self.theme.metrics.spacing.md
         return ScrollView(.vertical) {
             ViewThatFits(in: .horizontal) {
-                VStack(alignment: .leading, spacing: spacing) {
-                    HStack(alignment: .top, spacing: spacing) { self.modelCards }
-                    HStack(alignment: .top, spacing: spacing) { self.settingsCards }
+                Grid(alignment: .topLeading, horizontalSpacing: spacing, verticalSpacing: spacing) {
+                    GridRow { self.modelCards }
+                    GridRow { self.settingsCards }
+                    GridRow { self.editModeCard }
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: spacing) {
                     self.modelCards
                     self.settingsCards
+                    self.editModeCard
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
@@ -173,8 +196,8 @@ struct ModelsScreen: View {
     private var modelCards: some View {
         ModelsCard(
             icon: "waveform",
-            label: "Turns your voice into text",
-            name: self.settings.selectedSpeechModel.humanReadableName,
+            label: self.settings.selectedSpeechModel.humanReadableName,
+            name: "Speech model & language",
             status: self.speechStatus,
             actionTitle: "Change"
         ) {
@@ -187,7 +210,7 @@ struct ModelsScreen: View {
                 name: self.cleanup.selectedPrivateAIModel.displayName,
                 status: self.cleanupStatus,
                 actionTitle: "Change",
-                onActivate: self.openCleanupPicker
+                onActivate: { self.openCleanupPicker() }
             )
         } else {
             ModelsCard(
@@ -223,6 +246,18 @@ struct ModelsScreen: View {
         }
     }
 
+    private var editModeCard: some View {
+        ModelsCard(
+            icon: "pencil.line",
+            label: "Edit selected text with your voice",
+            name: "Edit Mode (Beta)",
+            status: nil,
+            actionTitle: "Open"
+        ) {
+            self.section = .editMode
+        }
+    }
+
     /// Only states that differ from "working normally"; the card itself already says this model is in use.
     private var speechStatus: String? {
         if let model = self.speech.downloadingModel {
@@ -245,7 +280,7 @@ struct ModelsScreen: View {
         return self.cleanup.routesDictationThroughPrivateAI ? "Not set up yet" : "Off for dictation"
     }
 
-    private func openCleanupPicker() {
+    private func openCleanupPicker(managing: Bool = false) {
         let languageID = VoiceEngineLanguageCatalog.preferredLanguageID(settings: self.settings)
         let content = CleanupModelPickerContent(
             languageID: languageID,
@@ -253,7 +288,7 @@ struct ModelsScreen: View {
             models: PrivateAIModelRegistry.modelIDs().compactMap { PrivateAIModelRegistry.model(id: $0) },
             recommendedModelID: self.recommendedCleanupModelID
         )
-        self.openPicker = .cleanup(content)
+        self.openPicker = .cleanup(content, managing: managing)
     }
 
     private func sendCleanupFeedback(_ model: PrivateAIRegisteredModel, content: CleanupModelPickerContent) {
@@ -287,8 +322,8 @@ private struct ModelsCard: View {
             if let actionTitle = self.actionTitle {
                 Button(action: self.onActivate) { self.content }
                     .fluidCardButton(padding: padding)
-                    .accessibilityLabel(self.label)
-                    .accessibilityValue([self.name, self.status].compactMap(\.self).joined(separator: ", "))
+                    .accessibilityLabel(self.name)
+                    .accessibilityValue([self.label, self.status].compactMap(\.self).joined(separator: ", "))
                     .accessibilityHint(actionTitle)
             } else {
                 FluidSurfaceCard(padding: padding) { self.content }

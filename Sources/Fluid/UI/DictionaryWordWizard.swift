@@ -393,7 +393,7 @@ struct DictionaryWordWizard: View {
 
     @ViewBuilder private var reviewButtons: some View {
         Button("Redo recordings") { self.confirmingRedo = true }
-            .buttonStyle(FluidRecordInvitationStyle(inviting: false, recording: false, prominent: false, fillsWidth: true))
+            .buttonStyle(FluidActionStyle(size: .large, fillsWidth: true))
             .disabled(self.busy)
         Button(action: self.onSave) {
             ZStack {
@@ -406,7 +406,7 @@ struct DictionaryWordWizard: View {
         if self.count < CustomDictionaryTrainingMerge.maxSamples {
             VStack(spacing: self.theme.metrics.spacing.sm) {
                 Button("Record more", action: self.onRecord)
-                    .buttonStyle(FluidRecordInvitationStyle(inviting: false, recording: false, prominent: false, fillsWidth: true))
+                    .buttonStyle(FluidActionStyle(size: .large, fillsWidth: true))
                     .disabled(self.busy)
                 if self.pronunciationIncomplete {
                     Text("Finish pronunciation learning")

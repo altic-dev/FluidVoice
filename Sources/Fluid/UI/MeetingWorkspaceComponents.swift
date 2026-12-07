@@ -88,6 +88,27 @@ struct MeetingDocumentTitle: View {
     }
 }
 
+/// Keep the count on the title's baseline and center the actions beside the title.
+struct MeetingListHeader<Actions: View>: View {
+    let title: String
+    let count: Int
+    @ViewBuilder let actions: () -> Actions
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(spacing: self.theme.metrics.spacing.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
+                MeetingDocumentTitle(title: self.title)
+                Text("\(self.count)")
+                    .font(self.theme.typography.badge)
+                    .foregroundStyle(self.theme.palette.secondaryText)
+            }
+            Spacer()
+            self.actions()
+        }
+    }
+}
+
 /// Document navigation, deliberately quieter than the primary recording action.
 struct MeetingDocumentTabs: View {
     @Binding var selection: MeetingDocumentSection

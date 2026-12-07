@@ -166,36 +166,40 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
         self.prepareSelectedSpeechModel()
     }
 
-    /// Uses a model for one language: the model and its language setting, exactly as onboarding applies them.
-    func activateSpeechRoute(_ route: VoiceEngineLanguageRoute) {
+    /// Model details edit only the provider’s language, independently of onboarding.
+    func activateSpeechModel(_ model: SettingsStore.SpeechModel, language: VoiceEngineLanguageRoute.LanguageBinding) {
         guard !self.areSpeechModelActionsBlocked else { return }
-        VoiceEngineLanguageCatalog.apply(route, to: self.settings)
-        self.previewSpeechModel = route.model
-        self.setSelectedSpeechProvider(route.model.provider)
-        self.prepareSelectedSpeechModel()
+        VoiceEngineLanguageCatalog.apply(language, to: self.settings)
+        if model != self.settings.selectedSpeechModel {
+            self.activateSpeechModel(model)
+        } else if !self.asr.isAsrReady {
+            self.prepareSelectedSpeechModel()
+        } else if case .appleSpeech = language {
+            self.prepareSelectedSpeechModel()
+        }
     }
 
     /// Downloads first so dictation never points at missing files, then switches only if
     /// the user hasn't picked another model in the meantime.
-    func downloadAndActivateSpeechRoute(_ route: VoiceEngineLanguageRoute) {
+    func downloadAndActivateSpeechModel(_ model: SettingsStore.SpeechModel, language: VoiceEngineLanguageRoute.LanguageBinding) {
         guard !self.areSpeechModelActionsBlocked else { return }
         let modelInUse = self.settings.selectedSpeechModel
         Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.asr.downloadModel(route.model, updateWeights: false, progressHandler: nil)
+                try await self.asr.downloadModel(model, updateWeights: false, progressHandler: nil)
             } catch is CancellationError {
-                DebugLogger.shared.info("Model download cancelled: \(route.model.displayName)", source: "VoiceEngineVM")
+                DebugLogger.shared.info("Model download cancelled: \(model.displayName)", source: "VoiceEngineVM")
                 return
             } catch {
-                DebugLogger.shared.error("Failed to download model \(route.model.displayName): \(error)", source: "VoiceEngineVM")
+                DebugLogger.shared.error("Failed to download model \(model.displayName): \(error)", source: "VoiceEngineVM")
                 self.asr.errorTitle = "Model Download Failed"
                 self.asr.errorMessage = error.localizedDescription
                 self.asr.showError = true
                 return
             }
             guard self.settings.selectedSpeechModel == modelInUse else { return }
-            self.activateSpeechRoute(route)
+            self.activateSpeechModel(model, language: language)
         }
     }
 

@@ -18,14 +18,19 @@ enum FluidActionSize {
     case large
 }
 
-/// A key-like capsule lit from above. Hover brightens, press darkens, drops the top light and
-/// settles in; disabled fades and ignores the pointer.
+/// Shared action geometry and feedback for buttons, action menus, and labels inside cards.
 struct FluidActionStyle: ButtonStyle {
-    let role: FluidActionRole
-    let size: FluidActionSize
+    var role: FluidActionRole = .secondary
+    var size: FluidActionSize = .regular
+    var minimumHeight: CGFloat?
+    var circular = false
+    var quiet = false
+    var fillsWidth = false
+    var emphasized = false
+    var tone: Color?
 
     func makeBody(configuration: Configuration) -> some View {
-        ActionBody(configuration: configuration, role: self.role, size: self.size)
+        ActionBody(configuration: configuration, style: self)
     }
 
     private struct ActionBody: View {
@@ -33,44 +38,49 @@ struct FluidActionStyle: ButtonStyle {
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @State private var isHovered = false
         let configuration: Configuration
-        let role: FluidActionRole
-        let size: FluidActionSize
+        let style: FluidActionStyle
 
         var body: some View {
-            let isPressed = self.configuration.isPressed && self.isEnabled
+            let pressed = self.isEnabled && self.configuration.isPressed
             self.configuration.label
-                .modifier(FluidActionPaint(role: self.role, size: self.size, isHovered: self.isHovered && self.isEnabled, isPressed: isPressed))
+                .modifier(FluidActionPaint(style: self.style, isHovered: self.isEnabled && self.isHovered, isPressed: pressed, destructive: self.configuration.role == .destructive))
                 .contentShape(Capsule())
                 .contentShape(.focusEffect, Capsule())
-                .scaleEffect(isPressed && !self.reduceMotion ? 0.97 : 1)
+                .scaleEffect(pressed && !self.reduceMotion ? 0.97 : 1)
                 .opacity(self.isEnabled ? 1 : 0.4)
                 .onHover { self.isHovered = $0 }
                 .animation(self.reduceMotion ? nil : .easeOut(duration: 0.12), value: self.isHovered)
-                .animation(self.reduceMotion ? nil : .easeOut(duration: 0.08), value: isPressed)
+                .animation(self.reduceMotion ? nil : .easeOut(duration: 0.08), value: pressed)
         }
     }
 }
 
-/// The capsule's type, padding, fill and hover or press wash. Shared by the action button and by
-/// `FluidActionLabel`, so a pill inside a clickable card looks exactly like a real one.
 private struct FluidActionPaint: ViewModifier {
     @Environment(\.theme) private var theme
-    let role: FluidActionRole
-    let size: FluidActionSize
+    let style: FluidActionStyle
     let isHovered: Bool
     let isPressed: Bool
+    var destructive = false
 
     func body(content: Content) -> some View {
-        let action = self.role == .primary ? self.theme.look.primaryAction : self.theme.look.secondaryAction
-        let wash = self.isPressed ? Color.black.opacity(0.14) : action.label.opacity(self.isHovered ? 0.08 : 0)
+        let primary = self.style.role == .primary
+        let action = primary ? self.theme.look.primaryAction : self.theme.look.secondaryAction
+        let label = primary ? action.label : (self.style.tone ?? (self.destructive ? Color(nsColor: .systemRed) : action.label))
+        let fill = primary ? (self.style.tone ?? action.body.top) : (self.style.emphasized ? self.theme.look.selection : action.body.top)
+        let wash = action.label.opacity(self.isPressed ? 0.18 : self.isHovered ? 0.10 : 0)
+        let large = self.style.size == .large
+        let height = self.style.minimumHeight ?? (large ? FluidButtonSize.large.controlHeight : FluidButtonSize.small.controlHeight)
         content
-            .font(.fluidSystem(size: self.size == .large ? 14 : 13, weight: .medium))
+            .font(.fluidSystem(size: large ? 14 : 13, weight: .medium))
             .tracking(-0.12)
             .lineLimit(1)
-            .foregroundStyle(action.label)
-            .padding(.horizontal, self.size == .large ? 18 : 14)
-            .padding(.vertical, self.size == .large ? 8 : 6)
-            .fluidLit(action.body, in: Capsule(), isPressed: self.isPressed, wash: wash)
+            .foregroundStyle(label)
+            .padding(.horizontal, self.style.circular ? 0 : (large ? 18 : 14))
+            .frame(minWidth: self.style.circular ? height : nil, maxWidth: self.style.fillsWidth ? .infinity : nil, minHeight: height)
+            .background {
+                Capsule().fill(self.style.quiet ? Color.clear : fill)
+                    .overlay { Capsule().fill(wash) }
+            }
     }
 }
 
@@ -101,7 +111,7 @@ struct FluidActionLabel: View {
 
     var body: some View {
         Text(self.title)
-            .modifier(FluidActionPaint(role: self.role, size: self.size, isHovered: self.interaction.isHovered, isPressed: self.interaction.isPressed))
+            .modifier(FluidActionPaint(style: FluidActionStyle(role: self.role, size: self.size), isHovered: self.interaction.isHovered, isPressed: self.interaction.isPressed))
             .accessibilityHidden(true)
     }
 }

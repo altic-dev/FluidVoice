@@ -15,7 +15,7 @@ struct DashboardRecommendationsView: View {
                     Text("Recommendations for your Mac")
                         .font(self.theme.typography.sectionTitle)
                         .fixedSize(horizontal: false, vertical: true)
-                    ThemedCard(style: .subtle, padding: 0) {
+                    FluidSurfaceCard(padding: 0) {
                         VStack(spacing: 0) {
                             ForEach(self.controller.recommendations) { recommendation in
                                 self.card(recommendation)
@@ -42,7 +42,7 @@ struct DashboardRecommendationsView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label(recommendation.kind == .speech ? "Speech recognition" : "AI cleanup", systemImage: recommendation.kind == .speech ? "waveform" : "sparkles")
+                    Label(recommendation.isFeaturedSpeech ? "New speech model" : (recommendation.kind == .speech ? "Speech recognition" : "AI cleanup"), systemImage: recommendation.kind == .speech ? "waveform" : "sparkles")
                         .font(self.theme.typography.caption)
                         .foregroundStyle(self.theme.palette.secondaryText)
                     Text(recommendation.name)
@@ -74,7 +74,7 @@ struct DashboardRecommendationsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     ProgressView(value: operation.fraction)
                         .progressViewStyle(.linear)
-                        .tint(self.theme.palette.accent)
+                        .tint(self.theme.look.data)
                         .accessibilityLabel("\(recommendation.name) progress")
                     HStack {
                         Text(operation.message).font(self.theme.typography.caption)
@@ -102,9 +102,9 @@ struct DashboardRecommendationsView: View {
                 Button {
                     self.controller.use(recommendation)
                 } label: {
-                    Label(error != nil ? "Try again" : (installed ? "Use model" : "Download & use"), systemImage: installed ? "arrow.right" : "arrow.down")
+                    Label(error != nil ? "Try again" : (recommendation.isFeaturedSpeech ? "Try it now" : (installed ? "Use model" : "Download & use")), systemImage: installed ? "arrow.right" : "arrow.down")
                 }
-                .fluidGlassAction(prominent: true)
+                .fluidGlassAction(prominent: recommendation.id == self.controller.recommendations.first?.id)
                 .disabled(self.controller.actionsBlocked || self.content.isProcessing || (recommendation.kind == .speech && !self.installations.canUseModelActions))
                 .accessibilityLabel("\(installed ? "Use" : "Download and use") \(recommendation.name) for \(recommendation.kind == .speech ? "speech recognition" : "AI cleanup")")
             }
