@@ -96,6 +96,7 @@ run_check onboarding sh Tests/run_onboarding_tests.sh
 run_check private-ai-settings sh Tests/run_private_ai_settings_tests.sh
 run_check release-highlights sh Tests/run_release_highlights_tests.sh
 run_check history-decode sh Tests/run_history_decode_recovery_tests.sh
+run_check history-persistence sh Tests/run_history_persistence_tests.sh
 run_check dictionary-correction-archive sh Tests/run_dictionary_correction_archive_tests.sh
 run_check dictionary-correction-timing python3 Tests/run_dictionary_correction_timing_tests.py
 run_check settings-backup python3 Tests/run_settings_backup_concurrency_tests.py
@@ -110,6 +111,13 @@ task_build_args=(test -project Fluid.xcodeproj -scheme Fluid
     -destination "platform=macOS,arch=$(uname -m)"
     -resultBundlePath "$task_result_dir/Fluid.xcresult"
     -skip-testing:FluidDictationIntegrationTests/DictationE2ETests/testDictationEndToEnd_whisperTiny_transcribesFixture)
+if [ -n "${CI_XCODE_CACHE_ROOT:-}" ]; then
+    task_build_args+=(-derivedDataPath "$CI_XCODE_CACHE_ROOT"
+        -disableAutomaticPackageResolution
+        COMPILATION_CACHE_ENABLE_CACHING=YES
+        COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+        COMPILER_INDEX_STORE_ENABLE=NO)
+fi
 # Unsigned test hosts are permitted only on GitHub Actions. Local Debug builds
 # keep their Apple Development identity and existing permissions.
 if [ "${GITHUB_ACTIONS:-false}" = "true" ]; then

@@ -63,6 +63,13 @@ final class MeetingCalendarEventMatcherTests: XCTestCase {
         XCTAssertEqual(self.match([sync]), .matched(sync))
     }
 
+    func testIncludesTheFiveMinuteBoundaryButExcludesAnEndedMeeting() {
+        let sync = self.event("sync", start: 5, end: 30)
+        let ended = self.event("ended", start: -5, end: 0)
+        XCTAssertEqual(self.match([sync, ended]), .matched(sync))
+        XCTAssertEqual(self.match([ended]), .none)
+    }
+
     func testIgnoresMeetingTooFarAhead() {
         XCTAssertEqual(self.match([self.event("later", start: 6, end: 30)]), .none)
     }

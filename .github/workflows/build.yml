@@ -95,7 +95,9 @@ jobs:
     if: needs.changes.outputs.relevant == 'true' && needs.lint.result == 'success'
     needs: [changes, lint]
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    env:
+      CI_XCODE_CACHE_ROOT: ${{ github.workspace }}/build/xcode-ci
     
     steps:
     - name: Checkout code
@@ -116,7 +118,21 @@ jobs:
         xcode-version: latest-stable
     
     - name: Show Xcode version
-      run: xcodebuild -version
+      id: xcode
+      run: |
+        version="$(xcodebuild -version)"
+        printf '%s\n' "$version"
+        toolchain="$(printf '%s\n%s\n' "$version" "$(sw_vers -buildVersion)" | shasum -a 256 | cut -c1-16)"
+        printf 'toolchain=%s\n' "$toolchain" >> "$GITHUB_OUTPUT"
+
+    # Xcode revalidates compiler inputs. Rebuild and test from clean intermediates.
+    - name: Cache Xcode compiler results and Swift packages
+      uses: actions/cache@v4
+      with:
+        path: |
+          ${{ env.CI_XCODE_CACHE_ROOT }}/CompilationCache.noindex
+          ${{ env.CI_XCODE_CACHE_ROOT }}/SourcePackages
+        key: fluidvoice-xcode-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.toolchain }}-${{ hashFiles('**/Package.resolved') }}
       
     - name: Run shared CI checks
       env:
