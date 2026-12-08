@@ -15,6 +15,8 @@ struct MeetingRecordingCanvas: View {
     var errorMessage: String? = nil
     /// The meeting last left on the Notes tab, so the next canvas for it can open on Notes too.
     var notesTabSessionID: Binding<MeetingSessionID?> = .constant(nil)
+    var onSwitchMicrophone: (MeetingMicrophoneIdentity) -> Void = { _ in }
+    var onSwitchApplication: (MeetingApplicationIdentity?) -> Void = { _ in }
 
     @Environment(\.theme) private var theme
     @State private var liveSection: MeetingDocumentSection = .captions
@@ -85,6 +87,9 @@ struct MeetingRecordingCanvas: View {
                     HStack(spacing: self.theme.metrics.spacing.xl) { self.sourceHealth }
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) { self.sourceHealth }
                 }
+                if !self.isStopping {
+                    self.sourceMenu
+                }
                 Divider()
             }
 
@@ -132,6 +137,18 @@ struct MeetingRecordingCanvas: View {
         .onChange(of: self.liveSection) { _, section in
             self.notesTabSessionID.wrappedValue = section == .notes ? self.session.id : nil
         }
+    }
+
+    private var sourceMenu: some View {
+        MeetingSourceMenu(
+            session: self.session,
+            onSwitchMicrophone: self.onSwitchMicrophone,
+            onSwitchApplication: self.onSwitchApplication
+        ) {
+            Label("Change audio sources", systemImage: "slider.horizontal.3")
+        }
+        .fixedSize()
+        .accessibilityIdentifier("meeting-recording-source-menu")
     }
 
     private var recordingFooter: some View {

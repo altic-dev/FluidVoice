@@ -142,6 +142,15 @@ final class AppServices: ObservableObject {
         )
         self._meetingSessionCoordinator = coordinator
         self.setupMeetingCoordinatorForwarding()
+        coordinator.onCaptureApplicationChanged = { [weak self, weak coordinator] in
+            guard let detector = self?._meetingAutoDetector else { return }
+            detector.recordingStopped()
+            Self.synchronizeMeetingEndWatch(
+                state: coordinator?.state,
+                session: coordinator?.activeSession,
+                detector: detector
+            )
+        }
         // Attach end monitoring to every captured call, including manual and menu-bar starts.
         // Start-prompt episodes remain consumed until the meeting's own evidence ends.
         coordinator.$state

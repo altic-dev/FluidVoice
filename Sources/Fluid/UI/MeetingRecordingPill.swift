@@ -429,6 +429,9 @@ struct MeetingRecordingPillContent: View {
                 .padding(.leading, self.pill.isPillHovered ? 26 : 8)
                 .allowsHitTesting(false)
 
+                self.sourceButton
+                    .padding(.trailing, 5)
+
                 self.stopButton
             }
             .padding(.trailing, 7)
@@ -469,6 +472,46 @@ struct MeetingRecordingPillContent: View {
         .buttonStyle(.plain)
         .help("Hide pill. Recording continues.")
         .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var sourceButton: some View {
+        if let session = self.coordinator.activeSession {
+            MeetingSourceMenu(
+                session: session,
+                onSwitchMicrophone: { microphone in
+                    self.switchSource { try await $0.switchMicrophone(sessionID: session.id, to: microphone) }
+                },
+                onSwitchApplication: { application in
+                    self.switchSource { try await $0.switchApplication(sessionID: session.id, to: application) }
+                }
+            ) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.fluidSystem(size: 10, weight: .bold))
+                    .foregroundStyle(self.theme.palette.primaryText)
+                    .frame(width: 22, height: 22)
+                    .background(self.theme.palette.primaryText.opacity(0.12), in: Circle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Change microphone or meeting audio")
+            .accessibilityLabel("Change audio sources")
+        }
+    }
+
+    /// The pill has no room for an error message, so a failed switch beeps; the old source stays.
+    private func switchSource(_ change: @escaping (MeetingSessionCoordinator) async throws -> Void) {
+        let coordinator = self.coordinator
+        Task {
+            do {
+                try await change(coordinator)
+            } catch {
+                DebugLogger.shared.error("Could not switch meeting source: \(error.localizedDescription)", source: "MeetingRecordingPill")
+                NSSound.beep()
+            }
+        }
     }
 
     private func stopRecording() {
