@@ -553,3 +553,63 @@ struct FluidPageHeader: View {
         }
     }
 }
+
+extension View {
+    /// A sheet opens with nothing focused, as `fluidPopover` does. With keyboard navigation on, AppKit
+    /// would otherwise ring the first button in the system accent color; Tab still moves focus in.
+    func fluidOpensWithoutFocus() -> some View {
+        self.background(FluidInitialFocusClearer())
+    }
+}
+
+private struct FluidInitialFocusClearer: NSViewRepresentable {
+    func makeNSView(context _: Context) -> NSView {
+        ClearingView()
+    }
+
+    func updateNSView(_: NSView, context _: Context) {}
+
+    final class ClearingView: NSView {
+        private var keyObserver: NSObjectProtocol?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            self.stopObserving()
+            guard let window = self.window else { return }
+            if window.isKeyWindow {
+                Self.clearFocus(in: window)
+                return
+            }
+            // A sheet becomes key after it joins its window; AppKit picks the first control then.
+            self.keyObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didBecomeKeyNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let window = self.window else { return }
+                    self.stopObserving()
+                    Self.clearFocus(in: window)
+                }
+            }
+        }
+
+        override func removeFromSuperview() {
+            self.stopObserving()
+            super.removeFromSuperview()
+        }
+
+        private func stopObserving() {
+            if let keyObserver { NotificationCenter.default.removeObserver(keyObserver) }
+            self.keyObserver = nil
+        }
+
+        /// A text field keeps focus so typing works at once; anything else gives it up.
+        private static func clearFocus(in window: NSWindow) {
+            DispatchQueue.main.async { [weak window] in
+                guard let window, !(window.firstResponder is NSText), !(window.firstResponder is NSTextField) else { return }
+                window.makeFirstResponder(nil)
+            }
+        }
+    }
+}
