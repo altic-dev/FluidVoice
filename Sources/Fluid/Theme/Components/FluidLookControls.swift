@@ -173,6 +173,18 @@ extension View {
         self.modifier(FluidCanvas())
     }
 
+    /// The one card a page leads with: a thin accent outline with a faint glow just outside it.
+    /// `dash` follows a dashed edge such as a drop zone; `isEmphasized` brightens it while that
+    /// card is being acted on (a file dragged over it). Off when `isOn` is false.
+    func fluidLeadGlow(
+        cornerRadius: CGFloat = FluidSurfaceCard<EmptyView>.cornerRadius,
+        dash: [CGFloat] = [],
+        isEmphasized: Bool = false,
+        isOn: Bool = true
+    ) -> some View {
+        self.modifier(FluidLeadGlow(cornerRadius: cornerRadius, dash: dash, isEmphasized: isEmphasized, isOn: isOn))
+    }
+
     /// A two-tone fill lit from above with a brighter top edge and a shadow, behind this view.
     /// `wash` tints the fill for hover or press without touching the content.
     func fluidLit<S: InsettableShape>(
@@ -210,6 +222,49 @@ private struct FluidLitBackground<S: InsettableShape>: ViewModifier {
                         lineWidth: 1
                     )
                     .allowsHitTesting(false)
+            }
+    }
+}
+
+private struct FluidLeadGlow: ViewModifier {
+    @Environment(\.theme) private var theme
+    let cornerRadius: CGFloat
+    let dash: [CGFloat]
+    let isEmphasized: Bool
+    let isOn: Bool
+    /// How far the light spreads past the outline.
+    private static let spread: CGFloat = 6
+
+    func body(content: Content) -> some View {
+        let accent = self.theme.palette.accent
+        let glow = self.theme.look.glow
+        let rim = self.isEmphasized ? 1 : glow.rim
+        let halo = self.isEmphasized ? min(1, glow.halo * 1.6) : glow.halo
+        let shape = RoundedRectangle(cornerRadius: self.cornerRadius, style: .continuous)
+        // Brightest along the top, as if lit from above, and never fully gone at the bottom.
+        let fade = LinearGradient(
+            stops: [
+                .init(color: accent.opacity(rim), location: 0),
+                .init(color: accent.opacity(rim * 0.4), location: 1),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        content
+            .background {
+                if self.isOn {
+                    shape.stroke(accent.opacity(halo), style: StrokeStyle(lineWidth: 2, dash: self.dash))
+                        .blur(radius: Self.spread)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .overlay {
+                if self.isOn {
+                    shape.strokeBorder(fade, style: StrokeStyle(lineWidth: 1, dash: self.dash))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
             }
     }
 }
@@ -321,6 +376,8 @@ struct FluidListHeader<Actions: View>: View {
     let itemName: String
     let itemsName: String
     var searchAccessibilityLabel: String?
+    /// The search box is where this page starts, so it carries the page's one glow.
+    var searchLeads = false
     @ViewBuilder let actions: () -> Actions
 
     var body: some View {
@@ -328,6 +385,7 @@ struct FluidListHeader<Actions: View>: View {
             // Nothing to search in an empty list.
             if !self.isEmpty {
                 FluidSearchField(text: self.$searchText, placeholder: self.placeholder, accessibilityLabel: self.searchAccessibilityLabel)
+                    .fluidLeadGlow(cornerRadius: self.theme.metrics.corners.md, isOn: self.searchLeads)
             } else {
                 Spacer(minLength: 0)
             }

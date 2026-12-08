@@ -20,7 +20,6 @@ struct DictionaryHomeList<CustomWords: View>: View {
     @State private var searchText = ""
     @State private var pendingDeletion: SettingsStore.CustomDictionaryEntry?
     @State private var isMoreMenuPresented = false
-    @State private var isScrolling = false
 
     @Environment(\.theme) private var theme
 
@@ -159,6 +158,8 @@ struct DictionaryHomeList<CustomWords: View>: View {
 
     private var searchField: some View {
         FluidSearchField(text: self.$searchText, placeholder: "Search words")
+            // Where this page starts, so it carries the page's one glow.
+            .fluidLeadGlow(cornerRadius: self.theme.metrics.corners.md)
     }
 
     @ViewBuilder
@@ -207,11 +208,6 @@ struct DictionaryHomeList<CustomWords: View>: View {
             }
             .padding(.horizontal, FluidPageLayout.inset - self.rowOutset)
             .padding(.bottom, FluidPageLayout.inset)
-            // Rows sliding under a still cursor would otherwise re-run hover and hit-testing every frame.
-            .allowsHitTesting(!self.isScrolling)
-        }
-        .onScrollPhaseChange { _, phase in
-            self.isScrolling = phase.isScrolling
         }
     }
 
@@ -240,11 +236,6 @@ private struct DictionaryHomeRow: View {
 
     private static let visibleTriggerLimit = 2
 
-    /// Reserve the same space for two spellings and the overflow count in every row.
-    private var spellingsColumnWidth: CGFloat {
-        CGFloat(Self.visibleTriggerLimit) * (DictionaryTriggerChip.maximumWidth + self.theme.metrics.spacing.sm) + self.theme.metrics.spacing.xxl
-    }
-
     private var accessibilitySummary: String {
         let base = self.entry.triggers.isEmpty
             ? "\(self.entry.replacement), learned from your voice"
@@ -260,8 +251,9 @@ private struct DictionaryHomeRow: View {
         HStack(spacing: self.theme.metrics.spacing.sm) {
             Button(action: self.onSelect) {
                 HStack(spacing: self.theme.metrics.spacing.md) {
+                    // Equal halves, so the arrow sits in the middle of the list.
                     self.heardSide
-                        .frame(minWidth: 0, maxWidth: self.spellingsColumnWidth, alignment: .leading)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "arrow.right")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(self.theme.palette.secondaryText)

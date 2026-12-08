@@ -1850,16 +1850,16 @@ extension AIEnhancementSettingsView {
                         FluidManagementRow(title: "Backend", detail: self.settings.privateAIBackendPreference.detail) {
                             self.privateAIBackendPicker(isBusy: isBusy).frame(width: 200)
                         }
-                        Divider()
+                        FluidHairline()
                         FluidManagementRow(title: "Dictation window", detail: "\(self.privateAIContextCueText). Longer windows use more memory.") {
                             self.privateAIContextControl(isBusy: isBusy)
                         }
-                        Divider()
+                        FluidHairline()
                         FluidManagementRow(title: "Faster first result", detail: "Keep the model ready between dictations.") {
                             Toggle("Faster first result", isOn: self.privateAIPrefixCacheBinding)
                                 .labelsHidden().fluidSwitch().disabled(isBusy)
                         }
-                        Divider()
+                        FluidHairline()
                         FluidManagementRow(title: "Free memory when idle", detail: "Experimental. Unloads the model after a quiet period and reloads it as you start speaking.") {
                             FluidDropdownPicker("Free memory when idle", selectedTitle: self.privateAIIdleUnloadBinding.wrappedValue.title, selection: self.privateAIIdleUnloadBinding) {
                                 ForEach(SettingsStore.PrivateAIIdleUnload.allCases) { option in
@@ -1869,7 +1869,7 @@ extension AIEnhancementSettingsView {
                             .fluidDropdownStyle().frame(width: 200)
                         }
                         if self.privateAIShowsBoostRow {
-                            Divider()
+                            FluidHairline()
                             FluidManagementRow(title: "Faster results", detail: "Extra local acceleration. Uses more memory.") {
                                 Toggle("Faster results", isOn: self.privateAIBoostBinding)
                                     .labelsHidden().fluidSwitch().disabled(isBusy)
@@ -1878,7 +1878,7 @@ extension AIEnhancementSettingsView {
                     }
                     .padding(.top, 16)
                 }
-                .font(self.theme.typography.bodyStrong)
+                .fluidText(.rowTitle)
             }
         }
     }
@@ -2009,11 +2009,11 @@ extension AIEnhancementSettingsView {
         HStack(spacing: 7) {
             Image(systemName: systemImage)
                 .font(.fluidSystem(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(self.theme.look.secondaryText)
                 .frame(width: 16)
             Text(title)
                 .font(.fluidSystem(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(self.theme.look.secondaryText)
         }
         .frame(width: 110, alignment: .leading)
     }

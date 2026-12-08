@@ -24,6 +24,15 @@ extension AppTheme {
             let label: Color
         }
 
+        /// Accent light on the outline of the one card a page leads with, as strengths of the
+        /// accent color from 0 to 1.
+        struct Glow {
+            /// The outline itself, at its brightest along the top.
+            let rim: Double
+            /// The soft light just outside the outline.
+            let halo: Double
+        }
+
         let canvas: Color
         let sheet: Color
         /// Cards.
@@ -56,6 +65,7 @@ extension AppTheme {
         let primaryAction: Action
         /// Every other action.
         let secondaryAction: Action
+        let glow: Glow
 
         static let dark = Look(
             canvas: Color.black,
@@ -76,7 +86,8 @@ extension AppTheme {
             selection: Color(white: 0.2),
             switchOn: Color(white: 0.55),
             primaryAction: Action(body: .flat(Color.white), label: Color.black),
-            secondaryAction: Action(body: .flat(Color.white.opacity(0.08)), label: Color.white.opacity(0.9))
+            secondaryAction: Action(body: .flat(Color.white.opacity(0.08)), label: Color.white.opacity(0.9)),
+            glow: Glow(rim: 0.5, halo: 0.35)
         )
 
         static let light = Look(
@@ -98,7 +109,8 @@ extension AppTheme {
             selection: Color(white: 0.89),
             switchOn: Color(white: 0.2),
             primaryAction: Action(body: .flat(Color(red: 0.067, green: 0.067, blue: 0.075)), label: Color.white),
-            secondaryAction: Action(body: .flat(Color.black.opacity(0.06)), label: Color.black.opacity(0.88))
+            secondaryAction: Action(body: .flat(Color.black.opacity(0.06)), label: Color.black.opacity(0.88)),
+            glow: Glow(rim: 0.45, halo: 0.25)
         )
     }
 }

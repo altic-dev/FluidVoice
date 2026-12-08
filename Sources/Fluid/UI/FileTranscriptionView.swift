@@ -364,12 +364,8 @@ struct FileTranscriptionView: View {
                 .fluidSelectableRow(isSelected: false, cornerRadius: self.theme.metrics.corners.md)
                 .keyboardShortcut("n", modifiers: .command)
                 .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.md))
-                .overlay {
-                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.md)
-                        .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-                        .foregroundStyle(self.theme.palette.secondaryText.opacity(self.isDropTargeted ? 0.7 : 0.2))
-                        .allowsHitTesting(false)
-                }
+                // The page's starting point; brighter while a file is dragged over it.
+                .fluidLeadGlow(cornerRadius: self.theme.metrics.corners.md, dash: [5, 4], isEmphasized: self.isDropTargeted)
                 .accessibilityLabel("Drop audio or video to transcribe, or choose a file")
                 .help(FileTranscriptionService.supportedFormatsDescription)
                 .onDrop(of: [.fileURL], isTargeted: self.$isDropTargeted) { providers in

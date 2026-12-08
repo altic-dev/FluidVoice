@@ -138,6 +138,7 @@ struct FeedbackView: View {
                 .padding(.vertical, self.theme.metrics.spacing.lg)
         }
         .background(self.surface)
+        .fluidLeadGlow()
         .disabled(self.sending)
     }
 
@@ -287,6 +288,7 @@ struct FeedbackView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(self.theme.metrics.spacing.xxl)
         .background(self.surface)
+        .fluidLeadGlow()
         .accessibilityElement(children: .combine)
     }
 

@@ -12,8 +12,8 @@ struct MeetingModelSettingsSection: View {
                 HStack(spacing: self.theme.metrics.spacing.lg) {
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
                         Text("Identify each speaker")
-                            .font(self.theme.typography.bodyStrong)
-                            .foregroundStyle(self.theme.palette.primaryText)
+                            .fluidText(.rowTitle)
+                            .foregroundStyle(self.theme.look.text)
                         self.status
                     }
                     Spacer(minLength: self.theme.metrics.spacing.md)
@@ -34,8 +34,8 @@ struct MeetingModelSettingsSection: View {
                                 : "FluidMeet recording currently requires an Apple silicon Mac."
                         )
                     }
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, self.theme.metrics.spacing.sm)
                 } label: {
@@ -43,8 +43,8 @@ struct MeetingModelSettingsSection: View {
                         .meetingHoverFeedback(cornerRadius: self.theme.metrics.corners.sm)
                 }
                 .disclosureGroupStyle(FluidDisclosureGroupStyle())
-                .font(self.theme.typography.captionStrong)
-                .foregroundStyle(self.theme.palette.secondaryText)
+                .fluidText(.label).fontWeight(.semibold)
+                .foregroundStyle(self.theme.look.secondaryText)
             }
         }
         .task { self.store.prepareInBackground() }

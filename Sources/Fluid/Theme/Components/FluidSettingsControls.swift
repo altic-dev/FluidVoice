@@ -31,25 +31,28 @@ struct FluidSettingsGroup<Content: View>: View {
                 FluidGroupHeader(title: self.title, hint: self.hint)
             }
 
-            VStack(spacing: 0) {
-                if self.separated {
-                    Group(subviews: self.content()) { rows in
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                            if index > 0 {
-                                FluidHairline().padding(.leading, FluidSettingsLayout.rowInset)
+            FluidSettingsLeadCard {
+                VStack(spacing: 0) {
+                    if self.separated {
+                        Group(subviews: self.content()) { rows in
+                            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                                if index > 0 {
+                                    FluidHairline().padding(.leading, FluidSettingsLayout.rowInset)
+                                }
+                                row
                             }
-                            row
                         }
+                    } else {
+                        self.content()
                     }
-                } else {
-                    self.content()
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .environment(\.isInsideFluidSettingsGroup, true)
+                .environment(\.leadsFluidSettingsPage, false)
+                // Row hover fills stay inside the card's rounded corners.
+                .clipShape(RoundedRectangle(cornerRadius: FluidSettingsLayout.cornerRadius, style: .continuous))
+                .fluidLit(look.card, in: RoundedRectangle(cornerRadius: FluidSettingsLayout.cornerRadius, style: .continuous))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .environment(\.isInsideFluidSettingsGroup, true)
-            // Row hover fills stay inside the card's rounded corners.
-            .clipShape(RoundedRectangle(cornerRadius: FluidSettingsLayout.cornerRadius, style: .continuous))
-            .fluidLit(look.card, in: RoundedRectangle(cornerRadius: FluidSettingsLayout.cornerRadius, style: .continuous))
 
             if let footnote {
                 Text(footnote)
@@ -60,7 +63,45 @@ struct FluidSettingsGroup<Content: View>: View {
                     .padding(.top, self.theme.metrics.spacing.sm)
             }
         }
+        .containerValue(\.isFluidSettingsGroup, true)
     }
+}
+
+/// A group's card with the page's accent outline when it is the group the page leads with.
+/// The flag is read here, inside the group, because a group's own body is resolved before its
+/// stack marks it.
+private struct FluidSettingsLeadCard<Card: View>: View {
+    @Environment(\.leadsFluidSettingsPage) private var leadsPage
+    @ViewBuilder let card: () -> Card
+
+    var body: some View {
+        self.card()
+            .fluidLeadGlow(cornerRadius: FluidSettingsLayout.cornerRadius, isOn: self.leadsPage)
+    }
+}
+
+/// A settings page's groups, stacked. The first group on the page is the one it leads with and
+/// carries the accent outline, whichever group that is right now (a permission prompt that only
+/// shows when needed comes first, so it leads while it shows).
+struct FluidSettingsStack<Content: View>: View {
+    var alignment: HorizontalAlignment = .leading
+    var spacing: CGFloat = FluidSettingsLayout.groupSpacing
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: self.alignment, spacing: self.spacing) {
+            Group(subviews: self.content()) { subviews in
+                let lead = subviews.first { $0.containerValues.isFluidSettingsGroup }?.id
+                ForEach(subviews) { subview in
+                    subview.environment(\.leadsFluidSettingsPage, subview.id == lead)
+                }
+            }
+        }
+    }
+}
+
+extension ContainerValues {
+    @Entry var isFluidSettingsGroup = false
 }
 
 /// The title over a group, with a quiet hint or an action at the right. Settings groups and page
@@ -185,6 +226,9 @@ private struct FluidSettingsGroupMemberKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    /// True for the group a settings page leads with; `FluidSettingsStack` sets it.
+    @Entry var leadsFluidSettingsPage = false
+
     /// True for views on a settings group's card, so marks like a search highlight fill their row
     /// instead of reaching past the card's clipped edge.
     var isInsideFluidSettingsGroup: Bool {

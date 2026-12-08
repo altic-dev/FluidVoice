@@ -60,19 +60,20 @@ struct FluidManagementSheet<Content: View>: View {
     }
 }
 
-/// Opaque content surfaces keep form text legible; glass is reserved for actions.
+/// A titled card of free-form rows, drawn like `FluidSettingsGroup` so the two sit side by side.
 struct FluidManagementGroup<Content: View>: View {
     @Environment(\.theme) private var theme
     let title: String
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(self.title).font(self.theme.typography.bodyStrong).foregroundStyle(self.theme.palette.secondaryText)
+        let shape = RoundedRectangle(cornerRadius: FluidSettingsLayout.cornerRadius, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            FluidGroupHeader(title: self.title)
             VStack(alignment: .leading, spacing: 16, content: self.content)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(20)
-                .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 16))
+                .padding(FluidSettingsLayout.rowInset)
+                .fluidLit(self.theme.look.card, in: shape)
         }
     }
 }

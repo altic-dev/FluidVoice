@@ -126,7 +126,8 @@ struct MeetingHomeList: View {
             searchText: self.$searchText,
             total: self.sessions.count,
             itemName: "meeting",
-            itemsName: "meetings"
+            itemsName: "meetings",
+            searchLeads: true
         ) {
             FluidGlassControlGroup {
                 HStack(spacing: self.theme.metrics.spacing.sm) {
@@ -358,8 +359,8 @@ private struct MeetingHomeRow: View {
                     .help("Has notes")
             }
         }
-        .font(self.theme.typography.caption)
-        .foregroundStyle(self.theme.palette.secondaryText)
+        .fluidText(.body)
+        .foregroundStyle(self.theme.look.secondaryText)
         .lineLimit(1)
     }
 
@@ -378,11 +379,7 @@ private struct MeetingHomeRow: View {
     private var secondaryTextParts: [String] {
         switch self.session.state {
         case .completed:
-            var parts = [self.timeText, MeetingTimeText.duration(self.session.duration)]
-            if !self.session.activeSpeakers.isEmpty {
-                parts.append(self.session.activeSpeakers.count == 1 ? "1 speaker" : "\(self.session.activeSpeakers.count) speakers")
-            }
-            return parts
+            return [self.timeText]
         case .interrupted:
             return [self.timeText, "Interrupted"]
         case .failed:

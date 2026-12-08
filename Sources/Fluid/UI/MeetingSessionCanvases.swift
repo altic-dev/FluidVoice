@@ -1527,10 +1527,10 @@ private struct MeetingRetranscriptionLanguageSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
             Text("Redo transcript")
-                .font(self.theme.typography.title)
+                .fluidText(.detailTitle)
             Text("Transcribe saved audio again with your latest saved replacements. Keep the current language or choose another. This replaces the transcript.")
-                .font(self.theme.typography.body)
-                .foregroundStyle(self.theme.palette.secondaryText)
+                .fluidText(.body)
+                .foregroundStyle(self.theme.look.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             Menu {
                 Picker("Language", selection: self.$selection) {
@@ -1565,7 +1565,7 @@ private struct MeetingRetranscriptionLanguageSheet: View {
         }
         .padding(self.theme.metrics.spacing.xl)
         .frame(width: 460)
-        .background(self.theme.palette.windowBackground)
+        .background(self.theme.look.sheet)
         .interactiveDismissDisabled(self.isBusy)
     }
 }

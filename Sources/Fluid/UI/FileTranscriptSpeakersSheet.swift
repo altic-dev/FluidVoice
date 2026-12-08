@@ -40,40 +40,40 @@ struct FileTranscriptSpeakersSheet: View {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
                 MeetingDocumentTitle(title: "Edit speakers")
                 Text("Names apply to every segment in this transcript.")
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fluidText(.body)
+                    .foregroundStyle(self.theme.look.secondaryText)
             }
             .padding(self.theme.metrics.spacing.xl)
-            Divider()
+            FluidHairline()
             FluidScrollView {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                     ForEach(self.speakers) { speaker in
                         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
                             Text(speaker.id)
-                                .font(self.theme.typography.captionStrong)
-                                .foregroundStyle(self.theme.palette.secondaryText)
+                                .fluidText(.label).fontWeight(.semibold)
+                                .foregroundStyle(self.theme.look.secondaryText)
                             Text(speaker.sample)
-                                .font(self.theme.typography.bodySmall)
-                                .foregroundStyle(self.theme.palette.secondaryText)
+                                .fluidText(.body)
+                                .foregroundStyle(self.theme.look.secondaryText)
                                 .lineLimit(2)
                             TextField(speaker.id, text: Binding(
                                 get: { self.drafts[speaker.id] ?? speaker.name },
                                 set: { self.drafts[speaker.id] = $0 }
                             ))
-                            .textFieldStyle(.roundedBorder)
-                            .controlSize(.large)
+                            .textFieldStyle(.plain)
                             .focused(self.$focusedSpeaker, equals: speaker.id)
+                            .fluidFieldChrome(isFocused: self.focusedSpeaker == speaker.id)
                             .accessibilityLabel("Name for \(speaker.id)")
                         }
                     }
                 }
                 .padding(self.theme.metrics.spacing.xl)
             }
-            Divider()
+            FluidHairline()
             HStack(spacing: self.theme.metrics.spacing.md) {
                 Text("Clear a name to restore its numbered label.")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
                 Spacer(minLength: 0)
                 Button("Cancel", action: self.onCancel)
                     .meetingGlassAction()
@@ -86,7 +86,7 @@ struct FileTranscriptSpeakersSheet: View {
             .padding(self.theme.metrics.spacing.xl)
         }
         .frame(width: 560, height: min(640, 220 + CGFloat(self.speakers.count) * 140))
-        .background(self.theme.palette.windowBackground)
+        .background(self.theme.look.sheet)
         .task {
             await Task.yield()
             guard !Task.isCancelled else { return }

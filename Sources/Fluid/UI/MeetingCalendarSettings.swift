@@ -15,11 +15,11 @@ struct MeetingCalendarSettings: View {
             HStack(alignment: .center, spacing: self.theme.metrics.spacing.lg) {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
                     Text("Connect Apple Calendar")
-                        .font(self.theme.typography.bodyStrong)
-                        .foregroundStyle(self.theme.palette.primaryText)
+                        .fluidText(.rowTitle)
+                        .foregroundStyle(self.theme.look.text)
                     Text("Names recordings after the meeting you joined and suggests speaker names from the invite. Read on this Mac; FluidVoice never changes your calendar.")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .fluidText(.label)
+                        .foregroundStyle(self.theme.look.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -62,30 +62,30 @@ struct MeetingCalendarSettings: View {
             VStack(spacing: 0) {
                 ForEach(Array(calendars.enumerated()), id: \.element.id) { index, calendar in
                     if index > 0 {
-                        Divider().opacity(0.55)
+                        FluidHairline().opacity(0.55)
                     }
                     self.row(calendar, rank: index + 1, count: calendars.count)
                 }
             }
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(self.theme.palette.cardBackground.opacity(self.colorScheme == .light ? 0.72 : 0.52))
+                    .fill(self.theme.look.sheet)
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(self.theme.palette.cardBorder.opacity(0.7), lineWidth: 1)
+                            .stroke(self.theme.look.edge.opacity(0.7), lineWidth: 1)
                     )
             )
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             if allOff {
                 Label("All calendars are off, so recordings won't be linked to meetings.", systemImage: "exclamationmark.triangle.fill")
-                    .font(self.theme.typography.caption)
+                    .fluidText(.label)
                     .foregroundStyle(self.theme.palette.warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Text("Drag to reorder. When two meetings match the call equally, the calendar higher in this list wins.")
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.secondaryText)
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -99,7 +99,7 @@ struct MeetingCalendarSettings: View {
         return HStack(spacing: 10) {
             Image(systemName: "line.3.horizontal")
                 .font(.fluidSystem(size: 11, weight: .semibold))
-                .foregroundStyle(self.theme.palette.tertiaryText.opacity(0.72))
+                .foregroundStyle(self.theme.look.tertiaryText.opacity(0.72))
                 .frame(width: 18, height: 30)
                 .contentShape(Rectangle())
                 .onDrag {
@@ -129,7 +129,7 @@ struct MeetingCalendarSettings: View {
 
             if !isOn {
                 Text("Not matched")
-                    .font(self.theme.typography.caption)
+                    .fluidText(.label)
                     .foregroundStyle(self.theme.palette.warning)
                     .fixedSize()
             }

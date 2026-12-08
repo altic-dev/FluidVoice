@@ -279,6 +279,7 @@ struct SettingsView: View {
         }
         .settingsSearchTarget(.fluidMeet)
         .environment(\.settingsSearchPresentation, self.settingsSearchPresentation)
+        .environment(\.leadsFluidSettingsPage, true)
     }
 
     private var settingsScrollView: some View {
@@ -289,7 +290,7 @@ struct SettingsView: View {
             searchScrollTarget: self.selectedSectionSearchResults.first?.target,
             searchScrollRequest: self.searchScrollRequest
         ) {
-            VStack(spacing: 16) {
+            FluidSettingsStack(alignment: .center, spacing: 16) {
                 self.generalPage
                     .shownInSettingsSection(.general, selectedSection: self.selectedSection)
 
@@ -351,7 +352,7 @@ struct SettingsView: View {
                 .shownInSettingsSection(.notifications, selectedSection: self.selectedSection)
 
                 // Audio devices: the microphone order FluidVoice tries, and where sound plays.
-                VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+                FluidSettingsStack {
                     FluidSettingsGroup(
                         title: "Microphones",
                         hint: "Tried from top to bottom",
@@ -469,7 +470,7 @@ struct SettingsView: View {
                 .shownInSettingsSection(.audio, selectedSection: self.selectedSection)
 
                 // Overlay: its look (bottom overlay only), where and how it shows, and the visualizer.
-                VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+                FluidSettingsStack {
                     if self.settings.overlayPosition == .bottom {
                         FluidSettingsGroup(title: "Look") {
                             self.overlayMaterialSettings
@@ -609,7 +610,7 @@ struct SettingsView: View {
                 .shownInSettingsSection(.overlay, selectedSection: self.selectedSection)
 
                 // Data & Diagnostics: backups of your data, and logs for troubleshooting.
-                VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+                FluidSettingsStack {
                     FluidSettingsGroup(title: "Backup") {
                         self.backupUtilityRow()
                     }
@@ -647,7 +648,7 @@ struct SettingsView: View {
                 .shownInSettingsSection(.dataAndDiagnostics, selectedSection: self.selectedSection)
 
                 // Experimental: features still being tried out.
-                VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+                FluidSettingsStack {
                     FluidSettingsGroup {
                         self.returnToStartingFieldToggle
                         DictionaryMatcherExperimentSettings()
@@ -1014,7 +1015,7 @@ struct SettingsView: View {
     private static let dictationAutoSendColumnWidth: CGFloat = 64
 
     private var shortcutsPage: some View {
-        VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+        FluidSettingsStack {
             if let hotkeyManager { ShortcutListenerStatusRow(manager: hotkeyManager) }
             self.shortcutsSection(
                 title: "Dictation",
@@ -2062,12 +2063,12 @@ struct AnalyticsConfirmationView: View {
                 Button("Cancel") {
                     self.onCancel()
                 }
+                .fluidAction()
 
                 Button("Stop Detailed Analytics") {
                     self.onConfirm()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
+                .fluidAction(.primary)
             }
         }
         .padding(20)
@@ -2135,7 +2136,7 @@ private extension SettingsView {
 
     /// Three groups whose first rows already say what they hold, so none needs a title of its own.
     private var formattingPage: some View {
-        VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+        FluidSettingsStack {
             FluidSettingsGroup {
                 self.switchRow(
                     title: "Lowercase First Letter",
@@ -2180,8 +2181,13 @@ private extension SettingsView {
             }
             .settingsSearchTarget(.textFormatting)
 
-            CustomDictionaryView(formattingOnly: true, revealTarget: .constant(nil))
-                .settingsSearchTarget(.spokenFormatting)
+            // A card like its neighbours, so the row lines up with the other settings groups.
+            FluidSettingsGroup {
+                FluidSettingsBlock {
+                    CustomDictionaryView(formattingOnly: true, revealTarget: .constant(nil))
+                }
+            }
+            .settingsSearchTarget(.spokenFormatting)
 
             FluidSettingsGroup {
                 self.switchRow(
@@ -2203,7 +2209,7 @@ private extension SettingsView {
     // MARK: - Dictation page
 
     private var dictationPage: some View {
-        VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+        FluidSettingsStack {
             if self.asr.micStatus != .authorized {
                 // Only surface microphone permission when the user needs to act.
                 self.microphoneAccessGroup
@@ -2461,7 +2467,7 @@ private extension SettingsView {
     // MARK: - General page
 
     private var generalPage: some View {
-        VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+        FluidSettingsStack {
             FluidSettingsGroup(title: "Startup") {
                 self.switchRow(
                     title: "Launch at startup",

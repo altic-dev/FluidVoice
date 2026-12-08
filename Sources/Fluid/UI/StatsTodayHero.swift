@@ -36,6 +36,7 @@ struct StatsTodayHero: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .fluidLeadGlow()
     }
 
     private var headline: some View {

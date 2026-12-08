@@ -231,6 +231,7 @@ private struct ChangelogReleaseCard: View {
                 }
             }
         }
+        .fluidLeadGlow(isOn: self.isLatest)
     }
 
     private var metadataText: String {

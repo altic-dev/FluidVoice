@@ -461,6 +461,8 @@ struct CommandModeView: View {
                     )
                     .allowsHitTesting(false)
             }
+            // Where the page starts: the box you type in.
+            .fluidLeadGlow(cornerRadius: 24, isEmphasized: self.isDropTargeted)
         }
     }
 

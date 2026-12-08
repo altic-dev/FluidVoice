@@ -93,16 +93,16 @@ struct FluidIntelligenceLiveSection<Management: View>: View {
         return VStack(alignment: .leading, spacing: 8) {
             if self.controller.privateAILoadState.isDownloading(model.id) {
                 Text(PrivateAIModelDownloadProgressText.detailText(for: self.controller.privateAILoadState.downloadProgress(for: model.id)))
-                    .font(self.theme.typography.caption).lineLimit(2)
+                    .fluidText(.label).lineLimit(2)
             } else if self.controller.privateAILoadState.isLoading(model.id) {
-                Text("Preparing model…").font(self.theme.typography.caption)
+                Text("Preparing model…").fluidText(.label)
             } else if needsDownload {
                 Text("Model files are missing. Download again to repair.")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             } else if let failure = self.controller.privateAILoadState.failureMessage(for: model.id) {
-                Text(failure).font(self.theme.typography.caption).foregroundStyle(.red).lineLimit(2).help(failure)
+                Text(failure).fluidText(.label).foregroundStyle(.red).lineLimit(2).help(failure)
             }
             HStack(spacing: 8) {
                 if active {
@@ -116,15 +116,15 @@ struct FluidIntelligenceLiveSection<Management: View>: View {
                             self.controller.usePreviewModel(isInstalled: files.installed && !needsDownload, onReady: {})
                         } label: {
                             Text(needsDownload ? "Download again" : files?.installed == false ? "Download" : "Activate")
-                                .font(self.theme.typography.bodyStrong)
+                                .fluidText(.rowTitle)
                                 .frame(minWidth: 76, minHeight: 24)
                         }
                         .fluidAction()
                         .disabled(self.controller.isBusy || files == nil || ((needsDownload || files?.installed == false) && !model.canDownload))
                         if files?.installed == false, let bytes = model.artifact.byteCount, bytes > 0 {
                             Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
-                                .font(self.theme.typography.caption)
-                                .foregroundStyle(self.theme.palette.secondaryText)
+                                .fluidText(.label)
+                                .foregroundStyle(self.theme.look.secondaryText)
                                 .accessibilityLabel("Download size: \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))")
                         }
                     }
@@ -148,7 +148,7 @@ struct FluidIntelligenceLiveSection<Management: View>: View {
                         self.controller.deactivateSelectedModel()
                     }
                     .disabled(!active || self.controller.isBusy)
-                    Divider()
+                    FluidHairline()
                     Button("Delete model…", role: .destructive) {
                         self.pendingDeletion = model
                         self.showsDeleteConfirmation = true

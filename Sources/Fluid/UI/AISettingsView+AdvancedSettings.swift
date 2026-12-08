@@ -437,11 +437,11 @@ extension AIEnhancementSettingsView {
             HStack(alignment: .center, spacing: 16) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
-                        .font(self.theme.typography.sectionTitle)
-                        .foregroundStyle(self.theme.palette.primaryText)
+                        .fluidText(.groupTitle)
+                        .foregroundStyle(self.theme.look.text)
                     Text(subtitle)
-                        .font(self.theme.typography.bodySmall)
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .fluidText(.body)
+                        .foregroundStyle(self.theme.look.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -460,7 +460,7 @@ extension AIEnhancementSettingsView {
             title: "Edit Mode (Beta)",
             subtitle: "Select text and say what to change. Edit Mode uses its own model, separate from dictation."
         ) {
-            ThemedCard(style: .subtle, padding: 16) {
+            FluidSurfaceCard(padding: FluidSettingsLayout.rowInset) {
                 VStack(alignment: .leading, spacing: 14) {
                     FluidManagementRow(title: "Runs on", detail: "Where your edits are processed.") {
                         FluidDropdownPicker(
@@ -476,15 +476,15 @@ extension AIEnhancementSettingsView {
                         .labelsHidden()
                         .fixedSize()
                     }
-                    Divider()
+                    FluidHairline()
                     if self.isPrivateAIProviderID(providerID) {
                         EditModeLocalModelRow()
-                        Divider()
+                        FluidHairline()
                         EditModeScreenContextSettings(settings: self.settings)
                     } else {
                         self.editModeProviderModelRow(providerID: providerID)
                     }
-                    Divider()
+                    FluidHairline()
                     FluidManagementRow(
                         title: "Shortcut",
                         detail: self.settings.rewriteModeShortcutEnabled
