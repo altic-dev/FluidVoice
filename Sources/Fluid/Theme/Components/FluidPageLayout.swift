@@ -210,12 +210,6 @@ extension View {
             .frame(maxWidth: .infinity)
     }
 
-    /// A page that scrolls its own list: capped at `width`, centered, filling the window's height.
-    func fluidPageColumn(_ width: FluidPageLayout.Width) -> some View {
-        self.frame(maxWidth: width.maximum)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
-
     func fluidPageActions<Actions: View>(enabled: Bool = true, @ViewBuilder actions: () -> Actions) -> some View {
         self.modifier(FluidPageActions(enabled: enabled, actions: actions()))
     }

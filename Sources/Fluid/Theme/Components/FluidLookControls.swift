@@ -483,6 +483,31 @@ private struct FluidFieldChrome: ViewModifier {
 }
 
 extension View {
+    /// A page that scrolls its own list: the list sits on a card, the same surface as the cards on
+    /// Speech & AI, capped at `width` and centered, with the page color around it.
+    func fluidPageColumn(_ width: FluidPageLayout.Width) -> some View {
+        self.modifier(FluidPageColumn(width: width))
+    }
+}
+
+private struct FluidPageColumn: ViewModifier {
+    @Environment(\.theme) private var theme
+    let width: FluidPageLayout.Width
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: FluidSurfaceCard<EmptyView>.cornerRadius, style: .continuous)
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // Rows and their hover fills scroll under the card's rounded corners, not past them.
+            .clipShape(shape)
+            .fluidLit(self.theme.look.card, in: shape)
+            .frame(maxWidth: self.width.maximum)
+            .padding(FluidPageLayout.inset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+}
+
+extension View {
     /// Puts a text field or editor on the look's input surface. `padding` defaults to the
     /// theme's medium spacing; pass 0 when the content lays out its own insets.
     func fluidFieldChrome(isFocused: Bool, padding: CGFloat? = nil) -> some View {
