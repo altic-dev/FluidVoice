@@ -247,8 +247,10 @@ struct ModelsScreen: View {
         topic: "cleanup model",
         heading: "Fluid Intelligence",
         lines: [
-            "Fixes punctuation, capitals and filler words after you speak.",
-            "With cleanup off, you get exactly what the speech model heard.",
+            "Our own models, trained on real dictation to turn what you say into finished writing.",
+            "Fixes punctuation and capitals, drops filler words and repeats, and follows your corrections, like “no, make that Tuesday.”",
+            "Formats lists, paragraphs and emails the way you’d type them.",
+            "Runs privately on your Mac, in many languages.",
         ]
     )
 
@@ -264,8 +266,8 @@ struct ModelsScreen: View {
                     topic: "Cloud AI Providers",
                     heading: "Your own AI provider",
                     lines: [
-                        "Optional: dictation and on-device cleanup work without it.",
-                        "Connect OpenAI, Anthropic, or a local app like Ollama or LM Studio.",
+                        "The speech model and cleanup model above are all you need for dictation.",
+                        "Want more, like the latest models from OpenAI or Anthropic? Add your own API key, or connect a local app like LM Studio or Ollama.",
                         "Text sent to a cloud provider leaves your Mac.",
                     ]
                 )
