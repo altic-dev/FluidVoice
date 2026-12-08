@@ -232,8 +232,6 @@ private struct FluidLeadGlow: ViewModifier {
     let dash: [CGFloat]
     let isEmphasized: Bool
     let isOn: Bool
-    /// How far the light spreads past the outline.
-    private static let spread: CGFloat = 6
 
     func body(content: Content) -> some View {
         let accent = self.theme.palette.accent
@@ -241,31 +239,36 @@ private struct FluidLeadGlow: ViewModifier {
         let rim = self.isEmphasized ? 1 : glow.rim
         let halo = self.isEmphasized ? min(1, glow.halo * 1.6) : glow.halo
         let shape = RoundedRectangle(cornerRadius: self.cornerRadius, style: .continuous)
-        // Brightest along the top, as if lit from above, and never fully gone at the bottom.
-        let fade = LinearGradient(
-            stops: [
-                .init(color: accent.opacity(rim), location: 0),
-                .init(color: accent.opacity(rim * 0.4), location: 1),
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
         content
             .background {
                 if self.isOn {
                     shape.stroke(accent.opacity(halo), style: StrokeStyle(lineWidth: 2, dash: self.dash))
-                        .blur(radius: Self.spread)
+                        .blur(radius: glow.spread)
+                        // The mask reaches past the card so the blur is never cut off.
+                        .mask { Rectangle().fill(Self.fade(Color.white, bottom: glow.haloBottom, end: glow.fadeEnd)).padding(-glow.spread * 3) }
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
             }
             .overlay {
                 if self.isOn {
-                    shape.strokeBorder(fade, style: StrokeStyle(lineWidth: 1, dash: self.dash))
+                    shape.strokeBorder(Self.fade(accent.opacity(rim), bottom: glow.rimBottom, end: glow.fadeEnd), style: StrokeStyle(lineWidth: 1, dash: self.dash))
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
             }
+    }
+
+    /// Brightest along the top, as if lit from above, down to `bottom` of it at `end`.
+    private static func fade(_ color: Color, bottom: Double, end: Double) -> LinearGradient {
+        LinearGradient(
+            stops: [
+                .init(color: color, location: 0),
+                .init(color: color.opacity(bottom), location: end),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
     }
 }
 

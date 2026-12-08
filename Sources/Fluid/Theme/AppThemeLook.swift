@@ -25,12 +25,20 @@ extension AppTheme {
         }
 
         /// Accent light on the outline of the one card a page leads with, as strengths of the
-        /// accent color from 0 to 1.
+        /// accent color from 0 to 1. The light is brightest along the top and fades down the sides.
         struct Glow {
             /// The outline itself, at its brightest along the top.
             let rim: Double
             /// The soft light just outside the outline.
             let halo: Double
+            /// How far the soft light spreads past the outline, in points.
+            let spread: CGFloat
+            /// Share of the outline's light left from `fadeEnd` down.
+            let rimBottom: Double
+            /// Share of the soft light left from `fadeEnd` down.
+            let haloBottom: Double
+            /// How far down the card the fade runs, from 0 (top) to 1 (bottom).
+            let fadeEnd: Double
         }
 
         let canvas: Color
@@ -87,7 +95,7 @@ extension AppTheme {
             switchOn: Color(white: 0.55),
             primaryAction: Action(body: .flat(Color.white), label: Color.black),
             secondaryAction: Action(body: .flat(Color.white.opacity(0.08)), label: Color.white.opacity(0.9)),
-            glow: Glow(rim: 0.5, halo: 0.35)
+            glow: Glow(rim: 0.5, halo: 0.35, spread: 6, rimBottom: 0.4, haloBottom: 1, fadeEnd: 1)
         )
 
         static let light = Look(
@@ -110,7 +118,9 @@ extension AppTheme {
             switchOn: Color(white: 0.2),
             primaryAction: Action(body: .flat(Color(red: 0.067, green: 0.067, blue: 0.075)), label: Color.white),
             secondaryAction: Action(body: .flat(Color.black.opacity(0.06)), label: Color.black.opacity(0.88)),
-            glow: Glow(rim: 0.45, halo: 0.25)
+            // A full colored ring reads as a focus ring on white, so the light melts into the
+            // card's own grey edge before the bottom.
+            glow: Glow(rim: 0.5, halo: 0.22, spread: 8, rimBottom: 0, haloBottom: 0, fadeEnd: 0.85)
         )
     }
 }
