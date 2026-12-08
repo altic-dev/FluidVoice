@@ -107,7 +107,7 @@ struct MeetingHomeList: View {
             }
             if let historyErrorMessage, !self.sessions.isEmpty {
                 Text(historyErrorMessage)
-                    .font(.caption)
+                    .font(.fluidSystem(.caption))
                     .foregroundStyle(.secondary)
             }
         }

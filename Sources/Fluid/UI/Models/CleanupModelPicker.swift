@@ -279,6 +279,6 @@ struct CleanupModelPicker<Management: View>: View {
             .fluidText(.label)
             .foregroundStyle(self.theme.look.secondaryText)
             .lineLimit(1)
-            .monospacedDigit()
+            .fluidMonospacedDigit()
     }
 }

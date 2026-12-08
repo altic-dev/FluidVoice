@@ -59,25 +59,25 @@ struct MeetingModelSettingsSection: View {
             HStack(spacing: self.theme.metrics.spacing.sm) {
                 ProgressView().controlSize(.small)
                 Text("Checking model…")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
             }
         case let .downloading(fraction):
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
                 ProgressView(value: fraction)
                     .frame(maxWidth: 220)
                 Text(fraction < 1 ? "Downloading · \(Int(fraction * 100))%" : "Installing…")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .monospacedDigit()
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
+                    .fluidMonospacedDigit()
             }
         case .ready:
             Label("Ready · runs after recording", systemImage: "checkmark.circle.fill")
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.success)
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
         case let .failed(message):
             Text(message)
-                .font(self.theme.typography.caption)
+                .fluidText(.label)
                 .foregroundStyle(self.theme.palette.warning)
                 .fixedSize(horizontal: false, vertical: true)
         }

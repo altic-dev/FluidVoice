@@ -31,28 +31,28 @@ struct ReleaseFeaturePreview: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 7) {
                 Image(systemName: "waveform").foregroundStyle(FluidBrandColors.blue)
-                Text("Product catch-up").font(.system(size: 11, weight: .semibold))
+                Text("Product catch-up").font(.fluidSystem(size: 11, weight: .semibold))
                 Spacer(minLength: 0)
-                Text("12:48").font(.system(size: 9, design: .monospaced))
+                Text("12:48").font(.fluidSystem(size: 9, design: .monospaced))
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
             HStack(alignment: .top, spacing: 8) {
                 Circle().fill(FluidBrandColors.blue.opacity(0.18))
                     .frame(width: 19, height: 19)
-                    .overlay(Text("A").font(.system(size: 9, weight: .medium)).foregroundStyle(FluidBrandColors.blue))
+                    .overlay(Text("A").font(.fluidSystem(size: 9, weight: .medium)).foregroundStyle(FluidBrandColors.blue))
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Let’s get the next release ready.")
-                        .font(.system(size: 10))
+                        .font(.fluidSystem(size: 10))
                     Text("We’ll start with the new features.")
-                        .font(.system(size: 9)).foregroundStyle(self.theme.palette.secondaryText)
+                        .font(.fluidSystem(size: 9)).foregroundStyle(self.theme.palette.secondaryText)
                 }
             }
             VStack(alignment: .leading, spacing: 5) {
                 Label("Summary", systemImage: "sparkles")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.fluidSystem(size: 9, weight: .semibold))
                     .foregroundStyle(FluidBrandColors.blue)
                 Text("Review features. Prepare the release.")
-                    .font(.system(size: 9)).foregroundStyle(self.theme.palette.secondaryText)
+                    .font(.fluidSystem(size: 9)).foregroundStyle(self.theme.palette.secondaryText)
             }
             .padding(9)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -62,7 +62,7 @@ struct ReleaseFeaturePreview: View {
 
     private var dashboard: some View {
         VStack(alignment: .leading, spacing: 11) {
-            Text("Good morning.").font(.system(size: 16, weight: .semibold))
+            Text("Good morning.").font(.fluidSystem(size: 16, weight: .semibold))
             HStack(spacing: 8) {
                 self.stat("1,240", label: "WORDS DICTATED", symbol: "waveform")
                 self.stat("24 min", label: "TIME SAVED", symbol: "clock")
@@ -72,7 +72,7 @@ struct ReleaseFeaturePreview: View {
                 Text("Search across FluidVoice")
                 Spacer(minLength: 0)
             }
-            .font(.system(size: 9))
+            .font(.fluidSystem(size: 9))
             .foregroundStyle(self.theme.palette.secondaryText)
             .padding(8)
             .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 7))
@@ -82,8 +82,8 @@ struct ReleaseFeaturePreview: View {
     private func stat(_ value: String, label: String, symbol: String) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Image(systemName: symbol).font(.system(size: 10)).foregroundStyle(FluidBrandColors.blue)
-            Text(value).font(.system(size: 16, weight: .semibold, design: .rounded))
-            Text(label).font(.system(size: 6, weight: .medium)).foregroundStyle(self.theme.palette.secondaryText)
+            Text(value).font(.fluidSystem(size: 16, weight: .semibold, design: .rounded))
+            Text(label).font(.fluidSystem(size: 6, weight: .medium)).foregroundStyle(self.theme.palette.secondaryText)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -91,7 +91,7 @@ struct ReleaseFeaturePreview: View {
     private func cleanupModel(_ name: String, detail: String, symbol: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Fluid Intelligence", systemImage: "sparkles")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.fluidSystem(size: 11, weight: .semibold))
             self.model(name, detail: detail, symbol: symbol)
             self.model("On-device", detail: "Private", symbol: "lock")
             self.model("Research preview", detail: "Review text", symbol: "text.magnifyingglass")
@@ -101,7 +101,7 @@ struct ReleaseFeaturePreview: View {
     private var speech: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Speech & AI", systemImage: "waveform")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.fluidSystem(size: 11, weight: .semibold))
             self.model("Fluid Speech Pro", detail: "Most accurate", symbol: "star")
             self.model("Fluid Speech Mini", detail: "Half the size", symbol: "waveform")
             self.model("Fluid Speech Pico", detail: "Smallest", symbol: "bolt")
@@ -114,9 +114,9 @@ struct ReleaseFeaturePreview: View {
                 .font(.system(size: 11)).foregroundStyle(FluidBrandColors.blue)
                 .frame(width: 23, height: 23)
                 .background(FluidBrandColors.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
-            Text(name).font(.system(size: 10, weight: .medium))
+            Text(name).font(.fluidSystem(size: 10, weight: .medium))
             Spacer(minLength: 0)
-            Text(detail).font(.system(size: 8)).foregroundStyle(self.theme.palette.secondaryText)
+            Text(detail).font(.fluidSystem(size: 8)).foregroundStyle(self.theme.palette.secondaryText)
         }
     }
 }

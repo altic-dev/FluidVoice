@@ -881,7 +881,7 @@ private struct MeetingStillRecordingNudgeContent: View {
                     .foregroundStyle(self.theme.palette.primaryText)
                 Text("Stopping in \(self.controller.secondsRemaining)s")
                     .font(self.theme.typography.caption)
-                    .monospacedDigit()
+                    .fluidMonospacedDigit()
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
             .lineLimit(1)

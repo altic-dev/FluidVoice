@@ -117,7 +117,7 @@ struct StatsHighlightsView: View {
                         Text(value.formatted())
                             .fluidText(.metric)
                             .foregroundStyle(look.text)
-                            .monospacedDigit()
+                            .fluidMonospacedDigit()
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                         Text(unit)
@@ -200,7 +200,7 @@ struct StatsHighlightsView: View {
                 Text(value.formatted())
                     .fluidText(.pageTitle)
                     .foregroundStyle(look.text)
-                    .monospacedDigit()
+                    .fluidMonospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 VStack(alignment: .leading, spacing: 2) {
@@ -275,7 +275,7 @@ private struct StatsAppsCard: View {
                     Text("\(sessions.formatted()) · \(Int((share * 100).rounded()))%")
                         .fluidText(.label)
                         .foregroundStyle(self.theme.look.secondaryText)
-                        .monospacedDigit()
+                        .fluidMonospacedDigit()
                 }
                 GeometryReader { geometry in
                     ZStack(alignment: .leading) {
@@ -366,7 +366,7 @@ private struct StatsHoursCard: View {
 
     private func smallMetric(value: String, title: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(value).fluidText(.value).foregroundStyle(self.theme.look.text).monospacedDigit()
+            Text(value).fluidText(.value).foregroundStyle(self.theme.look.text).fluidMonospacedDigit()
             Text(title).fluidText(.label).foregroundStyle(self.theme.look.secondaryText)
         }
     }

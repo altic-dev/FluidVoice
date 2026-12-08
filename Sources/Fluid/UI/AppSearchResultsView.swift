@@ -134,7 +134,7 @@ struct AppSearchResultsView: View {
                     .foregroundStyle(self.theme.look.text)
                     .lineLimit(1)
                 Text(hit.snippet)
-                    .font(.caption)
+                    .font(.fluidSystem(.caption))
                     .foregroundStyle(isSelected ? self.theme.look.text : self.theme.look.secondaryText)
                     .lineLimit(2)
             }

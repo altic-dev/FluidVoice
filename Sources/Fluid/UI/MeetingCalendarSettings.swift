@@ -109,18 +109,18 @@ struct MeetingCalendarSettings: View {
                 .accessibilityHidden(true)
 
             Text("\(rank).")
-                .font(self.theme.typography.bodySmall)
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .monospacedDigit()
+                .fluidText(.body)
+                .foregroundStyle(self.theme.look.secondaryText)
+                .fluidMonospacedDigit()
                 .frame(width: 22, alignment: .trailing)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(calendar.title)
-                    .font(self.theme.typography.bodyStrong)
-                    .foregroundStyle(isOn ? self.theme.palette.primaryText : self.theme.palette.secondaryText)
+                    .fluidText(.rowTitle)
+                    .foregroundStyle(isOn ? self.theme.look.text : self.theme.look.secondaryText)
                 Text(calendar.accountTitle)
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
             }
             .lineLimit(1)
             .truncationMode(.middle)

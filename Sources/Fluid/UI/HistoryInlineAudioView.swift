@@ -40,7 +40,7 @@ struct HistoryInlineAudioView: View {
                         }
                         .fluidGlassAction(circular: true, quiet: true)
                         .accessibilityLabel(self.isPlaying ? "Pause recording" : "Play recording")
-                        Text(Self.timeLabel(self.elapsed)).monospacedDigit().frame(width: 42)
+                        Text(Self.timeLabel(self.elapsed)).fluidMonospacedDigit().frame(width: 42)
                         Slider(value: self.$elapsed, in: 0...max(self.duration, 0.01)) { editing in
                             self.isSeeking = editing
                             if !editing {
@@ -49,7 +49,7 @@ struct HistoryInlineAudioView: View {
                         }
                         .tint(look.switchOn)
                         .accessibilityLabel("Recording position")
-                        Text(Self.timeLabel(self.duration)).monospacedDigit().frame(width: 42)
+                        Text(Self.timeLabel(self.duration)).fluidMonospacedDigit().frame(width: 42)
                     }
                     .fluidText(.label)
                     .foregroundStyle(look.secondaryText)

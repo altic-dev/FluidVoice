@@ -117,7 +117,7 @@ struct MeetingSummaryView: View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Your meeting, summed up.")
-                    .font(.system(.title3, design: .serif).weight(.medium))
+                    .font(.fluidSystem(.title3, design: .serif).weight(.medium))
                     .foregroundStyle(self.theme.palette.primaryText)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
@@ -453,7 +453,7 @@ struct MeetingSummaryView: View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(self.kind.title).font(.headline).accessibilityAddTraits(.isHeader)
+                    Text(self.kind.title).font(.fluidSystem(.headline)).accessibilityAddTraits(.isHeader)
                     Text("Generated with \(self.controller.outputProvenance)")
                         .font(self.theme.typography.caption)
                         .foregroundStyle(self.theme.palette.secondaryText)

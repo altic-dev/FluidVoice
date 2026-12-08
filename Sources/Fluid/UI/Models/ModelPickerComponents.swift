@@ -289,7 +289,7 @@ struct ModelPickerRowView: View {
                 Text("/\(scale)").fluidText(.label).foregroundStyle(self.theme.look.tertiaryText)
             }
         }
-        .monospacedDigit()
+        .fluidMonospacedDigit()
         .foregroundStyle(isBest ? self.theme.look.text : self.theme.look.secondaryText)
     }
 }

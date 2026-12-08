@@ -219,7 +219,7 @@ struct DashboardView: View {
     private func stat(_ title: String, value: String, detail: String) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             Text(title).font(self.theme.typography.caption).foregroundStyle(.secondary)
-            Text(value).font(.fluidSystem(size: 27, weight: .semibold)).monospacedDigit()
+            Text(value).font(.fluidSystem(size: 27, weight: .semibold)).fluidMonospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.7)
             Text(detail).font(self.theme.typography.caption).foregroundStyle(.secondary)
         }

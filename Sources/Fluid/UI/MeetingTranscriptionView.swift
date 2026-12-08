@@ -2043,7 +2043,7 @@ private struct MeetingSetupCanvas: View {
         } else {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
                 Text(self.planHeadline)
-                    .font(.system(.title2, design: .serif).weight(.medium))
+                    .font(.fluidSystem(.title2, design: .serif).weight(.medium))
                     .foregroundStyle(self.theme.palette.primaryText)
                 Text(self.planDetail)
                     .font(self.theme.typography.body)

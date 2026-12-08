@@ -413,7 +413,7 @@ struct TranscriptionHistoryView: View {
             Text(TranscriptionHistoryEntry.formattedTokensPerSecond(speed, compact: true))
                 .fluidText(.label)
                 .foregroundStyle(self.theme.look.secondaryText)
-                .monospacedDigit()
+                .fluidMonospacedDigit()
                 .fixedSize()
                 .help("AI generation speed, in tokens per second—not total processing time")
         }
@@ -703,7 +703,7 @@ struct TranscriptionHistoryView: View {
             Text(value)
                 .fluidText(.rowTitle)
                 .foregroundStyle(self.theme.look.text)
-                .monospacedDigit()
+                .fluidMonospacedDigit()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

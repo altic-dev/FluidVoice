@@ -81,7 +81,7 @@ struct DashboardRecommendationsView: View {
                         Spacer(minLength: 8)
                         if let fraction = operation.fraction {
                             Text(fraction, format: .percent.precision(.fractionLength(0)))
-                                .font(self.theme.typography.caption).monospacedDigit()
+                                .font(self.theme.typography.caption).fluidMonospacedDigit()
                         }
                     }
                     Button("Cancel") { operation.cancel() }

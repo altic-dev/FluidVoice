@@ -272,7 +272,7 @@ private struct DictionaryHomeRow: View {
                             .lineLimit(1)
                         if self.entry.caseSensitive {
                             Text("Aa")
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.fluidSystem(size: 10, weight: .semibold))
                                 .foregroundStyle(self.theme.palette.secondaryText)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)

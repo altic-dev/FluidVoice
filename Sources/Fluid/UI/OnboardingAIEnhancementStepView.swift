@@ -285,14 +285,14 @@ struct OnboardingAIEnhancementStepView: View {
                             Text(bytes.replacingOccurrences(of: " downloaded", with: " ready").replacingOccurrences(of: " download", with: ""))
                                 .font(self.theme.typography.caption)
                                 .foregroundStyle(.white.opacity(0.62))
-                                .monospacedDigit()
+                                .fluidMonospacedDigit()
                                 .fixedSize()
                         }
                     }
                     Text(self.downloadProgressTitle)
                         .font(self.theme.typography.caption)
                         .foregroundStyle(.white.opacity(0.58))
-                        .monospacedDigit()
+                        .fluidMonospacedDigit()
                 } else {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)

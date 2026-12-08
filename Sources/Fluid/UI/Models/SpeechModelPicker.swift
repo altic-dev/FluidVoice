@@ -207,7 +207,7 @@ struct SpeechModelPicker: View {
             Text(self.viewModel.isCancellingModelDownload ? "Cancelling…" : "Downloading… \(Int((self.viewModel.downloadProgress * 100).rounded()))%")
                 .fluidText(.label)
                 .foregroundStyle(self.theme.look.secondaryText)
-                .monospacedDigit()
+                .fluidMonospacedDigit()
             Spacer(minLength: 0)
             Button("Cancel download", action: self.viewModel.cancelSpeechModelDownload)
                 .fluidAction(size: .large)

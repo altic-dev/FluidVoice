@@ -208,7 +208,7 @@ struct OverlayAppearanceEditor: View {
                     Spacer()
                     Text("\(Int((value.wrappedValue * 100).rounded()))%")
                         .fluidText(.label)
-                        .monospacedDigit()
+                        .fluidMonospacedDigit()
                         .foregroundStyle(self.theme.look.secondaryText)
                 }
                 HStack {

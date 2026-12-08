@@ -477,27 +477,7 @@ struct CustomDictionaryView: View {
     }
 
     private func settingsIconTile(systemName: String) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                .fill(self.theme.palette.contentBackground.opacity(0.82))
-                .overlay(
-                    LinearGradient(
-                        colors: [.white.opacity(0.1), .clear],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                        .stroke(self.theme.palette.accent.opacity(0.35), lineWidth: 1)
-                )
-
-            Image(systemName: systemName)
-                .font(.fluidSystem(size: 15, weight: .semibold))
-                .foregroundStyle(self.theme.palette.accent)
-        }
-        .frame(width: 34, height: 34)
+        FluidGlyphTile(systemImage: systemName, size: 34)
     }
 
     private var trainReplacementSection: some View {
@@ -1259,20 +1239,34 @@ struct CustomDictionaryView: View {
                     self.closeCustomWords()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.fluidSystem(size: 11, weight: .bold))
-                        .frame(width: 28, height: 28)
                 }
-                .fluidAction()
+                .fluidGlassAction(circular: true, quiet: true)
                 .help("Close")
+                .accessibilityLabel("Close")
+            }
+
+            if showsBoostingSwitch {
+                HStack {
+                    Text("Boosting")
+                        .fluidText(.body).fontWeight(.semibold)
+                        .foregroundStyle(self.theme.look.text)
+                    Spacer()
+                    Toggle("Boosting", isOn: self.$vocabBoostingEnabled)
+                        .labelsHidden()
+                        .fluidSwitch()
+                        .onChange(of: self.vocabBoostingEnabled) { _, enabled in
+                            SettingsStore.shared.vocabularyBoostingEnabled = enabled
+                        }
+                }
             }
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("Use cautiously")
-                    .font(self.theme.typography.captionStrong)
-                    .foregroundStyle(self.theme.palette.primaryText)
+                    .fluidText(.label).fontWeight(.semibold)
+                    .foregroundStyle(self.theme.look.text)
                 Text("FluidVoice may sometimes use these words when you meant something similar.")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -3567,7 +3561,7 @@ private struct DictionaryTrainingReadinessRing: View {
                 Text("\(self.progress)/\(self.total)")
                     .font(self.theme.typography.sectionTitle)
                     .foregroundStyle(self.isReady ? self.theme.palette.accent : self.theme.palette.primaryText)
-                    .monospacedDigit()
+                    .fluidMonospacedDigit()
 
                 Text(self.usesVoiceMatching ? "samples" : "covered")
                     .font(self.theme.typography.captionSmall)
@@ -3716,31 +3710,27 @@ struct BoostTermRow: View {
                     self.onEdit()
                 } label: {
                     Image(systemName: "slider.horizontal.3")
-                        .font(.fluidSystem(size: 12, weight: .semibold))
-                        .frame(width: 32, height: 32)
                 }
-                .buttonStyle(SquareIconButtonStyle())
+                .fluidGlassAction(circular: true, quiet: true)
                 .help("Configure \(self.term.text)")
 
                 Button(role: .destructive) {
                     self.onDelete()
                 } label: {
                     Image(systemName: "trash")
-                        .font(.fluidSystem(size: 12, weight: .semibold))
-                        .frame(width: 32, height: 32)
                 }
-                .buttonStyle(SquareIconButtonStyle(foreground: .red, borderColor: .red))
+                .fluidGlassAction(circular: true, tone: self.theme.look.secondaryText, quiet: true)
                 .help("Delete \(self.term.text)")
             }
         }
         .padding(.horizontal, self.theme.metrics.spacing.md)
         .padding(.vertical, 10)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(self.theme.palette.contentBackground.opacity(0.52))
+            RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
+                .fill(self.theme.look.surface)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder.opacity(0.28), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
+                        .stroke(self.theme.look.edge, lineWidth: 1)
                 )
         )
     }
@@ -3901,27 +3891,27 @@ struct AddDictionaryEntrySheet: View {
             // Header
             HStack {
                 Text("Add Dictionary Entry")
-                    .font(.fluidSystem(.headline))
+                    .fluidText(.sheetTitle)
                 Spacer()
                 Button("Cancel") { self.dismiss() }
                     .fluidAction()
                     .keyboardShortcut(.cancelAction)
             }
 
-            Divider()
+            FluidHairline()
 
             FluidScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     // Triggers input
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Misheard Words (triggers)")
-                            .font(.fluidSystem(.subheadline).weight(.medium))
+                            .fluidText(.rowTitle)
                         Text("Add one version per line. Commas can be saved too.")
-                            .font(.fluidSystem(.caption))
-                            .foregroundStyle(.secondary)
+                            .fluidText(.label)
+                            .foregroundStyle(self.theme.look.secondaryText)
                         TextEditor(text: self.$triggersText)
                             .fluidSmallScrollbars()
-                            .font(.fluidSystem(.body))
+                            .fluidText(.body)
                             .frame(minHeight: 54, maxHeight: 76)
                             .scrollContentBackground(.hidden)
                             .dictionaryInputChrome(minHeight: 54)
@@ -3930,11 +3920,11 @@ struct AddDictionaryEntrySheet: View {
                         if !self.duplicateTriggers.isEmpty {
                             HStack(spacing: 4) {
                                 Image(systemName: "exclamationmark.triangle.fill")
-                                    .foregroundStyle(.orange)
+                                    .foregroundStyle(self.theme.palette.warning)
                                 Text("Duplicate triggers: \(self.duplicateTriggers.joined(separator: ", "))")
-                                    .foregroundStyle(.orange)
+                                    .foregroundStyle(self.theme.palette.warning)
                             }
-                            .font(.fluidSystem(.caption))
+                            .fluidText(.label)
                         }
                     }
 
@@ -3943,10 +3933,10 @@ struct AddDictionaryEntrySheet: View {
                     // Replacement input
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Correct Spelling (replacement)")
-                            .font(.fluidSystem(.subheadline).weight(.medium))
+                            .fluidText(.rowTitle)
                         Text("This is what will appear in the final transcription.")
-                            .font(.fluidSystem(.caption))
-                            .foregroundStyle(.secondary)
+                            .fluidText(.label)
+                            .foregroundStyle(self.theme.look.secondaryText)
                         TextField("FluidVoice", text: self.$replacement)
                             .dictionaryInputChrome()
                             .onSubmit { self.saveIfValid() }
@@ -4017,17 +4007,17 @@ private struct DictionaryReplacementPreview: View {
                 Text("Corrected")
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .font(.fluidSystem(.caption))
-            .foregroundStyle(self.theme.palette.secondaryText)
+            .fluidText(.label)
+            .foregroundStyle(self.theme.look.secondaryText)
 
             GridRow(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(self.triggers, id: \.self) { trigger in
                         Text(trigger)
-                            .font(.fluidSystem(.body))
+                            .fluidText(.body)
                             .foregroundStyle(
                                 self.duplicateTriggers.contains(trigger)
-                                    ? Color.orange : self.theme.palette.primaryText
+                                    ? self.theme.palette.warning : self.theme.look.text
                             )
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -4035,15 +4025,15 @@ private struct DictionaryReplacementPreview: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 Image(systemName: "arrow.right")
-                    .font(.fluidSystem(.body).weight(.medium))
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fluidText(.body)
+                    .foregroundStyle(self.theme.look.secondaryText)
                     .accessibilityHidden(true)
 
                 Text(CustomDictionaryManualEntry.replacementDisplayText(
                     CustomDictionaryManualEntry.sanitizedReplacement(self.replacement)
                 ))
-                .font(.fluidSystem(.body).weight(.semibold))
-                .foregroundStyle(self.theme.palette.accent)
+                .fluidText(.rowTitle)
+                .foregroundStyle(self.theme.look.text)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -4094,29 +4084,31 @@ struct EditDictionaryEntrySheet: View {
         VStack(alignment: .leading, spacing: 16) {
             // Header
             HStack {
-                Text("Edit Dictionary Entry")
-                    .font(.fluidSystem(.headline))
+                Text("Edit word")
+                    .fluidText(.sheetTitle)
+                    .foregroundStyle(self.theme.look.text)
                 Spacer()
                 Button("Cancel") { self.dismiss() }
                     .fluidAction()
                     .keyboardShortcut(.cancelAction)
             }
 
-            Divider()
+            FluidHairline()
 
             ScrollViewReader { scroll in
                 FluidScrollView {
                     VStack(alignment: .leading, spacing: 20) {
                         // Triggers input
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Misheard Words (triggers)")
-                                .font(.fluidSystem(.subheadline).weight(.medium))
+                            Text("Misheard as")
+                                .fluidText(.rowTitle)
+                                .foregroundStyle(self.theme.look.text)
                             Text("Add one version per line. Commas can be saved too.")
-                                .font(.fluidSystem(.caption))
-                                .foregroundStyle(.secondary)
+                                .fluidText(.label)
+                                .foregroundStyle(self.theme.look.secondaryText)
                             TextEditor(text: self.$triggersText)
                                 .fluidSmallScrollbars()
-                                .font(.fluidSystem(.body))
+                                .fluidText(.body)
                                 .frame(minHeight: 54, maxHeight: 76)
                                 .scrollContentBackground(.hidden)
                                 .dictionaryInputChrome(minHeight: 54)
@@ -4125,11 +4117,11 @@ struct EditDictionaryEntrySheet: View {
                             if !self.duplicateTriggers.isEmpty {
                                 HStack(spacing: 4) {
                                     Image(systemName: "exclamationmark.triangle.fill")
-                                        .foregroundStyle(.orange)
-                                    Text("Duplicate triggers: \(self.duplicateTriggers.joined(separator: ", "))")
-                                        .foregroundStyle(.orange)
+                                        .foregroundStyle(self.theme.palette.warning)
+                                    Text("Already used by another word: \(self.duplicateTriggers.joined(separator: ", "))")
+                                        .foregroundStyle(self.theme.look.secondaryText)
                                 }
-                                .font(.fluidSystem(.caption))
+                                .fluidText(.label)
                             }
                         }
                         .disabled(self.isTestBusy)
@@ -4139,11 +4131,12 @@ struct EditDictionaryEntrySheet: View {
 
                         // Replacement input
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Correct Spelling (replacement)")
-                                .font(.fluidSystem(.subheadline).weight(.medium))
+                            Text("Correct spelling")
+                                .fluidText(.rowTitle)
+                                .foregroundStyle(self.theme.look.text)
                             Text("This is what will appear in the final transcription.")
-                                .font(.fluidSystem(.caption))
-                                .foregroundStyle(.secondary)
+                                .fluidText(.label)
+                                .foregroundStyle(self.theme.look.secondaryText)
                             TextField("FluidVoice", text: self.$replacement)
                                 .dictionaryInputChrome()
                                 .onSubmit { self.saveIfValid() }

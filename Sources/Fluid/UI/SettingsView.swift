@@ -531,7 +531,7 @@ struct SettingsView: View {
                                         .accessibilityLabel("Bottom offset")
                                     Text("\(Int(self.settings.overlayBottomOffset)) px")
                                         .fluidText(.label)
-                                        .monospacedDigit()
+                                        .fluidMonospacedDigit()
                                         .foregroundStyle(self.theme.look.secondaryText)
                                         .frame(width: 54, alignment: .trailing)
                                 }
@@ -588,7 +588,7 @@ struct SettingsView: View {
                             ) {
                                 Text("\(self.settings.transcriptionPreviewCharLimit) chars")
                                     .fluidText(.label)
-                                    .monospacedDigit()
+                                    .fluidMonospacedDigit()
                                     .foregroundStyle(self.theme.look.secondaryText)
                             }
                             self.overlaySliderLine(low: "Less", high: "More", value: nil) {
@@ -1397,7 +1397,7 @@ private extension SettingsView {
             Text("\(rank).")
                 .fluidText(.label)
                 .foregroundStyle(self.theme.look.tertiaryText)
-                .monospacedDigit()
+                .fluidMonospacedDigit()
                 .frame(width: 22, alignment: .trailing)
 
             Text(entry.name)
@@ -2032,29 +2032,29 @@ struct AnalyticsConfirmationView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Stop sharing detailed anonymous analytics?")
-                .font(.fluidSystem(.headline))
+                .fluidText(.sheetTitle)
 
             Text("We never collect audio, transcription text, prompts, or other personal information.")
-                .font(self.theme.typography.bodySmall)
-                .foregroundStyle(.secondary)
+                .fluidText(.body)
+                .foregroundStyle(self.theme.look.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
                 .background(
                     RoundedRectangle(cornerRadius: 8)
-                        .fill(self.theme.palette.cardBackground)
+                        .fill(self.theme.look.sheet)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 8)
-                        .stroke(self.theme.palette.cardBorder.opacity(0.6), lineWidth: 1)
+                        .stroke(self.theme.look.edge.opacity(0.6), lineWidth: 1)
                 )
 
             Text(self.contactInfoText)
-                .font(self.theme.typography.bodySmall)
-                .foregroundStyle(.secondary)
+                .fluidText(.body)
+                .foregroundStyle(self.theme.look.secondaryText)
                 .textSelection(.enabled)
 
-            Divider()
+            FluidHairline()
 
             HStack {
                 Spacer()
@@ -2122,7 +2122,7 @@ private extension SettingsView {
             if let value {
                 Text(value)
                     .fluidText(.label)
-                    .monospacedDigit()
+                    .fluidMonospacedDigit()
                     .foregroundStyle(self.theme.look.tertiaryText)
                     .frame(width: 36, alignment: .trailing)
             }

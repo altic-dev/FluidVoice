@@ -149,7 +149,7 @@ struct CommandMessageView: View {
                     Text(duration < 1000 ? "\(duration) ms" : String(format: "%.1f s", Double(duration) / 1000))
                         .font(self.theme.typography.captionSmall)
                         .foregroundStyle(self.theme.palette.tertiaryText)
-                        .monospacedDigit()
+                        .fluidMonospacedDigit()
                         .fixedSize()
                 }
             }

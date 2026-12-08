@@ -41,7 +41,7 @@ struct MeetingSegmentAudioPlayer: View {
                 Text(self.isLoading ? "Loading…" : "\(Self.time(self.isScrubbing ? self.scrubPosition : self.progress.elapsed)) / \(Self.time(self.progress.duration))")
                     .font(self.theme.typography.codeCaption)
                     .foregroundStyle(self.theme.look.secondaryText)
-                    .monospacedDigit()
+                    .fluidMonospacedDigit()
                     .fixedSize()
                     .accessibilityLabel("Playback time")
             }

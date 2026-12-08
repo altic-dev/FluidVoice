@@ -2024,11 +2024,8 @@ extension AIEnhancementSettingsView {
                 self.decreasePrivateAIContextTokenLimit()
             } label: {
                 Image(systemName: "minus")
-                    .font(.fluidSystem(size: 11, weight: .semibold))
-                    .frame(width: 32, height: AISettingsLayout.providerRowControlHeight)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .fluidGlassAction(circular: true, quiet: true)
             .disabled(isBusy || self.settings.privateAIContextTokenLimit <= SettingsStore.privateAIContextTokenLimitRange.lowerBound)
 
             Text("\(self.settings.privateAIContextTokenLimit.formatted())")
@@ -2036,30 +2033,20 @@ extension AIEnhancementSettingsView {
                 .frame(width: 74, height: AISettingsLayout.providerRowControlHeight)
 
             Text("tokens")
-                .font(.fluidSystem(.caption))
-                .foregroundStyle(.secondary)
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
                 .frame(width: 48, height: AISettingsLayout.providerRowControlHeight, alignment: .leading)
 
             Button {
                 self.increasePrivateAIContextTokenLimit()
             } label: {
                 Image(systemName: "plus")
-                    .font(.fluidSystem(size: 11, weight: .semibold))
-                    .frame(width: 32, height: AISettingsLayout.providerRowControlHeight)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .fluidGlassAction(circular: true, quiet: true)
             .disabled(isBusy || self.settings.privateAIContextTokenLimit >= SettingsStore.privateAIContextTokenLimitRange.upperBound)
         }
-        .foregroundStyle(self.theme.palette.primaryText)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(self.theme.palette.elevatedCardBackground.opacity(0.9))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(self.theme.palette.cardBorder.opacity(0.35), lineWidth: 0.8)
-        )
+        .foregroundStyle(self.theme.look.text)
+        .fluidFieldChrome(isFocused: false, padding: 0)
         .fixedSize()
         .help("How much raw dictation Fluid-1 can clean at once. Higher values help long transcripts but use more RAM and can slow first response.")
     }

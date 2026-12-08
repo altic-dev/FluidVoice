@@ -173,7 +173,7 @@ struct FeedbackView: View {
                 Spacer(minLength: self.theme.metrics.spacing.sm)
                 if self.nearLimit {
                     Text("\(self.messageCount) / \(FeedbackSubmission.messageLimit)")
-                        .monospacedDigit()
+                        .fluidMonospacedDigit()
                         .foregroundStyle(self.overLimit ? self.theme.look.text : self.theme.look.tertiaryText)
                 }
             }
