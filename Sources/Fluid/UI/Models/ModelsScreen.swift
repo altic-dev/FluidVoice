@@ -315,7 +315,12 @@ struct ModelsScreen: View {
     /// Only states that differ from "working normally"; the card itself already says this model is in use.
     private var speechStatus: String? {
         if let model = self.speech.downloadingModel {
-            return "Downloading \(model.humanReadableName) · \(Int((self.speech.downloadProgress * 100).rounded()))%"
+            switch self.speech.downloadStep {
+            case .starting: return "Downloading \(model.humanReadableName)"
+            case let .downloading(percent): return "Downloading \(model.humanReadableName)" + (percent.map { " · \($0)%" } ?? "")
+            case .settingUp: return "Setting up \(model.humanReadableName)…"
+            case .cancelling: return "Cancelling…"
+            }
         }
         return self.speech.isPreparingSelectedModel ? "Preparing…" : nil
     }

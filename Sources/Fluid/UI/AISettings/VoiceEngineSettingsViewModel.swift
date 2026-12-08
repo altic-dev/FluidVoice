@@ -41,8 +41,25 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
         return SettingsStore.SpeechModel.allCases.first { $0.id == modelID }
     }
 
-    var downloadProgress: Double {
-        self.asr.downloadProgress ?? 0.0
+    /// The step a model download is on. Files arrive first; then the model is set up for this
+    /// Mac, which can take a minute the first time and has no percent.
+    enum DownloadStep: Equatable {
+        case starting
+        case downloading(percent: Int?)
+        case settingUp
+        case cancelling
+    }
+
+    var downloadStep: DownloadStep {
+        if self.isCancellingModelDownload { return .cancelling }
+        switch self.asr.modelPreparationPhase {
+        case .downloading:
+            return .downloading(percent: self.asr.downloadProgress.map { Int(($0 * 100).rounded()) })
+        case .optimizing, .loading:
+            return .settingUp
+        case .preparingDownload, nil:
+            return .starting
+        }
     }
 
     var isCancellingModelDownload: Bool {

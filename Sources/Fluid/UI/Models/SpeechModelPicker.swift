@@ -198,13 +198,22 @@ struct SpeechModelPicker: View {
             .replacingOccurrences(of: "-", with: " ")
     }
 
+    private var downloadStatus: String {
+        switch self.viewModel.downloadStep {
+        case .starting: "Starting download…"
+        case let .downloading(percent): percent.map { "Downloading… \($0)%" } ?? "Downloading…"
+        case .settingUp: "Setting up… This can take a minute."
+        case .cancelling: "Cancelling…"
+        }
+    }
+
     @ViewBuilder
     private func footer(_ model: SettingsStore.SpeechModel) -> some View {
         let active = model == self.settings.selectedSpeechModel
         let installed = self.viewModel.isSpeechModelInstalled(model)
         let sameLanguage = self.language == VoiceEngineLanguageCatalog.binding(for: model, settings: self.settings)
         if self.viewModel.downloadingModel == model {
-            Text(self.viewModel.isCancellingModelDownload ? "Cancelling…" : "Downloading… \(Int((self.viewModel.downloadProgress * 100).rounded()))%")
+            Text(self.downloadStatus)
                 .fluidText(.label)
                 .foregroundStyle(self.theme.look.secondaryText)
                 .fluidMonospacedDigit()
