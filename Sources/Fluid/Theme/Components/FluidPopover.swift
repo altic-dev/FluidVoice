@@ -32,7 +32,8 @@ private struct FluidPopoverModifier<Popover: View>: ViewModifier {
             FluidPopoverAnchor(
                 isPresented: self.$isPresented,
                 placeAbove: self.placeAbove,
-                content: AnyView(FluidPopoverSurface(content: self.popover).environment(\.self, self.environment))
+                content: AnyView(FluidPopoverSurface(content: self.popover)),
+                environment: self.environment
             )
         )
     }
@@ -59,6 +60,8 @@ private struct FluidPopoverAnchor: NSViewRepresentable {
     @Binding var isPresented: Bool
     let placeAbove: Bool
     let content: AnyView
+    /// The presenting view's environment, which the pop-up's content keeps.
+    let environment: EnvironmentValues
 
     func makeCoordinator() -> FluidPopoverController {
         FluidPopoverController()
@@ -80,7 +83,7 @@ private struct FluidPopoverAnchor: NSViewRepresentable {
             DispatchQueue.main.async { isPresented.wrappedValue = false }
         }
         if self.isPresented {
-            controller.show(self.content)
+            controller.show(self.content, environment: self.environment)
         } else {
             controller.close(notify: false)
             controller.isAwaitingDismiss = false
@@ -111,9 +114,13 @@ final class FluidPopoverController {
     /// Space kept between the pop-up and the edge of its window or screen.
     private static let edgeMargin: CGFloat = 8
 
-    func show(_ content: AnyView) {
+    func show(_ content: AnyView, environment: EnvironmentValues) {
         guard !self.isAwaitingDismiss else { return }
-        let content = AnyView(content.environment(\.dismissFluidPopover) { [weak self] in self?.close() })
+        // The content takes the presenting view's whole environment, so the close action goes inside it;
+        // set on top, the copied environment would replace it.
+        var environment = environment
+        environment.dismissFluidPopover = { [weak self] in self?.close() }
+        let content = AnyView(content.environment(\.self, environment))
         if let host {
             host.rootView = content
             return
@@ -175,7 +182,12 @@ final class FluidPopoverController {
         panel.orderOut(nil)
         self.panel = nil
         self.host = nil
-        if wasKey { parent?.makeKey() }
+        // The click or key that closed it may still be running inside this panel; freeing the window under
+        // its own event can crash, so keep it alive until that event has finished.
+        DispatchQueue.main.async { withExtendedLifetime(panel) {} }
+        // Hand focus back only to a window that is still on screen: the pop-up also closes while its window
+        // closes or minimizes, or when the app goes to the background.
+        if wasKey, let parent, parent.isVisible, !parent.isMiniaturized, NSApp.isActive { parent.makeKey() }
         if notify {
             self.isAwaitingDismiss = true
             self.onClose?()
