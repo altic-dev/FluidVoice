@@ -466,7 +466,7 @@ struct FluidNavigationRow: View {
     }
 }
 
-/// A quiet grey input with a neutral keyboard-focus border.
+/// The look's input surface with a neutral keyboard-focus border.
 private struct FluidFieldChrome: ViewModifier {
     @Environment(\.theme) private var theme
     let isFocused: Bool
@@ -477,8 +477,8 @@ private struct FluidFieldChrome: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
         content
             .padding(self.padding ?? self.theme.metrics.spacing.md)
-            .background(look.quietFill, in: shape)
-            .overlay(shape.strokeBorder(self.isFocused ? look.tertiaryText : .clear, lineWidth: 1).allowsHitTesting(false))
+            .background(look.field, in: shape)
+            .overlay(shape.strokeBorder(self.isFocused ? look.tertiaryText : look.fieldEdge, lineWidth: 1).allowsHitTesting(false))
     }
 }
 

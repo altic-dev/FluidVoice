@@ -75,6 +75,9 @@ extension AppTheme {
         let highlightFill: Color
         /// Neutral fill for tiles and plain chips. Also the empty track of a bar or heatmap.
         let quietFill: Color
+        /// Text fields and search boxes, and their edge when not focused.
+        let field: Color
+        let fieldEdge: Color
         /// Ink for data: chart bars and lines, filled heatmap squares and progress fills.
         /// Lighter steps of it show less; the track under it is `quietFill`.
         let data: Color
@@ -111,6 +114,8 @@ extension AppTheme {
             highlightText: Color.white.opacity(0.8),
             highlightFill: Color.white.opacity(0.08),
             quietFill: Color.white.opacity(0.06),
+            field: Color.white.opacity(0.06),
+            fieldEdge: Color.clear,
             data: Color.white.opacity(0.85),
             tileGlyph: Color.white.opacity(0.8),
             selection: Color(white: 0.2),
@@ -157,6 +162,10 @@ extension AppTheme {
             highlightText: Color.black.opacity(0.75),
             highlightFill: Color.black.opacity(0.06),
             quietFill: Color.black.opacity(0.05),
+            // Lighter than the cream page with a hairline edge, as on a card: a grey fill darker
+            // than the page reads muddy.
+            field: Color(rgb: 0xfaf9f5),
+            fieldEdge: Color(rgb: 0xe3e0d5),
             data: Color.black.opacity(0.78),
             tileGlyph: Color.black.opacity(0.7),
             selection: Color(rgb: 0xe1ded3),
