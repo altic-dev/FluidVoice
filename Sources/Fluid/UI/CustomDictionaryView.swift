@@ -1000,7 +1000,7 @@ struct CustomDictionaryView: View {
             }
             .fluidAction()
             .help("Modify dictionary replacements")
-            .popover(isPresented: self.$isYourDictionaryPresented, arrowEdge: .top) {
+            .fluidPopover(isPresented: self.$isYourDictionaryPresented, arrowEdge: .top) {
                 self.yourDictionaryPopover
             }
 
@@ -1043,9 +1043,9 @@ struct CustomDictionaryView: View {
                     .frame(width: Self.DictionaryHeaderControlLayout.actionButtonLabelWidth)
             }
             .frame(width: Self.DictionaryHeaderControlLayout.actionButtonWidth)
-            .fluidButton(.compact, size: .medium)
+            .fluidAction()
             .help("Modify spoken formatting")
-            .popover(isPresented: self.$isPunctuationDictionaryPresented, arrowEdge: .top) {
+            .fluidPopover(isPresented: self.$isPunctuationDictionaryPresented, arrowEdge: .top) {
                 self.punctuationDictionaryPopover
             }
 
@@ -1197,8 +1197,8 @@ struct CustomDictionaryView: View {
             .disabled(!self.vocabBoostingEnabled)
             .opacity(self.vocabBoostingEnabled ? 1 : 0.45)
             .help(self.vocabBoostingEnabled ? "Modify custom words" : "Turn on Boosting to modify custom words.")
-            .popover(isPresented: self.$isCustomWordsPresented, arrowEdge: .top) {
-                self.customWordsPopover
+            .fluidPopover(isPresented: self.$isCustomWordsPresented, arrowEdge: .top) {
+                self.customWordsPopover(showsBoostingSwitch: false)
             }
 
             self.customWordsBoostingToggle

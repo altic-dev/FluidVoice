@@ -88,7 +88,7 @@ struct MeetingInviteeLine: View {
                 .foregroundStyle(self.theme.palette.primaryText)
                 .fixedSize()
                 .help("Show everyone invited")
-                .popover(isPresented: self.$isShowingAll, arrowEdge: .bottom) {
+                .fluidPopover(isPresented: self.$isShowingAll, arrowEdge: .bottom) {
                     self.fullList(names)
                 }
             }

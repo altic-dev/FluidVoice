@@ -572,7 +572,7 @@ struct CommandModeView: View {
         .disabled(!self.canChangeSession)
         .help(self.sessionBlockingReason ?? "Search models across verified providers")
         .accessibilityLabel("Choose model")
-        .popover(isPresented: self.$showModelPicker, arrowEdge: .top) {
+        .fluidPopover(isPresented: self.$showModelPicker, arrowEdge: .top) {
             CommandModelPicker(
                 options: self.modelOptions,
                 selectedProviderID: self.selectedModelProviderID,

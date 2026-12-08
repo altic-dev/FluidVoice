@@ -252,7 +252,7 @@ struct MeetingSummaryView: View {
             .help("Search models on this Mac and from verified providers")
             .accessibilityLabel("Summary model")
             .accessibilityValue(self.selectedOption.map { "\($0.displayName), \($0.providerName)" } ?? "None")
-            .popover(isPresented: self.$showModelPicker, arrowEdge: .top) {
+            .fluidPopover(isPresented: self.$showModelPicker, arrowEdge: .top) {
                 CommandModelPicker(
                     options: self.modelOptions,
                     selectedProviderID: self.selectedOption?.providerID ?? "",

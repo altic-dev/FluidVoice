@@ -579,7 +579,7 @@ extension VoiceEngineSettingsView {
             self.languageChipLabel(self.selectedAppleSpeechLocaleName)
         }
         .buttonStyle(.plain)
-        .popover(isPresented: self.$isShowingAppleSpeechLocalePicker, arrowEdge: .bottom) {
+        .fluidPopover(isPresented: self.$isShowingAppleSpeechLocalePicker, arrowEdge: .bottom) {
             self.appleSpeechLocalePickerPopover
         }
     }
@@ -644,7 +644,7 @@ extension VoiceEngineSettingsView {
             self.languageChipLabel(self.selectedWhisperLanguageName)
         }
         .buttonStyle(.plain)
-        .popover(isPresented: self.$isShowingWhisperLanguagePicker, arrowEdge: .bottom) {
+        .fluidPopover(isPresented: self.$isShowingWhisperLanguagePicker, arrowEdge: .bottom) {
             self.whisperLanguagePickerPopover
         }
     }
@@ -773,7 +773,7 @@ extension VoiceEngineSettingsView {
             self.languageChipLabel(self.settings.selectedNemotronLanguage.compactDisplayName)
         }
         .buttonStyle(.plain)
-        .popover(isPresented: self.$isShowingNemotronLanguagePicker, arrowEdge: .bottom) {
+        .fluidPopover(isPresented: self.$isShowingNemotronLanguagePicker, arrowEdge: .bottom) {
             self.nemotronLanguagePickerPopover
         }
     }

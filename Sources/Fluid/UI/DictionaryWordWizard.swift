@@ -448,21 +448,21 @@ struct DictionaryWordWizard: View {
                     .fluidAction()
                     .disabled(self.busy || self.captureActive || self.capturedSpellings.count >= CustomDictionaryTrainingMerge.maxSamples)
                     .help("Pause learning to edit spelling corrections")
-                    .popover(isPresented: self.$showingAddSpelling) { self.addSpellingPopover }
+                    .fluidPopover(isPresented: self.$showingAddSpelling) { self.addSpellingPopover }
                 }
             }
             if self.capturedSpellings.isEmpty {
                 Text(self.heard.caseInsensitiveCompare(self.word) == .orderedSame ? "“\(self.word)” was recognised correctly." : "No spelling corrections yet.")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
             } else {
                 FlowLayout(spacing: 6) {
                     ForEach(self.capturedSpellings, id: \.self) { variant in
                         HStack(spacing: 4) {
-                            Text(variant).font(self.theme.typography.bodySmall)
+                            Text(variant).fluidText(.body)
                             if let onRemoveSpelling {
                                 Button { onRemoveSpelling(variant) } label: {
-                                    Image(systemName: "xmark").font(self.theme.typography.caption)
+                                    Image(systemName: "xmark").fluidText(.label)
                                 }
                                 .fluidAction()
                                 .disabled(self.busy || self.captureActive)

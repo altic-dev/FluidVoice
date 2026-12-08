@@ -109,7 +109,7 @@ struct StatsView: View {
                 .help("Change your typing speed")
             }
         }
-        .popover(isPresented: self.$showWPMEditor) {
+        .fluidPopover(isPresented: self.$showWPMEditor) {
             self.wpmEditorPopover
         }
     }

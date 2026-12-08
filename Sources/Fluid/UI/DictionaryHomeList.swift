@@ -117,13 +117,13 @@ struct DictionaryHomeList<CustomWords: View>: View {
                     .fluidAction()
                     .accessibilityLabel("More dictionary actions")
                     .help("Import, export, and advanced options")
-                    .popover(isPresented: self.$isMoreMenuPresented, arrowEdge: .bottom) {
+                    .fluidPopover(isPresented: self.$isMoreMenuPresented, arrowEdge: .bottom) {
                         self.moreMenu
                     }
             }
             .fixedSize()
             // Anchored apart from the More button so the two popovers never compete for one anchor.
-            .popover(isPresented: self.$isCustomWordsPresented, arrowEdge: .bottom) {
+            .fluidPopover(isPresented: self.$isCustomWordsPresented, arrowEdge: .bottom) {
                 self.customWords()
             }
         }
