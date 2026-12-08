@@ -196,32 +196,61 @@ struct ModelsScreen: View {
     private var modelCards: some View {
         ModelsCard(
             symbol: .logo(.speech(self.settings.selectedSpeechModel)),
-            label: "Speech model & language",
+            label: self.usesAppleServers ? "Speech model · May use Apple servers" : "Speech model · On device",
             name: self.settings.selectedSpeechModel.humanReadableName,
             status: self.speechStatus,
-            actionTitle: "Change"
+            actionTitle: "Change",
+            info: self.speechInfo
         ) {
             self.openPicker = .speech
         }
         if self.isCleanupAvailable {
             ModelsCard(
                 symbol: .logo(.cleanup),
-                label: "Tidies up your words",
+                // Dictation routed to a cloud provider or switched off leaves nothing running on this Mac.
+                label: self.cleanup.routesDictationThroughPrivateAI ? "Cleanup model · On device" : "Cleanup model",
                 name: self.cleanup.selectedPrivateAIModel.displayName,
                 status: self.cleanupStatus,
                 actionTitle: "Change",
+                info: Self.cleanupInfo,
                 onActivate: { self.openCleanupPicker() }
             )
         } else {
             ModelsCard(
                 symbol: .logo(.cleanup),
-                label: "Tidies up your words",
+                label: "Cleanup model",
                 name: "Not in this build",
                 status: "Fluid Intelligence isn’t included here.",
-                actionTitle: nil
+                actionTitle: nil,
+                info: Self.cleanupInfo
             ) {}
         }
     }
+
+    /// Apple's older speech engine may send audio to Apple; every other speech model runs here.
+    private var usesAppleServers: Bool {
+        self.settings.selectedSpeechModel == .appleSpeech
+    }
+
+    private var speechInfo: ModelsCardInfo {
+        ModelsCardInfo(
+            topic: "speech model",
+            heading: "Turns your voice into text",
+            lines: [
+                self.usesAppleServers ? "Apple may process your audio on its servers." : "Works without internet once it’s downloaded.",
+                "Change also sets your language.",
+            ]
+        )
+    }
+
+    private static let cleanupInfo = ModelsCardInfo(
+        topic: "cleanup model",
+        heading: "Fluid Intelligence",
+        lines: [
+            "Fixes punctuation, capitals and filler words after you speak.",
+            "With cleanup off, you get exactly what the speech model heard.",
+        ]
+    )
 
     private var settingsCards: some View {
         Group {
@@ -230,7 +259,16 @@ struct ModelsScreen: View {
                 label: "For cleanup, Edit Mode, and Command Mode",
                 name: "Cloud AI Providers",
                 status: nil,
-                actionTitle: "Open"
+                actionTitle: "Open",
+                info: ModelsCardInfo(
+                    topic: "Cloud AI Providers",
+                    heading: "Your own AI provider",
+                    lines: [
+                        "Optional: dictation and on-device cleanup work without it.",
+                        "Connect OpenAI, Anthropic, or a local app like Ollama or LM Studio.",
+                        "Text sent to a cloud provider leaves your Mac.",
+                    ]
+                )
             ) {
                 self.section = .cloudProviders
             }
@@ -239,7 +277,15 @@ struct ModelsScreen: View {
                 label: "Tone, formatting, and app rules",
                 name: "Cleanup Styles",
                 status: nil,
-                actionTitle: "Open"
+                actionTitle: "Open",
+                info: ModelsCardInfo(
+                    topic: "Cleanup Styles",
+                    heading: "How your cleaned-up text reads",
+                    lines: [
+                        "For example, casual in chat and formal in email.",
+                        "Each app can have its own style, and each style its own model.",
+                    ]
+                )
             ) {
                 self.section = .cleanupStyles
             }
@@ -252,7 +298,15 @@ struct ModelsScreen: View {
             label: "Edit selected text with your voice",
             name: "Edit Mode (Beta)",
             status: nil,
-            actionTitle: "Open"
+            actionTitle: "Open",
+            info: ModelsCardInfo(
+                topic: "Edit Mode",
+                heading: "How it works",
+                lines: [
+                    "Select text, press the Edit Mode shortcut, and say the change.",
+                    "For example, “make this shorter”.",
+                ]
+            )
         ) {
             self.section = .editMode
         }
@@ -320,6 +374,7 @@ private struct ModelsCard: View {
     /// Shown only when the model is not simply working.
     let status: String?
     let actionTitle: String?
+    let info: ModelsCardInfo
     let onActivate: () -> Void
 
     var body: some View {
@@ -335,7 +390,25 @@ private struct ModelsCard: View {
                 FluidSurfaceCard(padding: padding) { self.content }
             }
         }
+        // The info button sits over the card, where the card leaves room for it, so pressing it
+        // never also presses the card.
+        .overlayPreferenceValue(ModelsCardInfoSlot.self) { slot in
+            GeometryReader { proxy in
+                if let slot {
+                    let frame = proxy[slot]
+                    ModelsCardInfoButton(info: self.info)
+                        .position(x: frame.midX, y: frame.midY)
+                }
+            }
+        }
+        // The two models in use lead the page; the settings cards stay plain.
+        .fluidLeadGlow(isOn: self.isModel)
         .frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var isModel: Bool {
+        if case .logo = self.symbol { return true }
+        return false
     }
 
     /// The symbol and action sit above the description and name.
@@ -348,8 +421,13 @@ private struct ModelsCard: View {
                 case let .glyph(name): FluidGlyphTile(systemImage: name, size: 44)
                 }
                 Spacer(minLength: 0)
-                if let actionTitle = self.actionTitle {
-                    FluidActionLabel(title: actionTitle)
+                HStack(spacing: self.theme.metrics.spacing.sm) {
+                    Color.clear
+                        .frame(width: ModelsCardInfoButton.size, height: ModelsCardInfoButton.size)
+                        .anchorPreference(key: ModelsCardInfoSlot.self, value: .bounds) { $0 }
+                    if let actionTitle = self.actionTitle {
+                        FluidActionLabel(title: actionTitle)
+                    }
                 }
             }
             Spacer(minLength: self.theme.metrics.spacing.xxl)
@@ -372,5 +450,62 @@ private struct ModelsCard: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+/// What a card's info button explains, in a heading and a few short lines.
+private struct ModelsCardInfo {
+    /// Names the card for VoiceOver: "About speech model".
+    let topic: String
+    let heading: String
+    let lines: [String]
+}
+
+/// Where a card leaves room for its info button, beside the card's action.
+private struct ModelsCardInfoSlot: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? {
+        nil
+    }
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = value ?? nextValue()
+    }
+}
+
+/// A round "i" beside a card's action that opens a short note on what the card is for. The note
+/// closes on a click elsewhere or Escape.
+private struct ModelsCardInfoButton: View {
+    static var size: CGFloat {
+        FluidButtonSize.small.controlHeight
+    }
+
+    @Environment(\.theme) private var theme
+    let info: ModelsCardInfo
+    @State private var isPresented = false
+
+    var body: some View {
+        Button {
+            self.isPresented.toggle()
+        } label: {
+            Image(systemName: "info")
+                .font(.fluidSystem(size: 12, weight: .semibold))
+        }
+        .fluidGlassAction(circular: true)
+        .accessibilityLabel("About \(self.info.topic)")
+        .fluidPopover(isPresented: self.$isPresented) {
+            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                Text(self.info.heading)
+                    .fluidText(.rowTitle)
+                    .foregroundStyle(self.theme.look.text)
+                ForEach(self.info.lines, id: \.self) { line in
+                    Text(line)
+                        .fluidText(.body)
+                        .foregroundStyle(self.theme.look.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(self.theme.metrics.spacing.lg)
+            .frame(width: 280, alignment: .leading)
+        }
     }
 }
