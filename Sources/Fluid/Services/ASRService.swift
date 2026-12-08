@@ -638,7 +638,14 @@ final class ASRService: ObservableObject {
     @Published private(set) var isCancellingModelPreparation: Bool = false
     @Published var modelsExistOnDisk: Bool = false
     @Published var downloadProgress: Double? = nil
-    @Published var modelPreparationPhase: ModelPreparationPhase? = nil
+    @Published var modelPreparationPhase: ModelPreparationPhase? = nil {
+        // A percent belongs to the step it was reported in; a new step starts without one.
+        didSet { if self.modelPreparationPhase != oldValue { self.setupProgress = nil } }
+    }
+
+    /// How far the set-up after a download has got, from 0 to 1, when the provider reports it. Only meaningful while
+    /// `modelPreparationPhase` is `.optimizing` or `.loading`.
+    @Published private(set) var setupProgress: Double? = nil
     @Published var downloadingModelId: String? = nil // Tracks which model is currently being downloaded
     @Published private(set) var isCancellingModelDownload: Bool = false
     @Published private(set) var isDictionaryTrainingCaptureActive: Bool = false
@@ -6839,6 +6846,9 @@ final class ASRService: ObservableObject {
         }
 
         self.modelPreparationPhase = progress.phase
+        if progress.phase == .optimizing || progress.phase == .loading {
+            self.setupProgress = progress.fractionCompleted
+        }
     }
 
     private struct ModelDownloadAnalyticsState {

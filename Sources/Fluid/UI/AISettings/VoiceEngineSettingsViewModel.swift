@@ -42,11 +42,11 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
     }
 
     /// The step a model download is on. Files arrive first; then the model is set up for this
-    /// Mac, which can take a minute the first time and has no percent.
+    /// Mac, which can take a minute the first time. Either step has a percent when the model reports one.
     enum DownloadStep: Equatable {
         case starting
         case downloading(percent: Int?)
-        case settingUp
+        case settingUp(percent: Int?)
         case cancelling
     }
 
@@ -56,7 +56,7 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
         case .downloading:
             return .downloading(percent: self.asr.downloadProgress.map { Int(($0 * 100).rounded()) })
         case .optimizing, .loading:
-            return .settingUp
+            return .settingUp(percent: self.asr.setupProgress.map { Int(($0 * 100).rounded()) })
         case .preparingDownload, nil:
             return .starting
         }

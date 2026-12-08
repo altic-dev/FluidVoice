@@ -320,7 +320,7 @@ struct ModelsScreen: View {
             switch self.speech.downloadStep {
             case .starting: return "Downloading \(model.humanReadableName)"
             case let .downloading(percent): return "Downloading \(model.humanReadableName)" + (percent.map { " · \($0)%" } ?? "")
-            case .settingUp: return "Setting up \(model.humanReadableName)…"
+            case let .settingUp(percent): return "Setting up \(model.humanReadableName)" + (percent.map { " · \($0)%" } ?? "…")
             case .cancelling: return "Cancelling…"
             }
         }

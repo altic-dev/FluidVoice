@@ -202,7 +202,7 @@ struct SpeechModelPicker: View {
         switch self.viewModel.downloadStep {
         case .starting: "Starting download…"
         case let .downloading(percent): percent.map { "Downloading… \($0)%" } ?? "Downloading…"
-        case .settingUp: "Setting up… This can take a minute."
+        case let .settingUp(percent): percent.map { "Setting up… \($0)%" } ?? "Setting up… This can take a minute."
         case .cancelling: "Cancelling…"
         }
     }

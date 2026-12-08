@@ -79,8 +79,9 @@ final class CohereV2Provider: TranscriptionProvider {
         let manager = CohereV2AsrManager()
         relay.report(.loading)
         let startedAt = Date()
-        try await manager.loadModels(from: directory, computeUnits: nil, timing: true) { _ in
-            relay.report(.loading)
+        // The first load builds the model for this Mac's Neural Engine, which can take a minute; report how far it is.
+        try await manager.loadModels(from: directory, computeUnits: nil, timing: true) { fraction in
+            relay.report(ModelPreparationProgress(phase: .loading, fractionCompleted: fraction))
         }
         try Task.checkCancellation()
 
