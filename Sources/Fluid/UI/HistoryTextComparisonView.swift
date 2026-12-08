@@ -69,7 +69,6 @@ struct HistoryTextComparisonView: View {
                         .textSelection(.enabled)
                 }
             }
-            .fluidLeadGlow(cornerRadius: FluidSettingsLayout.cornerRadius, isOn: !isOriginal)
         }
     }
 

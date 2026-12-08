@@ -27,18 +27,30 @@ extension AppTheme {
         /// Accent light on the outline of the one card a page leads with, as strengths of the
         /// accent color from 0 to 1. The light is brightest along the top and fades down the sides.
         struct Glow {
+            /// A point on the way down the card, from 0 (top) to 1 (bottom), and the share of the
+            /// light left there.
+            struct Stop {
+                let at: Double
+                let share: Double
+            }
+
             /// The outline itself, at its brightest along the top.
             let rim: Double
+            /// How the outline's light falls off down the card.
+            let rimFade: [Stop]
+            /// How thick the outline is, in points.
+            let width: CGFloat
+            /// White light along the top of the outline, as if lit from above, so the edge reads raised.
+            let shine: Double
             /// The soft light just outside the outline.
             let halo: Double
+            /// How the soft light falls off down the card.
+            let haloFade: [Stop]
             /// How far the soft light spreads past the outline, in points.
             let spread: CGFloat
-            /// Share of the outline's light left from `fadeEnd` down.
-            let rimBottom: Double
-            /// Share of the soft light left from `fadeEnd` down.
-            let haloBottom: Double
-            /// How far down the card the fade runs, from 0 (top) to 1 (bottom).
-            let fadeEnd: Double
+
+            /// The shine covers the top of the outline only.
+            static let shineFade = [Stop(at: 0, share: 1), Stop(at: 0.3, share: 0)]
         }
 
         let canvas: Color
@@ -75,7 +87,10 @@ extension AppTheme {
         let primaryAction: Action
         /// Every other action.
         let secondaryAction: Action
+        /// The accent outline on the one card a page leads with.
         let glow: Glow
+        /// The same accent on a lead search box or text field, kept flat: a raised edge reads odd on a field.
+        let fieldGlow: Glow
 
         static let dark = Look(
             canvas: Color.black,
@@ -98,7 +113,26 @@ extension AppTheme {
             switchOn: Color(white: 0.55),
             primaryAction: Action(body: .flat(Color.white), label: Color.black),
             secondaryAction: Action(body: .flat(Color.white.opacity(0.08)), label: Color.white.opacity(0.9)),
-            glow: Glow(rim: 0.5, halo: 0.35, spread: 6, rimBottom: 0.4, haloBottom: 1, fadeEnd: 1)
+            // Lit like the iPhone keyboard's dictation button: a bright, slightly white top edge that
+            // fades by the middle, so the card reads raised.
+            glow: Glow(
+                rim: 0.9,
+                rimFade: [Glow.Stop(at: 0, share: 1), Glow.Stop(at: 0.55, share: 0.22), Glow.Stop(at: 1, share: 0.09)],
+                width: 1.5,
+                shine: 0.3,
+                halo: 0.3,
+                haloFade: [Glow.Stop(at: 0, share: 1), Glow.Stop(at: 1, share: 1)],
+                spread: 6
+            ),
+            fieldGlow: Glow(
+                rim: 0.5,
+                rimFade: [Glow.Stop(at: 0, share: 1), Glow.Stop(at: 1, share: 0.4)],
+                width: 1,
+                shine: 0,
+                halo: 0.35,
+                haloFade: [Glow.Stop(at: 0, share: 1), Glow.Stop(at: 1, share: 1)],
+                spread: 6
+            )
         )
 
         /// Paper: warm cream surfaces with warm near-black text.
@@ -123,9 +157,20 @@ extension AppTheme {
             switchOn: Color(white: 0.2),
             primaryAction: Action(body: .flat(Color(rgb: 0x141413)), label: Color(rgb: 0xfaf9f5)),
             secondaryAction: Action(body: .flat(Color.black.opacity(0.06)), label: Color.black.opacity(0.88)),
-            // A full colored ring reads as a focus ring on a light page, so the light melts into the
-            // card's own grey edge before the bottom.
-            glow: Glow(rim: 0.5, halo: 0.22, spread: 8, rimBottom: 0, haloBottom: 0, fadeEnd: 0.85)
+            glow: Self.lightGlow,
+            fieldGlow: Self.lightGlow
+        )
+
+        /// A full colored ring reads as a focus ring on a light page, so the light melts into the
+        /// card's own grey edge before the bottom, on cards and fields alike.
+        private static let lightGlow = Glow(
+            rim: 0.5,
+            rimFade: [Glow.Stop(at: 0, share: 1), Glow.Stop(at: 0.85, share: 0)],
+            width: 1,
+            shine: 0,
+            halo: 0.22,
+            haloFade: [Glow.Stop(at: 0, share: 1), Glow.Stop(at: 0.85, share: 0)],
+            spread: 8
         )
     }
 }

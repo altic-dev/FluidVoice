@@ -364,8 +364,14 @@ struct FileTranscriptionView: View {
                 .fluidSelectableRow(isSelected: false, cornerRadius: self.theme.metrics.corners.md)
                 .keyboardShortcut("n", modifiers: .command)
                 .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.md))
-                // The page's starting point; brighter while a file is dragged over it.
-                .fluidLeadGlow(cornerRadius: self.theme.metrics.corners.md, dash: [5, 4], isEmphasized: self.isDropTargeted)
+                .overlay {
+                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.md)
+                        .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                        .foregroundStyle(self.theme.look.secondaryText.opacity(self.isDropTargeted ? 0.7 : 0.2))
+                        .allowsHitTesting(false)
+                }
+                // The accent shows only while a file is over it: the one moment the drop zone leads.
+                .fluidLeadGlow(cornerRadius: self.theme.metrics.corners.md, dash: [5, 4], isEmphasized: true, isOn: self.isDropTargeted)
                 .accessibilityLabel("Drop audio or video to transcribe, or choose a file")
                 .help(FileTranscriptionService.supportedFormatsDescription)
                 .onDrop(of: [.fileURL], isTargeted: self.$isDropTargeted) { providers in
@@ -427,7 +433,8 @@ struct FileTranscriptionView: View {
                     total: self.fileHistoryStore.entries.count,
                     itemName: "transcript",
                     itemsName: "transcripts",
-                    searchAccessibilityLabel: "Search filenames and transcript text"
+                    searchAccessibilityLabel: "Search filenames and transcript text",
+                    searchLeads: true
                 ) {
                     if !self.fileHistoryStore.entries.isEmpty {
                         Button("Delete all", systemImage: "trash", role: .destructive) {

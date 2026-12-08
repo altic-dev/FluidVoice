@@ -157,7 +157,7 @@ struct DictionaryHomeList<CustomWords: View>: View {
     private var searchField: some View {
         FluidSearchField(text: self.$searchText, placeholder: "Search words")
             // Where this page starts, so it carries the page's one glow.
-            .fluidLeadGlow(cornerRadius: self.theme.metrics.corners.md)
+            .fluidLeadGlow(cornerRadius: self.theme.metrics.corners.md, isField: true)
     }
 
     @ViewBuilder

@@ -1710,6 +1710,8 @@ struct ContentView: View {
                     return true
                 }
             )
+            // Where Settings starts, so it carries the one glow.
+            .fluidLeadGlow(cornerRadius: self.theme.metrics.corners.md, isField: true)
             .padding(.horizontal, self.theme.metrics.spacing.md)
             .padding(.top, self.theme.metrics.spacing.xs)
             .padding(.bottom, self.theme.metrics.spacing.sm)

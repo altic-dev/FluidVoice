@@ -177,6 +177,8 @@ struct TranscriptionHistoryView: View {
         VStack(spacing: 0) {
             HStack(spacing: self.theme.metrics.spacing.sm) {
                 FluidSearchField(text: self.$searchQuery, placeholder: compact ? "Search" : "Search transcriptions...")
+                    // Where this page starts, so it carries the page's one glow.
+                    .fluidLeadGlow(cornerRadius: self.theme.metrics.corners.md, isField: true)
                 FluidDropdownPicker("History filter", selectedTitle: self.pinnedOnly ? "Pinned" : "All", selection: self.$pinnedOnly) {
                     Text("All").tag(false)
                     Text("Pinned").tag(true)

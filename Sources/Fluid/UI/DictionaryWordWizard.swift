@@ -135,7 +135,7 @@ struct DictionaryWordWizard: View {
             .textFieldStyle(.plain)
             .fluidFieldChrome(isFocused: self.wordFocused, padding: 14)
             // Where adding a word starts, so it carries the page's one glow.
-            .fluidLeadGlow(cornerRadius: self.theme.metrics.corners.md)
+            .fluidLeadGlow(cornerRadius: self.theme.metrics.corners.md, isField: true)
             .fluidText(.body)
             .focused(self.$wordFocused)
             .dictionaryDictationInput(focused: self.wordFocused)

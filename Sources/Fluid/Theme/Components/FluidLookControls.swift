@@ -175,14 +175,16 @@ extension View {
 
     /// The one card a page leads with: a thin accent outline with a faint glow just outside it.
     /// `dash` follows a dashed edge such as a drop zone; `isEmphasized` brightens it while that
-    /// card is being acted on (a file dragged over it). Off when `isOn` is false.
+    /// card is being acted on (a file dragged over it); `isField` keeps it flat on a search box or
+    /// text field. Off when `isOn` is false.
     func fluidLeadGlow(
         cornerRadius: CGFloat = FluidSurfaceCard<EmptyView>.cornerRadius,
         dash: [CGFloat] = [],
         isEmphasized: Bool = false,
+        isField: Bool = false,
         isOn: Bool = true
     ) -> some View {
-        self.modifier(FluidLeadGlow(cornerRadius: cornerRadius, dash: dash, isEmphasized: isEmphasized, isOn: isOn))
+        self.modifier(FluidLeadGlow(cornerRadius: cornerRadius, dash: dash, isEmphasized: isEmphasized, isField: isField, isOn: isOn))
     }
 
     /// A two-tone fill lit from above with a brighter top edge and a shadow, behind this view.
@@ -231,41 +233,45 @@ private struct FluidLeadGlow: ViewModifier {
     let cornerRadius: CGFloat
     let dash: [CGFloat]
     let isEmphasized: Bool
+    let isField: Bool
     let isOn: Bool
 
     func body(content: Content) -> some View {
         let accent = self.theme.palette.accent
-        let glow = self.theme.look.glow
+        let glow = self.isField ? self.theme.look.fieldGlow : self.theme.look.glow
         let rim = self.isEmphasized ? 1 : glow.rim
         let halo = self.isEmphasized ? min(1, glow.halo * 1.6) : glow.halo
         let shape = RoundedRectangle(cornerRadius: self.cornerRadius, style: .continuous)
+        let line = StrokeStyle(lineWidth: glow.width, dash: self.dash)
         content
             .background {
                 if self.isOn {
                     shape.stroke(accent.opacity(halo), style: StrokeStyle(lineWidth: 2, dash: self.dash))
                         .blur(radius: glow.spread)
                         // The mask reaches past the card so the blur is never cut off.
-                        .mask { Rectangle().fill(Self.fade(Color.white, bottom: glow.haloBottom, end: glow.fadeEnd)).padding(-glow.spread * 3) }
+                        .mask { Rectangle().fill(Self.fade(Color.white, glow.haloFade)).padding(-glow.spread * 3) }
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
             }
             .overlay {
                 if self.isOn {
-                    shape.strokeBorder(Self.fade(accent.opacity(rim), bottom: glow.rimBottom, end: glow.fadeEnd), style: StrokeStyle(lineWidth: 1, dash: self.dash))
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                    ZStack {
+                        shape.strokeBorder(Self.fade(accent.opacity(rim), glow.rimFade), style: line)
+                        if glow.shine > 0 {
+                            shape.strokeBorder(Self.fade(Color.white.opacity(glow.shine), AppTheme.Look.Glow.shineFade), style: line)
+                        }
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
             }
     }
 
-    /// Brightest along the top, as if lit from above, down to `bottom` of it at `end`.
-    private static func fade(_ color: Color, bottom: Double, end: Double) -> LinearGradient {
+    /// `color` down the card, at each stop's share of its strength.
+    private static func fade(_ color: Color, _ stops: [AppTheme.Look.Glow.Stop]) -> LinearGradient {
         LinearGradient(
-            stops: [
-                .init(color: color, location: 0),
-                .init(color: color.opacity(bottom), location: end),
-            ],
+            stops: stops.map { Gradient.Stop(color: color.opacity($0.share), location: $0.at) },
             startPoint: .top,
             endPoint: .bottom
         )
@@ -388,7 +394,7 @@ struct FluidListHeader<Actions: View>: View {
             // Nothing to search in an empty list.
             if !self.isEmpty {
                 FluidSearchField(text: self.$searchText, placeholder: self.placeholder, accessibilityLabel: self.searchAccessibilityLabel)
-                    .fluidLeadGlow(cornerRadius: self.theme.metrics.corners.md, isOn: self.searchLeads)
+                    .fluidLeadGlow(cornerRadius: self.theme.metrics.corners.md, isField: true, isOn: self.searchLeads)
             } else {
                 Spacer(minLength: 0)
             }
