@@ -16,11 +16,13 @@ extension AIEnhancementSettingsView {
         return VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
             FluidPageHeader(
                 title: "Choose how dictation is cleaned up",
-                subtitle: "Switch styles from the dictation pop-up."
+                subtitle: "Used everywhere unless an app rule below says otherwise."
             )
-            self.builtInStyles
+            self.defaultStyleCards
+            self.appPromptBindingsSection(mode: mode, profiles: profiles)
+            self.moreStyles
             VStack(alignment: .leading, spacing: 0) {
-                FluidGroupHeader(title: "Custom styles") {
+                FluidGroupHeader(title: "Your own styles") {
                     Button("Add Style", systemImage: "plus") {
                         self.viewModel.openNewPromptEditor(prefillMode: mode)
                     }
@@ -39,23 +41,62 @@ extension AIEnhancementSettingsView {
                     }
                 }
             }
-            self.appPromptBindingsSection(mode: mode, profiles: profiles)
         }
         .sheet(item: self.$viewModel.promptEditorMode) { mode in
             self.promptEditorSheet(mode: mode)
         }
     }
 
-    private var builtInStyles: some View {
+    /// The style main dictation uses, picked from one card each. The page leads with these.
+    private var defaultStyleCards: some View {
+        let main = self.settings.dictationPromptSelection(for: .primary)
+        let fluidAvailable = self.viewModel.isPrivateAIPromptAvailable()
+        let stylesSupported = fluidAvailable && PrivateAIIntegrationService.readsDictationContext(
+            model: PrivateAIIntegrationService.selectedModel.id
+        )
+        let fluidStyles: [FluidIntelligenceStyle] = fluidAvailable ? (stylesSupported ? FluidIntelligenceStyle.allCases : [.standard]) : []
+        let chosen: CleanupStyleChoice? = switch main {
+        case .off: .noCleanup
+        case .privateAI: .fluid(stylesSupported ? self.settings.fluidIntelligenceStyle : .standard)
+        case .default, .profile: nil
+        }
+        let choices = fluidStyles.map(CleanupStyleChoice.fluid) + [.noCleanup]
+        return LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 190), spacing: self.theme.metrics.spacing.md, alignment: .top)],
+            alignment: .leading,
+            spacing: self.theme.metrics.spacing.md
+        ) {
+            ForEach(choices, id: \.self) { choice in
+                CleanupStyleCard(choice: choice, isSelected: choice == chosen) {
+                    self.chooseDefaultStyle(choice)
+                }
+            }
+        }
+    }
+
+    private func chooseDefaultStyle(_ choice: CleanupStyleChoice) {
+        switch choice {
+        case let .fluid(style):
+            guard self.viewModel.isPrivateAIPromptAvailable() else { return }
+            self.settings.fluidIntelligenceStyle = style
+            self.settings.setDictationPromptSelection(.privateAI, for: .primary)
+        case .noCleanup:
+            self.settings.setDictationPromptSelection(.off, for: .primary)
+        }
+        NotificationCenter.default.post(name: .dictationPromptShortcutsChanged, object: nil)
+    }
+
+    /// Everything that is not one of the cards: Fluid Intelligence's own key and the cloud default.
+    private var moreStyles: some View {
         let mode = SettingsStore.PromptMode.dictate
+        let main = self.settings.dictationPromptSelection(for: .primary)
         let external = self.styleDetails(for: .default)
         let shortcut = self.settings.dictationPromptConfiguration(for: .privateAI).shortcut
-        return FluidSettingsGroup(title: "Built-in styles") {
-            FluidSettingsRow(title: "Basic", description: "Transcribes your words without AI cleanup.")
+        return FluidSettingsGroup(title: "More styles") {
             if self.viewModel.isPrivateAIPromptAvailable() {
                 FluidSettingsRow(
-                    title: SettingsStore.DictationModeLabels.smart,
-                    description: "Cleans up text on this Mac.",
+                    title: "Fluid Intelligence key",
+                    description: "A key of its own that always cleans up on this Mac.",
                     footnote: shortcut.map { "Shortcut \($0.displayString)" }
                 ) {
                     Button("Edit shortcut") { self.viewModel.openPrivateAIPromptEditor() }
@@ -68,10 +109,13 @@ extension AIEnhancementSettingsView {
                 description: external.summary,
                 footnote: external.shortcut.map { "Shortcut \($0)" }
             ) {
-                Button(external.isReady ? "Edit style" : "Set up") {
-                    self.viewModel.openDefaultPromptViewer(for: mode)
+                HStack(spacing: self.theme.metrics.spacing.sm) {
+                    if main == .default { FluidStatusLabel(text: "Your default") }
+                    Button(external.isReady ? "Edit style" : "Set up") {
+                        self.viewModel.openDefaultPromptViewer(for: mode)
+                    }
+                    .fluidAction()
                 }
-                .fluidAction()
                 .fixedSize()
             }
         }
@@ -86,6 +130,9 @@ extension AIEnhancementSettingsView {
             footnote: details.shortcut.map { "Shortcut \($0)" }
         ) {
             HStack(spacing: self.theme.metrics.spacing.sm) {
+                if self.settings.dictationPromptSelection(for: .primary) == .profile(profile.id) {
+                    FluidStatusLabel(text: "Your default")
+                }
                 Button("Edit style") { self.viewModel.openEditor(for: profile) }
                     .fluidAction()
                     .accessibilityLabel("Edit \(name)")
@@ -1068,5 +1115,68 @@ extension AIEnhancementSettingsView {
 
     func savePromptEditor(mode: PromptEditorMode) {
         self.viewModel.savePromptEditor(mode: mode)
+    }
+}
+
+/// One card on the Cleanup Styles page: a Fluid Intelligence style, or no cleanup at all.
+enum CleanupStyleChoice: Hashable {
+    case fluid(FluidIntelligenceStyle)
+    case noCleanup
+
+    var title: String {
+        switch self {
+        case .fluid(.standard): "Standard"
+        case .fluid(.lightTouch): "Light touch"
+        case .fluid(.prose): "Prose"
+        case .fluid(.structured): "Structured"
+        case .noCleanup: "No cleanup"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .fluid(.standard): "Fixes punctuation and drops fillers"
+        case .fluid(.lightTouch): "Keeps your wording, only drops fillers"
+        case .fluid(.prose): "Writes paragraphs, rarely lists"
+        case .fluid(.structured): "Uses more lists and paragraphs"
+        case .noCleanup: "Your exact words, no AI"
+        }
+    }
+}
+
+private struct CleanupStyleCard: View {
+    @Environment(\.theme) private var theme
+    let choice: CleanupStyleChoice
+    let isSelected: Bool
+    let choose: () -> Void
+
+    var body: some View {
+        Button(action: self.choose) {
+            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(self.choice.title)
+                        .fluidText(.itemTitle)
+                        .foregroundStyle(self.theme.look.text)
+                    Spacer(minLength: self.theme.metrics.spacing.sm)
+                    if self.isSelected {
+                        Image(systemName: "checkmark")
+                            .fluidText(.rowTitle)
+                            .foregroundStyle(self.theme.look.text)
+                            .accessibilityHidden(true)
+                    }
+                }
+                Text(self.choice.summary)
+                    .fluidText(.body)
+                    .foregroundStyle(self.theme.look.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
+        }
+        .fluidCardButton(padding: self.theme.metrics.spacing.lg)
+        .fluidLeadGlow(isOn: self.isSelected)
+        .accessibilityLabel(self.choice.title)
+        .accessibilityValue(self.isSelected ? "Your default" : "")
+        .accessibilityHint("Use for every dictation")
+        .accessibilityAddTraits(self.isSelected ? .isSelected : [])
     }
 }

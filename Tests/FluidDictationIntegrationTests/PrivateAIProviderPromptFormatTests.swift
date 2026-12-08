@@ -315,3 +315,55 @@ private actor OverlayPresentationTestGate {
         self.continuation = nil
     }
 }
+
+@MainActor
+final class FluidIntelligenceStyleTests: XCTestCase {
+    private var savedValue: Any?
+
+    override func setUp() {
+        super.setUp()
+        self.savedValue = UserDefaults.standard.object(forKey: SettingsStore.fluidIntelligenceStyleKey)
+    }
+
+    override func tearDown() {
+        if let savedValue = self.savedValue {
+            UserDefaults.standard.set(savedValue, forKey: SettingsStore.fluidIntelligenceStyleKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: SettingsStore.fluidIntelligenceStyleKey)
+        }
+        super.tearDown()
+    }
+
+    /// The bridge reads this key and parses Fluid Intelligence's own style names; a drift sends no style at all.
+    func testStylesUseTheKeyAndNamesFluidIntelligenceReads() {
+        XCTAssertEqual(SettingsStore.fluidIntelligenceStyleKey, "FluidIntelligenceDictationStyle")
+        XCTAssertEqual(FluidIntelligenceStyle.lightTouch.rawValue, "light cleanup")
+        XCTAssertEqual(FluidIntelligenceStyle.prose.rawValue, "fewer lists")
+        XCTAssertEqual(FluidIntelligenceStyle.structured.rawValue, "more lists and paragraphs")
+    }
+
+    func testStandardSendsNoStyleAndOthersSendTheirName() {
+        let settings = SettingsStore.shared
+        settings.fluidIntelligenceStyle = .prose
+        XCTAssertEqual(UserDefaults.standard.string(forKey: SettingsStore.fluidIntelligenceStyleKey), "fewer lists")
+        XCTAssertEqual(settings.fluidIntelligenceStyle, .prose)
+
+        settings.fluidIntelligenceStyle = .standard
+        XCTAssertNil(UserDefaults.standard.object(forKey: SettingsStore.fluidIntelligenceStyleKey))
+        XCTAssertEqual(settings.fluidIntelligenceStyle, .standard)
+    }
+
+    func testUnknownSavedStyleReadsAsStandard() {
+        UserDefaults.standard.set("email", forKey: SettingsStore.fluidIntelligenceStyleKey)
+        XCTAssertEqual(SettingsStore.shared.fluidIntelligenceStyle, .standard)
+    }
+
+    /// Picking a style never changes which cleanup main dictation uses; only the cards do that.
+    func testChangingStyleLeavesTheMainSelectionAlone() {
+        let settings = SettingsStore.shared
+        let before = settings.dictationPromptSelection(for: .primary)
+        settings.fluidIntelligenceStyle = .structured
+        XCTAssertEqual(settings.dictationPromptSelection(for: .primary), before)
+        settings.fluidIntelligenceStyle = .standard
+    }
+}
