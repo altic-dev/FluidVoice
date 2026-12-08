@@ -831,7 +831,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				AEC300000000000000000001 /* XCLocalSwiftPackageReference "WebRTCAudioProcessing" */,
-				7C078DA32E3B386A00FB7CAC /* XCLocalSwiftPackageReference "../FluidAudio-cohere-v2" */,
+				7C078DA32E3B386A00FB7CAC /* XCRemoteSwiftPackageReference "FluidAudio" */,
 				7CE006BB2E80EBE600DDCCD6 /* XCRemoteSwiftPackageReference "AppUpdater" */,
 				4F1300000000000000000003 /* XCRemoteSwiftPackageReference "hummingbird" */,
 				7C3697872ED70F9C005874CE /* XCRemoteSwiftPackageReference "DynamicNotchKit" */,
@@ -1622,15 +1622,17 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Vendor/WebRTCAudioProcessing;
 		};
-		7C078DA32E3B386A00FB7CAC /* XCLocalSwiftPackageReference "../FluidAudio-cohere-v2" */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = ../FluidAudio-cohere-v2;
-		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-
-
+		7C078DA32E3B386A00FB7CAC /* XCRemoteSwiftPackageReference "FluidAudio" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/altic-dev/FluidAudio.git";
+			requirement = {
+				kind = revision;
+				revision = 7f06da9ef6fae6eed4715e0651fbfa091a8eec12;
+			};
+		};
 		7C3697872ED70F9C005874CE /* XCRemoteSwiftPackageReference "DynamicNotchKit" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/altic-dev/DynamicNotchKit.git";
@@ -1689,7 +1691,7 @@
 		};
 		7C078DA42E3B386A00FB7CAC /* FluidAudio */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 7C078DA32E3B386A00FB7CAC /* XCLocalSwiftPackageReference "../FluidAudio-cohere-v2" */;
+			package = 7C078DA32E3B386A00FB7CAC /* XCRemoteSwiftPackageReference "FluidAudio" */;
 			productName = FluidAudio;
 		};
 		7C3697882ED70F9C005874CE /* DynamicNotchKit */ = {
