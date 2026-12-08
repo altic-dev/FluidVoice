@@ -566,7 +566,9 @@ struct MeetingTranscriptionView: View {
             calendarChoices: self.coordinator.calendarChoices,
             onChooseCalendarEvent: self.chooseCalendarEvent,
             onDeclineCalendarEvent: self.declineCalendarEvent,
-            resumingSummarySessionID: self.resumingSummarySessionID
+            resumingSummarySessionID: self.resumingSummarySessionID,
+            onSwitchMicrophone: self.switchMicrophone,
+            onSwitchApplication: self.switchApplication
         )
     }
 
@@ -1031,6 +1033,28 @@ struct MeetingTranscriptionView: View {
                 await self.notes.flushAndWait()
                 let saved = try await self.coordinator.renameSession(sessionID: sessionID, to: title)
                 self.historySnapshot.applySavedSession(saved)
+            } catch {
+                self.actionErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func switchMicrophone(sessionID: MeetingSessionID, to microphone: MeetingMicrophoneIdentity) {
+        self.actionErrorMessage = nil
+        Task {
+            do {
+                try await self.coordinator.switchMicrophone(sessionID: sessionID, to: microphone)
+            } catch {
+                self.actionErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func switchApplication(sessionID: MeetingSessionID, to application: MeetingApplicationIdentity?) {
+        self.actionErrorMessage = nil
+        Task {
+            do {
+                try await self.coordinator.switchApplication(sessionID: sessionID, to: application)
             } catch {
                 self.actionErrorMessage = error.localizedDescription
             }
@@ -1681,6 +1705,8 @@ struct MeetingTranscriptionCanvas: View {
     var onChooseCalendarEvent: (MeetingSessionID, MeetingCalendarEvent) -> Void = { _, _ in }
     var onDeclineCalendarEvent: (MeetingSessionID) -> Void = { _ in }
     var resumingSummarySessionID: MeetingSessionID? = nil
+    var onSwitchMicrophone: (MeetingSessionID, MeetingMicrophoneIdentity) -> Void = { _, _ in }
+    var onSwitchApplication: (MeetingSessionID, MeetingApplicationIdentity?) -> Void = { _, _ in }
 
     @Environment(\.theme) private var theme
 
@@ -1735,7 +1761,9 @@ struct MeetingTranscriptionCanvas: View {
                     onChooseCalendarEvent: { self.onChooseCalendarEvent(session.id, $0) },
                     onDeclineCalendarEvent: { self.onDeclineCalendarEvent(session.id) },
                     errorMessage: isStopping ? nil : self.errorMessage,
-                    notesTabSessionID: self.notesTabSessionID
+                    notesTabSessionID: self.notesTabSessionID,
+                    onSwitchMicrophone: { self.onSwitchMicrophone(session.id, $0) },
+                    onSwitchApplication: { self.onSwitchApplication(session.id, $0) }
                 )
             case let .processing(session, stage):
                 MeetingProcessingCanvas(session: session, stage: stage, notes: self.notes)

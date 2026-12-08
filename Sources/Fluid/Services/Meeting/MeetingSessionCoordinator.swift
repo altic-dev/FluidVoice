@@ -129,6 +129,9 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// user is talking into a silent meeting" rather than "nobody is in the meeting".
     private static let microphoneRecentActivityThresholdSeconds: TimeInterval = 15
 
+    /// Set by the app so end-of-meeting detection follows the newly captured app.
+    var onCaptureApplicationChanged: (() -> Void)?
+
     private let store: any MeetingSessionStoring
     private let capture: any MeetingCaptureControlling
     private let processing: any MeetingProcessingControlling
@@ -2636,7 +2639,7 @@ extension MeetingSessionCoordinator {
     /// A link missed here is retried when processing finishes.
     private func saveCalendarContext(call: MeetingCallLink?, event: MeetingCalendarEvent?, sessionID: MeetingSessionID) async {
         guard call != nil || event != nil, self.canLinkCalendarEvent(to: sessionID) else { return }
-        _ = try? await self.updateRecordingCalendarLink(sessionID: sessionID) {
+        _ = try? await self.updateRecordingSession(sessionID: sessionID) {
             $0.callLink = call
             if let event, $0.calendarLink == nil, $0.calendarLinkDeclined != true {
                 $0.linkCalendarEvent(event, source: .automatic)
@@ -2646,7 +2649,7 @@ extension MeetingSessionCoordinator {
 
     @discardableResult
     func chooseCalendarEvent(_ event: MeetingCalendarEvent, sessionID: MeetingSessionID) async throws -> MeetingSession {
-        let session = try await self.updateRecordingCalendarLink(sessionID: sessionID) {
+        let session = try await self.updateRecordingSession(sessionID: sessionID) {
             $0.linkCalendarEvent(event, source: .user)
         }
         self.calendarChoices = []
@@ -2656,15 +2659,44 @@ extension MeetingSessionCoordinator {
     @discardableResult
     func declineCalendarEvent(sessionID: MeetingSessionID) async throws -> MeetingSession {
         let previous = self.activeSession?.calendarLink?.event
-        let session = try await self.updateRecordingCalendarLink(sessionID: sessionID) {
+        let session = try await self.updateRecordingSession(sessionID: sessionID) {
             $0.unlinkCalendarEvent(declined: true)
         }
         self.calendarChoices = previous.map { [$0] } ?? []
         return session
     }
 
+    func switchMicrophone(sessionID: MeetingSessionID, to microphone: MeetingMicrophoneIdentity) async throws {
+        guard self.activeSession?.id == sessionID, self.isRecording else {
+            throw MeetingCoordinatorError.activityInProgress
+        }
+        try await self.capture.switchMicrophone(sessionID: sessionID, to: microphone)
+        _ = try await self.updateRecordingSession(sessionID: sessionID) {
+            $0.selectedMicrophone = microphone
+            $0.events.append(MeetingSessionEvent(
+                id: UUID(),
+                occurredAt: Date(),
+                kind: .microphoneChanged,
+                trackID: $0.audioTracks.first(where: { $0.kind == .microphone })?.id,
+                detail: "Microphone switched to \(microphone.displayName)."
+            ))
+        }
+    }
+
+    func switchApplication(sessionID: MeetingSessionID, to application: MeetingApplicationIdentity?) async throws {
+        guard let session = self.activeSession, session.id == sessionID, self.isRecording,
+              session.mode.capturesComputerAudio
+        else { throw MeetingCoordinatorError.activityInProgress }
+        try await self.capture.switchApplication(sessionID: sessionID, to: application)
+        _ = try await self.updateRecordingSession(sessionID: sessionID) {
+            $0.capturedApplication = application
+            $0.mode = application == nil ? .systemAudio : .onlineCall
+        }
+        self.onCaptureApplicationChanged?()
+    }
+
     /// Follows `renameRecordingSession`: the serialized queue keeps this save behind newer audio state.
-    private func updateRecordingCalendarLink(
+    private func updateRecordingSession(
         sessionID: MeetingSessionID,
         _ update: (inout MeetingSession) -> Void
     ) async throws -> MeetingSession {

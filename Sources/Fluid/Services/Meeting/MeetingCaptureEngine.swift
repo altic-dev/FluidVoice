@@ -22,7 +22,20 @@ nonisolated protocol MeetingCaptureControlling: Sendable {
     ) async throws -> MeetingCaptureStartResult
 
     func stop(sessionID: MeetingSessionID) async throws -> MeetingCaptureStopResult
+    func switchMicrophone(sessionID: MeetingSessionID, to microphone: MeetingMicrophoneIdentity) async throws
+    /// `nil` records all computer audio.
+    func switchApplication(sessionID: MeetingSessionID, to application: MeetingApplicationIdentity?) async throws
     func shutdownForTermination() async
+}
+
+nonisolated extension MeetingCaptureControlling {
+    func switchApplication(sessionID _: MeetingSessionID, to _: MeetingApplicationIdentity?) async throws {
+        throw MeetingCaptureError.applicationNotSelected
+    }
+
+    func switchMicrophone(sessionID _: MeetingSessionID, to _: MeetingMicrophoneIdentity) async throws {
+        throw MeetingCaptureError.microphoneUnavailable
+    }
 }
 
 actor MeetingCaptureEngine: MeetingCaptureControlling {
@@ -218,6 +231,40 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             firstPresentationTime: nil,
             captureScope: runtime.captureScope
         )
+    }
+
+    /// In-room capture owns its input and swaps it in place. Call capture follows the macOS default
+    /// input (including echo protection), so changing that default is the switch.
+    func switchMicrophone(sessionID: MeetingSessionID, to microphone: MeetingMicrophoneIdentity) async throws {
+        guard let activeCapture = self.activeCapture, self.stopTask == nil else {
+            throw MeetingCaptureError.noActiveCapture
+        }
+        guard activeCapture.sessionID == sessionID else {
+            throw MeetingCaptureError.wrongActiveSession
+        }
+        if let inRoom = activeCapture.runtime as? InRoomMicrophoneCaptureRuntime {
+            try await inRoom.switchMicrophone(to: microphone)
+            return
+        }
+        guard let uid = microphone.coreAudioUID, AudioDevice.setDefaultInputDevice(uid: uid) else {
+            throw MeetingCaptureError.microphoneUnavailable
+        }
+    }
+
+    func switchApplication(sessionID: MeetingSessionID, to application: MeetingApplicationIdentity?) async throws {
+        guard let activeCapture = self.activeCapture, self.stopTask == nil else {
+            throw MeetingCaptureError.noActiveCapture
+        }
+        guard activeCapture.sessionID == sessionID else {
+            throw MeetingCaptureError.wrongActiveSession
+        }
+        if let runtime = activeCapture.runtime as? ScreenCaptureMeetingRuntime {
+            try await runtime.switchApplication(to: application)
+        } else if let runtime = activeCapture.runtime as? VoiceProcessingMeetingRuntime {
+            try await runtime.switchApplication(to: application)
+        } else {
+            throw MeetingCaptureError.applicationNotSelected
+        }
     }
 
     func stop(sessionID: MeetingSessionID) async throws -> MeetingCaptureStopResult {
@@ -611,7 +658,7 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
     /// Delays before each of the (up to 3) rebuild attempts following an unexpected stream stop.
     private static let rebuildDelays: [TimeInterval] = [0.5, 1.0, 2.0]
 
-    private let application: MeetingApplicationIdentity?
+    private var application: MeetingApplicationIdentity?
     private let requestedMicrophone: MeetingMicrophoneIdentity
     /// Immutable for the runtime's lifetime: a rebuild never drops/adds the mic.
     private let includeMicrophone: Bool
@@ -761,12 +808,10 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
 
     /// Resolves the shareable content, filter, configuration and stream. Re-invoked both for the
     /// initial `make` and for every rebuild attempt after an unexpected stream stop.
-    private static func buildStream(
+    private static func makeFilter(
         application: MeetingApplicationIdentity?,
-        microphone: MeetingMicrophoneIdentity,
-        includeMicrophone: Bool,
-        allowApplicationRelaunch: Bool = false
-    ) async throws -> BuiltStream {
+        allowApplicationRelaunch: Bool
+    ) async throws -> (SCContentFilter, MeetingCaptureScope) {
         let content: SCShareableContent
         do {
             content = try await SCShareableContent.current
@@ -819,6 +864,40 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
             filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
             scope = .display
         }
+        return (filter, scope)
+    }
+
+    /// Retargets the running stream, so the microphone and both writers carry on untouched.
+    func switchApplication(to application: MeetingApplicationIdentity?) async throws {
+        let (filter, _) = try await Self.makeFilter(application: application, allowApplicationRelaunch: false)
+        // Own the rebuild slot so a route or recovery rebuild cannot swap the stream underneath.
+        let acquired = self.stateLock.withLock { () -> (stream: SCStream, owner: UInt64)? in
+            guard !self.stopping, !self.rebuilding, !self.currentStreamStopped else { return nil }
+            let owner = self.beginRebuildLocked()
+            self.rebuildGroup.enter()
+            return (self.stream, owner)
+        }
+        guard let acquired else {
+            throw MeetingCaptureError.captureStartFailed("Audio capture is reconnecting. Try again in a moment.")
+        }
+        defer {
+            self.stateLock.withLock { _ = self.endRebuildLocked(acquired.owner) }
+            self.rebuildGroup.leave()
+        }
+        try await acquired.stream.updateContentFilter(filter)
+        self.stateLock.withLock { self.application = application }
+    }
+
+    private static func buildStream(
+        application: MeetingApplicationIdentity?,
+        microphone: MeetingMicrophoneIdentity,
+        includeMicrophone: Bool,
+        allowApplicationRelaunch: Bool = false
+    ) async throws -> BuiltStream {
+        let (filter, scope) = try await Self.makeFilter(
+            application: application,
+            allowApplicationRelaunch: allowApplicationRelaunch
+        )
         let configuration = SCStreamConfiguration()
         configuration.width = 2
         configuration.height = 2
@@ -1676,7 +1755,7 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
         do {
             resolved = try MeetingAVCaptureMicrophoneResolver.resolve(microphone)
             built = try await Self.buildStream(
-                application: self.application,
+                application: self.stateLock.withLock { self.application },
                 microphone: resolved,
                 includeMicrophone: self.includeMicrophone,
                 allowApplicationRelaunch: true
@@ -1883,7 +1962,7 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
                 do {
                     let microphone = self.stateLock.withLock { self.activeMicrophone }
                     let built = try await Self.buildStream(
-                        application: self.application, microphone: microphone, includeMicrophone: self.includeMicrophone, allowApplicationRelaunch: true
+                        application: self.stateLock.withLock { self.application }, microphone: microphone, includeMicrophone: self.includeMicrophone, allowApplicationRelaunch: true
                     )
                     guard self.stateLock.withLock({ !self.stopping && self.rebuildOwner == owner }) else { return }
                     built.delegateProxy.owner = self
@@ -2077,6 +2156,38 @@ private final nonisolated class InRoomMicrophoneCaptureRuntime: NSObject, Meetin
             }
         }
         guard started else { throw MeetingCaptureError.captureStartFailed("The microphone did not start.") }
+    }
+
+    /// Replaces the session input while recording. The previous input stays if the new one is rejected.
+    /// The chunk writer starts a new chunk by itself when the audio format changes.
+    func switchMicrophone(to microphone: MeetingMicrophoneIdentity) async throws {
+        let resolved = try MeetingAVCaptureMicrophoneResolver.resolve(microphone)
+        guard let captureDeviceID = resolved.avCaptureDeviceID else {
+            throw MeetingCaptureError.microphoneUnavailable
+        }
+        let switched = await withCheckedContinuation { continuation in
+            self.controlQueue.async { [self] in
+                guard !self.stateLock.withLock({ self.stopping }),
+                      let device = AVCaptureDevice(uniqueID: captureDeviceID),
+                      let input = try? AVCaptureDeviceInput(device: device)
+                else {
+                    continuation.resume(returning: false)
+                    return
+                }
+                self.session.beginConfiguration()
+                defer { self.session.commitConfiguration() }
+                let previous = self.session.inputs
+                previous.forEach(self.session.removeInput)
+                guard self.session.canAddInput(input) else {
+                    previous.forEach(self.session.addInput)
+                    continuation.resume(returning: false)
+                    return
+                }
+                self.session.addInput(input)
+                continuation.resume(returning: true)
+            }
+        }
+        guard switched else { throw MeetingCaptureError.microphoneUnavailable }
     }
 
     func stop() async throws {
@@ -4283,6 +4394,13 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             self.stateLock.withLock { self.fallbackRuntime = fallback }
             try await fallback.start()
         }
+    }
+
+    func switchApplication(to application: MeetingApplicationIdentity?) async throws {
+        guard let runtime = self.stateLock.withLock({ self.appOnlyRuntime ?? self.fallbackRuntime }) else {
+            throw MeetingCaptureError.noActiveCapture
+        }
+        try await runtime.switchApplication(to: application)
     }
 
     private func attemptVoiceProcessingStart() async throws {
