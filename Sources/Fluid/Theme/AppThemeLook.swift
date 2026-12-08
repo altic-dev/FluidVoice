@@ -42,6 +42,8 @@ extension AppTheme {
         }
 
         let canvas: Color
+        /// The sidebar and the window frame around the page.
+        let sidebar: Color
         let sheet: Color
         /// Cards.
         let card: Lit
@@ -77,6 +79,7 @@ extension AppTheme {
 
         static let dark = Look(
             canvas: Color.black,
+            sidebar: Color(red: 0.06, green: 0.06, blue: 0.06),
             sheet: Color(red: 0.071, green: 0.071, blue: 0.075),
             card: .flat(Color.white.opacity(0.04), edge: Color.white.opacity(0.08)),
             surface: Color.white.opacity(0.025),
@@ -98,27 +101,29 @@ extension AppTheme {
             glow: Glow(rim: 0.5, halo: 0.35, spread: 6, rimBottom: 0.4, haloBottom: 1, fadeEnd: 1)
         )
 
+        /// Paper: warm cream surfaces with warm near-black text.
         static let light = Look(
-            canvas: Color(red: 0.961, green: 0.961, blue: 0.965),
-            sheet: Color.white,
-            card: .flat(Color.white, edge: Color.black.opacity(0.08)),
+            canvas: Color(rgb: 0xf0eee6),
+            sidebar: Color(rgb: 0xe8e6dc),
+            sheet: Color(rgb: 0xf7f5ee),
+            card: .flat(Color(rgb: 0xfaf9f5), edge: Color(rgb: 0xe3e0d5)),
             surface: Color.black.opacity(0.025),
-            edge: Color.black.opacity(0.08),
-            divider: Color.black.opacity(0.07),
-            text: Color.black.opacity(0.88),
-            secondaryText: Color.black.opacity(0.58),
-            tertiaryText: Color.black.opacity(0.42),
+            edge: Color(rgb: 0xe3e0d5),
+            divider: Color(rgb: 0xe8e6dc),
+            text: Color(rgb: 0x1f1e1b),
+            secondaryText: Color(rgb: 0x5a5954),
+            tertiaryText: Color(rgb: 0x73726c),
             highlight: Color.black.opacity(0.8),
             highlightText: Color.black.opacity(0.75),
             highlightFill: Color.black.opacity(0.06),
             quietFill: Color.black.opacity(0.05),
             data: Color.black.opacity(0.78),
             tileGlyph: Color.black.opacity(0.7),
-            selection: Color(white: 0.89),
+            selection: Color(rgb: 0xe1ded3),
             switchOn: Color(white: 0.2),
-            primaryAction: Action(body: .flat(Color(red: 0.067, green: 0.067, blue: 0.075)), label: Color.white),
+            primaryAction: Action(body: .flat(Color(rgb: 0x141413)), label: Color(rgb: 0xfaf9f5)),
             secondaryAction: Action(body: .flat(Color.black.opacity(0.06)), label: Color.black.opacity(0.88)),
-            // A full colored ring reads as a focus ring on white, so the light melts into the
+            // A full colored ring reads as a focus ring on a light page, so the light melts into the
             // card's own grey edge before the bottom.
             glow: Glow(rim: 0.5, halo: 0.22, spread: 8, rimBottom: 0, haloBottom: 0, fadeEnd: 0.85)
         )
@@ -216,5 +221,16 @@ private struct FluidTextCase: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+private extension Color {
+    /// An sRGB color from 0xRRGGBB.
+    init(rgb: UInt32) {
+        self.init(
+            red: Double((rgb >> 16) & 0xff) / 255,
+            green: Double((rgb >> 8) & 0xff) / 255,
+            blue: Double(rgb & 0xff) / 255
+        )
     }
 }

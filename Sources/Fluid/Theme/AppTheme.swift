@@ -293,7 +293,7 @@ struct AppTheme {
             palette: Palette(
                 windowBackground: Look.light.canvas,
                 contentBackground: Look.light.sheet,
-                sidebarBackground: Color(nsColor: .windowBackgroundColor),
+                sidebarBackground: Look.light.sidebar,
                 cardBackground: Look.light.sheet,
                 elevatedCardBackground: Look.light.sheet,
                 toolbarBackground: Look.light.canvas,
@@ -337,7 +337,7 @@ struct AppTheme {
             palette: Palette(
                 windowBackground: Look.dark.canvas,
                 contentBackground: Look.dark.sheet,
-                sidebarBackground: Color(red: 0.06, green: 0.06, blue: 0.06),
+                sidebarBackground: Look.dark.sidebar,
                 cardBackground: Look.dark.sheet,
                 elevatedCardBackground: Look.dark.sheet,
                 toolbarBackground: Look.dark.canvas,
