@@ -140,6 +140,8 @@ enum FluidTextRole {
     case metric
     /// Number in a list column.
     case value
+    /// Label over a section of a list, such as a day, in small capitals.
+    case sectionLabel
 
     var size: CGFloat {
         switch self {
@@ -154,6 +156,7 @@ enum FluidTextRole {
         case .label: 12
         case .metric: 22
         case .value: 16
+        case .sectionLabel: 11
         }
     }
 
@@ -174,8 +177,13 @@ enum FluidTextRole {
         switch self {
         case .pageTitle: -0.015
         case .detailTitle, .metric: -0.02
+        case .sectionLabel: 0.06
         default: -0.01
         }
+    }
+
+    var textCase: Text.Case? {
+        self == .sectionLabel ? .uppercase : nil
     }
 
     var font: Font { .fluidSystem(size: self.size, weight: self.weight, design: self.design) }
@@ -183,6 +191,20 @@ enum FluidTextRole {
 
 extension View {
     func fluidText(_ role: FluidTextRole) -> some View {
-        self.font(role.font).tracking(role.size * role.tracking)
+        self.font(role.font).tracking(role.size * role.tracking).modifier(FluidTextCase(textCase: role.textCase))
+    }
+}
+
+/// Applies a role's letter case only when it has one, so text inside a container that sets its
+/// own case keeps it.
+private struct FluidTextCase: ViewModifier {
+    let textCase: Text.Case?
+
+    func body(content: Content) -> some View {
+        if let textCase {
+            content.textCase(textCase)
+        } else {
+            content
+        }
     }
 }

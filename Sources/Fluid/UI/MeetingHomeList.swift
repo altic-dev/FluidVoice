@@ -64,9 +64,13 @@ struct MeetingHomeList: View {
     }
 
     private static func dayLabel(for date: Date, calendar: Calendar) -> String {
-        if calendar.isDateInToday(date) { return "Today" }
-        if calendar.isDateInYesterday(date) { return "Yesterday" }
-        return date.formatted(date: .abbreviated, time: .omitted)
+        let day = date.formatted(.dateTime.month(.abbreviated).day())
+        if calendar.isDateInToday(date) { return "Today, \(day)" }
+        if calendar.isDateInYesterday(date) { return "Yesterday, \(day)" }
+        if calendar.isDate(date, equalTo: Date(), toGranularity: .year) {
+            return date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        }
+        return date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().year())
     }
 
     var body: some View {
@@ -186,12 +190,12 @@ struct MeetingHomeList: View {
                         ForEach(group.sessions, content: self.row(for:))
                     } header: {
                         Text(group.key)
-                            .font(self.theme.typography.caption)
-                            .foregroundStyle(self.theme.palette.secondaryText)
+                            .fluidText(.sectionLabel)
+                            .foregroundStyle(self.theme.look.tertiaryText)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, self.rowOutset)
-                            .padding(.top, self.theme.metrics.spacing.lg)
-                            .padding(.bottom, self.theme.metrics.spacing.xs)
+                            .padding(.top, self.theme.metrics.spacing.xl)
+                            .padding(.bottom, self.theme.metrics.spacing.sm)
                     }
                 }
             }
@@ -228,7 +232,7 @@ struct MeetingHomeList: View {
     @ViewBuilder
     private func contextMenu(for session: MeetingSession) -> some View {
         Button("Rename…", systemImage: "pencil") {
-            self.renameDraft = session.title
+            self.renameDraft = session.displayTitle
             self.renameSessionID = session.id
         }
         .disabled(!self.isQuiescent)
@@ -290,12 +294,13 @@ private struct MeetingHomeRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             Button(action: self.onSelect) {
-                HStack(alignment: .top, spacing: self.theme.metrics.spacing.md) {
-                    self.tile
+                HStack(alignment: .center, spacing: self.theme.metrics.spacing.md) {
+                    FluidGlyphTile(systemImage: self.tileIcon, size: Self.tileSize)
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-                        Text(self.session.title)
-                            .font(self.theme.typography.bodyStrong)
-                            .foregroundStyle(self.theme.palette.primaryText)
+                        // The day heading and the time line already say when it was.
+                        Text(self.session.displayTitle)
+                            .fluidText(.rowTitle)
+                            .foregroundStyle(self.theme.look.text)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                             .padding(.trailing, self.theme.metrics.spacing.xxl)
@@ -311,16 +316,16 @@ private struct MeetingHomeRow: View {
             .buttonStyle(.plain)
             // The button's label replaces its children's, so the notes icon is announced here.
             .accessibilityLabel("\(self.session.title), \(self.statusText), \(self.sourceName)\(self.session.notes != nil ? ", has notes" : "")")
-            .editableTitle(self.session.title, id: String(describing: self.session.id), enabled: self.isQuiescent, onRename: self.onRename)
+            .editableTitle(self.session.displayTitle, id: String(describing: self.session.id), enabled: self.isQuiescent, onRename: self.onRename)
             if let actionLabel {
                 Button(actionLabel, action: self.performAction)
                     .buttonStyle(.borderless)
                     .meetingHoverFeedback()
-                    .font(self.theme.typography.captionStrong)
-                    .foregroundStyle(self.actionColor)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.text)
                     .disabled(!self.isQuiescent)
                     .accessibilityLabel(self.actionAccessibilityLabel ?? actionLabel)
-                    .padding(.leading, 18 + self.theme.metrics.spacing.md * 2)
+                    .padding(.leading, Self.tileSize + self.theme.metrics.spacing.md * 2)
                     .padding(.bottom, self.theme.metrics.spacing.sm)
             }
         }
@@ -338,18 +343,13 @@ private struct MeetingHomeRow: View {
         .accessibilityElement(children: .contain)
     }
 
-    private var tile: some View {
-        Image(systemName: self.tileIcon)
-            .font(self.theme.typography.bodySmall)
-            .foregroundStyle(self.tileIconColor)
-            .frame(width: 18, height: 22)
-    }
+    private static let tileSize: CGFloat = 36
 
     private var secondaryLine: some View {
         HStack(spacing: self.theme.metrics.spacing.xs) {
             ForEach(Array(self.secondaryTextParts.enumerated()), id: \.offset) { index, part in
                 if index > 0 {
-                    Text("·").foregroundStyle(self.theme.palette.tertiaryText)
+                    Text("·").foregroundStyle(self.theme.look.tertiaryText)
                 }
                 Text(part)
             }
@@ -408,10 +408,6 @@ private struct MeetingHomeRow: View {
         }
     }
 
-    private var actionColor: Color {
-        self.session.state == .interrupted ? self.theme.palette.warning : self.theme.palette.accent
-    }
-
     private var rowBackground: Color {
         if self.isHovered && self.isEnabled { return self.theme.palette.primaryText.opacity(0.06) }
         return .clear
@@ -433,17 +429,9 @@ private struct MeetingHomeRow: View {
 
     private var tileIcon: String {
         switch self.session.state {
-        case .interrupted: "exclamationmark.triangle.fill"
+        case .interrupted: "exclamationmark.triangle"
         case .failed: "xmark.circle"
         default: "doc.text"
-        }
-    }
-
-    private var tileIconColor: Color {
-        switch self.session.state {
-        case .interrupted: self.theme.palette.warning
-        case .failed: Color(nsColor: .systemRed)
-        default: self.theme.palette.secondaryText
         }
     }
 }

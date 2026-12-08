@@ -5820,6 +5820,23 @@ final class MeetingRecoveryTests: XCTestCase {
         let restored = try JSONDecoder().decode(MeetingSession.self, from: JSONEncoder().encode(first))
         XCTAssertEqual(restored.title, first.title)
         XCTAssertEqual(restored.defaultTitleBase, "Meeting")
+        // Screens show the date beside the name, so the shown name drops the stamp.
+        XCTAssertEqual(first.displayTitle, "Meeting")
+        XCTAssertEqual(named.displayTitle, "Weekly planning")
+    }
+
+    func testOldDefaultTitleWithoutMetadataShowsWithoutItsStamp() throws {
+        var (session, _, _, _) = self.makeCorrectionSession(state: .completed)
+        session.title = "ChatGPT call" + MeetingSession.defaultTitleStamp(session.startedAt)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(session)) as? [String: Any])
+        json.removeValue(forKey: "defaultTitleBase")
+        let restored = try JSONDecoder().decode(MeetingSession.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(restored.displayTitle, "ChatGPT call")
+        // The stored title is untouched; only what screens show changes.
+        XCTAssertEqual(restored.title, session.title)
+
+        session.title = "Standup · Dec 4"
+        XCTAssertEqual(session.displayTitle, "Standup · Dec 4")
     }
 
     func testOldMeetingWithoutAutomaticTitleMetadataKeepsItsTitle() throws {
@@ -6254,6 +6271,29 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertNil(reloaded?.defaultTitleBase)
         // A title rename must not consume the transcript-correction undo stack.
         XCTAssertFalse(coordinator.canUndoCorrection(sessionID: session.id))
+    }
+
+    func testRenamingToTheShownNameKeepsADefaultTitleDefault() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        var (session, _, _, _) = self.makeCorrectionSession(state: .completed)
+        session.defaultTitleBase = "Meeting"
+        session.title = "Meeting" + MeetingSession.defaultTitleStamp(session.startedAt)
+        try await store.create(session)
+
+        let coordinator = MeetingSessionCoordinator(
+            store: store, capture: StubCaptureController(), processing: StubProcessingController(), audioArbiter: StubArbiter()
+        )
+
+        let unchanged = try await coordinator.renameSession(sessionID: session.id, to: " Meeting ")
+        XCTAssertEqual(unchanged.title, session.title)
+        XCTAssertEqual(unchanged.defaultTitleBase, "Meeting")
+
+        let renamed = try await coordinator.renameSession(sessionID: session.id, to: "Meeting notes")
+        XCTAssertEqual(renamed.title, "Meeting notes")
+        XCTAssertEqual(renamed.displayTitle, "Meeting notes")
+        XCTAssertNil(renamed.defaultTitleBase)
     }
 
     func testRenameSessionNoOpWhenTitleIsIdentical() async throws {

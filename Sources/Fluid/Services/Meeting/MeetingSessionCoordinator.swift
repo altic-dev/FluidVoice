@@ -1189,7 +1189,8 @@ final class MeetingSessionCoordinator: ObservableObject {
 
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw MeetingDomainError.emptyMeetingTitle }
-        guard target.title != trimmed else { return target }
+        // Submitting the name as shown keeps a default title default, so calendar naming still applies.
+        guard target.title != trimmed, target.displayTitle != trimmed else { return target }
 
         if let directory = try await self.store.existingSessionDirectory(for: sessionID) {
             let snapshot = target
@@ -2500,6 +2501,9 @@ extension MeetingSessionCoordinator {
         else { throw MeetingCoordinatorError.activityInProgress }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw MeetingDomainError.emptyMeetingTitle }
+        // The shown default name submitted as is changes nothing. Any other name, even the current
+        // one, saves again so a rename whose save failed can be retried.
+        if session.defaultTitleBase != nil, trimmed == session.displayTitle { return session }
         self.isMutatingSession = true
         defer { self.releaseMutationGate() }
         session.title = trimmed

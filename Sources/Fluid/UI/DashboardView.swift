@@ -538,7 +538,7 @@ private struct DashboardRecentMeetingRow: View {
                     .foregroundStyle(self.theme.look.secondaryText)
                     .frame(width: 24)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(self.session.title).font(self.theme.typography.bodySmallStrong).lineLimit(1)
+                    Text(self.session.displayTitle).font(self.theme.typography.bodySmallStrong).lineLimit(1)
                     HStack(spacing: 6) {
                         Text(MeetingTimeText.duration(self.session.duration))
                         Text("·")

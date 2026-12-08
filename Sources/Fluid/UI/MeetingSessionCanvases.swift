@@ -42,10 +42,10 @@ struct MeetingRecordingCanvas: View {
             }
 
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                MeetingDocumentTitle(title: self.session.title)
+                MeetingDocumentTitle(title: self.session.displayTitle)
                     .lineLimit(2)
                     .editableTitle(
-                        self.session.title,
+                        self.session.displayTitle,
                         id: String(describing: self.session.id),
                         enabled: !self.isStopping && self.onRename != nil,
                         editorFont: .system(.largeTitle, design: .serif).weight(.medium),
@@ -282,7 +282,7 @@ struct MeetingProcessingCanvas: View {
             }
 
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                MeetingDocumentTitle(title: self.session.title)
+                MeetingDocumentTitle(title: self.session.displayTitle)
                 Text("You can close this window. Processing continues on this Mac.")
                     .font(self.theme.typography.bodySmall)
                     .foregroundStyle(self.theme.palette.secondaryText)
@@ -783,9 +783,9 @@ struct MeetingResultCanvas: View {
     private func documentHeader(hasText: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.lg) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
-                MeetingDocumentTitle(title: self.session.title)
+                MeetingDocumentTitle(title: self.session.displayTitle)
                     .editableTitle(
-                        self.session.title,
+                        self.session.displayTitle,
                         id: String(describing: self.session.id),
                         enabled: self.isQuiescent,
                         editorFont: .system(.largeTitle, design: .serif).weight(.medium),
