@@ -130,21 +130,19 @@ struct DictionaryHomeList<CustomWords: View>: View {
     }
 
     private var moreMenu: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            DictionaryMenuItem(title: "Import…", systemImage: "square.and.arrow.down") {
+        FluidMenu {
+            FluidMenuItem(title: "Import…", systemImage: "square.and.arrow.down") {
                 self.runFromMoreMenu(self.actions.importDictionary)
             }
-            DictionaryMenuItem(title: "Export…", systemImage: "square.and.arrow.up") {
+            FluidMenuItem(title: "Export…", systemImage: "square.and.arrow.up") {
                 self.runFromMoreMenu(self.actions.exportDictionary)
             }
             .disabled(self.entries.isEmpty)
-            Divider().padding(.vertical, 4)
-            DictionaryMenuItem(title: "Custom Words (Advanced)…", systemImage: "slider.horizontal.3") {
+            FluidMenuDivider()
+            FluidMenuItem(title: "Custom Words (Advanced)…", systemImage: "slider.horizontal.3") {
                 self.runFromMoreMenu(self.actions.openCustomWords)
             }
         }
-        .padding(6)
-        .frame(minWidth: 240)
     }
 
     /// Waits for the menu popover to close so the next sheet, panel, or popover can present.
@@ -361,33 +359,5 @@ private struct DictionaryTriggerChip: View {
             )
             .frame(maxWidth: Self.maximumWidth, alignment: .leading)
             .fixedSize(horizontal: true, vertical: false)
-    }
-}
-
-private struct DictionaryMenuItem: View {
-    let title: String
-    let systemImage: String
-    let action: () -> Void
-
-    @Environment(\.theme) private var theme
-    @Environment(\.isEnabled) private var isEnabled
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: self.action) {
-            Label(self.title, systemImage: self.systemImage)
-                .font(self.theme.typography.body)
-                .foregroundStyle(self.isEnabled ? self.theme.palette.primaryText : self.theme.palette.tertiaryText)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(
-                    self.isHovered && self.isEnabled ? self.theme.palette.primaryText.opacity(0.08) : .clear,
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { self.isHovered = $0 }
     }
 }

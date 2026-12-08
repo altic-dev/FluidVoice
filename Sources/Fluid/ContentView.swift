@@ -355,6 +355,7 @@ struct ContentView: View {
     @State private var playgroundUsed: Bool = SettingsStore.shared.playgroundUsed
     @State private var showsFluidIntelligenceDemo = false
     @State private var showsReleaseHighlights = false
+    @State private var isHelpMenuPresented = false
     @State private var recordingAppInfo: (name: String, bundleId: String, windowTitle: String)? = nil
     @State private var recordingPrecedingText: String = ""
     @State private var dictationContextCapture: DictationContextCapture?
@@ -1629,13 +1630,6 @@ struct ContentView: View {
                 } header: {
                     self.sidebarSectionHeader("Use")
                 }
-
-                Section {
-                    self.sidebarNavigationLink(.changelog, title: "Change logs", systemImage: "doc.text.magnifyingglass")
-                    self.sidebarNavigationLink(.feedback, title: "Feedback", systemImage: "envelope.fill")
-                } header: {
-                    self.sidebarSectionHeader("Help")
-                }
             }
             .padding(.horizontal, 8)
             .padding(.bottom, 8)
@@ -1807,29 +1801,50 @@ struct ContentView: View {
     }
 
     private var helpEntryButton: some View {
-        Menu {
-            Button("Documentation", systemImage: "book") { self.openHelpDocumentation() }
-            Button("What’s new", systemImage: "gift") { self.showsReleaseHighlights = true }
+        Button {
+            self.isHelpMenuPresented.toggle()
+        } label: {
+            MainSidebarLabel(title: "Help", systemImage: "questionmark.circle", isCollapsed: self.isSidebarCollapsed, isSelected: self.isHelpHighlighted)
+        }
+        // Change logs and Feedback open from this menu, so it shows as the current place while one is open.
+        .buttonStyle(MainSidebarButtonStyle(isSelected: self.isHelpHighlighted, highlightInset: 3))
+        .help("Open FluidVoice Help")
+        .accessibilityLabel("Help")
+        .accessibilityHint("Documentation, what’s new, change logs, feedback, Fluid Intelligence demo, and replay onboarding")
+        .accessibilityAddTraits(self.isOnHelpPage ? .isSelected : [])
+        // Help sits at the bottom of the window, so its menu opens upward.
+        .fluidPopover(isPresented: self.$isHelpMenuPresented, arrowEdge: .top) {
+            self.helpMenu
+        }
+    }
+
+    private var helpMenu: some View {
+        FluidMenu {
+            FluidMenuItem(title: "Documentation", systemImage: "book") { self.openHelpDocumentation() }
+            FluidMenuItem(title: "What’s new", systemImage: "gift") { self.showsReleaseHighlights = true }
                 .disabled(self.asr.isRunningOrStarting || self.asr.activeExclusiveActivity != nil || NotchContentState.shared.isProcessing)
+            FluidMenuItem(title: "Change logs", systemImage: "doc.text.magnifyingglass") { self.navigateToApp(.changelog) }
+            FluidMenuItem(title: "Send feedback", systemImage: "envelope") { self.navigateToApp(.feedback) }
+            FluidMenuDivider()
             if PrivateAIProviderFeature.shared.isAvailable {
-                Button("Try Fluid Intelligence", systemImage: "sparkles") { self.showsFluidIntelligenceDemo = true }
+                FluidMenuItem(title: "Try Fluid Intelligence", systemImage: "sparkles") { self.showsFluidIntelligenceDemo = true }
                     .disabled(self.asr.isRunningOrStarting || NotchContentState.shared.isProcessing || DictationPromptTestCoordinator.shared.isActive)
             }
-            Button("Replay onboarding", systemImage: "arrow.counterclockwise") {
+            FluidMenuItem(title: "Replay onboarding", systemImage: "arrow.counterclockwise") {
                 guard !self.asr.isRunning, !self.asr.isStarting, !NotchContentState.shared.isProcessing else { return }
                 self.settings.resetOnboardingProgress()
                 self.playgroundUsed = false
             }
             .disabled(self.asr.isRunning || self.asr.isStarting || NotchContentState.shared.isProcessing)
-        } label: {
-            MainSidebarLabel(title: "Help", systemImage: "questionmark.circle", isCollapsed: self.isSidebarCollapsed)
         }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .buttonStyle(MainSidebarButtonStyle(highlightInset: 3))
-        .help("Open FluidVoice Help")
-        .accessibilityLabel("Help")
-        .accessibilityHint("What’s new, documentation, Fluid Intelligence demo, and replay onboarding")
+    }
+
+    private var isHelpHighlighted: Bool {
+        self.isOnHelpPage || self.isHelpMenuPresented
+    }
+
+    private var isOnHelpPage: Bool {
+        !self.settingsNavigation.isPresented && (self.selectedSidebarItem == .changelog || self.selectedSidebarItem == .feedback)
     }
 
     @ViewBuilder

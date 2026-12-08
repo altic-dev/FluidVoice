@@ -3,9 +3,10 @@ import SwiftUI
 
 extension View {
     /// The app's pop-up: a flat card in the sheet color with a hairline edge and no arrow, opening
-    /// just below the view (above it for `arrowEdge: .top`), in place of the system's glass popover.
-    /// It closes on a click anywhere else, Escape, switching apps, or when the window resizes, closes
-    /// or scrolls the view away. Content keeps the presenting view's environment and can take typing.
+    /// just below the view (above it for `arrowEdge: .top`) and inside its window, in place of the
+    /// system's glass popover. It closes on a click anywhere else, Escape, switching apps, or when the
+    /// window resizes, closes or scrolls the view away. Content keeps the presenting view's
+    /// environment, can take typing, and can close the pop-up with `dismissFluidPopover`.
     func fluidPopover(
         isPresented: Binding<Bool>,
         arrowEdge: Edge = .bottom,
@@ -13,6 +14,11 @@ extension View {
     ) -> some View {
         self.modifier(FluidPopoverModifier(isPresented: isPresented, placeAbove: arrowEdge == .top, popover: content))
     }
+}
+
+extension EnvironmentValues {
+    /// Closes the pop-up this view is shown in, at once. Does nothing outside a pop-up.
+    @Entry var dismissFluidPopover: () -> Void = {}
 }
 
 private struct FluidPopoverModifier<Popover: View>: ViewModifier {
@@ -102,10 +108,12 @@ final class FluidPopoverController {
     private var isPlacementPending = false
 
     private static let gap: CGFloat = 6
-    private static let screenMargin: CGFloat = 8
+    /// Space kept between the pop-up and the edge of its window or screen.
+    private static let edgeMargin: CGFloat = 8
 
     func show(_ content: AnyView) {
         guard !self.isAwaitingDismiss else { return }
+        let content = AnyView(content.environment(\.dismissFluidPopover) { [weak self] in self?.close() })
         if let host {
             host.rootView = content
             return
@@ -174,20 +182,24 @@ final class FluidPopoverController {
         }
     }
 
-    /// Centered under the view (or over it), kept on screen, flipped when there is no room.
+    /// Centered on the view, under it (over it when asked), flipped when that side has no room. It stays
+    /// inside the view's window; only a pop-up too big for the window may reach past it, kept on screen.
     private func place() {
         guard let panel = self.panel, let host = self.host, let anchor = self.anchor, let parent = anchor.window else { return }
         let size = host.fittingSize
         guard size.width > 0, size.height > 0 else { return }
         let anchorRect = parent.convertToScreen(anchor.convert(anchor.bounds, to: nil))
         let screen = (parent.screen ?? NSScreen.main)?.visibleFrame ?? anchorRect.insetBy(dx: -2000, dy: -2000)
+        let window = parent.frame.intersection(screen)
+        let margin = Self.edgeMargin
 
-        let x = min(max(anchorRect.midX - size.width / 2, screen.minX + Self.screenMargin), screen.maxX - size.width - Self.screenMargin)
+        let across = size.width + 2 * margin <= window.width ? window : screen
+        let x = min(max(anchorRect.midX - size.width / 2, across.minX + margin), across.maxX - size.width - margin)
         let below = anchorRect.minY - Self.gap - size.height
         let above = anchorRect.maxY + Self.gap
-        let fitsBelow = below >= screen.minY + Self.screenMargin
-        let fitsAbove = above + size.height <= screen.maxY - Self.screenMargin
-        let y = self.placeAbove ? (fitsAbove || !fitsBelow ? above : below) : (fitsBelow || !fitsAbove ? below : above)
+        let sides = self.placeAbove ? [above, below] : [below, above]
+        let fits = { (y: CGFloat, area: NSRect) in y >= area.minY + margin && y + size.height <= area.maxY - margin }
+        let y = sides.first { fits($0, window) } ?? sides.first { fits($0, screen) } ?? sides[0]
 
         panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
         panel.invalidateShadow()
