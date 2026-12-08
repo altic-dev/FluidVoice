@@ -418,6 +418,9 @@ struct MeetingTranscriptionView: View {
         .onChange(of: self.coordinator.latestCompletedSession?.id) { _, _ in
             Task { await self.loadMeetingHistory() }
         }
+        .onReceive(self.coordinator.generatedTitleSaved) { saved in
+            self.historySnapshot.applySavedSession(saved)
+        }
         .onChange(of: self.notesSession.map(MeetingNotesSessionKey.init), initial: true) { _, _ in
             if let session = self.notesSession {
                 self.notes.show(session)
@@ -1136,12 +1139,12 @@ struct MeetingTranscriptionView: View {
         }
         return MeetingCaptureConfiguration(
             mode: session.mode == .inRoom ? .systemAudio : session.mode,
-            title: session.defaultTitleBase ?? session.title,
+            title: session.automaticTitleBase ?? session.title,
             languageCode: session.languageCode,
             platform: session.platform,
             application: application,
             microphone: microphone,
-            timestampDefaultTitle: session.defaultTitleBase != nil
+            timestampDefaultTitle: session.automaticTitleBase != nil
         )
     }
 

@@ -54,6 +54,7 @@ struct MeetingSession {
     var capturedApplication: MeetingApplicationIdentity?
     var selectedMicrophone = MeetingMicrophoneIdentity(captureDeviceID: "mic", displayName: "Mic")
     var defaultTitleBase: String?
+    var automaticTitleBase: String? { defaultTitleBase }
     var title = "Saved meeting"
     var languageCode = "de"
     var platform: MeetingPlatformProfile?

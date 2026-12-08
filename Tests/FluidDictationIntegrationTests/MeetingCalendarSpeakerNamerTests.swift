@@ -157,3 +157,112 @@ final class MeetingCalendarSpeakerNamerTests: XCTestCase {
         XCTAssertNotNil(session.calendarLink)
     }
 }
+
+final class MeetingGeneratedTitleTests: XCTestCase {
+    private func automaticallyNamedSession() -> MeetingSession {
+        let configuration = MeetingCaptureConfiguration(
+            mode: .inRoom,
+            title: "Meeting",
+            microphone: .init(captureDeviceID: "fixture", displayName: "Fixture"),
+            timestampDefaultTitle: true
+        )
+        let timebase = MeetingTimebaseMetadata(startedHostTime: 1, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil)
+        return MeetingSession(configuration: configuration, startedAt: Date(timeIntervalSince1970: 1_800_000_000), timebase: timebase)
+    }
+
+    private func event(_ title: String) -> MeetingCalendarEvent {
+        MeetingCalendarEvent(id: title, calendarID: "work", title: title, start: Date(), end: Date(), attendees: [])
+    }
+
+    func testGeneratedTitleReplacesOnlyAnAutomaticName() {
+        var session = self.automaticallyNamedSession()
+        let automatic = session.title
+        XCTAssertTrue(session.applyGeneratedTitle("Launch budget review"))
+        XCTAssertEqual(session.title, "Launch budget review")
+        XCTAssertNil(session.defaultTitleBase)
+        XCTAssertEqual(session.generatedTitle, MeetingGeneratedTitle(title: "Launch budget review", replacedTitle: automatic, replacedTitleBase: "Meeting"))
+        XCTAssertFalse(session.applyGeneratedTitle("Second try"), "A meeting is named once")
+        XCTAssertEqual(session.title, "Launch budget review")
+
+        var typed = self.automaticallyNamedSession()
+        typed.title = "Weekly planning"
+        typed.defaultTitleBase = nil
+        XCTAssertFalse(typed.applyGeneratedTitle("Launch budget review"))
+        XCTAssertEqual(typed.title, "Weekly planning")
+        XCTAssertNil(typed.generatedTitle)
+    }
+
+    func testCalendarLinkedFirstKeepsItsName() {
+        var session = self.automaticallyNamedSession()
+        session.linkCalendarEvent(self.event("Design review"), source: .automatic)
+        XCTAssertFalse(session.applyGeneratedTitle("Launch budget review"))
+        XCTAssertEqual(session.title, "Design review")
+    }
+
+    func testCalendarReplacesAGeneratedTitleAndUnlinkBringsItBack() {
+        var session = self.automaticallyNamedSession()
+        session.applyGeneratedTitle("Launch budget review")
+        XCTAssertEqual(session.automaticTitleBase, "Meeting", "Record again starts from the automatic name")
+        session.linkCalendarEvent(self.event("Design review"), source: .automatic)
+        XCTAssertEqual(session.title, "Design review")
+        XCTAssertNil(session.automaticTitleBase)
+        session.unlinkCalendarEvent(declined: true)
+        XCTAssertEqual(session.title, "Launch budget review")
+        XCTAssertNil(session.defaultTitleBase)
+        XCTAssertFalse(session.applyGeneratedTitle("Second try"))
+    }
+
+    func testOldManifestsDecodeWithoutAGeneratedTitle() throws {
+        var session = self.automaticallyNamedSession()
+        session.applyGeneratedTitle("Launch budget review")
+        let restored = try JSONDecoder().decode(MeetingSession.self, from: JSONEncoder().encode(session))
+        XCTAssertEqual(restored.generatedTitle, session.generatedTitle)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(session)) as? [String: Any])
+        json.removeValue(forKey: "generatedTitle")
+        let old = try JSONDecoder().decode(MeetingSession.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertNil(old.generatedTitle)
+        XCTAssertFalse(old.isShowingGeneratedTitle)
+    }
+
+    func testRepliesAreCleanedToOneShortTitle() {
+        let clean = { MeetingTitleGeneration.cleaned($0, replacing: "Meeting") }
+        XCTAssertEqual(clean("\"Launch budget review.\""), "Launch budget review")
+        XCTAssertEqual(clean("Title: **Hiring plan for Q3**\nThis meeting covered hiring."), "Hiring plan for Q3")
+        XCTAssertEqual(clean("  “Roadmap   sync”  "), "Roadmap sync")
+        XCTAssertEqual(clean("Why did sales drop?"), "Why did sales drop?")
+        XCTAssertEqual(clean("Kundentermin zur Vertragsverlängerung."), "Kundentermin zur Vertragsverlängerung")
+        XCTAssertEqual(clean("'Project X' kickoff"), "'Project X' kickoff")
+        XCTAssertNil(clean("meeting."), "No better than the automatic name")
+        XCTAssertNil(clean("   \n  "))
+        XCTAssertNil(clean("The team talked about many different things including the budget and hiring today"))
+        let long = clean("Quarterly infrastructure modernization and observability consolidation roadmap") ?? ""
+        XCTAssertLessThanOrEqual(long.count, MeetingTitleGeneration.maximumCharacters)
+        XCTAssertEqual(long, "Quarterly infrastructure modernization and observability")
+    }
+
+    func testShortTranscriptsAreSkipped() {
+        XCTAssertFalse(MeetingTitleGeneration.hasEnoughWords(["Hello there", "Can you hear me"]))
+        let words = Array(repeating: "budget", count: MeetingTitleGeneration.minimumWords)
+        XCTAssertTrue(MeetingTitleGeneration.hasEnoughWords([words.prefix(20).joined(separator: " "), words.suffix(20).joined(separator: " ")]))
+    }
+
+    func testExcerptKeepsTheOpeningAndSamplesTheRestWithinBudget() {
+        let lines = (0..<400).map { "Line \($0) says something about the meeting topic." }
+        XCTAssertEqual(MeetingTitleGeneration.excerpt(Array(lines.prefix(3)), characterBudget: 4000), lines.prefix(3).joined(separator: "\n"))
+
+        let excerpt = MeetingTitleGeneration.excerpt(lines, characterBudget: 2000)
+        XCTAssertLessThanOrEqual(excerpt.count, 2000 + 4 * 3)
+        XCTAssertTrue(excerpt.hasPrefix(lines[0]))
+        XCTAssertEqual(excerpt.components(separatedBy: "\n…\n").count, 5)
+        let used = excerpt.components(separatedBy: "\n").compactMap { line in lines.firstIndex(of: line) }
+        XCTAssertEqual(used, used.sorted(), "Passages stay in time order")
+        XCTAssertGreaterThan(used.last ?? 0, 300, "The last passage comes from the end of the meeting")
+
+        let monologue = (0..<2000).map { "w\($0)" }.joined(separator: " ")
+        let oneLongSegment = MeetingTitleGeneration.excerpt([monologue], characterBudget: 500)
+        XCTAssertLessThanOrEqual(oneLongSegment.count, 500 + 4 * 3)
+        XCTAssertEqual(oneLongSegment.components(separatedBy: "\n…\n").count, 5, "One long segment is still sampled across the meeting")
+        let lastWord = oneLongSegment.components(separatedBy: "\n…\n").last?.split(separator: " ").first
+        XCTAssertGreaterThan(Int(lastWord?.dropFirst() ?? "") ?? 0, 1500, "The last passage comes from the end")
+    }
+}

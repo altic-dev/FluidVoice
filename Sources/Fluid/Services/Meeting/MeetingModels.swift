@@ -964,6 +964,9 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     var calendarLinkDeclined: Bool? = nil
     /// The call seen when recording started, which decides the calendar event.
     var callLink: MeetingCallLink? = nil
+    /// Set when the transcript named a meeting that still had its automatic name.
+    /// Optional so sessions saved before generated titles still decode.
+    var generatedTitle: MeetingGeneratedTitle? = nil
 
     /// What a default title adds after its base: the start date and time.
     static func defaultTitleStamp(_ startedAt: Date) -> String {

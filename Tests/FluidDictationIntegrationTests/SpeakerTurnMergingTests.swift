@@ -1,3 +1,4 @@
+import Combine
 import CoreMedia
 @testable import FluidVoice_Debug
 import Foundation
@@ -2582,6 +2583,187 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         XCTAssertEqual(harness.processing.processCallCount, 0)
     }
 
+    // MARK: - Titles from the transcript
+
+    private static let spokenTranscript = """
+    We went through the launch budget for the next quarter and agreed to move two engineers onto the \
+    keyboard work, then reviewed the hiring plan, the open bugs from the beta, and who owns the release \
+    notes before the ship date on Friday.
+    """
+
+    private func waitUntil(_ condition: @MainActor () async -> Bool) async throws {
+        for _ in 0..<400 {
+            if await condition() { return }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTFail("Timed out waiting for the condition")
+    }
+
+    /// Long enough for a finished naming run to have saved, which these tests then prove did not happen.
+    private func settle() async throws {
+        try await Task.sleep(nanoseconds: 600_000_000)
+    }
+
+    func testFinishedMeetingIsNamedFromItsTranscriptWithoutWaitingForTheModel() async throws {
+        let model = TitleModelStub(reply: .title("\"Launch budget review.\""), gated: true)
+        let harness = self.makeHarness(titleGenerator: model.generator, transcriptText: Self.spokenTranscript)
+        let started = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
+        var published: [String] = []
+        let subscription = harness.coordinator.generatedTitleSaved.sink { published.append($0.title) }
+        defer { subscription.cancel() }
+
+        let completed = try await harness.coordinator.stopAndTranscribe()
+        XCTAssertEqual(completed.state, .completed)
+        XCTAssertEqual(completed.title, started.title, "The transcript finishes before the model answers")
+        try await self.waitUntil { await model.callCount == 1 }
+        let lines = await model.lastLines
+        XCTAssertEqual(lines, [Self.spokenTranscript])
+
+        await model.open()
+        try await self.waitUntil { await harness.store.load(id: started.id)?.generatedTitle != nil }
+        let loaded = await harness.store.load(id: started.id)
+        let saved = try XCTUnwrap(loaded)
+        XCTAssertEqual(saved.title, "Launch budget review")
+        XCTAssertNil(saved.defaultTitleBase)
+        XCTAssertEqual(saved.generatedTitle, MeetingGeneratedTitle(
+            title: "Launch budget review",
+            replacedTitle: started.title,
+            replacedTitleBase: "Design sync"
+        ))
+        XCTAssertEqual(saved.transcriptSegments, completed.transcriptSegments)
+        XCTAssertEqual(harness.coordinator.latestCompletedSession?.title, "Launch budget review")
+        XCTAssertEqual(published, ["Launch budget review"])
+    }
+
+    func testTypedTitleIsNeverSentToTheModel() async throws {
+        let model = TitleModelStub(reply: .title("Launch budget review"))
+        let harness = self.makeHarness(titleGenerator: model.generator, transcriptText: Self.spokenTranscript)
+        _ = try await harness.coordinator.startRecording(configuration: MeetingModelFixture.makeOnlineConfiguration())
+        let completed = try await harness.coordinator.stopAndTranscribe()
+        try await self.settle()
+        let calls = await model.callCount
+        XCTAssertEqual(calls, 0)
+        XCTAssertEqual(harness.coordinator.latestCompletedSession?.title, completed.title)
+    }
+
+    func testShortTranscriptIsNeverSentToTheModel() async throws {
+        let model = TitleModelStub(reply: .title("Launch budget review"))
+        let harness = self.makeHarness(titleGenerator: model.generator)
+        let started = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
+        _ = try await harness.coordinator.stopAndTranscribe()
+        try await self.settle()
+        let calls = await model.callCount
+        XCTAssertEqual(calls, 0)
+        let saved = await harness.store.load(id: started.id)
+        XCTAssertEqual(saved?.title, started.title)
+        XCTAssertEqual(saved?.defaultTitleBase, "Design sync")
+    }
+
+    func testCalendarNameFoundWhileRecordingIsNeverReplaced() async throws {
+        let model = TitleModelStub(reply: .title("Launch budget review"))
+        let provider = try FakeCalendarProvider(events: [self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25)])
+        let harness = self.makeHarness(
+            calendarProvider: provider,
+            calendarEnabled: true,
+            titleGenerator: model.generator,
+            transcriptText: Self.spokenTranscript
+        )
+        _ = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
+        try await self.waitForCalendar { harness.coordinator.activeSession?.calendarLink != nil }
+        let completed = try await harness.coordinator.stopAndTranscribe()
+        try await self.settle()
+        let calls = await model.callCount
+        XCTAssertEqual(calls, 0)
+        XCTAssertEqual(completed.title, "Design review")
+        XCTAssertEqual(harness.coordinator.latestCompletedSession?.title, "Design review")
+    }
+
+    func testRenameWhileTheModelRunsWins() async throws {
+        let model = TitleModelStub(reply: .title("Launch budget review"), gated: true)
+        let harness = self.makeHarness(titleGenerator: model.generator, transcriptText: Self.spokenTranscript)
+        let started = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
+        _ = try await harness.coordinator.stopAndTranscribe()
+        try await self.waitUntil { await model.callCount == 1 }
+        let renamed = try await harness.coordinator.renameSession(sessionID: started.id, to: "Hiring plan")
+        XCTAssertEqual(renamed.title, "Hiring plan")
+        await model.open()
+        try await self.settle()
+        let loaded = await harness.store.load(id: started.id)
+        let saved = try XCTUnwrap(loaded)
+        XCTAssertEqual(saved.title, "Hiring plan")
+        XCTAssertNil(saved.defaultTitleBase)
+        XCTAssertNil(saved.generatedTitle)
+    }
+
+    func testUnavailableFailedSlowOrUnusableModelKeepsTheAutomaticTitle() async throws {
+        let replies: [TitleModelStub.Reply] = [
+            .failure(MeetingTitleGeneration.Failure.unavailable),
+            .failure(CocoaError(.featureUnsupported)),
+            .hang,
+            .title("Design sync."),
+        ]
+        for reply in replies {
+            let model = TitleModelStub(reply: reply)
+            let harness = self.makeHarness(
+                titleGenerator: model.generator,
+                titleTimeout: .milliseconds(100),
+                transcriptText: Self.spokenTranscript
+            )
+            let started = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
+            _ = try await harness.coordinator.stopAndTranscribe()
+            try await self.waitUntil { await model.callCount == 1 }
+            try await self.settle()
+            let loaded = await harness.store.load(id: started.id)
+            let saved = try XCTUnwrap(loaded)
+            XCTAssertEqual(saved.title, started.title, "\(reply)")
+            XCTAssertEqual(saved.defaultTitleBase, "Design sync", "\(reply)")
+            XCTAssertNil(saved.generatedTitle, "\(reply)")
+        }
+    }
+
+    func testReprocessingKeepsTheGeneratedTitleAndDoesNotAskAgain() async throws {
+        let model = TitleModelStub(reply: .title("Launch budget review"))
+        let harness = self.makeHarness(titleGenerator: model.generator, transcriptText: Self.spokenTranscript)
+        let started = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
+        _ = try await harness.coordinator.stopAndTranscribe()
+        try await self.waitUntil { await harness.store.load(id: started.id)?.generatedTitle != nil }
+        await model.setReply(.title("Something else"))
+
+        let reprocessed = try await harness.coordinator.retryProcessing(sessionID: started.id)
+        XCTAssertEqual(reprocessed.title, "Launch budget review")
+        try await self.settle()
+        let calls = await model.callCount
+        XCTAssertEqual(calls, 1)
+        let saved = await harness.store.load(id: started.id)
+        XCTAssertEqual(saved?.title, "Launch budget review")
+        XCTAssertEqual(harness.processing.processCallCount, 2)
+    }
+
+    func testCalendarEventFoundWhenReprocessingReplacesTheGeneratedTitle() async throws {
+        let model = TitleModelStub(reply: .title("Launch budget review"))
+        let provider = FakeCalendarProvider(events: [])
+        let harness = self.makeHarness(
+            calendarProvider: provider,
+            calendarEnabled: true,
+            titleGenerator: model.generator,
+            transcriptText: Self.spokenTranscript
+        )
+        let started = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
+        try await self.waitForCalendar { harness.coordinator.activeSession?.callLink != nil }
+        _ = try await harness.coordinator.stopAndTranscribe()
+        try await self.waitUntil { await harness.store.load(id: started.id)?.generatedTitle != nil }
+
+        provider.events = try [self.calendarEvent("Late sync", startMinutes: -5, endMinutes: 25)]
+        let reprocessed = try await harness.coordinator.retryProcessing(sessionID: started.id)
+        XCTAssertEqual(reprocessed.title, "Late sync")
+        XCTAssertEqual(reprocessed.calendarLink?.replacedTitle, "Launch budget review")
+        try await self.settle()
+        let calls = await model.callCount
+        XCTAssertEqual(calls, 1)
+        let saved = await harness.store.load(id: started.id)
+        XCTAssertEqual(saved?.title, "Late sync")
+    }
+
     private func calendarEvent(
         _ title: String,
         startMinutes: TimeInterval,
@@ -2789,7 +2971,10 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         calendarEnabled: @autoclosure @escaping @MainActor () -> Bool = false,
         call: MeetingCallLink? = MeetingCallLink(service: .zoom),
         detectedCall: MeetingApplicationIdentity? = nil,
-        calendarRetryDelays: [TimeInterval] = [20, 60, 180]
+        calendarRetryDelays: [TimeInterval] = [20, 60, 180],
+        titleGenerator: @escaping MeetingTitleGenerator = { _ in throw MeetingTitleGeneration.Failure.unavailable },
+        titleTimeout: Duration = .seconds(5),
+        transcriptText: String? = nil
     ) -> MeetingCoordinatorHarness {
         let store = FakeMeetingSessionStore(failingSaveState: failingSaveState)
         let capture = FakeMeetingCaptureController(
@@ -2797,7 +2982,7 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
             blockStop: blockStop,
             failStop: failStop
         )
-        let processing = FakeMeetingProcessingController()
+        let processing = FakeMeetingProcessingController(transcriptText: transcriptText)
         let arbiter = FakeMeetingAudioActivityArbiter()
         return MeetingCoordinatorHarness(
             coordinator: MeetingSessionCoordinator(
@@ -2809,7 +2994,9 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
                 isCalendarEnabled: calendarEnabled,
                 readCallLink: { _ in call },
                 detectedCallApplication: { detectedCall },
-                calendarRetryDelays: calendarRetryDelays
+                calendarRetryDelays: calendarRetryDelays,
+                titleGenerator: titleGenerator,
+                titleTimeout: titleTimeout
             ),
             store: store,
             capture: capture,
@@ -2903,6 +3090,53 @@ final class MeetingCalendarConnectionTests: XCTestCase {
         XCTAssertTrue(MeetingCalendarConnectBanner.isShown(connection: connection, settings: settings))
         settings.meetingCalendarPromptDismissed = true
         XCTAssertFalse(MeetingCalendarConnectBanner.isShown(connection: connection, settings: settings))
+    }
+}
+
+/// Stands in for Apple's model. A gated stub holds every call until `open()`.
+private actor TitleModelStub {
+    enum Reply {
+        case title(String)
+        case failure(any Error)
+        case hang
+    }
+
+    private var reply: Reply
+    private var isGated: Bool
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private(set) var callCount = 0
+    private(set) var lastLines: [String] = []
+
+    init(reply: Reply, gated: Bool = false) {
+        self.reply = reply
+        self.isGated = gated
+    }
+
+    nonisolated var generator: MeetingTitleGenerator {
+        { lines in try await self.generate(lines) }
+    }
+
+    func setReply(_ reply: Reply) {
+        self.reply = reply
+    }
+
+    func open() {
+        self.isGated = false
+        self.waiters.forEach { $0.resume() }
+        self.waiters = []
+    }
+
+    private func generate(_ lines: [String]) async throws -> String {
+        self.callCount += 1
+        self.lastLines = lines
+        if self.isGated { await withCheckedContinuation { self.waiters.append($0) } }
+        switch self.reply {
+        case let .title(title): return title
+        case let .failure(error): throw error
+        case .hang:
+            try await Task.sleep(for: .seconds(60))
+            return "Too late"
+        }
     }
 }
 
@@ -3162,6 +3396,11 @@ private actor FakeMeetingCaptureController: MeetingCaptureControlling {
 @MainActor
 private final class FakeMeetingProcessingController: MeetingProcessingControlling {
     private(set) var processCallCount = 0
+    private let transcriptText: String?
+
+    init(transcriptText: String? = nil) {
+        self.transcriptText = transcriptText
+    }
 
     func process(
         session _: MeetingSession,
@@ -3178,7 +3417,11 @@ private final class FakeMeetingProcessingController: MeetingProcessingControllin
         let fixture = MeetingModelFixture.makeSession()
         return MeetingProcessingResult(
             speakers: fixture.speakers,
-            segments: fixture.transcriptSegments,
+            segments: fixture.transcriptSegments.map { segment in
+                var segment = segment
+                if let transcriptText = self.transcriptText { segment.text = transcriptText }
+                return segment
+            },
             attempt: MeetingProcessingAttempt(
                 id: UUID(),
                 startedAt: Date(),

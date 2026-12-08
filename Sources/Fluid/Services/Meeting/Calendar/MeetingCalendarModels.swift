@@ -130,19 +130,19 @@ nonisolated struct MeetingCalendarLink: Codable, Equatable {
 
     var event: MeetingCalendarEvent
     var source: Source
-    /// Set only when the event title replaced an automatic title, so unlinking can restore it.
+    /// Set only when the event title replaced an automatic or generated title, so unlinking can restore it.
     var replacedTitle: String? = nil
     var replacedTitleBase: String? = nil
 }
 
 extension MeetingSession {
-    /// A title the user typed is never replaced.
+    /// A title the user typed is never replaced. An automatic or generated one is.
     nonisolated mutating func linkCalendarEvent(_ event: MeetingCalendarEvent, source: MeetingCalendarLink.Source) {
         self.unlinkCalendarEvent(declined: false)
         var link = MeetingCalendarLink(event: event, source: source)
-        if let base = self.defaultTitleBase {
+        if self.defaultTitleBase != nil || self.isShowingGeneratedTitle {
             link.replacedTitle = self.title
-            link.replacedTitleBase = base
+            link.replacedTitleBase = self.defaultTitleBase
             self.title = event.title
             self.defaultTitleBase = nil
         }
