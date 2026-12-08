@@ -83,6 +83,10 @@ extension AppTheme {
         let selection: Color
         /// A switch that is on.
         let switchOn: Color
+        /// Words a cleanup removed and added, where History shows what changed. The one place
+        /// besides the accent where color carries meaning.
+        let removed: Color
+        let added: Color
         /// The one main action in a view.
         let primaryAction: Action
         /// Every other action.
@@ -111,6 +115,8 @@ extension AppTheme {
             tileGlyph: Color.white.opacity(0.8),
             selection: Color(white: 0.2),
             switchOn: Color(white: 0.55),
+            removed: Color.red,
+            added: Color.green,
             primaryAction: Action(body: .flat(Color.white), label: Color.black),
             secondaryAction: Action(body: .flat(Color.white.opacity(0.08)), label: Color.white.opacity(0.9)),
             // Lit like the iPhone keyboard's dictation button: a bright, slightly white top edge that
@@ -155,6 +161,8 @@ extension AppTheme {
             tileGlyph: Color.black.opacity(0.7),
             selection: Color(rgb: 0xe1ded3),
             switchOn: Color(white: 0.2),
+            removed: Color.red,
+            added: Color.green,
             primaryAction: Action(body: .flat(Color(rgb: 0x141413)), label: Color(rgb: 0xfaf9f5)),
             secondaryAction: Action(body: .flat(Color.black.opacity(0.06)), label: Color.black.opacity(0.88)),
             glow: Self.lightGlow,

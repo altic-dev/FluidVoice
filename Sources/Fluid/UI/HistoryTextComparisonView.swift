@@ -78,11 +78,11 @@ struct HistoryTextComparisonView: View {
         var text = AttributedString()
         for run in runs {
             var part = AttributedString(run.text)
-            // Changes stand out by weight of ink, not hue: removed words are struck through,
-            // added words are underlined, both on the look's highlight fill.
+            // Removed words are red and struck through, added words green and underlined.
             if run.changed {
-                part.foregroundColor = isOriginal ? self.theme.look.tertiaryText : self.theme.look.text
-                part.backgroundColor = self.theme.look.highlightFill
+                let color = isOriginal ? self.theme.look.removed : self.theme.look.added
+                part.foregroundColor = color
+                part.backgroundColor = color.opacity(0.1)
                 if isOriginal {
                     part.strikethroughStyle = .single
                 } else {
