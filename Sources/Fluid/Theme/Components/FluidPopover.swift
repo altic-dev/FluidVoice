@@ -7,12 +7,19 @@ extension View {
     /// system's glass popover. It closes on a click anywhere else, Escape, switching apps, or when the
     /// window resizes, closes or scrolls the view away. Content keeps the presenting view's
     /// environment, can take typing, and can close the pop-up with `dismissFluidPopover`.
+    /// A note shown on hover passes `takesFocus: false`, so the window keeps its focus while it is open.
     func fluidPopover(
         isPresented: Binding<Bool>,
         arrowEdge: Edge = .bottom,
+        takesFocus: Bool = true,
         @ViewBuilder content: @escaping () -> some View
     ) -> some View {
-        self.modifier(FluidPopoverModifier(isPresented: isPresented, placeAbove: arrowEdge == .top, popover: content))
+        self.modifier(FluidPopoverModifier(
+            isPresented: isPresented,
+            placeAbove: arrowEdge == .top,
+            takesFocus: takesFocus,
+            popover: content
+        ))
     }
 }
 
@@ -25,6 +32,7 @@ private struct FluidPopoverModifier<Popover: View>: ViewModifier {
     @Environment(\.self) private var environment
     @Binding var isPresented: Bool
     let placeAbove: Bool
+    let takesFocus: Bool
     let popover: () -> Popover
 
     func body(content: Content) -> some View {
@@ -32,6 +40,7 @@ private struct FluidPopoverModifier<Popover: View>: ViewModifier {
             FluidPopoverAnchor(
                 isPresented: self.$isPresented,
                 placeAbove: self.placeAbove,
+                takesFocus: self.takesFocus,
                 content: AnyView(FluidPopoverSurface(content: self.popover)),
                 environment: self.environment
             )
@@ -59,6 +68,7 @@ private struct FluidPopoverSurface<Content: View>: View {
 private struct FluidPopoverAnchor: NSViewRepresentable {
     @Binding var isPresented: Bool
     let placeAbove: Bool
+    let takesFocus: Bool
     let content: AnyView
     /// The presenting view's environment, which the pop-up's content keeps.
     let environment: EnvironmentValues
@@ -77,6 +87,7 @@ private struct FluidPopoverAnchor: NSViewRepresentable {
         let controller = context.coordinator
         let isPresented = self.$isPresented
         controller.placeAbove = self.placeAbove
+        controller.takesFocus = self.takesFocus
         // Closing from inside (a click elsewhere, Escape) hands the state back on the next turn, so
         // the view update that is running now never writes state.
         controller.onClose = {
@@ -99,6 +110,7 @@ private struct FluidPopoverAnchor: NSViewRepresentable {
 final class FluidPopoverController {
     weak var anchor: NSView?
     var placeAbove = false
+    var takesFocus = true
     var onClose: (() -> Void)?
     /// Closed from inside while the presenter still says it is open; keeps a pending view update
     /// from opening it again before the state catches up.
@@ -148,9 +160,10 @@ final class FluidPopoverController {
 
         self.place()
         parent.addChildWindow(panel, ordered: .above)
-        panel.makeKeyAndOrderFront(nil)
+        if self.takesFocus { panel.makeKeyAndOrderFront(nil) } else { panel.orderFront(nil) }
         panel.invalidateShadow()
         self.startWatching(parent: parent, anchor: anchor)
+        guard self.takesFocus else { return }
         // Keyboard focus lands on the first control. A search field keeps it so typing works at
         // once; a button gives it up, so a menu does not open with a focus ring on its first row.
         DispatchQueue.main.async { [weak panel] in
@@ -227,9 +240,14 @@ final class FluidPopoverController {
         }
         if let escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
             // A text field in the pop-up would turn Escape into completion; the pop-up closes instead.
-            guard let self, event.keyCode == 53, event.window === self.panel else { return event }
-            self.close()
-            return nil
+            guard let self, event.keyCode == 53 else { return event }
+            if event.window === self.panel {
+                self.close()
+                return nil
+            }
+            // A note that never took focus closes too, and the window still gets its Escape.
+            if !self.takesFocus { self.close() }
+            return event
         }) {
             self.eventMonitors.append(escape)
         }

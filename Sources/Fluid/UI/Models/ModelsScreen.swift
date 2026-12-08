@@ -196,8 +196,9 @@ struct ModelsScreen: View {
     private var modelCards: some View {
         ModelsCard(
             symbol: .logo(.speech(self.settings.selectedSpeechModel)),
-            label: self.usesAppleServers ? "Speech model · May use Apple servers" : "Speech model · On device",
-            name: self.settings.selectedSpeechModel.humanReadableName,
+            title: "Speech model",
+            detail: self.settings.selectedSpeechModel.humanReadableName,
+            placement: self.usesAppleServers ? .mayUseAppleServers : .onDevice,
             status: self.speechStatus,
             actionTitle: "Change",
             info: self.speechInfo
@@ -207,9 +208,10 @@ struct ModelsScreen: View {
         if self.isCleanupAvailable {
             ModelsCard(
                 symbol: .logo(.cleanup),
+                title: "Cleanup model",
+                detail: self.cleanup.selectedPrivateAIModel.displayName,
                 // Dictation routed to a cloud provider or switched off leaves nothing running on this Mac.
-                label: self.cleanup.routesDictationThroughPrivateAI ? "Cleanup model · On device" : "Cleanup model",
-                name: self.cleanup.selectedPrivateAIModel.displayName,
+                placement: self.cleanup.routesDictationThroughPrivateAI ? .onDevice : nil,
                 status: self.cleanupStatus,
                 actionTitle: "Change",
                 info: Self.cleanupInfo,
@@ -218,8 +220,8 @@ struct ModelsScreen: View {
         } else {
             ModelsCard(
                 symbol: .logo(.cleanup),
-                label: "Cleanup model",
-                name: "Not in this build",
+                title: "Cleanup model",
+                detail: "Not in this build",
                 status: "Fluid Intelligence isn’t included here.",
                 actionTitle: nil,
                 info: Self.cleanupInfo
@@ -235,39 +237,39 @@ struct ModelsScreen: View {
     private var speechInfo: ModelsCardInfo {
         ModelsCardInfo(
             topic: "speech model",
-            heading: "Turns your voice into text",
+            heading: "Writes down what you say",
             lines: [
-                self.usesAppleServers ? "Apple may process your audio on its servers." : "Works without internet once it’s downloaded.",
-                "Change also sets your language.",
+                "Hears you and types each word as you speak.",
+                self.usesAppleServers
+                    ? "Apple may process your audio on its servers. Change it to switch language."
+                    : "Runs on this Mac, even offline. Change it to switch language.",
             ]
         )
     }
 
     private static let cleanupInfo = ModelsCardInfo(
         topic: "cleanup model",
-        heading: "Fluid Intelligence",
-        lines: [
-            "Our own models, trained on real dictation to turn what you say into finished writing.",
-            "Fixes punctuation and capitals, drops filler words and repeats, and follows your corrections, like “no, make that Tuesday.”",
-            "Formats lists, paragraphs and emails the way you’d type them.",
-            "Runs privately on your Mac, in many languages.",
-        ]
+        heading: "Turns speech into clean writing",
+        example: ModelsCardInfo.Example(
+            said: "um so send it tuesday, no, make that wednesday",
+            result: "Send it Wednesday."
+        ),
+        lines: ["Fluid Intelligence, our own models made for dictation. Private, on your Mac."]
     )
 
     private var settingsCards: some View {
         Group {
             ModelsCard(
                 symbol: .glyph("cloud"),
-                label: "For cleanup, Edit Mode, and Command Mode",
-                name: "Cloud AI Providers",
+                title: "Cloud AI Providers",
+                detail: "For cleanup, Edit Mode, and Command Mode",
                 status: nil,
                 actionTitle: "Open",
                 info: ModelsCardInfo(
                     topic: "Cloud AI Providers",
-                    heading: "Your own AI provider",
+                    heading: "Bring your own AI",
                     lines: [
-                        "The speech model and cleanup model above are all you need for dictation.",
-                        "Want more, like the latest models from OpenAI or Anthropic? Add your own API key, or connect a local app like LM Studio or Ollama.",
+                        "Not needed for dictation. Add an OpenAI or Anthropic key, or connect LM Studio or Ollama.",
                         "Text sent to a cloud provider leaves your Mac.",
                     ]
                 )
@@ -276,17 +278,19 @@ struct ModelsScreen: View {
             }
             ModelsCard(
                 symbol: .glyph("text.alignleft"),
-                label: "Tone, formatting, and app rules",
-                name: "Cleanup Styles",
+                title: "Cleanup Styles",
+                detail: "Tone, formatting, and app rules",
                 status: nil,
                 actionTitle: "Open",
                 info: ModelsCardInfo(
                     topic: "Cleanup Styles",
-                    heading: "How your cleaned-up text reads",
-                    lines: [
-                        "For example, casual in chat and formal in email.",
-                        "Each app can have its own style, and each style its own model.",
-                    ]
+                    heading: "Pick how your text sounds",
+                    example: ModelsCardInfo.Example(
+                        said: "hey can you send me the file",
+                        resultLabel: "In Mail",
+                        result: "Hi, could you send me the file?"
+                    ),
+                    lines: ["Casual in chat, formal in email. Each app can have its own style."]
                 )
             ) {
                 self.section = .cleanupStyles
@@ -297,16 +301,16 @@ struct ModelsScreen: View {
     private var editModeCard: some View {
         ModelsCard(
             symbol: .glyph("pencil.line"),
-            label: "Edit selected text with your voice",
-            name: "Edit Mode (Beta)",
+            title: "Edit Mode (Beta)",
+            detail: "Edit selected text with your voice",
             status: nil,
             actionTitle: "Open",
             info: ModelsCardInfo(
                 topic: "Edit Mode",
-                heading: "How it works",
+                heading: "Change text by saying how",
                 lines: [
-                    "Select text, press the Edit Mode shortcut, and say the change.",
-                    "For example, “make this shorter”.",
+                    "Select text, press the Edit Mode shortcut, and say “make it shorter”.",
+                    "Works in any app you can type in.",
                 ]
             )
         ) {
@@ -374,15 +378,37 @@ private struct ModelsCard: View {
         case glyph(String)
     }
 
+    /// Where a model runs, beside the card's title.
+    enum Placement {
+        case onDevice
+        case mayUseAppleServers
+
+        var text: String {
+            switch self {
+            case .onDevice: "On device"
+            case .mayUseAppleServers: "May use Apple servers"
+            }
+        }
+    }
+
     @Environment(\.theme) private var theme
     let symbol: Symbol
-    let label: String
-    let name: String
+    /// What the card is for: "Speech model", "Cloud AI Providers".
+    let title: String
+    /// The model in use, or what the page behind the card holds.
+    let detail: String
+    var placement: Placement?
     /// Shown only when the model is not simply working.
     let status: String?
     let actionTitle: String?
     let info: ModelsCardInfo
     let onActivate: () -> Void
+
+    @State private var isNoteShown = false
+    @State private var noteDelay: Task<Void, Never>?
+
+    /// Long enough that moving the pointer across the page opens nothing.
+    private static let noteHoverDelay: Duration = .milliseconds(350)
 
     var body: some View {
         let padding = self.theme.metrics.spacing.xl
@@ -390,8 +416,8 @@ private struct ModelsCard: View {
             if let actionTitle = self.actionTitle {
                 Button(action: self.onActivate) { self.content }
                     .fluidCardButton(padding: padding)
-                    .accessibilityLabel(self.name)
-                    .accessibilityValue([self.label, self.status].compactMap(\.self).joined(separator: ", "))
+                    .accessibilityLabel(self.title)
+                    .accessibilityValue([self.detail, self.placement?.text, self.status].compactMap(\.self).joined(separator: ", "))
                     .accessibilityHint(actionTitle)
             } else {
                 FluidSurfaceCard(padding: padding) { self.content }
@@ -411,6 +437,7 @@ private struct ModelsCard: View {
         // The two models in use lead the page; the settings cards stay plain.
         .fluidLeadGlow(isOn: self.isModel)
         .frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
+        .onDisappear { self.showNote(false) }
     }
 
     private var isModel: Bool {
@@ -418,14 +445,14 @@ private struct ModelsCard: View {
         return false
     }
 
-    /// The symbol and action sit above the description and name.
+    /// The symbol and action sit above the title and detail.
     /// Fills the height the row gives it, so side-by-side cards stay level.
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: self.theme.metrics.spacing.md) {
                 switch self.symbol {
                 case let .logo(mark): FluidModelLogo(mark: mark, size: 44)
-                case let .glyph(name): FluidGlyphTile(systemImage: name, size: 44)
+                case let .glyph(name): FluidGlyphTile(systemImage: name, size: 32)
                 }
                 Spacer(minLength: 0)
                 HStack(spacing: self.theme.metrics.spacing.sm) {
@@ -437,20 +464,24 @@ private struct ModelsCard: View {
                     }
                 }
             }
-            Spacer(minLength: self.theme.metrics.spacing.xxl)
+            Spacer(minLength: self.isModel ? self.theme.metrics.spacing.xxl : self.theme.metrics.spacing.lg)
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-                Text(self.label)
+                if self.isModel {
+                    self.modelHeading
+                } else {
+                    Text(self.title)
+                        .fluidText(.groupTitle)
+                        .foregroundStyle(self.theme.look.text)
+                }
+                Text(self.detail)
                     .fluidText(.body)
-                    .foregroundStyle(self.theme.look.tertiaryText)
-                Text(self.name)
-                    .fluidText(.itemTitle)
-                    .foregroundStyle(self.theme.look.text)
+                    .foregroundStyle(self.theme.look.secondaryText)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 if let status = self.status {
                     Text(status)
                         .fluidText(.body)
-                        .foregroundStyle(self.theme.look.secondaryText)
+                        .foregroundStyle(self.theme.look.text)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -458,13 +489,53 @@ private struct ModelsCard: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
+
+    /// What the model is for and where it runs, the first thing read on the page. Resting the pointer
+    /// on it opens the same note as the info button.
+    private var modelHeading: some View {
+        HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
+            Text(self.title)
+                .fluidText(.detailTitle)
+                .foregroundStyle(self.theme.look.text)
+            if let placement = self.placement {
+                FluidChip(text: placement.text, style: placement == .onDevice ? .highlight : .neutral)
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { self.showNote($0) }
+        .fluidPopover(isPresented: self.$isNoteShown, takesFocus: false) {
+            ModelsCardInfoNote(info: self.info)
+        }
+    }
+
+    private func showNote(_ show: Bool) {
+        self.noteDelay?.cancel()
+        self.noteDelay = nil
+        guard show else {
+            self.isNoteShown = false
+            return
+        }
+        self.noteDelay = Task { @MainActor in
+            try? await Task.sleep(for: Self.noteHoverDelay)
+            guard !Task.isCancelled else { return }
+            self.isNoteShown = true
+        }
+    }
 }
 
-/// What a card's info button explains, in a heading and a few short lines.
+/// What a card's info button explains: a heading, an example read at a glance, and a line or two.
 private struct ModelsCardInfo {
+    /// What goes in and what comes out.
+    struct Example {
+        let said: String
+        var resultLabel = "You get"
+        let result: String
+    }
+
     /// Names the card for VoiceOver: "About speech model".
     let topic: String
     let heading: String
+    var example: Example?
     let lines: [String]
 }
 
@@ -486,7 +557,6 @@ private struct ModelsCardInfoButton: View {
         FluidButtonSize.small.controlHeight
     }
 
-    @Environment(\.theme) private var theme
     let info: ModelsCardInfo
     @State private var isPresented = false
 
@@ -500,10 +570,39 @@ private struct ModelsCardInfoButton: View {
         .fluidGlassAction(circular: true)
         .accessibilityLabel("About \(self.info.topic)")
         .fluidPopover(isPresented: self.$isPresented) {
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                Text(self.info.heading)
-                    .fluidText(.rowTitle)
-                    .foregroundStyle(self.theme.look.text)
+            ModelsCardInfoNote(info: self.info)
+        }
+    }
+}
+
+/// The note a card's info button opens, and its title opens on hover.
+private struct ModelsCardInfoNote: View {
+    @Environment(\.theme) private var theme
+    let info: ModelsCardInfo
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
+            Text(self.info.heading)
+                .fluidText(.rowTitle)
+                .foregroundStyle(self.theme.look.text)
+            if let example = self.info.example {
+                Grid(alignment: .topLeading, horizontalSpacing: self.theme.metrics.spacing.md, verticalSpacing: self.theme.metrics.spacing.sm) {
+                    GridRow {
+                        Text("You say").foregroundStyle(self.theme.look.tertiaryText)
+                        Text("“\(example.said)”").foregroundStyle(self.theme.look.secondaryText)
+                    }
+                    GridRow {
+                        Text(example.resultLabel).foregroundStyle(self.theme.look.tertiaryText)
+                        Text(example.result).foregroundStyle(self.theme.look.text)
+                    }
+                }
+                .fluidText(.body)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(self.theme.metrics.spacing.md)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(self.theme.look.quietFill, in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm, style: .continuous))
+            }
+            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
                 ForEach(self.info.lines, id: \.self) { line in
                     Text(line)
                         .fluidText(.body)
@@ -511,8 +610,8 @@ private struct ModelsCardInfoButton: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(self.theme.metrics.spacing.lg)
-            .frame(width: 280, alignment: .leading)
         }
+        .padding(self.theme.metrics.spacing.lg)
+        .frame(width: 300, alignment: .leading)
     }
 }
