@@ -108,8 +108,14 @@ final class CohereV2Provider: TranscriptionProvider {
         let delta = Array(samples.dropFirst(self.activeStreamSampleCount))
         self.activeStreamSampleCount = samples.count
         if !delta.isEmpty {
-            if let partial = try await manager.appendStream(delta) {
-                self.lastStreamPartialText = partial.text
+            do {
+                if let partial = try await manager.appendStream(delta) {
+                    self.lastStreamPartialText = partial.text
+                }
+            } catch {
+                // A failed append may have dropped audio. Drop the stream so Stop transcribes the whole recording.
+                await self.cancelActiveStreamIfNeeded(manager: manager)
+                throw error
             }
         }
         return ASRTranscriptionResult(text: self.lastStreamPartialText, confidence: self.lastStreamPartialText.isEmpty ? 0 : 1)
