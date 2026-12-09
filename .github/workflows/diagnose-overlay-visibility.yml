@@ -1,0 +1,117 @@
+name: Diagnose overlay window visibility
+
+on:
+  push:
+    branches: [B/diagnose-overlay-visibility]
+
+permissions:
+  contents: read
+
+jobs:
+  shimmer:
+    name: Run only the overlay shimmer test
+    runs-on: xcode-27
+    timeout-minutes: 18
+    env:
+      CI_XCODE_CACHE_ROOT: ${{ github.workspace }}/build/xcode-ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Identify the runner
+        id: xcode
+        shell: bash
+        run: |
+          version="$(xcodebuild -version)"
+          printf '%s\n' "$version"
+          sw_vers
+          printf 'toolchain=%s\n' "$(printf '%s\n%s\n' "$version" "$(sw_vers -buildVersion)" | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.CI_XCODE_CACHE_ROOT }}/CompilationCache.noindex
+            ${{ env.CI_XCODE_CACHE_ROOT }}/SourcePackages
+          key: fluidvoice-xcode-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.toolchain }}-${{ hashFiles('**/Package.resolved') }}
+
+      - name: Report visibility at the original assertions
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          test = Path("Tests/FluidDictationIntegrationTests/OverlayCaptionPresentationTests.swift")
+          original = test.read_text()
+          method_start = original.index("    func testWaitingShimmerStopsWhenItsViewOrWindowIsHidden")
+          method_end = original.index("\n    func ", method_start + 5)
+          method = original[method_start:method_end]
+          declaration = "        let gradient = try XCTUnwrap(view.layer?.sublayers?.first)\n"
+          log_helper = r'''        func logVisibility(_ checkpoint: String) {
+                      let onscreen = window.occlusionState.contains(.visible)
+                      let animating = gradient.animation(forKey: "fluid.shimmer.locations") != nil
+                      let frame = window.frame
+                      print("SHIMMER_VISIBILITY \(checkpoint) ordered=\(window.isVisible) onscreen=\(onscreen) alpha=\(window.alphaValue) hidden=\(view.isHiddenOrHasHiddenAncestor) attached=\(view.window === window) screen=\(window.screen != nil) x=\(frame.minX) y=\(frame.minY) animation=\(animating)")
+                  }
+          '''
+          assert method.count(declaration) == 1
+          method = method.replace(declaration, declaration + log_helper)
+          assertion = '        XCTAssertNotNil(gradient.animation(forKey: "fluid.shimmer.locations"))'
+          checkpoints = ["initial_50ms", "alpha_restored", "view_unhidden", "window_reopened_100ms", "active_again"]
+          parts = method.split(assertion)
+          assert len(parts) == len(checkpoints) + 1
+          method = parts[0] + "".join(
+              f'        logVisibility("{checkpoint}")\n{assertion}{rest}'
+              for checkpoint, rest in zip(checkpoints, parts[1:])
+          )
+          detach = "        window.contentView = nil\n"
+          assert method.count(detach) == 1
+          method = method.replace(
+              detach,
+              """        if !window.occlusionState.contains(.visible) {
+                      try await Task.sleep(for: .milliseconds(300))
+                      logVisibility("extra_300ms_after_assertions")
+                  }
+          """ + detach,
+          )
+          test.write_text(original[:method_start] + method + original[method_end:])
+          PY
+          git diff --check
+
+      - name: Run the single test five times
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild test -project Fluid.xcodeproj -scheme Fluid \
+            -destination "platform=macOS,arch=$(uname -m)" \
+            -derivedDataPath "$CI_XCODE_CACHE_ROOT" \
+            -disableAutomaticPackageResolution \
+            -parallel-testing-enabled NO \
+            -only-testing:FluidDictationIntegrationTests/OverlayCaptionPresentationTests/testWaitingShimmerStopsWhenItsViewOrWindowIsHidden \
+            -test-iterations 5 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee "$RUNNER_TEMP/overlay-test.log" | awk '
+              /SHIMMER_VISIBILITY |Test Case .*testWaitingShimmer|error:|\*\* TEST |Executed .* tests/ && length($0) < 1600 {
+                print
+                fflush()
+              }
+            '
+
+      - name: Summarize the comparison
+        if: always()
+        shell: bash
+        run: |
+          {
+            printf '### Window visibility at each assertion\n\n'
+            printf '%s\n' '~~~text'
+            if [[ -f "$RUNNER_TEMP/overlay-test.log" ]]; then
+              grep 'SHIMMER_VISIBILITY ' "$RUNNER_TEMP/overlay-test.log" | cut -c 1-600 || true
+            fi
+            printf '%s\n' '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
