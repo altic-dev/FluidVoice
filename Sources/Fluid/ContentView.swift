@@ -627,22 +627,8 @@ struct ContentView: View {
             .onChange(of: self.settings.editModeScreenContextRevision) { _, _ in
                 self.rewriteModeService.cancelOutdatedWindowCapture()
             }
-            .onDisappear {
-                self.hotkeyManager?.windowDidDisappear(self.shortcutWindowID)
-                if self.hotkeyManager?.windowOwner == self.shortcutWindowID {
-                    Task { await self.asr.stopWithoutTranscription() }
-                }
-                self.cancelPrewarmDictationIfNeeded()
-                self.cancelDictationContextCapture()
-                // Note: Overlay lifecycle is now managed by MenuBarManager
-                // Note: NotchContentState handlers capture self (a struct value copy) and are
-                // intentionally kept alive so the overlay remains fully functional when the
-                // settings window is closed. No retain cycle risk since ContentView is a value type.
-
-                // Stop accessibility polling
-                self.finishAccessibilityPermissionFlow()
-                self.removeShortcutCaptureMonitor()
-            }
+            // A named method keeps this long modifier chain within older compilers' type-checking time limit.
+            .onDisappear { self.handleWindowDisappear() }
             .onChange(of: self.primaryDictationShortcuts) { _, newValue in
                 SettingsStore.shared.primaryDictationShortcuts = newValue
                 let storedShortcuts = SettingsStore.shared.primaryDictationShortcuts
@@ -663,6 +649,23 @@ struct ContentView: View {
                 self.handleModeTransition(from: self.previousSidebarItem, to: newValue)
                 self.previousSidebarItem = newValue
             }
+    }
+
+    private func handleWindowDisappear() {
+        self.hotkeyManager?.windowDidDisappear(self.shortcutWindowID)
+        if self.hotkeyManager?.windowOwner == self.shortcutWindowID {
+            Task { await self.asr.stopWithoutTranscription() }
+        }
+        self.cancelPrewarmDictationIfNeeded()
+        self.cancelDictationContextCapture()
+        // Note: Overlay lifecycle is now managed by MenuBarManager
+        // Note: NotchContentState handlers capture self (a struct value copy) and are
+        // intentionally kept alive so the overlay remains fully functional when the
+        // settings window is closed. No retain cycle risk since ContentView is a value type.
+
+        // Stop accessibility polling
+        self.finishAccessibilityPermissionFlow()
+        self.removeShortcutCaptureMonitor()
     }
 
     private func applyShortcutStateChanges<Content: View>(to view: Content) -> some View {
@@ -1272,11 +1275,11 @@ struct ContentView: View {
         switch destination {
         case .speechModel:
             self.navigateToApp(.models, modelsSection: .speechPicker)
+        case .cleanupModel:
+            self.navigateToApp(.models, modelsSection: .cleanupPicker)
         case .cloudProviders:
             self.navigateToApp(.models, modelsSection: .cloudProviders)
         case .cleanupStyles:
-        case .cleanupModel:
-            self.navigateToApp(.models, modelsSection: .cleanupPicker)
             self.navigateToApp(.models, modelsSection: .cleanupStyles)
         case .history:
             self.navigateToApp(.history)
