@@ -68,7 +68,7 @@ extension AIEnhancementSettingsView {
     private func cleanupModesNotice(available: Bool) -> CleanupModesCard.Notice? {
         guard available else {
             return .init(message: "Download a Fluid Intelligence model to clean up on this Mac.", actionTitle: "Open Models") {
-                AppNavigationRouter.shared.request(.speechModel)
+                AppNavigationRouter.shared.request(.cleanupModel)
             }
         }
         switch self.settings.dictationPromptSelection(for: .primary) {

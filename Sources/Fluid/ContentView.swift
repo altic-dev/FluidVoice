@@ -1275,6 +1275,8 @@ struct ContentView: View {
         case .cloudProviders:
             self.navigateToApp(.models, modelsSection: .cloudProviders)
         case .cleanupStyles:
+        case .cleanupModel:
+            self.navigateToApp(.models, modelsSection: .cleanupPicker)
             self.navigateToApp(.models, modelsSection: .cleanupStyles)
         case .history:
             self.navigateToApp(.history)

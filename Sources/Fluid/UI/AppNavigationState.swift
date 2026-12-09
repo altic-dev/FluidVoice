@@ -50,6 +50,7 @@ enum SidebarItem: Hashable, CaseIterable {
 
 enum ModelsSection {
     case speechPicker
+    case cleanupPicker
     case overview
     case cloudProviders
     case cleanupStyles

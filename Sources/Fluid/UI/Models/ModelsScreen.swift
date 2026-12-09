@@ -63,7 +63,7 @@ struct ModelsScreen: View {
     var body: some View {
         Group {
             switch self.section {
-            case .overview, .speechPicker:
+            case .overview, .speechPicker, .cleanupPicker:
                 self.cardsPage
             case .cloudProviders:
                 self.modelsDetail {
@@ -78,9 +78,15 @@ struct ModelsScreen: View {
             }
         }
         .onChange(of: self.section, initial: true) { _, section in
-            if section == .speechPicker {
+            switch section {
+            case .speechPicker:
                 self.section = .overview
                 self.openPicker = .speech
+            case .cleanupPicker:
+                self.section = .overview
+                self.openCleanupPicker()
+            default:
+                break
             }
         }
         .fluidCanvas()

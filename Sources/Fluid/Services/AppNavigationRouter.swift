@@ -2,6 +2,7 @@ import Foundation
 
 enum AppNavigationDestination {
     case speechModel
+    case cleanupModel
     case cloudProviders
     case cleanupStyles
     case history
