@@ -50,33 +50,11 @@ jobs:
           method_start = original.index("    func testWaitingShimmerStopsWhenItsViewOrWindowIsHidden")
           method_end = original.index("\n    func ", method_start + 5)
           method = original[method_start:method_end]
-          declaration = "        let gradient = try XCTUnwrap(view.layer?.sublayers?.first)\n"
-          log_helper = r'''        func logVisibility(_ checkpoint: String) {
-                      let onscreen = window.occlusionState.contains(.visible)
-                      let animating = gradient.animation(forKey: "fluid.shimmer.locations") != nil
-                      let frame = window.frame
-                      print("SHIMMER_VISIBILITY \(checkpoint) ordered=\(window.isVisible) onscreen=\(onscreen) alpha=\(window.alphaValue) hidden=\(view.isHiddenOrHasHiddenAncestor) attached=\(view.window === window) screen=\(window.screen != nil) x=\(frame.minX) y=\(frame.minY) animation=\(animating)")
-                  }
-          '''
-          assert method.count(declaration) == 1
-          method = method.replace(declaration, declaration + log_helper)
-          assertion = '        XCTAssertNotNil(gradient.animation(forKey: "fluid.shimmer.locations"))'
-          checkpoints = ["initial_50ms", "alpha_restored", "view_unhidden", "window_reopened_100ms", "active_again"]
-          parts = method.split(assertion)
-          assert len(parts) == len(checkpoints) + 1
-          method = parts[0] + "".join(
-              f'        logVisibility("{checkpoint}")\n{assertion}{rest}'
-              for checkpoint, rest in zip(checkpoints, parts[1:])
-          )
-          detach = "        window.contentView = nil\n"
-          assert method.count(detach) == 1
+          anchor = "            let visibility = self.visibilityState(view)\n"
+          assert method.count(anchor) == 1
           method = method.replace(
-              detach,
-              """        if !window.occlusionState.contains(.visible) {
-                      try await Task.sleep(for: .milliseconds(300))
-                      logVisibility("extra_300ms_after_assertions")
-                  }
-          """ + detach,
+              anchor,
+              anchor + r'            print("SHIMMER_VISIBILITY ordered=\(window.isVisible) onscreen=\(window.occlusionState.contains(.visible)) animation=\(gradient.animation(forKey: key) != nil)")' + "\n",
           )
           test.write_text(original[:method_start] + method + original[method_end:])
           PY
