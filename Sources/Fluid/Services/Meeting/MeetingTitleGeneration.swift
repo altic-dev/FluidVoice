@@ -49,10 +49,12 @@ nonisolated enum MeetingTitleGeneration {
 
     enum Outcome: Equatable {
         case titled(String)
-        /// The reason is safe to log: it never contains meeting text.
-        case skipped(String)
+        /// Too few words to say what the meeting was about.
+        case tooShort
         /// No model on this Mac: older macOS, Apple Intelligence off, or still downloading.
         case unavailable
+        /// The reason is safe to log: it never contains meeting text.
+        case failed(String)
     }
 
     /// Fewer words than this give the model nothing to name.
@@ -69,17 +71,17 @@ nonisolated enum MeetingTitleGeneration {
         timeout: Duration = Self.timeout
     ) async -> Outcome {
         let lines = self.transcriptLines(of: session)
-        guard self.hasEnoughWords(lines) else { return .skipped("transcript too short") }
+        guard self.hasEnoughWords(lines) else { return .tooShort }
         do {
             let reply = try await self.withDeadline(timeout) { try await generate(lines) }
             guard let title = self.cleaned(reply, replacing: session.defaultTitleBase) else {
-                return .skipped("unusable reply")
+                return .failed("unusable reply")
             }
             return .titled(title)
         } catch Failure.unavailable {
             return .unavailable
         } catch {
-            return .skipped(String(describing: error).prefix { $0 != "(" }.description)
+            return .failed(String(describing: error).prefix { $0 != "(" }.description)
         }
     }
 
@@ -220,11 +222,32 @@ nonisolated enum MeetingTitleGeneration {
     }
 }
 
+/// Why a title the user asked for was not made.
+nonisolated enum MeetingTitleRequestError: LocalizedError, Equatable {
+    case tooShort, unavailable, failed
+
+    var errorDescription: String? {
+        switch self {
+        case .tooShort: "This meeting is too short to name."
+        case .unavailable: "Turn on Apple Intelligence in System Settings to name meetings."
+        case .failed: "Couldn't make a title. Try again."
+        }
+    }
+}
+
 // MARK: - Apple Intelligence
 
 /// Apple's on-device model: free, nothing to download, and the transcript never leaves the Mac.
 /// It exists from macOS 26; on macOS 15 meetings keep their automatic names.
 nonisolated enum AppleIntelligenceMeetingTitler {
+    /// This macOS has the model. Apple Intelligence may still be off; asking then explains how to turn it on.
+    static var isSupported: Bool {
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, *) { return true }
+        #endif
+        return false
+    }
+
     static let generate: MeetingTitleGenerator = { lines in
         #if canImport(FoundationModels)
         if #available(macOS 26.0, *) {

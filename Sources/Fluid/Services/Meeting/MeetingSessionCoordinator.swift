@@ -120,6 +120,8 @@ final class MeetingSessionCoordinator: ObservableObject {
     @Published private(set) var trackHealth: [MeetingAudioTrackKind: MeetingTrackHealth] = [:]
     @Published private(set) var liveTranscript: MeetingLiveTranscriptSnapshot = .empty
     @Published private(set) var calendarChoices: [MeetingCalendarEvent] = []
+    /// Meetings whose title the user asked for and is still being made.
+    @Published private(set) var titlesBeingGenerated: Set<MeetingSessionID> = []
     /// A saved meeting whose title the transcript just named, for lists that cache saved meetings.
     let generatedTitleSaved = PassthroughSubject<MeetingSession, Never>()
     /// When live captions last heard words in the current recording. Nil without live captions.
@@ -1252,7 +1254,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             for sessionID in sessionIDs {
                 await self.waitForNoMeetingInProgress()
                 guard !Task.isCancelled else { return }
-                guard self.titleTasks[sessionID] == nil,
+                guard self.titleTasks[sessionID] == nil, !self.titlesBeingGenerated.contains(sessionID),
                       let session = try? await self.store.loadTranscript(id: sessionID),
                       let naming = self.generateTitleIfNeeded(for: session)
                 else { continue }
@@ -1272,6 +1274,32 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
     }
 
+    /// Names a finished meeting from its transcript because the user asked, whatever its name is now.
+    /// Saved like a rename, so a calendar event found later does not replace it.
+    func autoGenerateTitle(sessionID: MeetingSessionID) async throws -> MeetingSession {
+        guard !self.titlesBeingGenerated.contains(sessionID) else { throw MeetingCoordinatorError.activityInProgress }
+        self.titlesBeingGenerated.insert(sessionID)
+        defer { self.titlesBeingGenerated.remove(sessionID) }
+        await self.ensureRestored()
+        let session = try await self.resolveSession(sessionID)
+        guard session.state == .completed else { throw MeetingTitleRequestError.failed }
+        // The user's request replaces an automatic run for the same meeting.
+        self.titleTasks[sessionID]?.task.cancel()
+        self.titleTasks[sessionID] = nil
+        let outcome = await MeetingTitleGeneration.title(for: session, generate: self.titleGenerator, timeout: self.titleTimeout)
+        switch outcome {
+        case let .titled(title):
+            return try await self.renameSession(sessionID: sessionID, to: title)
+        case .tooShort:
+            throw MeetingTitleRequestError.tooShort
+        case .unavailable:
+            throw MeetingTitleRequestError.unavailable
+        case let .failed(reason):
+            DebugLogger.shared.log("Meeting \(sessionID): no title made on request (\(reason))", source: "MeetingTitle")
+            throw MeetingTitleRequestError.failed
+        }
+    }
+
     /// Starts after the transcript is saved and never delays it. Any failure keeps the automatic name.
     @discardableResult
     private func generateTitleIfNeeded(for session: MeetingSession) -> Task<MeetingTitleGeneration.Outcome?, Never>? {
@@ -1286,7 +1314,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             guard let self, !Task.isCancelled, self.titleTasks[sessionID]?.id == runID else { return nil }
             defer { if self.titleTasks[sessionID]?.id == runID { self.titleTasks[sessionID] = nil } }
             switch outcome {
-            case let .skipped(reason):
+            case .tooShort:
+                DebugLogger.shared.log("Meeting \(sessionID): kept automatic title (transcript too short)", source: "MeetingTitle")
+            case let .failed(reason):
                 DebugLogger.shared.log("Meeting \(sessionID): kept automatic title (\(reason))", source: "MeetingTitle")
             case .unavailable:
                 DebugLogger.shared.log("Meeting \(sessionID): kept automatic title (model unavailable)", source: "MeetingTitle")

@@ -506,7 +506,8 @@ struct MeetingTranscriptionView: View {
                 isQuiescent: self.coordinator.isQuiescent,
                 isSummaryRunning: self.summaryActivity.selectionLock != nil
             ).canStartRecording,
-            actions: self.homeActions
+            actions: self.homeActions,
+            titlesBeingGenerated: self.coordinator.titlesBeingGenerated
         )
     }
 
@@ -529,8 +530,13 @@ struct MeetingTranscriptionView: View {
             rename: { self.renameMeetingSession(sessionID: $0, to: $1) },
             recordAgain: self.recordAgain,
             openIntegrations: self.openMeetingIntegrations,
-            openSettings: self.openMeetingSettings
+            openSettings: self.openMeetingSettings,
+            autoGenerateTitle: self.autoGenerateTitleAction
         )
+    }
+
+    private var autoGenerateTitleAction: ((MeetingSessionID) -> Void)? {
+        AppleIntelligenceMeetingTitler.isSupported ? { self.autoGenerateMeetingTitle(sessionID: $0) } : nil
     }
 
     private func canvas(for state: MeetingTranscriptionCanvasState) -> some View {
@@ -567,7 +573,9 @@ struct MeetingTranscriptionView: View {
             calendarChoices: self.coordinator.calendarChoices,
             onChooseCalendarEvent: self.chooseCalendarEvent,
             onDeclineCalendarEvent: self.declineCalendarEvent,
-            resumingSummarySessionID: self.resumingSummarySessionID
+            resumingSummarySessionID: self.resumingSummarySessionID,
+            onAutoGenerateTitle: self.autoGenerateTitleAction,
+            titlesBeingGenerated: self.coordinator.titlesBeingGenerated
         )
     }
 
@@ -1031,6 +1039,19 @@ struct MeetingTranscriptionView: View {
             do {
                 await self.notes.flushAndWait()
                 let saved = try await self.coordinator.renameSession(sessionID: sessionID, to: title)
+                self.historySnapshot.applySavedSession(saved)
+            } catch {
+                self.actionErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func autoGenerateMeetingTitle(sessionID: MeetingSessionID) {
+        self.actionErrorMessage = nil
+        Task {
+            do {
+                await self.notes.flushAndWait()
+                let saved = try await self.coordinator.autoGenerateTitle(sessionID: sessionID)
                 self.historySnapshot.applySavedSession(saved)
             } catch {
                 self.actionErrorMessage = error.localizedDescription
@@ -1728,6 +1749,8 @@ struct MeetingTranscriptionCanvas: View {
     var onChooseCalendarEvent: (MeetingSessionID, MeetingCalendarEvent) -> Void = { _, _ in }
     var onDeclineCalendarEvent: (MeetingSessionID) -> Void = { _ in }
     var resumingSummarySessionID: MeetingSessionID? = nil
+    var onAutoGenerateTitle: ((MeetingSessionID) -> Void)? = nil
+    var titlesBeingGenerated: Set<MeetingSessionID> = []
 
     @Environment(\.theme) private var theme
 
@@ -1816,6 +1839,8 @@ struct MeetingTranscriptionCanvas: View {
                         },
                         onUndo: { await self.onUndoCorrection(session.id) },
                         onRenameSession: { title in self.onRenameSession(session.id, title) },
+                        onAutoGenerateTitle: self.onAutoGenerateTitle.map { action in { action(session.id) } },
+                        isGeneratingTitle: self.titlesBeingGenerated.contains(session.id),
                         onRetranscribe: { languageCode in self.onRetranscribe(session.id, languageCode) },
                         onAssignSpeakers: { names in await self.onAssignSpeakers(session.id, names) },
                         onClose: self.onCloseSelection,

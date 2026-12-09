@@ -482,6 +482,9 @@ struct MeetingResultCanvas: View {
     let onNameUnknownSegment: (MeetingTranscriptSegmentID, String) -> Void
     let onUndo: () async -> Bool
     let onRenameSession: (String) -> Void
+    /// Nil where this macOS has no on-device model.
+    var onAutoGenerateTitle: (() -> Void)? = nil
+    var isGeneratingTitle = false
     let onRetranscribe: (String) -> Void
     let onAssignSpeakers: (MeetingSpeakerEdits) async -> String?
     let onClose: (() -> Void)?
@@ -916,6 +919,14 @@ struct MeetingResultCanvas: View {
             .disabled(!hasText || self.documentSection != .transcript)
             Divider()
             self.renameMeetingAction
+            if let onAutoGenerateTitle {
+                Button(
+                    self.isGeneratingTitle ? "Generating title…" : "Auto-generate title",
+                    systemImage: "apple.intelligence",
+                    action: onAutoGenerateTitle
+                )
+                .disabled(!self.isQuiescent || self.isGeneratingTitle)
+            }
             Button("Redo transcript…", systemImage: "arrow.clockwise") {
                 self.retranscriptionLanguageCode = self.session.languageCode
                 self.isChoosingRetranscriptionLanguage = true

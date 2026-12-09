@@ -14,6 +14,8 @@ struct MeetingHomeActions {
     let recordAgain: (MeetingSession) -> Void
     let openIntegrations: () -> Void
     let openSettings: () -> Void
+    /// Nil where this macOS has no on-device model.
+    var autoGenerateTitle: ((MeetingSessionID) -> Void)? = nil
 }
 
 struct MeetingHomeList: View {
@@ -24,6 +26,7 @@ struct MeetingHomeList: View {
     let isQuiescent: Bool
     let canStartRecording: Bool
     let actions: MeetingHomeActions
+    var titlesBeingGenerated: Set<MeetingSessionID> = []
 
     @State private var renameSessionID: MeetingSessionID?
     @State private var renameDraft = ""
@@ -236,6 +239,13 @@ struct MeetingHomeList: View {
             self.renameSessionID = session.id
         }
         .disabled(!self.isQuiescent)
+        if let autoGenerateTitle = self.actions.autoGenerateTitle, session.state == .completed {
+            let isGenerating = self.titlesBeingGenerated.contains(session.id)
+            Button(isGenerating ? "Generating title…" : "Auto-generate title", systemImage: "apple.intelligence") {
+                autoGenerateTitle(session.id)
+            }
+            .disabled(!self.isQuiescent || isGenerating)
+        }
         Divider()
         if session.hasRetryableAudio, session.state == .failed || session.state == .interrupted {
             Button("Retry Transcription", systemImage: "arrow.clockwise") {

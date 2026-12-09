@@ -2826,6 +2826,51 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         XCTAssertEqual(named?.title, "Launch budget review")
     }
 
+    func testAutoGenerateTitleRenamesAFinishedMeetingWhateverItsName() async throws {
+        let model = TitleModelStub(reply: .title("Launch budget review"), gated: true)
+        let harness = self.makeHarness(titleGenerator: model.generator, transcriptText: Self.spokenTranscript)
+        let typed = try await harness.coordinator.startRecording(configuration: MeetingModelFixture.makeOnlineConfiguration())
+        _ = try await harness.coordinator.stopAndTranscribe()
+        try await self.settle()
+
+        let request = Task { try await harness.coordinator.autoGenerateTitle(sessionID: typed.id) }
+        try await self.waitUntil { await model.callCount == 1 }
+        XCTAssertEqual(harness.coordinator.titlesBeingGenerated, [typed.id], "Shown as running while the model works")
+        await model.open()
+        let saved = try await request.value
+        XCTAssertEqual(saved.title, "Launch budget review")
+        XCTAssertNil(saved.defaultTitleBase)
+        XCTAssertNil(saved.generatedTitle, "Kept like a rename")
+        XCTAssertEqual(harness.coordinator.titlesBeingGenerated, [])
+        let loaded = await harness.store.load(id: typed.id)
+        XCTAssertEqual(loaded?.title, "Launch budget review")
+    }
+
+    func testAutoGenerateTitleSaysWhyItMadeNoTitle() async throws {
+        let cases: [(TitleModelStub.Reply, String, MeetingTitleRequestError)] = [
+            (.title("Launch budget review"), "Too short to name.", .tooShort),
+            (.failure(MeetingTitleGeneration.Failure.unavailable), Self.spokenTranscript, .unavailable),
+            (.failure(CocoaError(.featureUnsupported)), Self.spokenTranscript, .failed),
+            (.title("The team talked about many different things including the budget"), Self.spokenTranscript, .failed),
+        ]
+        for (reply, transcript, expected) in cases {
+            let model = TitleModelStub(reply: reply)
+            let harness = self.makeHarness(titleGenerator: model.generator, transcriptText: transcript)
+            let typed = try await harness.coordinator.startRecording(configuration: MeetingModelFixture.makeOnlineConfiguration())
+            _ = try await harness.coordinator.stopAndTranscribe()
+            try await self.settle()
+            do {
+                _ = try await harness.coordinator.autoGenerateTitle(sessionID: typed.id)
+                XCTFail("Expected \(expected)")
+            } catch {
+                XCTAssertEqual(error as? MeetingTitleRequestError, expected)
+            }
+            let loaded = await harness.store.load(id: typed.id)
+            XCTAssertEqual(loaded?.title, typed.title, "\(expected)")
+            XCTAssertEqual(harness.coordinator.titlesBeingGenerated, [])
+        }
+    }
+
     private func calendarEvent(
         _ title: String,
         startMinutes: TimeInterval,
