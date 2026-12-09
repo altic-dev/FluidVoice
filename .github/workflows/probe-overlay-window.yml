@@ -18,7 +18,7 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
-      - name: Compile and run just the original view and window assertions
+      - name: Compile and run just the view and fixed window assertions
         shell: bash
         run: |
           test -d "$(xcode-select -p)/Platforms/MacOSX.platform"
@@ -36,18 +36,13 @@ jobs:
           start_test = tests.index("    func testWaitingShimmerStopsWhenItsViewOrWindowIsHidden")
           end_test = tests.index("\n    func ", start_test + 5)
           method = tests[start_test:end_test]
-          anchor = '        let gradient = try XCTUnwrap(view.layer?.sublayers?.first)\n'
+          state_start = tests.index("    private func visibilityState(")
+          state_end = tests.index("\n    func ", state_start + 5)
+          visibility_state = tests[state_start:state_end]
+          anchor = "            let visibility = self.visibilityState(view)\n"
           assert method.count(anchor) == 1
-          method = method.replace(anchor, anchor + r'''        func report(_ step: String) {
-                      print("SHIMMER \(step) ordered=\(window.isVisible) onscreen=\(window.occlusionState.contains(.visible)) alpha=\(window.alphaValue) hidden=\(view.isHiddenOrHasHiddenAncestor) attached=\(view.window === window) screen=\(window.screen != nil) animation=\(gradient.animation(forKey: "fluid.shimmer.locations") != nil)")
-                  }
-          ''')
-          positive = '        XCTAssertNotNil(gradient.animation(forKey: "fluid.shimmer.locations"))'
-          checkpoints = ["initial_50ms", "alpha_restored", "view_unhidden", "window_reopened_100ms", "active_again"]
-          parts = method.split(positive)
-          assert len(parts) == len(checkpoints) + 1
-          method = parts[0] + "".join(
-              f'        report("{step}")\n{positive}{rest}' for step, rest in zip(checkpoints, parts[1:])
+          method = method.replace(
+              anchor, anchor + r'            print("SHIMMER ordered=\(window.isVisible) onscreen=\(window.occlusionState.contains(.visible)) animation=\(gradient.animation(forKey: key) != nil)")' + "\n"
           )
 
           harness = r'''
@@ -57,13 +52,19 @@ jobs:
 
               struct MissingLayer: Error {}
 
-              func XCTUnwrap<T>(_ value: T?) throws -> T {
-                  guard let value else { throw MissingLayer() }
+              func XCTUnwrap<T>(_ value: T?, _ message: String = "", line: UInt = #line) throws -> T {
+                  guard let value else {
+                      print("Unwrap failed at \(line): \(message)")
+                      throw MissingLayer()
+                  }
                   return value
               }
 
-              func XCTAssertNotNil<T>(_ value: T?) {
-                  if value == nil { failures += 1 }
+              func XCTAssertNotNil<T>(_ value: T?, _ message: String = "", line: UInt = #line) {
+                  if value == nil {
+                      failures += 1
+                      print("Animation did not start at \(line): \(message)")
+                  }
               }
 
               func XCTAssertNil<T>(_ value: T?, _ message: String = "") {
@@ -72,7 +73,7 @@ jobs:
                       print("Expected animation to stop: \(message)")
                   }
               }
-          ''' + method + r'''
+          ''' + visibility_state + method + r'''
           }
 
           @main
@@ -84,7 +85,7 @@ jobs:
                   Task { @MainActor in
                       let probe = WindowProbe()
                       do {
-                          for iteration in 1...5 {
+                          for iteration in 1...20 {
                               print("Iteration \(iteration)")
                               try await probe.testWaitingShimmerStopsWhenItsViewOrWindowIsHidden()
                           }

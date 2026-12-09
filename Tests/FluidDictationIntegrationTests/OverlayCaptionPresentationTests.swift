@@ -294,34 +294,52 @@ final class OverlayCaptionPresentationTests: XCTestCase {
 
     func testWaitingShimmerStopsWhenItsViewOrWindowIsHidden() async throws {
         let view = CompositorShimmerSweepView(frame: CGRect(x: 0, y: 0, width: 100, height: 20))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = NSPanel(contentRect: view.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
+        // The overlay is a floating panel. Keep the fixture inside the screen's usable area.
+        window.isFloatingPanel = true
+        window.level = .floating
+        window.hidesOnDeactivate = false
+        window.center()
         window.contentView = view
         window.orderFrontRegardless()
         defer { window.orderOut(nil); window.contentView = nil; window.close() }
-        try await Task.sleep(for: .milliseconds(50))
         let gradient = try XCTUnwrap(view.layer?.sublayers?.first)
-        XCTAssertNotNil(gradient.animation(forKey: "fluid.shimmer.locations"))
+        let key = "fluid.shimmer.locations"
+        func assertShimmerStarts(line: UInt = #line) async throws {
+            func windowIsOnScreen() -> Bool {
+                window.isVisible && window.occlusionState.contains(.visible)
+            }
+
+            let deadline = ContinuousClock.now + .seconds(2)
+            // WindowServer reports that an ordered-in window is on screen asynchronously.
+            while !windowIsOnScreen(), ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let visibility = self.visibilityState(view)
+            _ = try XCTUnwrap(windowIsOnScreen() ? window : nil, "Test panel never became visible. \(visibility)", line: line)
+            XCTAssertNotNil(gradient.animation(forKey: key), visibility, line: line)
+        }
+        try await assertShimmerStarts()
         window.alphaValue = 0
-        XCTAssertNil(gradient.animation(forKey: "fluid.shimmer.locations"), "A cached alpha-zero panel must stop immediately")
+        XCTAssertNil(gradient.animation(forKey: key), "A cached alpha-zero panel must stop immediately")
         window.alphaValue = 1
-        XCTAssertNotNil(gradient.animation(forKey: "fluid.shimmer.locations"))
+        try await assertShimmerStarts()
         view.isHidden = true
-        XCTAssertNil(gradient.animation(forKey: "fluid.shimmer.locations"), "A retained hidden view must stop its infinite shimmer")
+        XCTAssertNil(gradient.animation(forKey: key), "A retained hidden view must stop its infinite shimmer")
         view.isHidden = false
-        XCTAssertNotNil(gradient.animation(forKey: "fluid.shimmer.locations"))
+        try await assertShimmerStarts()
         window.orderOut(nil)
-        XCTAssertNil(gradient.animation(forKey: "fluid.shimmer.locations"), "Ordering out a retained window must stop the shimmer")
+        XCTAssertNil(gradient.animation(forKey: key), "Ordering out a retained window must stop the shimmer")
         window.orderFrontRegardless()
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertNotNil(gradient.animation(forKey: "fluid.shimmer.locations"))
+        try await assertShimmerStarts()
         view.configure(duration: 1, peakOpacity: 0.88, isActive: false)
-        XCTAssertNil(gradient.animation(forKey: "fluid.shimmer.locations"), "Inactive and Reduce Motion presentations must remain static")
+        XCTAssertNil(gradient.animation(forKey: key), "Inactive and Reduce Motion presentations must remain static")
         view.configure(duration: 1, peakOpacity: 0.88, isActive: true)
-        XCTAssertNotNil(gradient.animation(forKey: "fluid.shimmer.locations"))
+        try await assertShimmerStarts()
         window.contentView = nil
-        XCTAssertNil(gradient.animation(forKey: "fluid.shimmer.locations"))
+        XCTAssertNil(gradient.animation(forKey: key))
     }
 
     func testRetainedVisibleLineUpdatesWhenTheShortPreviewIsUnchanged() async throws {
