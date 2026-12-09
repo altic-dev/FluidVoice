@@ -275,9 +275,9 @@ nonisolated struct CleanupMode: Codable, Identifiable, Hashable {
     }
 
     /// Every built-in mode exactly once and in order, custom modes after them, each app in one mode only.
-    static func repaired(_ modes: [CleanupMode], level: CleanupLevel) -> [CleanupMode] {
+    static func repaired(_ modes: [CleanupMode], level: @autoclosure () -> CleanupLevel) -> [CleanupMode] {
         var builtIns: [CleanupMode] = self.builtInKinds.map { kind in
-            modes.first { $0.kind == kind } ?? self.builtIn(kind, level: level)
+            modes.first { $0.kind == kind } ?? self.builtIn(kind, level: level())
         }
         var customs = modes.filter { $0.kind == .custom }
         var seen = Set<String>()
@@ -328,13 +328,14 @@ extension SettingsStore {
 
     var cleanupModes: [CleanupMode] {
         get {
-            let level = self.legacyCleanupLevel
+            // The starting level is only worked out when a tab is created, never on an ordinary read.
             guard let data = UserDefaults.standard.data(forKey: Self.cleanupModesKey),
                   let modes = try? JSONDecoder().decode([CleanupMode].self, from: data)
             else {
+                let level = self.legacyCleanupLevel
                 return CleanupMode.builtInKinds.map { CleanupMode.builtIn($0, level: level) }
             }
-            return CleanupMode.repaired(modes, level: level)
+            return CleanupMode.repaired(modes, level: self.legacyCleanupLevel)
         }
         set {
             self.objectWillChange.send()
