@@ -371,7 +371,8 @@ struct CleanupModesCard: View {
     }
 
     private func emailTile(writes: Bool, mode: CleanupMode, example: CleanupModeExample) -> some View {
-        let isSelected = mode.writesEmail == writes
+        let writesEmailWhenAvailable = self.cleanupAvailable && mode.writesEmail
+        let isSelected = writesEmailWhenAvailable == writes
         let result = writes
             ? EmailSignOff.fill(example.email ?? example.said, name: MacUser.firstName)
             : example.result(level: .none, style: .formal)
@@ -535,7 +536,8 @@ struct CleanupModesCard: View {
 
     /// A model without styles cleans Prose like Balanced, so it shows as Balanced.
     private func shownLevel(_ mode: CleanupMode) -> CleanupLevel {
-        mode.level.needsStyleModel && !self.offersStyleLevels ? .balanced : mode.level
+        guard self.cleanupAvailable else { return .none }
+        return mode.level.needsStyleModel && !self.offersStyleLevels ? .balanced : mode.level
     }
 
     /// What was said, read first; each writing tone below shows what it becomes.

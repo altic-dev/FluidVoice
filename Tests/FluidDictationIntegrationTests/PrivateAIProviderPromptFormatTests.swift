@@ -332,6 +332,7 @@ final class CleanupModesTests: XCTestCase {
         self.savedDomain = Bundle.main.bundleIdentifier.flatMap { UserDefaults.standard.persistentDomain(forName: $0) } ?? [:]
         UserDefaults.standard.removeObject(forKey: SettingsStore.cleanupModesKey)
         UserDefaults.standard.removeObject(forKey: SettingsStore.cleanupModeSeededAppsKey)
+        UserDefaults.standard.removeObject(forKey: SettingsStore.cleanupModeSeededWebsitesKey)
         UserDefaults.standard.removeObject(forKey: SettingsStore.legacyFluidIntelligenceStyleKey)
     }
 
@@ -554,13 +555,30 @@ final class CleanupModesTests: XCTestCase {
         XCTAssertEqual(unchanged, [CleanupChange.Piece(text: "trip update the hotel is booked", kind: .same)])
     }
 
-    func testEveryTabStartsBalancedUnlessThereIsNoModel() {
-        XCTAssertEqual(SettingsStore.startingCleanupLevel(legacyStyle: nil, hasModel: true), .balanced)
-        XCTAssertEqual(SettingsStore.startingCleanupLevel(legacyStyle: "fewer lists", hasModel: true), .prose)
-        XCTAssertEqual(SettingsStore.startingCleanupLevel(legacyStyle: "more lists and paragraphs", hasModel: true), .structured)
-        XCTAssertEqual(SettingsStore.startingCleanupLevel(legacyStyle: "light cleanup", hasModel: true), .balanced)
-        XCTAssertEqual(SettingsStore.startingCleanupLevel(legacyStyle: nil, hasModel: false), CleanupLevel.none)
-        XCTAssertEqual(SettingsStore.startingCleanupLevel(legacyStyle: "fewer lists", hasModel: false), CleanupLevel.none)
+    func testStartupSeedsCleanupBeforeTheModelIsReady() {
+        let settings = SettingsStore.shared
+        let appID = "com.example.cleanup-startup"
+        settings.setPromptRoutingScope(.allApps, for: .dictate)
+        settings.setDictationPromptSelection(.off, for: .primary)
+        settings.addInstalledDefaultApps(installed: [])
+        settings.addDefaultWebsites()
+        XCTAssertTrue(settings.cleanupModes.allSatisfy { $0.level == .balanced })
+        XCTAssertEqual(settings.dictationPromptSelection(for: .primary), .off)
+
+        settings.setDictationPromptSelection(.privateAI, for: .primary)
+        XCTAssertEqual(settings.resolvedDictationPromptSelection(for: .primary, appBundleID: appID, privateAIAvailable: true), .privateAI)
+
+        settings.setCleanupLevel(.none, forMode: "everything-else")
+        settings.addInstalledDefaultApps(installed: [])
+        settings.addDefaultWebsites()
+        XCTAssertEqual(settings.resolvedDictationPromptSelection(for: .primary, appBundleID: appID, privateAIAvailable: true), .off)
+    }
+
+    func testStartupKeepsTheMigratedCleanupLevelWhileTheModelIsUnavailable() {
+        let settings = SettingsStore.shared
+        UserDefaults.standard.set("fewer lists", forKey: SettingsStore.legacyFluidIntelligenceStyleKey)
+        settings.addDefaultWebsites()
+        XCTAssertTrue(settings.cleanupModes.allSatisfy { $0.level == .prose })
     }
 
     func testAppFollowsItsModeAndOthersFollowEverythingElse() {
@@ -677,7 +695,7 @@ final class CleanupModesTests: XCTestCase {
         settings.removeAppFromCleanupModes("com.apple.mobilesms")
         settings.addInstalledDefaultApps(installed: ["com.apple.mobilesms", "com.apple.mail"])
         XCTAssertEqual(settings.cleanupMode(forApp: "com.apple.mobilesms").kind, .everythingElse)
-        XCTAssertEqual(settings.cleanupMode(forApp: "com.apple.mail").kind, .email)
+        XCTAssertEqual(settings.listingMode(forApp: "com.apple.mail").kind, .email)
     }
 
     /// Editing a mode changes that mode only: never the dictation key, never another mode.
