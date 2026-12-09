@@ -365,11 +365,13 @@ extension SettingsStore {
     }
 
     /// The mode listing the site open in the app's front tab, when the app is a browser this dictation reads.
+    /// The most specific listed site wins, so gist.github.com in Personal beats github.com in Work.
     private func websiteMode(forApp appBundleID: String?) -> CleanupMode? {
         guard let host = DictationAppSession.shared.website(for: appBundleID) else { return nil }
-        return self.cleanupModes.first { mode in
-            mode.listsApps && mode.websites.contains { CleanupMode.host(host, belongsTo: $0) }
+        let matches = self.cleanupModes.filter(\.listsApps).flatMap { mode in
+            mode.websites.filter { CleanupMode.host(host, belongsTo: $0) }.map { (mode: mode, length: $0.count) }
         }
+        return matches.max { $0.length < $1.length }?.mode
     }
 
     /// The mode whose tab lists the app, else Everything else.

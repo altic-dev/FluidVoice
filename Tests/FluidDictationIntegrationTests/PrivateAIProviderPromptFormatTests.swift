@@ -438,6 +438,31 @@ final class CleanupModesTests: XCTestCase {
         XCTAssertEqual(settings.cleanupMode(forApp: browser, writesEmail: true).kind, .everythingElse)
     }
 
+    /// A subdomain listed in its own mode beats its parent domain, whichever mode comes first.
+    func testTheMostSpecificSiteDecidesTheMode() {
+        let settings = SettingsStore.shared
+        let saved = settings.cleanupModes
+        let browser = "com.example.browser"
+        defer {
+            DictationAppSession.shared.setWebsiteForTesting(nil, appID: browser)
+            settings.cleanupModes = saved
+        }
+        settings.moveWebsite("github.com", toMode: "work")
+        settings.moveWebsite("gist.github.com", toMode: "personal")
+
+        DictationAppSession.shared.setWebsiteForTesting("gist.github.com", appID: browser)
+        XCTAssertEqual(settings.cleanupMode(forApp: browser, writesEmail: true).kind, .personal)
+        DictationAppSession.shared.setWebsiteForTesting("api.gist.github.com", appID: browser)
+        XCTAssertEqual(settings.cleanupMode(forApp: browser, writesEmail: true).kind, .personal)
+        DictationAppSession.shared.setWebsiteForTesting("github.com", appID: browser)
+        XCTAssertEqual(settings.cleanupMode(forApp: browser, writesEmail: true).kind, .work, "the parent keeps its own mode")
+
+        settings.moveWebsite("github.com", toMode: "personal")
+        settings.moveWebsite("gist.github.com", toMode: "work")
+        DictationAppSession.shared.setWebsiteForTesting("gist.github.com", appID: browser)
+        XCTAssertEqual(settings.cleanupMode(forApp: browser, writesEmail: true).kind, .work)
+    }
+
     func testOneSiteOneModeAndOldModesLoad() throws {
         let settings = SettingsStore.shared
         settings.moveWebsite("linear.app", toMode: "work")
