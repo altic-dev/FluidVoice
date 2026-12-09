@@ -554,21 +554,13 @@ final class CleanupModesTests: XCTestCase {
         XCTAssertEqual(unchanged, [CleanupChange.Piece(text: "trip update the hotel is booked", kind: .same)])
     }
 
-    func testUpgradeStartsEveryModeAtTheOldLevel() {
-        let settings = SettingsStore.shared
-        settings.setDictationPromptSelection(.privateAI, for: .primary)
-        UserDefaults.standard.set("fewer lists", forKey: SettingsStore.legacyFluidIntelligenceStyleKey)
-        XCTAssertEqual(settings.cleanupModes.map(\.kind), [.work, .personal, .email, .everythingElse])
-        XCTAssertTrue(settings.cleanupModes.allSatisfy { $0.level == .prose })
-
-        UserDefaults.standard.set("more lists and paragraphs", forKey: SettingsStore.legacyFluidIntelligenceStyleKey)
-        XCTAssertTrue(settings.cleanupModes.allSatisfy { $0.level == .structured })
-
-        UserDefaults.standard.set("light cleanup", forKey: SettingsStore.legacyFluidIntelligenceStyleKey)
-        XCTAssertTrue(settings.cleanupModes.allSatisfy { $0.level == .balanced })
-
-        settings.setDictationPromptSelection(.off, for: .primary)
-        XCTAssertTrue(settings.cleanupModes.allSatisfy { $0.level == .none })
+    func testEveryTabStartsBalancedUnlessThereIsNoModel() {
+        XCTAssertEqual(SettingsStore.startingCleanupLevel(legacyStyle: nil, hasModel: true), .balanced)
+        XCTAssertEqual(SettingsStore.startingCleanupLevel(legacyStyle: "fewer lists", hasModel: true), .prose)
+        XCTAssertEqual(SettingsStore.startingCleanupLevel(legacyStyle: "more lists and paragraphs", hasModel: true), .structured)
+        XCTAssertEqual(SettingsStore.startingCleanupLevel(legacyStyle: "light cleanup", hasModel: true), .balanced)
+        XCTAssertEqual(SettingsStore.startingCleanupLevel(legacyStyle: nil, hasModel: false), CleanupLevel.none)
+        XCTAssertEqual(SettingsStore.startingCleanupLevel(legacyStyle: "fewer lists", hasModel: false), CleanupLevel.none)
     }
 
     func testAppFollowsItsModeAndOthersFollowEverythingElse() {

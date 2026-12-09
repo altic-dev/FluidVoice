@@ -348,9 +348,17 @@ extension SettingsStore {
 
     /// The level every mode starts at, so upgrading changes nothing until a mode is edited.
     private var legacyCleanupLevel: CleanupLevel {
-        if self.isDictationPromptOff(for: .primary) { return .none }
-        let style = UserDefaults.standard.string(forKey: Self.legacyFluidIntelligenceStyleKey)
-        return CleanupLevel.allCases.first { style != nil && $0.fluidIntelligenceStyle == style } ?? .balanced
+        Self.startingCleanupLevel(
+            legacyStyle: UserDefaults.standard.string(forKey: Self.legacyFluidIntelligenceStyleKey),
+            hasModel: PrivateAIProviderPromptFormat.isAvailable(settings: self)
+        )
+    }
+
+    /// Every tab starts at Balanced, or at the style picked before tabs existed. With no cleanup model on this Mac
+    /// they start at No cleanup. A dictation key's off switch stays separate, so turning it on later just works.
+    static func startingCleanupLevel(legacyStyle: String?, hasModel: Bool) -> CleanupLevel {
+        guard hasModel else { return .none }
+        return CleanupLevel.allCases.first { legacyStyle != nil && $0.fluidIntelligenceStyle == legacyStyle } ?? .balanced
     }
 
     /// The mode that decides dictation into an app. Email apps follow Everything else while the selected model
