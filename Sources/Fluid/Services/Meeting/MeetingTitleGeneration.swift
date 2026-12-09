@@ -219,10 +219,11 @@ nonisolated enum MeetingTitleGeneration {
 // MARK: - Apple Intelligence
 
 /// Apple's on-device model: free, nothing to download, and the transcript never leaves the Mac.
+/// It exists from macOS 26; on macOS 15 meetings keep their automatic names.
 nonisolated enum AppleIntelligenceMeetingTitler {
     static let generate: MeetingTitleGenerator = { lines in
         #if canImport(FoundationModels)
-        if #available(macOS 27.0, *) {
+        if #available(macOS 26.0, *) {
             return try await Self.respond(to: lines)
         }
         #endif
@@ -231,7 +232,7 @@ nonisolated enum AppleIntelligenceMeetingTitler {
 }
 
 #if canImport(FoundationModels)
-@available(macOS 27.0, *)
+@available(macOS 26.0, *)
 extension AppleIntelligenceMeetingTitler {
     private nonisolated static let instructions = """
     You name recordings in a list of meetings. Read the transcript excerpt and reply with a title of 3 to 6 words \
@@ -249,6 +250,23 @@ extension AppleIntelligenceMeetingTitler {
         let model = SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)
         guard case .available = model.availability else { throw MeetingTitleGeneration.Failure.unavailable }
         let instructions = Instructions(self.instructions)
+        guard #available(macOS 26.4, *) else {
+            // Tokens can't be counted before macOS 26.4. Four characters a token fits most languages;
+            // if the model says it doesn't fit, retry with the worst case of one token a character.
+            let room = model.contextSize - self.instructions.count - self.replyTokenLimit - self.promptOverheadTokens
+            let limit = min(self.excerptTokenLimit, room)
+            guard limit > 0 else { throw MeetingTitleGeneration.Failure.transcriptTooLong }
+            for charactersPerToken in [4, 1] {
+                let prompt = "Transcript excerpt:\n"
+                    + MeetingTitleGeneration.excerpt(lines, characterBudget: limit * charactersPerToken)
+                do {
+                    return try await self.reply(to: prompt, model: model, instructions: instructions)
+                } catch LanguageModelSession.GenerationError.exceededContextWindowSize where charactersPerToken > 1 {
+                    continue
+                }
+            }
+            throw MeetingTitleGeneration.Failure.transcriptTooLong
+        }
         let instructionTokens = try await model.tokenCount(for: instructions)
         let room = model.contextSize - instructionTokens - self.replyTokenLimit - self.promptOverheadTokens
         let limit = min(self.excerptTokenLimit, room)
@@ -258,14 +276,20 @@ extension AppleIntelligenceMeetingTitler {
         for _ in 0..<4 {
             let prompt = "Transcript excerpt:\n" + MeetingTitleGeneration.excerpt(lines, characterBudget: characterBudget)
             let tokens = try await model.tokenCount(for: prompt)
-            guard tokens > limit else {
-                let session = LanguageModelSession(model: model, instructions: instructions)
-                let options = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: self.replyTokenLimit)
-                return try await session.respond(to: prompt, options: options).content
-            }
+            guard tokens > limit else { return try await self.reply(to: prompt, model: model, instructions: instructions) }
             characterBudget = characterBudget * limit / tokens * 9 / 10
         }
         throw MeetingTitleGeneration.Failure.transcriptTooLong
+    }
+
+    private nonisolated static func reply(
+        to prompt: String,
+        model: SystemLanguageModel,
+        instructions: Instructions
+    ) async throws -> String {
+        let session = LanguageModelSession(model: model, instructions: instructions)
+        let options = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: self.replyTokenLimit)
+        return try await session.respond(to: prompt, options: options).content
     }
 }
 #endif
