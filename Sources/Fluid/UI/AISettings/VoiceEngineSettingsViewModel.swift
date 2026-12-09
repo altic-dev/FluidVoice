@@ -215,7 +215,9 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
                 self.asr.showError = true
                 return
             }
-            guard self.settings.selectedSpeechModel == modelInUse else { return }
+            guard await self.installations.waitForInstalledModel(model.id),
+                  self.settings.selectedSpeechModel == modelInUse
+            else { return }
             self.activateSpeechModel(model, language: language)
         }
     }

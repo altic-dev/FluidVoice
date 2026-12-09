@@ -113,6 +113,17 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
         self.installedIDs.contains(modelID)
     }
 
+    /// A completed download refreshes this snapshot before returning. Old IDs in
+    /// the checking state are for display only.
+    func waitForInstalledModel(_ modelID: String) async -> Bool {
+        if self.isChecking {
+            for await _ in self.$value.first(where: { $0.state != .checking }).values {
+                break
+            }
+        }
+        return !Task.isCancelled && self.canUseModelActions && self.isInstalled(modelID: modelID)
+    }
+
     func isUpdateAvailable(modelID: String) -> Bool {
         self.updateAvailableIDs.contains(modelID)
     }
