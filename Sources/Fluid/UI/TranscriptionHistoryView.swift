@@ -905,8 +905,10 @@ private struct TranscriptionFeedbackReportSheet: View {
 
     private var isSendDisabled: Bool {
         self.isSending ||
-            (self.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-                self.outputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) ||
+            (
+                self.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                    self.outputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ) ||
             self.processingModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 

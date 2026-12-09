@@ -61,7 +61,7 @@ enum PrivateAIModelLoadState: Equatable {
     }
 }
 
-struct PrivateAIModelFiles: Sendable, Equatable {
+struct PrivateAIModelFiles: Equatable {
     let installed: Bool
     let removable: Bool
 }

@@ -3,7 +3,7 @@ import Combine
 import Foundation
 
 /// How much Fluid Intelligence changes what was said.
-nonisolated enum CleanupLevel: String, Codable, CaseIterable, Identifiable, Sendable {
+nonisolated enum CleanupLevel: String, Codable, CaseIterable, Identifiable {
     case none
     case prose
     case balanced
@@ -31,7 +31,7 @@ nonisolated enum CleanupLevel: String, Codable, CaseIterable, Identifiable, Send
 
 /// How dictated text looks after cleanup. Each case behaves exactly as FluidDecode's
 /// `tests/dictation_style/cases.jsonl` says, which is what the iPhone keyboard does.
-nonisolated enum DictationTextStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+nonisolated enum DictationTextStyle: String, Codable, CaseIterable, Identifiable {
     case formal
     case casual
     case veryCasual
@@ -135,8 +135,8 @@ nonisolated enum DictationTextStyle: String, Codable, CaseIterable, Identifiable
 
 /// One kind of writing with its own cleanup level, style and apps. Everything else covers every app no other mode
 /// lists, so it never lists apps itself.
-nonisolated struct CleanupMode: Codable, Identifiable, Hashable, Sendable {
-    enum Kind: String, Codable, Sendable {
+nonisolated struct CleanupMode: Codable, Identifiable, Hashable {
+    enum Kind: String, Codable {
         case work
         case personal
         case email
@@ -144,7 +144,7 @@ nonisolated struct CleanupMode: Codable, Identifiable, Hashable, Sendable {
         case custom
     }
 
-    struct App: Codable, Hashable, Sendable {
+    struct App: Codable, Hashable {
         var bundleID: String
         var name: String
     }
@@ -282,7 +282,7 @@ nonisolated struct CleanupMode: Codable, Identifiable, Hashable, Sendable {
         var customs = modes.filter { $0.kind == .custom }
         var seen = Set<String>()
         var seenSites = Set<String>()
-        // A browser is never placed whole; its sites are. Browsers saved before that rule drop out here.
+        /// A browser is never placed whole; its sites are. Browsers saved before that rule drop out here.
         func unique(_ apps: [App]) -> [App] {
             apps.filter { !WebBrowsers.contains($0.bundleID) && seen.insert($0.bundleID).inserted }
         }

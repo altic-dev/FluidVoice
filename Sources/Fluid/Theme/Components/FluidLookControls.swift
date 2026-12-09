@@ -289,9 +289,14 @@ private struct FluidCanvas: ViewModifier {
 }
 
 struct FluidSurfaceCard<Content: View>: View {
-    static var cornerRadius: CGFloat { 14 }
+    static var cornerRadius: CGFloat {
+        14
+    }
+
     /// Inner padding of an ordinary card; rows inside a padding-less card inset by the same amount.
-    static var standardPadding: CGFloat { 14 }
+    static var standardPadding: CGFloat {
+        14
+    }
 
     @Environment(\.theme) private var theme
     var padding: CGFloat = Self.standardPadding

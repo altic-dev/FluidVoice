@@ -56,7 +56,9 @@ struct ModelsScreen: View {
         _cleanup = StateObject(wrappedValue: PrivateAISettingsController(viewModel: enhancement))
     }
 
-    private var isCleanupAvailable: Bool { PrivateAIProviderFeature.shared.isAvailable }
+    private var isCleanupAvailable: Bool {
+        PrivateAIProviderFeature.shared.isAvailable
+    }
 
     var body: some View {
         Group {

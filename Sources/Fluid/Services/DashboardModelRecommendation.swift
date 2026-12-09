@@ -11,7 +11,9 @@ struct DashboardModelRecommendation: Identifiable, Equatable {
     let downloadSize: String
     let installed: Bool
     var languageID: String? = nil
-    var isFeaturedSpeech: Bool { self.kind == .speech && self.modelID == SettingsStore.SpeechModel.cohereV2.id }
+    var isFeaturedSpeech: Bool {
+        self.kind == .speech && self.modelID == SettingsStore.SpeechModel.cohereV2.id
+    }
 
     var id: String {
         "\(self.kind.rawValue):\(self.modelID)"

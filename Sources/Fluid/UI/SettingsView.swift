@@ -1009,7 +1009,10 @@ struct SettingsView: View {
 
     // MARK: - Shortcuts page
 
-    private static var shortcutsGroupInset: CGFloat { FluidSettingsLayout.rowInset }
+    private static var shortcutsGroupInset: CGFloat {
+        FluidSettingsLayout.rowInset
+    }
+
     private static let dictationStyleColumnWidth: CGFloat = 184
     private static let dictationAutoSendColumnWidth: CGFloat = 64
 

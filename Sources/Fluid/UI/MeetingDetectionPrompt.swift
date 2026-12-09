@@ -30,7 +30,10 @@ final class MeetingDetectionPromptController: ObservableObject {
         case fullscreenOtherApp = "fullscreen-other-app"
     }
 
-    static var promptIcon: NSImage? { NSImage(named: "AppIcon") ?? NSApp.applicationIconImage }
+    static var promptIcon: NSImage? {
+        NSImage(named: "AppIcon") ?? NSApp.applicationIconImage
+    }
+
     static let panelSize = MeetingPromptLayout.panelSize
     static let autoDismissSeconds: TimeInterval = 20
     static let suppressionRetryInterval: TimeInterval = 0.5

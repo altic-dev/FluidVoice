@@ -22,7 +22,7 @@ nonisolated enum CompactSpeechModelArchiveTransport {
         }
     }
 
-    struct ArchiveSpec: Sendable {
+    struct ArchiveSpec {
         let url: URL
         let folderName: String
         let sha256: String

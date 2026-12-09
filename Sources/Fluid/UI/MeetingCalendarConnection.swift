@@ -220,9 +220,11 @@ private struct MeetingUpcomingCalendarCard: View {
 
     var body: some View {
         MeetingUpcomingMeetingsContent(invites: self.invites, isLoading: self.loadedFor?.excluded != self.excluded)
-            .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)
-                .merge(with: NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification))
-                .debounce(for: .milliseconds(300), scheduler: RunLoop.main)) { _ in self.revision &+= 1 }
+            .onReceive(
+                NotificationCenter.default.publisher(for: .EKEventStoreChanged)
+                    .merge(with: NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification))
+                    .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
+            ) { _ in self.revision &+= 1 }
             .task(id: Request(excluded: self.excluded, revision: self.revision)) {
                 let calendar = Calendar.current
                 let now = Date()

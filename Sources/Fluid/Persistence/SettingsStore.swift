@@ -5494,7 +5494,9 @@ final class SettingsStore: ObservableObject {
 
         case qwen3Asr17B = "qwen3-asr-1.7b"
 
-        var canRemoveDownloadedFiles: Bool { !self.usesAppleLogo && self != .qwen3Asr }
+        var canRemoveDownloadedFiles: Bool {
+            !self.usesAppleLogo && self != .qwen3Asr
+        }
 
         var parakeetDescriptor: ParakeetSpeechModelCatalog.Descriptor? {
             ParakeetSpeechModelCatalog.descriptor(forModelID: self.rawValue)

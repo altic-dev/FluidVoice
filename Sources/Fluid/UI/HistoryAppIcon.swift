@@ -21,7 +21,7 @@ private final class AppIconCache {
         self.cache.countLimit = 48
     }
 
-    nonisolated enum Lookup: Sendable {
+    nonisolated enum Lookup {
         case name(String)
         case bundleID(String)
 

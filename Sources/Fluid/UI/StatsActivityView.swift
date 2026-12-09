@@ -149,9 +149,14 @@ final class StatsChartPointer {
     private(set) var pinnedWeekday: String?
 
     /// The hovered day, else the pinned one.
-    var inspectedDate: Date? { self.hoveredDate ?? self.selectedDate }
+    var inspectedDate: Date? {
+        self.hoveredDate ?? self.selectedDate
+    }
+
     /// The hovered weekday, else the pinned one.
-    var inspectedWeekday: String? { self.hoveredWeekday ?? self.pinnedWeekday }
+    var inspectedWeekday: String? {
+        self.hoveredWeekday ?? self.pinnedWeekday
+    }
 
     /// Hover (or with `pin`, toggle the pin on) the day under a chart's x position.
     func inspectDate(_ x: CGFloat, proxy: ChartProxy, pin: Bool) {

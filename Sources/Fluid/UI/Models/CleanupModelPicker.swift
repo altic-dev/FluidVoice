@@ -33,7 +33,9 @@ struct CleanupModelPickerContent: Equatable {
         self.hidden = hasNoListedMatch ? [] : models.filter { support($0) == .no }
     }
 
-    var tag: ModelPickerTag { self.hasNoListedMatch ? .tryFirst : .recommended }
+    var tag: ModelPickerTag {
+        self.hasNoListedMatch ? .tryFirst : .recommended
+    }
 
     static func support(_ model: PrivateAIRegisteredModel, languageID: String) -> Support {
         if model.supportedLanguageIDs.isEmpty { return .notListed }
@@ -67,7 +69,9 @@ struct CleanupModelPicker<Management: View>: View {
     @State private var files: [String: PrivateAIModelFiles] = [:]
     @State private var sort = ModelPickerSort.suggested
 
-    private static var columns: ModelPickerColumns { ModelPickerColumns(first: "Speed", second: "Quality", scale: 5) }
+    private static var columns: ModelPickerColumns {
+        ModelPickerColumns(first: "Speed", second: "Quality", scale: 5)
+    }
 
     private struct ReadIdentity: Equatable {
         let selectedID: String

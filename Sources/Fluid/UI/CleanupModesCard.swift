@@ -1352,14 +1352,16 @@ private struct CleanupLevelSlider: View {
         .animation(self.reduceMotion ? nil : .easeOut(duration: 0.15), value: self.isHovered)
         .contentShape(Rectangle())
         .onHover { self.isHovered = $0 }
-        .gesture(DragGesture(minimumDistance: 0)
-            .onChanged { value in
-                let dragged = min(max((value.location.x - inset) / length, 0), 1)
-                self.dragPosition = dragged
-                let nearest = self.levels[Int((dragged * CGFloat(self.levels.count - 1)).rounded())]
-                if nearest != self.selection { self.choose(nearest) }
-            }
-            .onEnded { _ in self.dragPosition = nil })
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    let dragged = min(max((value.location.x - inset) / length, 0), 1)
+                    self.dragPosition = dragged
+                    let nearest = self.levels[Int((dragged * CGFloat(self.levels.count - 1)).rounded())]
+                    if nearest != self.selection { self.choose(nearest) }
+                }
+                .onEnded { _ in self.dragPosition = nil }
+        )
     }
 
     /// Each name sits under its stop: the first starts at the left end, the last ends at the right one, any other is

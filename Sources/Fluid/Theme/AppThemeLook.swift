@@ -263,7 +263,9 @@ enum FluidTextRole {
         self == .sectionLabel ? .uppercase : nil
     }
 
-    var font: Font { .fluidSystem(size: self.size, weight: self.weight, design: self.design) }
+    var font: Font {
+        .fluidSystem(size: self.size, weight: self.weight, design: self.design)
+    }
 }
 
 extension View {

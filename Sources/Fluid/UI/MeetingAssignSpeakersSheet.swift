@@ -327,10 +327,12 @@ struct MeetingAssignSpeakersSheet: View {
                         .disabled(self.isSaving)
                 }
             } else if speaker.isLocalUser || targets.isEmpty {
-                Text(speaker.isLocalUser ? "Your microphone voice is kept separate" :
-                    (speaker.trackKind == .microphone ? "No other microphone speakers" : "No other meeting-audio speakers"))
-                    .fluidText(.label)
-                    .foregroundStyle(self.theme.look.tertiaryText)
+                Text(
+                    speaker.isLocalUser ? "Your microphone voice is kept separate" :
+                        (speaker.trackKind == .microphone ? "No other microphone speakers" : "No other meeting-audio speakers")
+                )
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.tertiaryText)
             }
         }
     }

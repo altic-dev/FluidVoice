@@ -39,7 +39,9 @@ struct ProviderDefaultButton: View {
 struct FluidGlassControlGroup<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
-    var body: some View { self.content() }
+    var body: some View {
+        self.content()
+    }
 }
 
 extension View {

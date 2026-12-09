@@ -267,7 +267,9 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
 
     @Published private(set) var listenerStatus: ListenerStatus = .starting
     private var shortcutEditor: (id: UUID, handle: (NSEvent) -> NSEvent?)?
-    private var isEditingShortcut: Bool { self.shortcutEditor != nil || (self.isShortcutCaptureActiveProvider?() ?? false) }
+    private var isEditingShortcut: Bool {
+        self.shortcutEditor != nil || (self.isShortcutCaptureActiveProvider?() ?? false)
+    }
 
     func setShortcutEditor(for id: UUID, handler: ((NSEvent) -> NSEvent?)?) {
         if let handler {

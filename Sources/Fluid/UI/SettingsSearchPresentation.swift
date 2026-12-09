@@ -164,7 +164,7 @@ extension View {
 }
 
 final class SettingsPersistentScroller: NSScroller {
-    // Pinned settings above the scroll view share its document column.
+    /// Pinned settings above the scroll view share its document column.
     static let gutterWidth = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
 
     override static var isCompatibleWithOverlayScrollers: Bool {
