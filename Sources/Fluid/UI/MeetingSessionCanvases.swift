@@ -792,6 +792,7 @@ struct MeetingResultCanvas: View {
                         id: String(describing: self.session.id),
                         enabled: self.isQuiescent,
                         editorFont: .system(.largeTitle, design: .serif).weight(.medium),
+                        menuAction: self.autoGenerateTitleAction,
                         onRename: self.onRenameSession
                     )
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
@@ -919,13 +920,8 @@ struct MeetingResultCanvas: View {
             .disabled(!hasText || self.documentSection != .transcript)
             Divider()
             self.renameMeetingAction
-            if let onAutoGenerateTitle {
-                Button(
-                    self.isGeneratingTitle ? "Generating title…" : "Auto-generate title",
-                    systemImage: "apple.intelligence",
-                    action: onAutoGenerateTitle
-                )
-                .disabled(!self.isQuiescent || self.isGeneratingTitle)
+            if let autoGenerateTitle = self.autoGenerateTitleAction {
+                autoGenerateTitle.button
             }
             Button("Redo transcript…", systemImage: "arrow.clockwise") {
                 self.retranscriptionLanguageCode = self.session.languageCode
@@ -952,6 +948,12 @@ struct MeetingResultCanvas: View {
         .meetingHoverFeedback()
         .help("More transcript actions")
         .accessibilityLabel("More transcript actions")
+    }
+
+    private var autoGenerateTitleAction: EditableTitleMenuAction? {
+        self.onAutoGenerateTitle.map {
+            .autoGenerateTitle(isGenerating: self.isGeneratingTitle, isEnabled: self.isQuiescent, action: $0)
+        }
     }
 
     private var renameMeetingAction: some View {

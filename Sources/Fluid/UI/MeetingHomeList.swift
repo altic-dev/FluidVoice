@@ -18,6 +18,18 @@ struct MeetingHomeActions {
     var autoGenerateTitle: ((MeetingSessionID) -> Void)? = nil
 }
 
+extension EditableTitleMenuAction {
+    /// Shown wherever Rename is offered for a finished meeting.
+    static func autoGenerateTitle(isGenerating: Bool, isEnabled: Bool, action: @escaping () -> Void) -> Self {
+        Self(
+            title: isGenerating ? "Generating title…" : "Auto-generate title",
+            systemImage: "apple.intelligence",
+            isEnabled: isEnabled && !isGenerating,
+            action: action
+        )
+    }
+}
+
 struct MeetingHomeList: View {
     let sessions: [MeetingSession]
     let historyErrorMessage: String?
@@ -214,7 +226,8 @@ struct MeetingHomeList: View {
             onSelect: { self.actions.openMeeting(session.id) },
             onRetry: { self.actions.retry(session.id) },
             onRename: { self.actions.rename(session.id, $0) },
-            onRecordAgain: { self.actions.recordAgain(session) }
+            onRecordAgain: { self.actions.recordAgain(session) },
+            autoGenerateTitle: self.autoGenerateTitleAction(for: session)
         )
         .contextMenu { self.contextMenu(for: session) }
         .overlay(alignment: .topTrailing) {
@@ -232,6 +245,14 @@ struct MeetingHomeList: View {
         }
     }
 
+    private func autoGenerateTitleAction(for session: MeetingSession) -> EditableTitleMenuAction? {
+        guard let autoGenerateTitle = self.actions.autoGenerateTitle, session.state == .completed else { return nil }
+        return .autoGenerateTitle(
+            isGenerating: self.titlesBeingGenerated.contains(session.id),
+            isEnabled: self.isQuiescent
+        ) { autoGenerateTitle(session.id) }
+    }
+
     @ViewBuilder
     private func contextMenu(for session: MeetingSession) -> some View {
         Button("Rename…", systemImage: "pencil") {
@@ -239,12 +260,8 @@ struct MeetingHomeList: View {
             self.renameSessionID = session.id
         }
         .disabled(!self.isQuiescent)
-        if let autoGenerateTitle = self.actions.autoGenerateTitle, session.state == .completed {
-            let isGenerating = self.titlesBeingGenerated.contains(session.id)
-            Button(isGenerating ? "Generating title…" : "Auto-generate title", systemImage: "apple.intelligence") {
-                autoGenerateTitle(session.id)
-            }
-            .disabled(!self.isQuiescent || isGenerating)
+        if let autoGenerateTitle = self.autoGenerateTitleAction(for: session) {
+            autoGenerateTitle.button
         }
         Divider()
         if session.hasRetryableAudio, session.state == .failed || session.state == .interrupted {
@@ -295,6 +312,7 @@ private struct MeetingHomeRow: View {
     let onRetry: () -> Void
     let onRename: (String) -> Void
     let onRecordAgain: () -> Void
+    var autoGenerateTitle: EditableTitleMenuAction? = nil
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
@@ -326,7 +344,13 @@ private struct MeetingHomeRow: View {
             .buttonStyle(.plain)
             // The button's label replaces its children's, so the notes icon is announced here.
             .accessibilityLabel("\(self.session.title), \(self.statusText), \(self.sourceName)\(self.session.notes != nil ? ", has notes" : "")")
-            .editableTitle(self.session.displayTitle, id: String(describing: self.session.id), enabled: self.isQuiescent, onRename: self.onRename)
+            .editableTitle(
+                self.session.displayTitle,
+                id: String(describing: self.session.id),
+                enabled: self.isQuiescent,
+                menuAction: self.autoGenerateTitle,
+                onRename: self.onRename
+            )
             if let actionLabel {
                 Button(actionLabel, action: self.performAction)
                     .buttonStyle(.borderless)
