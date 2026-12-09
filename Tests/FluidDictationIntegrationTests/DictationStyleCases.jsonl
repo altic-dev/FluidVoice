@@ -27,3 +27,5 @@
 {"expected": "- Meet at 9 a.m.\n- Pens, paper, etc.\n- And so on...", "input": "- Meet at 9 a.m.\n- Pens, paper, etc.\n- And so on...", "options": {"style": "formal"}, "source": "spec", "test": "formalAbbreviationsAndEllipsisKeepTheirDots"}
 {"expected": "Quick update:\n- the build is green\n- we ship Monday\n\nLet me know", "input": "Quick update:\n- the build is green.\n- we ship Monday.\n\nLet me know.", "options": {"style": "casual"}, "source": "spec", "test": "casualListItemsAndFinalPeriod"}
 {"expected": "1. book the hotel\n2. rent a car", "input": "1. Book the hotel.\n2. Rent a car.", "options": {"style": "veryCasual"}, "source": "spec", "test": "veryCasualListKeepsNumbers"}
+{"expected":"download 5GB at 10 MB/s or 80 Mb/s","input":"Download 5GB at 10 MB/s or 80 Mb/s.","options":{"style":"veryCasual"},"source":"spec","test":"veryCasualKeepsCompoundDataUnits"}
+{"expected":"copied 1.5MiB/s and 0.8B","input":"Copied 1.5MiB/s and 0.8B.","options":{"style":"veryCasual"},"source":"spec","test":"veryCasualKeepsDecimalUnitsAndMagnitudes"}

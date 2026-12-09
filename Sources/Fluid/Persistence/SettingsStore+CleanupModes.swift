@@ -103,9 +103,7 @@ nonisolated enum DictationTextStyle: String, Codable, CaseIterable, Identifiable
     private static func veryCasualToken(_ token: String, lineStart: Bool) -> String {
         let isAddress = token.contains("://") || token.contains("@") || token.hasPrefix("/") || token.hasPrefix("www.")
         if isAddress { return token }
-        var characters = Self.caseSensitiveUnits.contains(token.trimmingCharacters(in: .punctuationCharacters))
-            ? Array(token)
-            : Array(token.lowercased())
+        var characters = Array(Self.hasCaseSensitiveUnit(token) ? token : token.lowercased())
         if token.range(of: #"^[0-9]+(?:\.[0-9]+)?[BM][.,!?;:…]*$"#, options: .regularExpression) != nil,
            let index = characters.firstIndex(where: { $0 == "b" || $0 == "m" })
         {
@@ -130,6 +128,13 @@ nonisolated enum DictationTextStyle: String, Codable, CaseIterable, Identifiable
             }
         }
         return String(kept)
+    }
+
+    private static func hasCaseSensitiveUnit(_ token: String) -> Bool {
+        let value = token.trimmingCharacters(in: .punctuationCharacters)
+        let unit = value.drop(while: { $0.isNumber || $0 == "." })
+        let baseUnit = unit.hasSuffix("/s") ? unit.dropLast(2) : unit
+        return Self.caseSensitiveUnits.contains(String(baseUnit))
     }
 }
 
