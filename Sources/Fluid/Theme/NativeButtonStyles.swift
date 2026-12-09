@@ -47,20 +47,6 @@ enum FluidButtonSize: Equatable {
 }
 
 extension View {
-    func fluidControlSurface(
-        isSelected: Bool,
-        isHovered: Bool,
-        tone: Color,
-        cornerRadius: CGFloat
-    ) -> some View {
-        self.modifier(FluidControlSurfaceModifier(
-            isSelected: isSelected,
-            isHovered: isHovered,
-            tone: tone,
-            cornerRadius: cornerRadius
-        ))
-    }
-
     @ViewBuilder
     func fluidButton(
         _ role: FluidButtonRole,
@@ -100,175 +86,21 @@ extension View {
     }
 }
 
-private struct FluidControlSurfaceModifier: ViewModifier {
-    @Environment(\.theme) private var theme
-    let isSelected: Bool
-    let isHovered: Bool
-    let tone: Color
-    let cornerRadius: CGFloat
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: self.cornerRadius, style: .continuous)
-        let fillOpacity = self.isSelected ? 0.96 : (self.isHovered ? 0.42 : 0)
-        let shineOpacity = self.isSelected ? 0.14 : (self.isHovered ? 0.07 : 0)
-        let strokeColor = self.isSelected
-            ? self.tone.opacity(0.24)
-            : (self.isHovered ? self.theme.palette.cardBorder.opacity(0.28) : .clear)
-
-        content
-            .background(
-                shape
-                    .fill(self.theme.palette.cardBackground.opacity(fillOpacity))
-                    .overlay(
-                        LinearGradient(
-                            colors: [.white.opacity(shineOpacity), .clear],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                        .clipShape(shape)
-                    )
-                    .overlay(shape.stroke(strokeColor, lineWidth: 1))
-                    .shadow(
-                        color: .black.opacity(self.isSelected ? 0.16 : (self.isHovered ? 0.08 : 0)),
-                        radius: self.isSelected || self.isHovered ? 5 : 0,
-                        y: self.isSelected || self.isHovered ? 1 : 0
-                    )
-            )
-            .scaleEffect(self.isHovered && !self.isSelected ? FluidInteractionVisuals.hoverScale : 1)
-            .animation(FluidInteractionVisuals.hoverAnimation, value: self.isSelected)
-            .animation(FluidInteractionVisuals.hoverAnimation, value: self.isHovered)
-    }
-}
-
-// MARK: - Primary (Prominent) Button
-
 struct GlassButtonStyle: ButtonStyle {
     var height: CGFloat? = nil
 
     func makeBody(configuration: Configuration) -> some View {
-        GlassButton(configuration: configuration, height: self.height)
-    }
-
-    private struct GlassButton: View {
-        @Environment(\.theme) private var theme
-        @State private var isHovered = false
-        let configuration: ButtonStyle.Configuration
-        let height: CGFloat?
-
-        private var shape: RoundedRectangle {
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-        }
-
-        var body: some View {
-            self.configuration.label
-                .fontWeight(.semibold)
-                .padding(.horizontal, self.theme.metrics.spacing.lg)
-                .padding(.vertical, self.theme.metrics.spacing.sm)
-                .frame(height: self.height ?? 36)
-                .contentShape(self.shape)
-                .foregroundStyle(self.theme.palette.primaryText)
-                .background(self.theme.materials.card, in: self.shape)
-                .background(
-                    self.shape
-                        .fill(self.theme.palette.cardBackground)
-                        .overlay(
-                            self.shape.stroke(
-                                self.theme.palette.cardBorder.opacity(self.isHovered ? 0.45 : 0.25),
-                                lineWidth: 1
-                            )
-                        )
-                )
-                .overlay(
-                    self.shape
-                        .stroke(self.theme.palette.accent.opacity(self.isHovered ? 0.25 : 0.1), lineWidth: 1)
-                        .blendMode(.plusLighter)
-                )
-                .shadow(
-                    color: self.theme.palette.cardBorder.opacity(self.isHovered ? 0.45 : 0.22),
-                    radius: self.isHovered ? self.theme.metrics.cardShadow.radius : max(self.theme.metrics.cardShadow.radius - 3, 2),
-                    x: 0,
-                    y: self.isHovered ? self.theme.metrics.cardShadow.y : self.theme.metrics.cardShadow.y - 2
-                )
-                .scaleEffect(FluidInteractionVisuals.scale(isPressed: self.configuration.isPressed, isHovered: self.isHovered))
-                .animation(FluidInteractionVisuals.hoverAnimation, value: self.isHovered)
-                .animation(FluidInteractionVisuals.pressedAnimation, value: self.configuration.isPressed)
-                .onHover { self.isHovered = $0 }
-        }
+        FluidActionStyle(minimumHeight: self.height).makeBody(configuration: configuration)
     }
 }
 
-// MARK: - Primary Accent Button
-
 struct PremiumButtonStyle: ButtonStyle {
     var isRecording: Bool = false
-    var height: CGFloat = 44
+    var height: CGFloat = FluidButtonSize.large.controlHeight
 
     func makeBody(configuration: Configuration) -> some View {
-        PrimaryButton(configuration: configuration, isRecording: self.isRecording, height: self.height)
-    }
-
-    private struct PrimaryButton: View {
-        @Environment(\.theme) private var theme
-        @State private var isHovered = false
-        let configuration: ButtonStyle.Configuration
-        let isRecording: Bool
-        let height: CGFloat
-
-        private var shape: RoundedRectangle {
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.lg, style: .continuous)
-        }
-
-        private var baseGradient: LinearGradient {
-            if self.isRecording {
-                return LinearGradient(
-                    colors: [
-                        Color(nsColor: .systemRed),
-                        Color(nsColor: .systemRed).opacity(0.8),
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            }
-
-            return LinearGradient(
-                colors: [
-                    self.theme.palette.accent.opacity(0.95),
-                    self.theme.palette.accent.opacity(0.75),
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        }
-
-        var body: some View {
-            self.configuration.label
-                .fontWeight(.semibold)
-                .frame(maxWidth: .infinity)
-                .frame(height: self.height)
-                .contentShape(self.shape)
-                .foregroundStyle(self.isRecording ? Color.white : self.theme.palette.primaryText)
-                .background(
-                    self.shape
-                        .fill(self.baseGradient)
-                        .overlay(
-                            self.shape.stroke(
-                                Color.white.opacity(self.isHovered ? 0.35 : 0.2),
-                                lineWidth: 1
-                            )
-                        )
-                )
-                .shadow(
-                    color: (self.isRecording ? Color(nsColor: .systemRed) : self.theme.palette.accent)
-                        .opacity(self.isHovered ? 0.45 : 0.25),
-                    radius: self.isHovered ? self.theme.metrics.elevatedCardShadow.radius : max(self.theme.metrics.cardShadow.radius - 2, 2),
-                    x: 0,
-                    y: self.isHovered ? self.theme.metrics.elevatedCardShadow.y : self.theme.metrics.cardShadow.y
-                )
-                .scaleEffect(FluidInteractionVisuals.scale(isPressed: self.configuration.isPressed, isHovered: self.isHovered))
-                .animation(FluidInteractionVisuals.hoverAnimation, value: self.isHovered)
-                .animation(FluidInteractionVisuals.pressedAnimation, value: self.configuration.isPressed)
-                .onHover { self.isHovered = $0 }
-        }
+        FluidActionStyle(role: .primary, size: .large, minimumHeight: self.height, fillsWidth: true, tone: self.isRecording ? .red : nil)
+            .makeBody(configuration: configuration)
     }
 }
 
@@ -285,7 +117,6 @@ struct SecondaryButtonStyle: ButtonStyle {
 // MARK: - Compact Button
 
 struct CompactButtonStyle: ButtonStyle {
-    @Environment(\.theme) private var theme
     var isReady: Bool = false
     var foreground: Color? = nil
     var borderColor: Color? = nil
@@ -296,7 +127,7 @@ struct CompactButtonStyle: ButtonStyle {
         FluidOutlinedButtonStyle(
             height: self.height,
             foreground: self.foreground,
-            borderColor: self.borderColor ?? (self.isReady ? self.theme.palette.accent : nil)
+            emphasized: self.isReady || self.borderColor != nil
         )
         .makeBody(configuration: configuration)
     }
@@ -309,99 +140,13 @@ struct AccentButtonStyle: ButtonStyle {
     var tone: Color? = nil
 
     func makeBody(configuration: Configuration) -> some View {
-        AccentButton(configuration: configuration, compact: self.compact, tone: self.tone)
-    }
-
-    private struct AccentButton: View {
-        @Environment(\.theme) private var theme
-        @State private var isHovered = false
-        let configuration: ButtonStyle.Configuration
-        let compact: Bool
-        let tone: Color?
-
-        private var shape: RoundedRectangle {
-            RoundedRectangle(cornerRadius: self.compact ? 8 : self.theme.metrics.corners.md, style: .continuous)
-        }
-
-        var body: some View {
-            let tone = self.tone ?? self.theme.palette.accent
-            self.configuration.label
-                .fontWeight(.semibold)
-                .padding(.horizontal, self.compact ? 12 : self.theme.metrics.spacing.lg)
-                .padding(.vertical, self.compact ? 8 : self.theme.metrics.spacing.md)
-                .frame(minHeight: self.compact ? 32 : 36)
-                .contentShape(self.shape)
-                .foregroundStyle(Color.white)
-                .background(
-                    self.shape
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    tone,
-                                    tone.opacity(0.85),
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                )
-                .overlay(
-                    self.shape
-                        .stroke(Color.white.opacity(self.isHovered ? 0.3 : 0.15), lineWidth: 1)
-                )
-                .shadow(
-                    color: tone.opacity(self.isHovered ? 0.5 : 0.3),
-                    radius: self.isHovered ? 6 : 4,
-                    x: 0,
-                    y: self.isHovered ? 3 : 2
-                )
-                .scaleEffect(FluidInteractionVisuals.scale(isPressed: self.configuration.isPressed, isHovered: self.isHovered))
-                .animation(FluidInteractionVisuals.hoverAnimation, value: self.isHovered)
-                .animation(FluidInteractionVisuals.pressedAnimation, value: self.configuration.isPressed)
-                .onHover { self.isHovered = $0 }
-        }
+        FluidActionStyle(role: .primary, size: self.compact ? .regular : .large, tone: self.tone).makeBody(configuration: configuration)
     }
 }
 
-// MARK: - Inline Button
-
 struct InlineButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        InlineButton(configuration: configuration)
-    }
-
-    private struct InlineButton: View {
-        @Environment(\.theme) private var theme
-        @State private var isHovered = false
-        let configuration: ButtonStyle.Configuration
-
-        private var shape: Capsule {
-            Capsule()
-        }
-
-        var body: some View {
-            self.configuration.label
-                .font(.fluidSystem(.caption))
-                .fontWeight(.medium)
-                .padding(.horizontal, self.theme.metrics.spacing.md)
-                .padding(.vertical, self.theme.metrics.spacing.xs)
-                .contentShape(self.shape)
-                .foregroundStyle(Color.white)
-                .background(
-                    self.shape
-                        .fill(self.theme.palette.accent.opacity(self.isHovered ? 0.9 : 0.8))
-                )
-                .shadow(
-                    color: self.theme.palette.accent.opacity(self.isHovered ? 0.45 : 0.25),
-                    radius: self.isHovered ? 6 : 3,
-                    x: 0,
-                    y: self.isHovered ? 3 : 1
-                )
-                .scaleEffect(FluidInteractionVisuals.scale(isPressed: self.configuration.isPressed, isHovered: self.isHovered))
-                .animation(FluidInteractionVisuals.hoverAnimation, value: self.isHovered)
-                .animation(FluidInteractionVisuals.pressedAnimation, value: self.configuration.isPressed)
-                .onHover { self.isHovered = $0 }
-        }
+        FluidActionStyle(quiet: true).makeBody(configuration: configuration)
     }
 }
 
@@ -409,8 +154,17 @@ struct InlineButtonStyle: ButtonStyle {
 
 extension View {
     func fluidSwitch() -> some View {
-        self.toggleStyle(.switch)
+        self.modifier(FluidSwitchAppearance())
+    }
+}
+
+private struct FluidSwitchAppearance: ViewModifier {
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        content.toggleStyle(.switch)
             .controlSize(.small)
+            .tint(self.theme.look.switchOn)
     }
 }
 
@@ -432,7 +186,6 @@ struct GlassToggleStyle: ToggleStyle {
 
                 Toggle("", isOn: self.configuration.$isOn)
                     .fluidSwitch()
-                    .tint(self.theme.palette.accent)
                     .labelsHidden()
             }
         }
@@ -453,9 +206,9 @@ struct FormRowStyle: ViewModifier {
             .padding(.vertical, row.verticalPadding)
             .background(
                 shape
-                    .fill(self.theme.materials.formRow.opacity(row.materialOpacity))
+                    .fill(self.theme.look.card.top)
                     .overlay(
-                        shape.stroke(self.theme.palette.cardBorder.opacity(row.borderOpacity), lineWidth: 1)
+                        shape.stroke(self.theme.look.edge, lineWidth: 1)
                     )
             )
     }
@@ -543,56 +296,6 @@ struct SquareIconButtonStyle: ButtonStyle {
     var borderColor: Color? = nil
 
     func makeBody(configuration: Configuration) -> some View {
-        SquareIconButton(
-            configuration: configuration,
-            foreground: self.foreground,
-            borderColor: self.borderColor
-        )
-    }
-
-    private struct SquareIconButton: View {
-        @Environment(\.theme) private var theme
-        @State private var isHovered = false
-        let configuration: ButtonStyle.Configuration
-        let foreground: Color?
-        let borderColor: Color?
-
-        private var shape: RoundedRectangle {
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm, style: .continuous)
-        }
-
-        var body: some View {
-            let border = self.borderColor ?? self.theme.palette.cardBorder
-            let borderOpacity = self.borderColor == nil
-                ? (self.isHovered ? 0.8 : 0.6)
-                : (self.isHovered ? 0.84 : 0.68)
-            let foregroundColor = self.foreground ?? self.theme.palette.primaryText
-
-            self.configuration.label
-                .frame(minWidth: 24, minHeight: 24)
-                .contentShape(self.shape)
-                .foregroundStyle(foregroundColor)
-                .background(self.theme.materials.card, in: self.shape)
-                .background(
-                    self.shape
-                        .fill(self.theme.palette.cardBackground)
-                        .overlay(
-                            self.shape.stroke(
-                                border.opacity(borderOpacity),
-                                lineWidth: 1
-                            )
-                        )
-                )
-                .shadow(
-                    color: border.opacity(self.isHovered ? 0.18 : 0.06),
-                    radius: self.isHovered ? 4 : 1.5,
-                    x: 0,
-                    y: self.isHovered ? 1 : 0.5
-                )
-                .scaleEffect(FluidInteractionVisuals.scale(isPressed: self.configuration.isPressed, isHovered: self.isHovered))
-                .animation(FluidInteractionVisuals.hoverAnimation, value: self.isHovered)
-                .animation(FluidInteractionVisuals.pressedAnimation, value: self.configuration.isPressed)
-                .onHover { self.isHovered = $0 }
-        }
+        FluidActionStyle(minimumHeight: 24, circular: true, emphasized: self.borderColor != nil, tone: self.foreground).makeBody(configuration: configuration)
     }
 }

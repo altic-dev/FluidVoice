@@ -3226,7 +3226,7 @@ final class OverlayFailureStateTests: XCTestCase {
             for: AIProcessingError.missingAPIKey(provider: "OpenAI")
         )
 
-        XCTAssertEqual(message, "API key not set for OpenAI. Open AI Settings to configure a provider.")
+        XCTAssertEqual(message, "API key not set for OpenAI. Open Cloud AI Providers in Speech & AI.")
     }
 
     func testCustomNonRetryableMessage() {

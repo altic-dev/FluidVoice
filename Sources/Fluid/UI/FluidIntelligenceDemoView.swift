@@ -23,8 +23,10 @@ struct FluidIntelligenceDemoView: View {
     @State private var result = ""
     @State private var error = ""
 
+    /// One thing Fluid Intelligence does: its name, what it does in a line, and a sample.
     private struct Example {
         let title: String
+        let summary: String
         let spoken: String
         let expected: String
     }
@@ -32,97 +34,92 @@ struct FluidIntelligenceDemoView: View {
     private static let examples: [Example] = {
         let practice = OnboardingPolishPractice.examples
         return [
-            Example(title: "Corrections", spoken: practice[0].spoken, expected: practice[0].expected),
-            Example(title: "Lists", spoken: practice[1].spoken, expected: practice[1].expected),
-            Example(title: "Paragraphs", spoken: practice[2].spoken, expected: practice[2].expected),
             Example(
-                title: "Emails",
-                spoken: "Hi Maya, thanks for the update. Could you send the revised plan by Friday? Thanks, Alex.",
-                expected: "Hi Maya,\n\nThanks for the update. Could you send the revised plan by Friday?\n\nThanks,\nAlex"
+                title: "Corrections",
+                summary: "Keeps the fix when you change your mind",
+                spoken: practice[0].spoken,
+                expected: practice[0].expected
+            ),
+            Example(title: "Lists", summary: "Turns spoken items into a list", spoken: practice[1].spoken, expected: practice[1].expected),
+            Example(
+                title: "Paragraphs",
+                summary: "Splits long thoughts into paragraphs",
+                spoken: practice[2].spoken,
+                expected: practice[2].expected
             ),
             Example(
                 title: "Repetitions",
+                summary: "Drops repeats and filler words",
                 spoken: "I think we should, we should review the plan tomorrow, um, before the meeting.",
                 expected: "I think we should review the plan tomorrow before the meeting."
             ),
         ]
     }()
 
+    private static let listWidth: CGFloat = 250
+
     private var busy: Bool {
         self.asr.isRunningOrStarting || self.overlay.isProcessing || self.sandbox.isProcessing || self.runningSample || self.stoppingVoice
     }
 
+    private var canUseVoice: Bool {
+        self.asr.isAsrReady && self.asr.micStatus == .authorized
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("Fluid Intelligence", systemImage: "sparkles").font(self.theme.typography.captionStrong).foregroundStyle(self.theme.palette.accent)
-                    Text("Your words, ready to use.").font(.fluidSystem(size: 30, weight: .regular, design: .serif))
-                }
-                Spacer()
+        VStack(spacing: 0) {
+            HStack(alignment: .center) {
+                Text("What Fluid Intelligence can do")
+                    .fluidText(.sheetTitle)
+                    .foregroundStyle(self.theme.look.text)
+                Spacer(minLength: self.theme.metrics.spacing.md)
                 Button { self.dismiss() } label: {
-                    Image(systemName: "xmark").frame(width: 32, height: 32).contentShape(Rectangle())
+                    Image(systemName: "xmark").frame(width: 28, height: 28).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).disabled(self.busy).accessibilityLabel("Close demo")
+                .fluidGlassAction(circular: true, quiet: true)
+                .keyboardShortcut(.cancelAction)
+                .disabled(self.busy)
+                .accessibilityLabel("Close")
             }
-            Picker("Example", selection: self.$selected) {
-                ForEach(Self.examples.indices, id: \.self) { index in Text(Self.examples[index].title).tag(index) }
-            }
-            .pickerStyle(.segmented).disabled(self.busy)
-            FluidScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    self.textPanel("You say", text: Self.examples[self.selected].spoken, accented: false)
-                    self.textPanel(self.result.isEmpty ? "Example result" : "Your result", text: self.result.isEmpty ? Self.examples[self.selected].expected : self.result, accented: true)
-                    Text("Illustrative examples. Run one to see your model’s actual output.")
-                        .font(self.theme.typography.caption).foregroundStyle(.secondary)
-                    if !self.error.isEmpty { Text(self.error).font(self.theme.typography.bodySmall).foregroundStyle(.red) }
-                }
-                .id(self.selected)
-            }
-            if self.busy {
-                Label(self.asr.isRunning ? "Listening — stop when you’re finished" : "Preparing your result…", systemImage: self.asr.isRunning ? "waveform" : "sparkles")
-                    .font(self.theme.typography.bodySmall)
-            }
-            FluidGlassControlGroup {
-                HStack(spacing: 12) {
-                    Button("Not now") { self.dismiss() }.fluidGlassAction().disabled(self.busy).keyboardShortcut(.cancelAction)
-                    Spacer()
-                    if self.checking {
-                        ProgressView("Checking model…").controlSize(.small)
-                    } else if let modelID {
-                        Button("Try example") { self.tryExample(modelID: modelID) }.fluidGlassAction().disabled(self.busy)
-                        Button(self.asr.isRunning ? "Stop and polish" : "Try with your voice", systemImage: self.asr.isRunning ? "stop.fill" : "mic") {
-                            if self.asr.isRunning {
-                                self.stoppingVoice = true
-                                Task {
-                                    await self.onStop()
-                                    self.stoppingVoice = false
-                                }
-                            } else {
-                                self.activateSandbox(modelID: modelID)
-                                self.onStart()
-                            }
+            .padding(.horizontal, self.theme.metrics.spacing.xl)
+            .padding(.vertical, self.theme.metrics.spacing.md)
+            FluidHairline()
+            HStack(spacing: 0) {
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Self.examples.indices, id: \.self) { index in
+                            self.exampleRow(index)
                         }
-                        .fluidGlassAction(prominent: true)
-                        .disabled(
-                            self.runningSample || self.stoppingVoice || self.overlay.isProcessing || self.sandbox.isProcessing || self.asr.isStarting || !self.asr.isAsrReady || self.asr
-                                .micStatus != .authorized
-                        )
-                    } else {
-                        Button("Set up Fluid Intelligence", action: self.onSetup).fluidGlassAction(prominent: true)
                     }
                 }
+                .frame(width: Self.listWidth)
+                FluidHairline(axis: .vertical)
+                FluidScrollView {
+                    self.detail
+                        .id(self.selected)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(self.theme.metrics.spacing.xl)
+                }
             }
-            Text(self.modelID == nil ? "A local Fluid Intelligence model is needed to try these examples." : "Practice stays here. Nothing is typed into another app or saved to history.")
-                .font(self.theme.typography.caption).foregroundStyle(.secondary)
-            if self.modelID != nil, !self.asr.isAsrReady || self.asr.micStatus != .authorized {
-                Text("Voice practice needs a ready Voice Engine model and microphone access. You can still try the written examples.")
-                    .font(self.theme.typography.caption).foregroundStyle(.secondary)
+            .frame(maxHeight: .infinity)
+            FluidHairline()
+            HStack(spacing: self.theme.metrics.spacing.sm) {
+                Text(self.footerNote)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.tertiaryText)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: self.theme.metrics.spacing.md)
+                self.actions
             }
+            .padding(.horizontal, self.theme.metrics.spacing.xl)
+            .padding(.top, self.theme.metrics.spacing.md)
+            .padding(.bottom, self.theme.metrics.spacing.lg)
         }
-        .padding(28)
-        .frame(width: 740, height: 620)
-        .background(self.theme.palette.contentBackground)
+        .frame(width: 760, height: 560)
+        .background(self.theme.look.sheet)
+        .fluidOpensWithoutFocus()
+        .tint(self.theme.look.text)
         .interactiveDismissDisabled(self.busy)
         .task {
             let model = PrivateAIIntegrationService.selectedModel
@@ -149,13 +146,101 @@ struct FluidIntelligenceDemoView: View {
         }
     }
 
-    private func textPanel(_ title: String, text: String, accented: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(self.theme.typography.captionStrong).foregroundStyle(accented ? self.theme.palette.accent : self.theme.palette.secondaryText)
-            Text(text).font(self.theme.typography.body).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+    private func exampleRow(_ index: Int) -> some View {
+        let example = Self.examples[index]
+        return Button { self.selected = index } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(example.title)
+                    .fluidText(.rowTitle)
+                    .foregroundStyle(self.theme.look.text)
+                Text(example.summary)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, self.theme.metrics.spacing.xl)
+            .padding(.vertical, self.theme.metrics.spacing.md)
         }
-        .padding(18).frame(maxWidth: .infinity, alignment: .leading)
-        .background(accented ? self.theme.palette.accent.opacity(0.07) : self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 16))
+        .fluidSelectableRow(isSelected: self.selected == index)
+        .disabled(self.busy)
+        .accessibilityAddTraits(self.selected == index ? .isSelected : [])
+    }
+
+    private var detail: some View {
+        let example = Self.examples[self.selected]
+        return VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                Text("You say")
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.tertiaryText)
+                Text("“\(example.spoken)”")
+                    .fluidText(.body)
+                    .foregroundStyle(self.theme.look.secondaryText)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(self.theme.metrics.spacing.lg)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(self.theme.look.quietFill, in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous))
+            }
+            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                Text(self.result.isEmpty ? "Example result" : "Your result")
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.tertiaryText)
+                FluidSurfaceCard(padding: self.theme.metrics.spacing.lg) {
+                    Text(self.result.isEmpty ? example.expected : self.result)
+                        .fluidText(.body)
+                        .foregroundStyle(self.theme.look.text)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            if !self.error.isEmpty {
+                Label(self.error, systemImage: "exclamationmark.circle")
+                    .fluidText(.body)
+                    .foregroundStyle(self.theme.look.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// One line that answers what the user wonders right now: what is happening, or what is missing.
+    private var footerNote: String {
+        if self.asr.isRunning { return "Listening. Stop when you’re finished." }
+        if self.busy { return "Writing your result…" }
+        if self.checking { return "Checking for the model…" }
+        if self.modelID == nil { return "Needs the Fluid Intelligence model on this Mac." }
+        if !self.canUseVoice { return "Voice needs a speech model and microphone access." }
+        return "Nothing is typed into other apps or saved."
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if self.checking {
+            ProgressView().controlSize(.small)
+        } else if let modelID {
+            Button("Run this example") { self.tryExample(modelID: modelID) }
+                .fluidGlassAction()
+                .disabled(self.busy)
+            Button(self.asr.isRunning ? "Stop and polish" : "Try with your voice", systemImage: self.asr.isRunning ? "stop.fill" : "mic") {
+                if self.asr.isRunning {
+                    self.stoppingVoice = true
+                    Task {
+                        await self.onStop()
+                        self.stoppingVoice = false
+                    }
+                } else {
+                    self.activateSandbox(modelID: modelID)
+                    self.onStart()
+                }
+            }
+            .fluidGlassAction(prominent: true)
+            .disabled(
+                self.runningSample || self.stoppingVoice || self.overlay.isProcessing || self.sandbox.isProcessing || self.asr.isStarting || !self.canUseVoice
+            )
+        } else {
+            Button("Set up Fluid Intelligence", action: self.onSetup).fluidGlassAction(prominent: true)
+        }
     }
 
     private func activateSandbox(modelID: String) {

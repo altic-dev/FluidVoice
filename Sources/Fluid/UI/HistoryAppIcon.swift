@@ -1,10 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// Small presentation cache shared by history rows; no application lookup during rendering.
+/// Small presentation cache shared by app icons on History and Cleanup Styles; no application lookup during rendering.
+/// Apps are found by name (History keeps names) or by bundle ID (cleanup modes keep IDs).
 @MainActor
-private final class HistoryAppIconCache {
-    static let shared = HistoryAppIconCache()
+private final class AppIconCache {
+    static let shared = AppIconCache()
 
     private final class Result {
         let image: NSImage?
@@ -20,20 +21,53 @@ private final class HistoryAppIconCache {
         self.cache.countLimit = 48
     }
 
-    func icon(for name: String) async -> NSImage? {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return nil }
-        if let result = self.cache.object(forKey: name as NSString) { return result.image }
-        if let task = self.pending[name] { return await task.value }
+    nonisolated enum Lookup {
+        case name(String)
+        case bundleID(String)
+
+        var key: String {
+            switch self {
+            case let .name(name): name.trimmingCharacters(in: .whitespacesAndNewlines)
+            case let .bundleID(id): "bundle:" + id.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+
+        var isEmpty: Bool {
+            switch self {
+            case let .name(value), let .bundleID(value): value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+        }
+
+        func path() -> String? {
+            switch self {
+            case let .name(name):
+                NSWorkspace.shared.fullPath(forApplication: name.trimmingCharacters(in: .whitespacesAndNewlines))
+            case let .bundleID(id):
+                NSWorkspace.shared.urlForApplication(withBundleIdentifier: id.trimmingCharacters(in: .whitespacesAndNewlines))?.path
+            }
+        }
+    }
+
+    /// The icon already looked up: `nil` when it has not been looked up yet, `.some(nil)` when the app has no icon.
+    func cachedIcon(for lookup: Lookup) -> NSImage?? {
+        guard !lookup.isEmpty else { return .some(nil) }
+        return self.cache.object(forKey: lookup.key as NSString).map(\.image)
+    }
+
+    func icon(for lookup: Lookup) async -> NSImage? {
+        guard !lookup.isEmpty else { return nil }
+        let key = lookup.key
+        if let result = self.cache.object(forKey: key as NSString) { return result.image }
+        if let task = self.pending[key] { return await task.value }
         guard self.pending.count < 48 else { return nil }
         let task = Task.detached(priority: .utility) { () -> NSImage? in
-            guard let path = NSWorkspace.shared.fullPath(forApplication: name) else { return nil }
+            guard let path = lookup.path() else { return nil }
             return NSWorkspace.shared.icon(forFile: path)
         }
-        self.pending[name] = task
+        self.pending[key] = task
         let image = await task.value
-        self.cache.setObject(Result(image), forKey: name as NSString)
-        self.pending[name] = nil
+        self.cache.setObject(Result(image), forKey: key as NSString)
+        self.pending[key] = nil
         return image
     }
 }
@@ -41,6 +75,13 @@ private final class HistoryAppIconCache {
 struct HistoryAppIcon: View {
     let appName: String
     @State private var image: NSImage?
+
+    /// Starts from the cached icon, so a row scrolling into view draws once instead of drawing a
+    /// placeholder and then the icon a moment later.
+    init(appName: String) {
+        self.appName = appName
+        self._image = State(initialValue: AppIconCache.shared.cachedIcon(for: .name(appName)) ?? nil)
+    }
 
     var body: some View {
         Group {
@@ -54,8 +95,47 @@ struct HistoryAppIcon: View {
         .accessibilityLabel(self.appName.isEmpty ? "Unknown app" : self.appName)
         .help(self.appName.isEmpty ? "Unknown app" : self.appName)
         .task(id: self.appName) {
+            if let cached = AppIconCache.shared.cachedIcon(for: .name(self.appName)) {
+                if self.image !== cached { self.image = cached }
+                return
+            }
             self.image = nil
-            let image = await HistoryAppIconCache.shared.icon(for: self.appName)
+            let image = await AppIconCache.shared.icon(for: .name(self.appName))
+            guard !Task.isCancelled else { return }
+            self.image = image
+        }
+    }
+}
+
+/// An app's own icon, found by bundle ID, at any size.
+struct AppBundleIcon: View {
+    let bundleID: String
+    let size: CGFloat
+    @State private var image: NSImage?
+
+    init(bundleID: String, size: CGFloat) {
+        self.bundleID = bundleID
+        self.size = size
+        self._image = State(initialValue: AppIconCache.shared.cachedIcon(for: .bundleID(bundleID)) ?? nil)
+    }
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().scaledToFit()
+            } else {
+                Image(systemName: "app").resizable().scaledToFit().foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: self.size, height: self.size)
+        .accessibilityHidden(true)
+        .task(id: self.bundleID) {
+            if let cached = AppIconCache.shared.cachedIcon(for: .bundleID(self.bundleID)) {
+                if self.image !== cached { self.image = cached }
+                return
+            }
+            self.image = nil
+            let image = await AppIconCache.shared.icon(for: .bundleID(self.bundleID))
             guard !Task.isCancelled else { return }
             self.image = image
         }

@@ -102,7 +102,7 @@ nonisolated enum MeetingCalendarEventMatcher {
         return top.count == 1 ? top[0] : nil
     }
 
-    private static func isJoined(_ event: MeetingCalendarEvent, call: MeetingCallLink) -> Bool {
+    static func isJoined(_ event: MeetingCalendarEvent, call: MeetingCallLink) -> Bool {
         let links = (event.callLinks ?? []).filter { $0.service == call.service }
         guard let room = call.room else { return !links.isEmpty }
         return links.contains { $0.room == room }

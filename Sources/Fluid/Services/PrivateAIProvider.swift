@@ -153,6 +153,8 @@ struct PrivateAIRegisteredModel: Codable, Hashable, Identifiable {
     var recommendedMemoryGB: Int?
     var artifact: PrivateAIModelArtifact
     var presentation: PrivateAIModelPresentation?
+    /// Language codes the model is trained for, from the model registry; empty when it lists none.
+    var supportedLanguageIDs: [String] = []
 
     var canDownload: Bool {
         self.artifact.downloadURL != nil && self.artifact.sha256?.isEmpty == false
@@ -267,6 +269,10 @@ protocol PrivateAIIntegrationProviding: Sendable {
     /// True when the model was trained to read the text before the cursor
     /// and on screen, so dictation only captures them for that model.
     func readsDictationContext(model: String) -> Bool
+    /// Whether the model's installed copy writes a dictation up as an email (greeting, paragraphs, sign-off).
+    func writesEmail(model: String) -> Bool
+    /// Whether the model's current release brings email writing, installed or not.
+    func offersEmail(model: String) -> Bool
     func status(for runtime: PrivateAIIntegrationService.RuntimeConfiguration) async -> PrivateAIStatus
     func loadedModelState() async -> PrivateAIIntegrationService.LoadedModelState?
     func residencySnapshot() async throws -> MeetingResidentModel?
@@ -324,6 +330,14 @@ extension PrivateAIIntegrationProviding {
     func restoreResidency(_: MeetingResidentModel) async throws {}
 
     func readsDictationContext(model _: String) -> Bool {
+        false
+    }
+
+    func writesEmail(model _: String) -> Bool {
+        false
+    }
+
+    func offersEmail(model _: String) -> Bool {
         false
     }
 

@@ -1,6 +1,8 @@
 import SwiftUI
 
-/// Owns its pointer state. Hover never invalidates the parent or any Swift Charts view.
+/// Owns its pointer state. Hover never invalidates the parent or any Swift Charts view. One hover
+/// region covers the whole grid and works out the square under the pointer, so scrolling past the
+/// grid hit-tests one region instead of one per day.
 struct StatsHeatmapView: View {
     let period: StatsActivityPeriod
     private let labels: [Date: DayLabels]
@@ -35,33 +37,33 @@ struct StatsHeatmapView: View {
         let calendar = Calendar.current
         let columns = period.weeks
         return HStack(alignment: .top, spacing: 6) {
-            VStack(spacing: 4) {
-                Color.clear.frame(height: 16)
+            VStack(spacing: Self.gap) {
+                Color.clear.frame(height: Self.cellHeight)
                 ForEach(0..<7) { row in
                     Text(row.isMultiple(of: 2) ? calendar.shortWeekdaySymbols[(calendar.firstWeekday - 1 + row) % 7] : "")
-                        .font(self.theme.typography.captionSmall)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 30, height: 16)
+                        .fluidText(.label)
+                        .foregroundStyle(self.theme.look.tertiaryText)
+                        .frame(width: 30, height: Self.cellHeight)
                 }
             }
             .frame(width: 30)
             GeometryReader { geometry in
-                let width = max(2, min(26, (geometry.size.width - CGFloat(max(0, columns.count - 1)) * 4) / CGFloat(max(1, columns.count))))
-                HStack(alignment: .top, spacing: 4) {
+                let width = max(2, min(26, (geometry.size.width - CGFloat(max(0, columns.count - 1)) * Self.gap) / CGFloat(max(1, columns.count))))
+                HStack(alignment: .top, spacing: Self.gap) {
                     ForEach(columns.indices, id: \.self) { column in
-                        VStack(spacing: 4) {
+                        VStack(spacing: Self.gap) {
                             Text(period.monthLabel(for: column))
-                                .font(self.theme.typography.captionSmall)
-                                .foregroundStyle(.secondary)
+                                .fluidText(.label)
+                                .foregroundStyle(self.theme.look.tertiaryText)
                                 .fixedSize()
-                                .frame(width: width, height: 16, alignment: .leading)
+                                .frame(width: width, height: Self.cellHeight, alignment: .leading)
                             ForEach(0..<7) { row in
                                 self.dayCell(
                                     columns[column][row],
                                     maximum: period.peakWords,
                                     tooltipAlignment: column < 3 ? .topLeading : (column >= columns.count - 3 ? .topTrailing : .top)
                                 )
-                                .frame(width: width, height: 16)
+                                .frame(width: width, height: Self.cellHeight)
                             }
                         }
                         .zIndex(columns[column].contains { $0?.date == self.hoveredDate } ? 1 : 0)
@@ -72,28 +74,14 @@ struct StatsHeatmapView: View {
                 .onContinuousHover { phase in
                     switch phase {
                     case let .active(location):
-                        self.updateHover(at: location, columns: columns, cellWidth: width)
+                        self.hover(self.day(at: location, cellWidth: width, columns: columns)?.date)
                     case .ended:
-                        self.hoveredDate = nil
+                        self.hover(nil)
                     }
                 }
             }
             .frame(height: 160)
         }
-    }
-
-    private func updateHover(at location: CGPoint, columns: [[StatsActivityPeriod.Day?]], cellWidth: CGFloat) {
-        let columnStep = cellWidth + 4
-        let rowStep: CGFloat = 20
-        let y = location.y - rowStep
-        let column = Int((location.x / columnStep).rounded(.down))
-        let row = Int((y / rowStep).rounded(.down))
-        let isInsideCell = location.x.truncatingRemainder(dividingBy: columnStep) < cellWidth
-            && y.truncatingRemainder(dividingBy: rowStep) < 16
-        let date = isInsideCell && y >= 0 && columns.indices.contains(column) && columns[column].indices.contains(row)
-            ? columns[column][row]?.date
-            : nil
-        if self.hoveredDate != date { self.hoveredDate = date }
     }
 
     @ViewBuilder
@@ -102,27 +90,15 @@ struct StatsHeatmapView: View {
             let level = day.words == 0 ? 0 : max(1, min(4, Int(ceil(Double(day.words) / Double(max(1, maximum)) * 4))))
             let highlighted = self.hoveredDate == day.date
             RoundedRectangle(cornerRadius: 3)
-                .fill(self.cellColor(level))
+                .fill(Self.cellColor(level, look: self.theme.look))
                 .overlay {
                     RoundedRectangle(cornerRadius: 3)
-                        .strokeBorder(highlighted ? self.theme.palette.primaryText : .clear, lineWidth: 2)
+                        .strokeBorder(highlighted ? self.theme.look.text : .clear, lineWidth: 2)
                 }
                 .overlay(alignment: tooltipAlignment) {
                     if self.hoveredDate == day.date {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(self.labels[day.date]?.shortDate ?? "")
-                                .font(self.theme.typography.caption)
-                                .foregroundStyle(.secondary)
-                            Text(self.labels[day.date]?.words ?? "")
-                                .font(self.theme.typography.bodySmallStrong)
-                        }
-                        .padding(10)
-                        .background(self.theme.palette.elevatedCardBackground, in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm))
-                        .overlay(RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm).strokeBorder(self.theme.palette.cardBorder))
-                        .fixedSize()
-                        .offset(y: -62)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                        StatsTooltip(title: self.labels[day.date]?.shortDate ?? "", value: self.labels[day.date]?.words ?? "")
+                            .offset(y: -62)
                     }
                 }
                 .zIndex(self.hoveredDate == day.date ? 1 : 0)
@@ -134,7 +110,27 @@ struct StatsHeatmapView: View {
         }
     }
 
-    private func cellColor(_ level: Int) -> Color {
-        level == 0 ? self.theme.palette.primaryText.opacity(0.07) : self.theme.palette.accent.opacity(0.25 + Double(level) * 0.18)
+    /// Space between squares, a square's height (also the month and weekday label rows), and
+    /// the distance from one row's top to the next.
+    private static let gap: CGFloat = 4
+    private static let cellHeight: CGFloat = 16
+    private static let rowPitch: CGFloat = cellHeight + gap
+
+    /// The day under a point in the grid. The gaps belong to the square before them, so moving
+    /// across the grid never flickers to "nothing hovered".
+    private func day(at location: CGPoint, cellWidth: CGFloat, columns: [[StatsActivityPeriod.Day?]]) -> StatsActivityPeriod.Day? {
+        let column = Int(location.x / (cellWidth + Self.gap))
+        let row = Int((location.y - Self.rowPitch) / Self.rowPitch)
+        guard location.y >= Self.rowPitch, columns.indices.contains(column), (0..<7).contains(row) else { return nil }
+        return columns[column][row]
+    }
+
+    private func hover(_ date: Date?) {
+        if self.hoveredDate != date { self.hoveredDate = date }
+    }
+
+    /// Empty days use the track; busier days use darker steps of the data ink. The legend uses the same steps.
+    static func cellColor(_ level: Int, look: AppTheme.Look) -> Color {
+        level == 0 ? look.quietFill : look.data.opacity(0.1 + Double(level) * 0.225)
     }
 }

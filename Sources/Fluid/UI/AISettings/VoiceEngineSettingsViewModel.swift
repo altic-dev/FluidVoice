@@ -41,12 +41,34 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
         return SettingsStore.SpeechModel.allCases.first { $0.id == modelID }
     }
 
-    var downloadProgress: Double {
-        self.asr.downloadProgress ?? 0.0
+    /// The step a model download is on. Files arrive first; then the model is set up for this
+    /// Mac, which can take a minute the first time. Either step has a percent when the model reports one.
+    enum DownloadStep: Equatable {
+        case starting
+        case downloading(percent: Int?)
+        case settingUp(percent: Int?)
+        case cancelling
+    }
+
+    var downloadStep: DownloadStep {
+        if self.isCancellingModelDownload { return .cancelling }
+        switch self.asr.modelPreparationPhase {
+        case .downloading:
+            return .downloading(percent: self.asr.downloadProgress.map { Int(($0 * 100).rounded()) })
+        case .optimizing, .loading:
+            return .settingUp(percent: self.asr.setupProgress.map { Int(($0 * 100).rounded()) })
+        case .preparingDownload, nil:
+            return .starting
+        }
     }
 
     var isCancellingModelDownload: Bool {
         self.asr.isCancellingModelDownload
+    }
+
+    /// The selected model is downloading, loading or cancelling and can't transcribe yet.
+    var isPreparingSelectedModel: Bool {
+        (self.asr.isDownloadingModel || self.asr.isLoadingModel || self.asr.isCancellingModelPreparation) && !self.asr.isAsrReady
     }
 
     init(settings: SettingsStore, appServices: AppServices) {
@@ -158,6 +180,50 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
             self.previewSpeechModel = model
             self.setSelectedSpeechProvider(model.provider)
         }
+        self.prepareSelectedSpeechModel()
+    }
+
+    /// Model details edit only the provider’s language, independently of onboarding.
+    func activateSpeechModel(_ model: SettingsStore.SpeechModel, language: VoiceEngineLanguageRoute.LanguageBinding) {
+        guard !self.areSpeechModelActionsBlocked else { return }
+        VoiceEngineLanguageCatalog.apply(language, to: self.settings)
+        if model != self.settings.selectedSpeechModel {
+            self.activateSpeechModel(model)
+        } else if !self.asr.isAsrReady {
+            self.prepareSelectedSpeechModel()
+        } else if case .appleSpeech = language {
+            self.prepareSelectedSpeechModel()
+        }
+    }
+
+    /// Downloads first so dictation never points at missing files, then switches only if
+    /// the user hasn't picked another model in the meantime.
+    func downloadAndActivateSpeechModel(_ model: SettingsStore.SpeechModel, language: VoiceEngineLanguageRoute.LanguageBinding) {
+        guard !self.areSpeechModelActionsBlocked else { return }
+        let modelInUse = self.settings.selectedSpeechModel
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.asr.downloadModel(model, updateWeights: false, progressHandler: nil)
+            } catch is CancellationError {
+                DebugLogger.shared.info("Model download cancelled: \(model.displayName)", source: "VoiceEngineVM")
+                return
+            } catch {
+                DebugLogger.shared.error("Failed to download model \(model.displayName): \(error)", source: "VoiceEngineVM")
+                self.asr.errorTitle = "Model Download Failed"
+                self.asr.errorMessage = error.localizedDescription
+                self.asr.showError = true
+                return
+            }
+            guard await self.installations.waitForInstalledModel(model.id),
+                  self.settings.selectedSpeechModel == modelInUse
+            else { return }
+            self.activateSpeechModel(model, language: language)
+        }
+    }
+
+    private func prepareSelectedSpeechModel() {
+        let model = self.settings.selectedSpeechModel
         self.asr.resetTranscriptionProvider()
         Task {
             do {
@@ -270,6 +336,8 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
             return "On-device dictation for Apple Silicon. Automatically detects 30 languages and produces text after you stop recording."
         case .cohereTranscribeSixBit:
             return "Cohere Transcribe downloads a CoreML pipeline from Hugging Face and caches it locally. Select the language manually before dictation. Best on Apple Silicon with 8GB+ RAM."
+        case .cohereV2, .cohereV2Nano:
+            return "\(model.cardDescription) Supports 14 languages with automatic or manual language selection."
         case .nemotronOffline:
             return "Nemotron 3.5 Multilingual is slower but more accurate. Supports around 40 languages with auto or manual language selection. Best on Apple Silicon with 8GB+ RAM."
         case .nemotronStreaming, .nemotronStreaming320:

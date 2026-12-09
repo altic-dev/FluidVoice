@@ -35,11 +35,15 @@ def main() -> None:
     assert ".onChange(of: self.canRefreshSetupAfterBackupRestore)" in source
     mode_observer = declaration(source, ".onChange(of: self.setupDraft.mode)")
     assert "Task { await self.refreshSources(requestPermissions: false) }" in mode_observer
-    for action in ("cancelMeetingSettings", "saveMeetingSettings"):
-        body = declaration(source, f"private func {action}()")
-        assert body.split("{", 1)[1].strip().startswith(
-            "if self.finishRestoredMeetingSettingsIfPending() { return }"
-        ), f"{action} must reject stale sheet writes before validation or source refresh"
+    cancel = declaration(source, "private func cancelMeetingSettings()")
+    cancel_guard = cancel.split("{", 1)[1].strip().splitlines()[0]
+    assert cancel_guard == "if self.finishRestoredMeetingSettingsIfPending() { return }"
+    save = declaration(source, "private func saveMeetingSettings()")
+    save_guard = save.split("{", 1)[1].strip().splitlines()[0]
+    assert save_guard == "guard SettingsStore.shared.fluidMeetEnabled, !self.finishRestoredMeetingSettingsIfPending() else { return false }"
+    settings_editor = declaration(source, "private func settingsEditor(")
+    editor_observer = declaration(settings_editor, ".onReceive(NotificationCenter.default.publisher(for: .settingsBackupDidRestore))")
+    editor_restore = editor_observer.split("{ _ in", 1)[1].rsplit("}", 1)[0]
 
     draft = declaration(source, "struct MeetingTranscriptionSetupDraft:")
     if baseline is not None:
@@ -47,6 +51,7 @@ def main() -> None:
     members = "\n".join(declaration(source, marker) for marker in (
         "private var canRefreshSetupAfterBackupRestore:",
         "private func applyPendingBackupSetupRefresh()",
+        "private func loadSavedSetup()",
         "private func finishRestoredMeetingSettingsIfPending()",
     ))
     detection_save = "\n".join(declaration(source, marker) for marker in (
@@ -66,6 +71,7 @@ final class SettingsStore {
     var meetingAutoDetectEnabled = true
     var meetingAutoDetectBrowserEnabled = true
     var meetingAudioRetentionPolicy = 7
+    var fluidMeetEnabled = true
 }
 typealias MeetingApplicationIdentity = Identity
 struct Identity { let id: String; var bundleIdentifier: String { id }; var displayName: String { id } }
@@ -79,7 +85,8 @@ final class Harness {
     var pendingBackupSetupRefresh = false
     var cachedSystemDefaultMicrophoneUID: String? = "cached-mic"
     var isStarting = false, isStopping = false, isRetrying = false
-    var isRefreshingSources = false, isShowingMeetingSettings = false
+    var isRefreshingSources = false
+    var actionErrorMessage: String?
     var microphones = [Option(identity: Identity(id: "cached-mic"))]
     var applications = [Option(identity: Identity(id: "cached-app"))]
     var draftMeetingAudioRetentionPolicy = 7
@@ -106,12 +113,16 @@ final class Harness {
     }
     func notifyRestore() { pendingBackupSetupRefresh = true; applyPendingBackupSetupRefresh() }
     func reachSafePoint() { if canRefreshSetupAfterBackupRestore { applyPendingBackupSetupRefresh() } }
-    func closeSheetSaving() {
-        if finishRestoredMeetingSettingsIfPending() { return }
-        persistedWrites += 1
+    func notifyRestoreWhileEditing() {
+''' + editor_restore + r'''
     }
-    func closeSheetCancelling() {
-        if finishRestoredMeetingSettingsIfPending() { return }
+    func saveSettings() -> Bool {
+''' + save_guard + r'''
+        persistedWrites += 1
+        return true
+    }
+    func cancelSettings() {
+''' + cancel_guard + r'''
         hardwareQueries += 1
     }
     func expect(_ ok: Bool, _ message: String) { check(ok, message) }
@@ -129,6 +140,7 @@ func fresh() -> Harness {
     SettingsStore.shared.meetingAutoDetectEnabled = true
     SettingsStore.shared.meetingAutoDetectBrowserEnabled = true
     SettingsStore.shared.meetingAudioRetentionPolicy = 7
+    SettingsStore.shared.fluidMeetEnabled = true
     return Harness()
 }
 @main enum Tests {
@@ -138,7 +150,7 @@ func fresh() -> Harness {
     SettingsStore.shared.meetingAutoDetectBrowserEnabled = false
     stale.saveDetection()
     check(!SettingsStore.shared.meetingAutoDetectEnabled && !SettingsStore.shared.meetingAutoDetectBrowserEnabled,
-          "saving an unchanged sheet preserves newer detection choices")
+          "saving unchanged settings preserves newer detection choices")
     let edited = fresh()
     edited.setupDraft.autoDetectEnabled = false
     edited.setupDraft.browserDetectionEnabled = false
@@ -164,43 +176,54 @@ func fresh() -> Harness {
     check(baseline.setupDraft.selectedMicrophoneID == "cached-mic" && baseline.setupDraft.selectedApplicationID == "cached-app", "cached identities populate restored setup")
     check(baseline.coordinator.activeLanguage == "en", "active capture configuration is never rewritten")
 
-    for blocker in 0..<6 {
+    for blocker in 0..<5 {
         let h = fresh()
         switch blocker {
         case 0: h.coordinator.isQuiescent = false
         case 1: h.isStarting = true
         case 2: h.isStopping = true
         case 3: h.isRetrying = true
-        case 4: h.isRefreshingSources = true
-        default: h.isShowingMeetingSettings = true
+        default: h.isRefreshingSources = true
         }
         h.setupDraft.title = "User's meeting"; h.setupDraft.titleWasEdited = true
         restored(); h.notifyRestore()
-        check(h.pendingBackupSetupRefresh && h.setupDraft.languageCode == "en", "busy/editing restore defers \(blocker)")
+        check(h.pendingBackupSetupRefresh && h.setupDraft.languageCode == "en", "busy workspace restore defers \(blocker)")
         check(h.selectedIdentities == 0 && h.persistedWrites == 0, "deferral has no effects \(blocker)")
         restored("de", .onlineCall); h.notifyRestore()
         check(h.setupDraft.title == "User's meeting", "repeated restore preserves active edited input \(blocker)")
         h.coordinator.isQuiescent = true; h.isStarting = false; h.isStopping = false
-        h.isRetrying = false; h.isRefreshingSources = false; h.isShowingMeetingSettings = false
+        h.isRetrying = false; h.isRefreshingSources = false
         h.reachSafePoint()
-        check(!h.pendingBackupSetupRefresh && h.setupDraft.languageCode == "de", "success/failure/close uses latest coalesced restore \(blocker)")
+        check(!h.pendingBackupSetupRefresh && h.setupDraft.languageCode == "de", "workspace safe point uses latest coalesced restore \(blocker)")
         check(h.setupDraft.title == "User's meeting" && h.setupDraft.titleWasEdited, "custom title survives refresh \(blocker)")
         let identityCount = h.selectedIdentities
         h.reachSafePoint()
         check(h.selectedIdentities == identityCount, "safe-point events do not replay completed restore \(blocker)")
     }
     for save in [false, true] {
-        let h = fresh(); h.isShowingMeetingSettings = true
-        restored(); h.notifyRestore()
-        if save { h.closeSheetSaving() } else { h.closeSheetCancelling() }
-        check(!h.isShowingMeetingSettings && h.setupDraft.languageCode == "fr", "sheet close consumes deferred restore")
-        check(h.persistedWrites == 0 && h.hardwareQueries == 0, "stale Save/Cancel cannot overwrite imported preferences or query sources")
+        let editor = fresh()
+        restored(); editor.notifyRestoreWhileEditing()
+        check(editor.pendingBackupSetupRefresh && editor.setupDraft.languageCode == "en", "editing defers replacing the draft")
+        if save {
+            check(!editor.saveSettings(), "stale Save leaves the restored draft open for review")
+        } else {
+            editor.cancelSettings()
+        }
+        check(!editor.pendingBackupSetupRefresh && editor.setupDraft.languageCode == "fr", "Save or Cancel loads restored settings")
+        check(editor.persistedWrites == 0 && editor.hardwareQueries == 0, "stale Save or Cancel stops before writing or refreshing sources")
     }
-    let busySheet = fresh(); busySheet.isShowingMeetingSettings = true; busySheet.coordinator.isQuiescent = false
-    restored(); busySheet.notifyRestore(); busySheet.closeSheetSaving()
-    check(busySheet.pendingBackupSetupRefresh && busySheet.setupDraft.languageCode == "en", "closing edited sheet does not change busy capture setup")
-    busySheet.coordinator.isQuiescent = true; busySheet.reachSafePoint()
-    check(busySheet.setupDraft.languageCode == "fr" && busySheet.persistedWrites == 0, "capture failure/completion later applies pending sheet restore without writes")
+    let workspace = fresh()
+    let editor = fresh()
+    workspace.coordinator.isQuiescent = false
+    restored(); workspace.notifyRestore(); editor.notifyRestoreWhileEditing()
+    check(!editor.saveSettings() && editor.setupDraft.languageCode == "fr", "settings can show the restored draft while capture is active")
+    check(workspace.pendingBackupSetupRefresh && workspace.setupDraft.languageCode == "en", "the active workspace keeps its setup")
+    workspace.coordinator.isQuiescent = true; workspace.reachSafePoint()
+    check(workspace.setupDraft.languageCode == "fr" && workspace.persistedWrites == 0, "capture completion applies pending restore without writes")
+
+    let disabledEditor = fresh()
+    SettingsStore.shared.fluidMeetEnabled = false
+    check(!disabledEditor.saveSettings() && disabledEditor.persistedWrites == 0, "a save from hidden settings cannot write after FluidMeet is turned off")
 
     let rapid = fresh()
     restored(); rapid.notifyRestore()

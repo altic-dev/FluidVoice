@@ -102,3 +102,20 @@ private extension Character {
         ("0"..."9").contains(self)
     }
 }
+
+extension MeetingAutoDetector.PromptRequest {
+    nonisolated var calendarCall: MeetingCallLink? {
+        if let browserCallEvidence, let url = URLComponents(string: "https://" + browserCallEvidence), let host = url.host {
+            return MeetingCallLink(host: host, path: url.path)
+        }
+        return MeetingCallService(applicationBundleIdentifier: self.bundleIdentifier).map { MeetingCallLink(service: $0) }
+    }
+
+    nonisolated func matchingInvite(in events: [MeetingCalendarEvent], at now: Date) -> MeetingInviteSummary? {
+        // A conflicting or linkless invite is too little evidence for naming a new call on screen.
+        guard let call = self.calendarCall,
+              case let .matched(event) = MeetingCalendarEventMatcher.match(events: events, recordingStart: now, call: call),
+              MeetingCalendarEventMatcher.isJoined(event, call: call) else { return nil }
+        return MeetingInviteSummary(event)
+    }
+}

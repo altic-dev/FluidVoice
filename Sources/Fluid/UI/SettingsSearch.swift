@@ -13,6 +13,7 @@ import SwiftUI
 enum SettingsSearchTarget: Hashable {
     case general
     case fluidMeet
+    case meetingIntegrations
     case launchAtStartup
     case showWindowAtLogin
     case dockVisibility
@@ -77,7 +78,7 @@ enum SettingsSearchTarget: Hashable {
 
     var section: SettingsSection {
         switch self {
-        case .fluidMeet:
+        case .fluidMeet, .meetingIntegrations:
             return .fluidMeet
 
         case .general,
@@ -92,11 +93,8 @@ enum SettingsSearchTarget: Hashable {
              .transcriptionSounds,
              .analyticsPrivacy,
              .microphonePermission,
-             .activationMode,
-             .holdSpaceToMute,
              .copyToClipboard,
              .textInsertionMode,
-             .spokenSend,
              .transcriptionHistory,
              .audioHistory,
              .audioStorage,
@@ -112,7 +110,8 @@ enum SettingsSearchTarget: Hashable {
 
         case .shortcuts, .globalHotkey, .primaryDictationShortcuts,
              .commandModeShortcut, .editModeShortcut, .cancelRecordingShortcut,
-             .pasteLastTranscriptionShortcut, .meetingRecordingShortcut:
+             .pasteLastTranscriptionShortcut, .meetingRecordingShortcut,
+             .activationMode, .holdSpaceToMute, .spokenSend:
             return .shortcuts
 
         case .notifications, .aiEnhancementFailures, .microphoneChanges, .pasteCheck:
@@ -202,6 +201,7 @@ struct SettingsSearchAvailability {
              .pasteLastTranscriptionShortcut,
              .meetingRecordingShortcut,
              .activationMode,
+             .holdSpaceToMute,
              .copyToClipboard,
              .textInsertionMode,
              .spokenSend,
@@ -302,7 +302,7 @@ enum SettingsSearchIndex {
             terms: ["reinsert recent text hotkey shortcut clipboard"]
         ),
         .init(target: .meetingRecordingShortcut, title: "Meeting Recording Shortcut", terms: ["FluidMeet start stop toggle recording keyboard hotkey"]),
-        .init(target: .activationMode, title: "Activation Mode", terms: ["hold toggle hotkey behavior"]),
+        .init(target: .activationMode, title: "Press Style", terms: ["activation mode hold toggle push to talk hotkey behavior"]),
         .init(target: .holdSpaceToMute, title: "Hold Space to Mute", terms: ["pause microphone spacebar resume silence"]),
         .init(
             target: .copyToClipboard,
@@ -317,7 +317,7 @@ enum SettingsSearchIndex {
         .init(
             target: .spokenSend,
             title: "Spoken Send",
-            terms: ["send immediately phrase command enter return submit voice"]
+            terms: ["send phrase stop automatically wait delay pause countdown seconds key command enter return submit voice auto-send"]
         ),
         .init(
             target: .transcriptionHistory,
@@ -695,18 +695,11 @@ struct SidebarSearchField: View {
                 .accessibilityLabel("Clear search")
             }
         }
-        .font(.system(size: 14))
+        .font(.fluidSystem(size: 14))
         .padding(.horizontal, self.theme.metrics.spacing.sm)
         .frame(height: 32)
-        .background(
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm, style: .continuous)
-                .fill(Color.primary.opacity(0.08))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm, style: .continuous)
-                .strokeBorder(self.isFocused ? self.theme.palette.accent : .clear, lineWidth: 2)
-                .allowsHitTesting(false)
-        )
+        // The look's input surface: grey fill, a hairline edge while focused, no colored ring.
+        .fluidFieldChrome(isFocused: self.isFocused, padding: 0)
     }
 
     static func owns(_ editor: NSTextView, in window: NSWindow) -> Bool {
@@ -757,7 +750,7 @@ private struct SidebarSearchInput: NSViewRepresentable {
         searchField.focusRingType = .none
         (searchField.cell as? NSSearchFieldCell)?.searchButtonCell = nil
         (searchField.cell as? NSSearchFieldCell)?.cancelButtonCell = nil
-        searchField.font = .systemFont(ofSize: 14)
+        searchField.font = .fluidSystemFont(ofSize: 14)
         searchField.identifier = Self.identifier
         searchField.setAccessibilityLabel(self.placeholder)
         context.coordinator.observeFocusRequests(for: searchField)
@@ -838,6 +831,9 @@ private struct SidebarSearchInput: NSViewRepresentable {
             guard commandSelector == #selector(NSResponder.cancelOperation(_:)) else {
                 return self.parent.onCommand(commandSelector)
             }
+            // Escape clears the text first. With nothing left to clear, the owner may use it,
+            // for example to close the popup this field sits in.
+            if control.stringValue.isEmpty, self.parent.onCommand(commandSelector) { return true }
             textView.string = ""
             control.stringValue = ""
             self.parent.text = ""

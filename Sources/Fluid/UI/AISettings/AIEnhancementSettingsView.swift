@@ -1,39 +1,19 @@
 import SwiftUI
 
-enum AIEnhancementConfigurationSection: String {
-    case providers
-    case advancedPrompts
-
-    var sidebarItem: SidebarItem {
-        switch self {
-        case .providers:
-            return .aiEnhancements
-        case .advancedPrompts:
-            return .cleanupStyles
-        }
-    }
-}
-
-extension SidebarItem {
-    var aiEnhancementConfigurationSection: AIEnhancementConfigurationSection? {
-        switch self {
-        case .aiEnhancements:
-            return .providers
-        case .cleanupStyles:
-            return .advancedPrompts
-        default:
-            return nil
-        }
-    }
-}
-
 struct AIEnhancementSettingsView: View {
+    enum Content {
+        case cleanupManagement
+        case cloudProviders
+        case cleanupStyles
+        case editMode
+    }
+
+    let content: Content
     @ObservedObject var viewModel: AIEnhancementSettingsViewModel
     @ObservedObject var privateAIController: PrivateAISettingsController
     @ObservedObject var settings: SettingsStore
     @ObservedObject var promptTest: DictationPromptTestCoordinator
     let theme: AppTheme
-    @Binding var selectedConfigurationSection: AIEnhancementConfigurationSection
     @Binding var activeShortcutRecordingTarget: ShortcutRecordingTarget?
     @Binding var shortcutRecordingMessage: String?
     @State var expandedProviderID: String? = nil
@@ -42,12 +22,9 @@ struct AIEnhancementSettingsView: View {
     @State var managedExternalProviderID: String?
     @State var showingRemoveProviderConfirmation = false
     @State var providerSearchText: String = ""
-    @State var hoveredPromptCardKey: String? = nil
-    @State var selectedPromptMode: SettingsStore.PromptMode = .dictate
-    @State var hoveredPromptModeKey: String? = nil
-    @State var hoveredPromptScopeKey: String? = nil
-    @State var isPromptProfilesHelpPresented: Bool = false
     @State var showsAppSpecificStyles = false
+    @State var showsAdvancedCleanup = false
+    @FocusState var isPromptNameFocused: Bool
     @State var promptEditorPrimarySelectionDraft: SettingsStore.DictationPromptSelection? = nil
     @State var promptEditorShortcutDraft: HotkeyShortcut? = nil
     @State var promptEditorProviderIDDraft: String = ""
@@ -55,12 +32,9 @@ struct AIEnhancementSettingsView: View {
     @State var promptEditorOriginalConfiguration: SettingsStore.DictationPromptConfiguration? = nil
 
     var body: some View {
-        self.aiConfigurationCard
+        self.configurationContent
             .onAppear {
-                let didReload = self.viewModel.onAppear()
-                if didReload { self.privateAIController.synchronizeSelection() }
-                self.privateAIController.refreshPrivateAILoadState()
-                self.privateAIController.refreshPrivateAIModelUpdateStatus(self.privateAIController.selectedPrivateAIModel)
+                self.viewModel.onAppear()
             }
             .onChange(of: self.viewModel.connectionStatus) { oldValue, newValue in
                 if oldValue == .success && newValue != .success {
@@ -72,7 +46,7 @@ struct AIEnhancementSettingsView: View {
                 self.viewModel.presentKeychainAccessAlert(message: self.viewModel.keychainPermissionMessage)
                 self.viewModel.showKeychainPermissionAlert = false
             }
-            .alert("Delete Prompt?", isPresented: self.$viewModel.showingDeletePromptConfirm) {
+            .alert("Delete style?", isPresented: self.$viewModel.showingDeletePromptConfirm) {
                 Button("Delete", role: .destructive) {
                     self.viewModel.deletePendingPrompt()
                 }
@@ -83,7 +57,7 @@ struct AIEnhancementSettingsView: View {
                 if self.viewModel.pendingDeletePromptName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text("This cannot be undone.")
                 } else {
-                    Text("Delete “\(self.viewModel.pendingDeletePromptName)”? This cannot be undone.")
+                    Text("“\(self.viewModel.pendingDeletePromptName)” will be deleted. This cannot be undone.")
                 }
             }
             .alert(
@@ -103,5 +77,23 @@ struct AIEnhancementSettingsView: View {
             } message: {
                 Text(self.viewModel.appPromptBindingErrorMessage)
             }
+    }
+
+    @ViewBuilder
+    private var configurationContent: some View {
+        switch self.content {
+        case .cleanupManagement:
+            self.cleanupManagementContent
+        case .cloudProviders:
+            if PrivateAIProviderFeature.shared.isAvailable {
+                self.addedExternalProvidersSection(title: "Cloud AI Providers")
+            } else {
+                self.providerConfigurationContent
+            }
+        case .cleanupStyles:
+            self.advancedSettingsCard
+        case .editMode:
+            self.editModeSection
+        }
     }
 }

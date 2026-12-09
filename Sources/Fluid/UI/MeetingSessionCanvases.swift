@@ -42,10 +42,10 @@ struct MeetingRecordingCanvas: View {
             }
 
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                MeetingDocumentTitle(title: self.session.title)
+                MeetingDocumentTitle(title: self.session.displayTitle)
                     .lineLimit(2)
                     .editableTitle(
-                        self.session.title,
+                        self.session.displayTitle,
                         id: String(describing: self.session.id),
                         enabled: !self.isStopping && self.onRename != nil,
                         editorFont: .system(.largeTitle, design: .serif).weight(.medium),
@@ -282,7 +282,7 @@ struct MeetingProcessingCanvas: View {
             }
 
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                MeetingDocumentTitle(title: self.session.title)
+                MeetingDocumentTitle(title: self.session.displayTitle)
                 Text("You can close this window. Processing continues on this Mac.")
                     .font(self.theme.typography.bodySmall)
                     .foregroundStyle(self.theme.palette.secondaryText)
@@ -482,6 +482,9 @@ struct MeetingResultCanvas: View {
     let onNameUnknownSegment: (MeetingTranscriptSegmentID, String) -> Void
     let onUndo: () async -> Bool
     let onRenameSession: (String) -> Void
+    /// Nil where this macOS has no on-device model.
+    var onAutoGenerateTitle: (() -> Void)? = nil
+    var isGeneratingTitle = false
     let onRetranscribe: (String) -> Void
     let onAssignSpeakers: (MeetingSpeakerEdits) async -> String?
     let onClose: (() -> Void)?
@@ -783,12 +786,13 @@ struct MeetingResultCanvas: View {
     private func documentHeader(hasText: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.lg) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
-                MeetingDocumentTitle(title: self.session.title)
+                MeetingDocumentTitle(title: self.session.displayTitle)
                     .editableTitle(
-                        self.session.title,
+                        self.session.displayTitle,
                         id: String(describing: self.session.id),
                         enabled: self.isQuiescent,
                         editorFont: .system(.largeTitle, design: .serif).weight(.medium),
+                        menuAction: self.autoGenerateTitleAction,
                         onRename: self.onRenameSession
                     )
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
@@ -916,6 +920,9 @@ struct MeetingResultCanvas: View {
             .disabled(!hasText || self.documentSection != .transcript)
             Divider()
             self.renameMeetingAction
+            if let autoGenerateTitle = self.autoGenerateTitleAction {
+                autoGenerateTitle.button
+            }
             Button("Redo transcript…", systemImage: "arrow.clockwise") {
                 self.retranscriptionLanguageCode = self.session.languageCode
                 self.isChoosingRetranscriptionLanguage = true
@@ -941,6 +948,12 @@ struct MeetingResultCanvas: View {
         .meetingHoverFeedback()
         .help("More transcript actions")
         .accessibilityLabel("More transcript actions")
+    }
+
+    private var autoGenerateTitleAction: EditableTitleMenuAction? {
+        self.onAutoGenerateTitle.map {
+            .autoGenerateTitle(isGenerating: self.isGeneratingTitle, isEnabled: self.isQuiescent, action: $0)
+        }
     }
 
     private var renameMeetingAction: some View {
@@ -1527,10 +1540,10 @@ private struct MeetingRetranscriptionLanguageSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
             Text("Redo transcript")
-                .font(self.theme.typography.title)
+                .fluidText(.detailTitle)
             Text("Transcribe saved audio again with your latest saved replacements. Keep the current language or choose another. This replaces the transcript.")
-                .font(self.theme.typography.body)
-                .foregroundStyle(self.theme.palette.secondaryText)
+                .fluidText(.body)
+                .foregroundStyle(self.theme.look.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             Menu {
                 Picker("Language", selection: self.$selection) {
@@ -1565,7 +1578,7 @@ private struct MeetingRetranscriptionLanguageSheet: View {
         }
         .padding(self.theme.metrics.spacing.xl)
         .frame(width: 460)
-        .background(self.theme.palette.windowBackground)
+        .background(self.theme.look.sheet)
         .interactiveDismissDisabled(self.isBusy)
     }
 }

@@ -87,7 +87,7 @@ struct SearchableModelPicker: View {
             .buttonStyle(.plain)
             .disabled(!self.selectionEnabled)
             .opacity(self.selectionEnabled ? 1 : 0.55)
-            .popover(isPresented: self.$isShowingPopover, arrowEdge: .bottom) {
+            .fluidPopover(isPresented: self.$isShowingPopover, arrowEdge: .bottom) {
                 VStack(spacing: 0) {
                     // Search field
                     HStack {

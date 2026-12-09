@@ -12,7 +12,7 @@ struct AnalyticsPrivacyView: View {
                         .font(.fluidSystem(size: 18, weight: .semibold))
                     Text("Daily activity and optional detailed analytics")
                         .font(.fluidSystem(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(self.theme.look.secondaryText)
                 }
 
                 Spacer()
@@ -21,11 +21,11 @@ struct AnalyticsPrivacyView: View {
                     .fluidOutlinedButton()
             }
 
-            Divider().opacity(0.4)
+            FluidHairline().opacity(0.4)
 
             self.contactInfoView
 
-            Divider().opacity(0.4)
+            FluidHairline().opacity(0.4)
 
             FluidScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -62,7 +62,7 @@ struct AnalyticsPrivacyView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(self.theme.palette.contentBackground)
+        .background(self.theme.look.sheet)
     }
 
     private var contactInfoView: some View {
@@ -72,11 +72,11 @@ struct AnalyticsPrivacyView: View {
             .padding(12)
             .background(
                 RoundedRectangle(cornerRadius: 8)
-                    .fill(self.theme.palette.cardBackground)
+                    .fill(self.theme.look.sheet)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
-                    .stroke(self.theme.palette.cardBorder.opacity(0.6), lineWidth: 1)
+                    .stroke(self.theme.look.edge.opacity(0.6), lineWidth: 1)
             )
     }
 
@@ -87,12 +87,14 @@ struct AnalyticsPrivacyView: View {
 
         if let emailRange = text.range(of: "alticdev@gmail.com") {
             text[emailRange].link = URL(string: "mailto:alticdev@gmail.com")
-            text[emailRange].foregroundColor = self.theme.palette.accent
+            text[emailRange].foregroundColor = self.theme.look.text
+            text[emailRange].underlineStyle = .single
         }
 
         if let githubRange = text.range(of: "GitHub") {
             text[githubRange].link = URL(string: "https://github.com/altic-dev/FluidVoice")
-            text[githubRange].foregroundColor = self.theme.palette.accent
+            text[githubRange].foregroundColor = self.theme.look.text
+            text[githubRange].underlineStyle = .single
         }
 
         return text
@@ -101,14 +103,14 @@ struct AnalyticsPrivacyView: View {
     private func sectionTitle(_ text: String) -> some View {
         Text(text)
             .font(.fluidSystem(size: 12, weight: .semibold))
-            .foregroundStyle(self.theme.palette.accent)
+            .foregroundStyle(self.theme.look.text)
             .padding(.top, 4)
     }
 
     private func bullet(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Text("•")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(self.theme.look.secondaryText)
             Text(text)
                 .font(.fluidSystem(size: 13))
                 .foregroundStyle(.primary)

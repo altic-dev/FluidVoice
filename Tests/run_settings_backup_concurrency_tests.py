@@ -70,6 +70,7 @@ struct AppBackupDocument {
     var transcriptionHistory: [String] = []
     var pronunciationProfiles: [String]?
     var fileTranscriptionHistory: [String]? = nil
+    var cleanupModes: [String]? = nil
 }
 @MainActor final class SettingsStore {
     static let shared = SettingsStore()
@@ -79,6 +80,7 @@ struct AppBackupDocument {
     var configurations = ["__default__": "original"]
     var dictationPromptProfiles: [String] = []
     var appPromptBindings: [String] = []
+    var cleanupModes: [String] = ["original"]
     func makeBackupPayload() -> Payload {
         .init(owner: owner, privateAIIdleUnload: privateAIIdleUnload,
               meetingLanguage: meetingLanguage, promptConfigurations: configurations)
@@ -245,6 +247,7 @@ MEMBERS
     SettingsStore.shared.configurations = ["__default__": "original"]
     SettingsStore.shared.dictationPromptProfiles = []
     SettingsStore.shared.appPromptBindings = []
+    SettingsStore.shared.cleanupModes = ["original"]
     TranscriptionHistoryStore.shared.history = ["original"]
     TranscriptionHistoryStore.shared.loaded = true
     TranscriptionHistoryStore.shared.loads = 0; TranscriptionHistoryStore.shared.writes = 0
@@ -540,11 +543,11 @@ func awaitGate(_ gate: Gate) async {
         try await service.restore(legacy)
         let legacyExport = try await service.makeBackupDocument()
         expect(legacyExport.pronunciationProfiles == [] && legacyExport.settings.owner == "legacy", "legacy import clears newer pronunciation profiles")
-        expect(SettingsStore.shared.meetingLanguage == "en" && SettingsStore.shared.configurations == ["__default__": "original"], "absent additive settings remain unchanged")
+        expect(SettingsStore.shared.meetingLanguage == "en" && SettingsStore.shared.configurations == ["__default__": "original"] && SettingsStore.shared.cleanupModes == ["original"], "absent additive settings remain unchanged")
         var modern = document("modern", idle: nil)
-        modern.settings.meetingLanguage = "fr"; modern.settings.promptConfigurations = [:]
+        modern.settings.meetingLanguage = "fr"; modern.settings.promptConfigurations = [:]; modern.cleanupModes = ["modern"]
         try await service.restore(modern)
-        expect(SettingsStore.shared.meetingLanguage == "fr" && SettingsStore.shared.configurations.isEmpty, "present empty configuration remains authoritative")
+        expect(SettingsStore.shared.meetingLanguage == "fr" && SettingsStore.shared.configurations.isEmpty && SettingsStore.shared.cleanupModes == ["modern"], "present empty configuration remains authoritative")
         await reset()
         NotificationCenter.default.onPost = { SettingsStore.shared.privateAIIdleUnload = 0 }
         try await service.restore(document("notice"))

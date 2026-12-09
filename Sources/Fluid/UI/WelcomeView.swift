@@ -303,9 +303,8 @@ struct OnboardingFlowView: View {
         self.settings.onboardingPlaygroundValidated || self.settings.onboardingPlaygroundSkipped
     }
 
-    private var onboardingShortcutDisplay: String {
-        let display = self.settings.primaryDictationShortcutDisplayString.trimmingCharacters(in: .whitespacesAndNewlines)
-        return display.isEmpty ? "your shortcut" : display
+    private var onboardingShortcuts: [String] {
+        self.settings.primaryDictationShortcuts.map(\.displayString)
     }
 
     private var isRecordingAnyShortcut: Bool {
@@ -633,7 +632,7 @@ struct OnboardingFlowView: View {
                                     .padding(.top, 18)
                             }
 
-                            Text("You can change this later in Voice Engine settings.")
+                            Text("You can change this later in Speech & AI.")
                                 .font(.fluidSystem(size: 12, weight: .medium))
                                 .foregroundStyle(Color.white.opacity(0.44))
                                 .padding(.top, 18)
@@ -910,6 +909,8 @@ struct OnboardingFlowView: View {
                 }
             }
 
+            self.voiceModelContinueHint
+
             self.cinematicFooterButton(
                 title: continueTitle,
                 kind: .next,
@@ -1141,7 +1142,7 @@ struct OnboardingFlowView: View {
                                     .padding(.top, 14)
                             }
 
-                            Text("You can switch models later in Voice Engine settings.")
+                            Text("You can switch models later in Speech & AI.")
                                 .font(.fluidSystem(size: 12, weight: .medium))
                                 .foregroundStyle(Color.white.opacity(0.44))
                                 .padding(.top, self.isModelPreparationInProgress ? 8 : 18)
@@ -1306,7 +1307,7 @@ struct OnboardingFlowView: View {
                                     set: { self.asr.finalText = $0 }
                                 ),
                                 language: self.selectedOnboardingLanguage,
-                                shortcutDisplay: self.onboardingShortcutDisplay,
+                                shortcuts: self.onboardingShortcuts,
                                 isReady: self.isPlaygroundReady,
                                 isRunning: self.asr.isRunning,
                                 isRecordingShortcut: self.isRecordingPrimaryShortcut,
@@ -2013,6 +2014,8 @@ struct OnboardingFlowView: View {
             return "Parakeet Flash"
         case .cohereTranscribeSixBit:
             return "Cohere"
+        case .cohereV2, .cohereV2Nano:
+            return model.displayName
         case .nemotronStreaming:
             return "Nemotron Streaming"
         case .nemotronOffline:
@@ -2132,6 +2135,8 @@ struct OnboardingFlowView: View {
             return self.settings.selectedAppleSpeechLocaleIdentifier == localeIdentifier
         case let .cohere(language):
             return self.settings.selectedCohereLanguage == language
+        case let .cohereV2(language):
+            return self.settings.selectedCohereV2Language == language
         case let .nemotron(language):
             return self.settings.selectedNemotronLanguage == language
         }
@@ -2141,6 +2146,7 @@ struct OnboardingFlowView: View {
         let oldModel = self.settings.selectedSpeechModel
         let oldAppleSpeechLocaleIdentifier = self.settings.selectedAppleSpeechLocaleIdentifier
         let oldCohereLanguage = self.settings.selectedCohereLanguage
+        let oldCohereV2Language = self.settings.selectedCohereV2Language
         let oldNemotronLanguage = self.settings.selectedNemotronLanguage
 
         self.selectedModelRouteID = route.id
@@ -2154,6 +2160,8 @@ struct OnboardingFlowView: View {
             languageChanged = oldAppleSpeechLocaleIdentifier != self.settings.selectedAppleSpeechLocaleIdentifier
         case .cohere:
             languageChanged = oldCohereLanguage != self.settings.selectedCohereLanguage
+        case .cohereV2:
+            languageChanged = oldCohereV2Language != self.settings.selectedCohereV2Language
         case .nemotron:
             languageChanged = oldNemotronLanguage != self.settings.selectedNemotronLanguage
         }
@@ -2274,6 +2282,17 @@ struct OnboardingFlowView: View {
 }
 
 private extension OnboardingFlowView {
+    @ViewBuilder
+    var voiceModelContinueHint: some View {
+        if self.isModelPreparationInProgress {
+            Text("Continue when the voice model is ready.")
+                .font(self.theme.typography.captionStrong)
+                .foregroundStyle(AppTheme.Look.dark.highlightText)
+                .multilineTextAlignment(.trailing)
+                .padding(.trailing, self.theme.metrics.spacing.sm)
+        }
+    }
+
     func updateOnboardingRoute(_ route: VoiceEngineLanguageRoute) {
         guard self.installations.canUseModelActions, !self.asr.isRunning,
               self.asr.activeExclusiveActivity == nil, !self.isModelPreparationInProgress,
@@ -2307,7 +2326,7 @@ private extension OnboardingFlowView {
             ),
             progressValue: self.compactProgressValue,
             glowCenter: self.landingGlowCenter,
-            shortcutDisplay: self.onboardingShortcutDisplay,
+            shortcuts: self.onboardingShortcuts,
             isRunning: self.asr.isRunning || self.asr.isStarting,
             isListening: self.asr.isRunning,
             isRecordingShortcut: self.isRecordingPrimaryShortcut,
@@ -2363,6 +2382,8 @@ private extension OnboardingFlowView {
             return self.settings.selectedAppleSpeechLocaleIdentifier == localeIdentifier
         case let .cohere(language):
             return self.settings.selectedCohereLanguage == language
+        case let .cohereV2(language):
+            return self.settings.selectedCohereV2Language == language
         case let .nemotron(language):
             return self.settings.selectedNemotronLanguage == language
         }

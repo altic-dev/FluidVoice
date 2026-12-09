@@ -74,7 +74,6 @@ struct RecordingView: View {
                                 .frame(maxWidth: .infinity)
                             }
                             .fluidButton(.primary, size: .large, isRecording: self.asr.isRunning)
-                            .buttonHoverEffect()
                             .scaleEffect(self.asr.isRunning ? 1.05 : 1.0)
                             .animation(.spring(response: 0.3), value: self.asr.isRunning)
                             .disabled(!self.asr.isAsrReady && !self.asr.isRunning)

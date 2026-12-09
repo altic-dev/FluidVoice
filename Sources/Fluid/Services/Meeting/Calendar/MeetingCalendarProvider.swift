@@ -49,10 +49,14 @@ nonisolated struct EventKitMeetingCalendarProvider: MeetingCalendarProviding {
 
     /// A store caches its results, so each read uses a new one. This call blocks; stay off the main actor.
     func events(from start: Date, to end: Date, excludingCalendarIDs: Set<String>) -> [MeetingCalendarEvent] {
+        self.events(from: start, to: end, excludingCalendarIDs: excludingCalendarIDs, forPrompt: false)
+    }
+
+    func events(from start: Date, to end: Date, excludingCalendarIDs: Set<String>, forPrompt: Bool) -> [MeetingCalendarEvent] {
         guard self.access() == .granted else { return [] }
         let store = EKEventStore()
         // Google and Exchange events sync on a timer; this asks for a sync that later reads see.
-        store.refreshSourcesIfNecessary()
+        if !forPrompt { store.refreshSourcesIfNecessary() }
         let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
         return store.events(matching: predicate).compactMap { event in
             guard !event.isAllDay, event.status != .canceled,
@@ -62,7 +66,8 @@ nonisolated struct EventKitMeetingCalendarProvider: MeetingCalendarProviding {
             else { return nil }
             let title = MeetingCalendarAttendee.singleLine(event.title)
             guard !title.isEmpty else { return nil }
-            let people = Self.attendees(of: event)
+            if forPrompt, Self.declined(event) { return nil }
+            let people = forPrompt ? (attendees: [], unnamedCount: 0) : Self.attendees(of: event)
             return MeetingCalendarEvent(
                 id: "\(event.calendarItemExternalIdentifier ?? event.eventIdentifier ?? title)|\(eventStart.timeIntervalSince1970)",
                 calendarID: calendarID,
@@ -74,6 +79,33 @@ nonisolated struct EventKitMeetingCalendarProvider: MeetingCalendarProviding {
                 unnamedAttendeeCount: people.unnamedCount
             )
         }
+    }
+
+    /// The home page needs only titles and times. Avoid resolving links, names or addresses.
+    static func upcoming(in store: EKEventStore, from now: Date, until end: Date, excluding ids: Set<String>) -> [MeetingInviteSummary] {
+        guard Self().access() == .granted else { return [] }
+        let calendars = store.calendars(for: .event).filter { !ids.contains($0.calendarIdentifier) }
+        guard !calendars.isEmpty else { return [] }
+        let predicate = store.predicateForEvents(withStart: now, end: end, calendars: calendars)
+        let invites = store.events(matching: predicate).compactMap { event -> MeetingInviteSummary? in
+            guard !event.isAllDay, event.status != .canceled,
+                  let start = event.startDate, let end = event.endDate,
+                  !Self.declined(event)
+            else { return nil }
+            let title = MeetingCalendarAttendee.singleLine(event.title)
+            guard !title.isEmpty else { return nil }
+            return MeetingInviteSummary(
+                id: "\(event.calendarItemExternalIdentifier ?? event.eventIdentifier ?? title)|\(start.timeIntervalSince1970)",
+                title: title,
+                start: start,
+                end: end
+            )
+        }
+        return MeetingInviteSummary.upcoming(invites, at: now)
+    }
+
+    private static func declined(_ event: EKEvent) -> Bool {
+        event.attendees?.contains { $0.isCurrentUser && $0.participantStatus == .declined } == true
     }
 
     private static func attendees(of event: EKEvent) -> (attendees: [MeetingCalendarAttendee], unnamedCount: Int) {

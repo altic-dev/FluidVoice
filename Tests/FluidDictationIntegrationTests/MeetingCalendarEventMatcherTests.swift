@@ -38,6 +38,29 @@ final class MeetingCalendarEventMatcherTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testPreRecordingPromptOnlyNamesAnUnambiguousCalendarMatch() {
+        var request = MeetingAutoDetector.PromptRequest(episodeID: UUID(), bundleIdentifier: "com.apple.Safari", pid: 24, tier: .browserTier2)
+        request.browserCallEvidence = "meet.google.com/abc-defg-hij"
+        let invite = self.event("Design review", start: 2, end: 32, links: [Self.meetRoom])
+        let other = self.event("Other room", start: 2, end: 62, links: [.init(service: .googleMeet, room: "xyz-test-xyz")])
+        XCTAssertEqual(request.matchingInvite(in: [other, invite], at: self.t0), MeetingInviteSummary(invite))
+        XCTAssertNil(request.matchingInvite(in: [other], at: self.t0))
+        XCTAssertNil(request.matchingInvite(in: [self.event("Errand", start: 0, end: 30, links: [])], at: self.t0))
+        let overlapping = self.event("Second invite", start: 2, end: 47, links: [Self.meetRoom])
+        XCTAssertNil(request.matchingInvite(in: [invite, overlapping], at: self.t0))
+        XCTAssertNil(request.matchingInvite(in: [invite], at: invite.end))
+        request.browserCallEvidence = nil
+        XCTAssertNil(request.matchingInvite(in: [invite], at: self.t0))
+    }
+
+    func testUpcomingShowsFirstThreeDistinctInvitesAndDropsExpiredOnes() {
+        let list = [("past", -20, 0), ("now", -5, 5), ("next", 2, 32), ("next", 2, 32), ("later", 5, 10), ("last", 6, 10)]
+        let invites = list.map { MeetingInviteSummary(self.event($0.0, start: Double($0.1), end: Double($0.2))) }
+        XCTAssertEqual(MeetingInviteSummary.upcoming(invites.reversed(), at: self.t0).map(\.title), ["now", "next", "later"])
+        XCTAssertEqual(MeetingInviteSummary.upcoming(invites, at: self.t0.addingTimeInterval(3600)), [])
+    }
+
     private func match(
         _ events: [MeetingCalendarEvent],
         endMinutes: TimeInterval? = nil,

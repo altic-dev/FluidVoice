@@ -26,6 +26,25 @@ final class AppServices: ObservableObject {
     /// Shared singleton instance
     static let shared = AppServices()
 
+    /// Every main window, including the menu bar's reopened window, uses this listener.
+    lazy var hotkeyManager: GlobalHotkeyManager = {
+        let settings = SettingsStore.shared
+        let manager = GlobalHotkeyManager(
+            asrService: self.asr,
+            primaryShortcuts: settings.primaryDictationShortcuts,
+            promptModeShortcut: settings.promptModeHotkeyShortcut,
+            commandModeShortcut: settings.commandModeHotkeyShortcut,
+            rewriteModeShortcut: settings.rewriteModeHotkeyShortcut,
+            promptShortcutAssignments: settings.dictationPromptShortcutAssignments(),
+            promptModeShortcutEnabled: settings.promptModeShortcutEnabled,
+            commandModeShortcutEnabled: settings.commandModeShortcutEnabled,
+            rewriteModeShortcutEnabled: settings.rewriteModeShortcutEnabled
+        )
+        manager.setHotkeyMode(settings.hotkeyMode)
+        manager.registerDebugToggleTriggerIfEnabled()
+        return manager
+    }()
+
     // MARK: - Startup Gate
 
     /// Flag indicating the UI has completed its initial render.
@@ -167,6 +186,7 @@ final class AppServices: ObservableObject {
             await coordinator.ensureRestored()
             guard SettingsStore.shared.fluidMeetEnabled else { return }
             await coordinator.sweepExpiredAudio()
+            coordinator.nameSavedMeetings()
         }
         return coordinator
     }

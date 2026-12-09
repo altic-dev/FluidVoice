@@ -20,6 +20,14 @@ struct DictationStopSnapshot {
     let readsContextFromFocusedField: Bool
     /// Read at recording start for a context-trained model; nil otherwise.
     var typingContext: DictationTypingContext?
+    /// The app's cleanup mode at stop, so a settings change mid-dictation applies from the next one. nil when
+    /// your own prompt, an AI provider's style or cleanup turned off decides this dictation instead.
+    let cleanupMode: CleanupMode?
+
+    /// What Fluid Intelligence reads for this dictation; nil is its normal style.
+    var fluidIntelligenceStyle: String? {
+        self.cleanupMode?.fluidIntelligenceStyle
+    }
 
     /// Fills the fields that need WindowServer or Accessibility round-trips.
     /// Called after the microphone has stopped so they never delay it.
@@ -60,12 +68,19 @@ struct DictationStopSnapshot {
         appInfo: (name: String, bundleId: String, windowTitle: String),
         slot: SettingsStore.DictationShortcutSlot,
         precedingText: String,
-        readsContextFromFocusedField: Bool = false
+        readsContextFromFocusedField: Bool = false,
+        privateAIAvailable: Bool? = nil
     ) -> Self {
         let settings = SettingsStore.shared
         let promptAppID = Self.promptResolutionAppID(slot: slot, targetBundleID: appInfo.bundleId)
         let customPrompt = settings.resolvedDictationPromptProfile(for: slot, appBundleID: promptAppID)
             .flatMap { settings.shortcutOverrideSystemPrompt(for: $0) }
+        let followsCleanupStyles = settings.dictationFollowsCleanupStyles(
+            for: slot,
+            appBundleID: promptAppID,
+            privateAIAvailable: privateAIAvailable
+        )
+        let cleanupMode = followsCleanupStyles ? settings.cleanupMode(forApp: promptAppID) : nil
         return Self(
             target: target,
             appInfo: appInfo,
@@ -74,7 +89,8 @@ struct DictationStopSnapshot {
             systemPrompt: customPrompt ?? settings.effectiveDictationSystemPrompt(for: slot, appBundleID: promptAppID),
             hasCustomPrompt: customPrompt != nil,
             precedingText: precedingText,
-            readsContextFromFocusedField: readsContextFromFocusedField
+            readsContextFromFocusedField: readsContextFromFocusedField,
+            cleanupMode: cleanupMode
         )
     }
 

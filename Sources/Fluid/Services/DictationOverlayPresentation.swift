@@ -74,7 +74,7 @@ nonisolated struct DictationOverlayPresentationInput: Equatable {
         case .privateAI: builtInLabel = appOverride ? nil : SettingsStore.DictationModeLabels.smart
         case .default:
             builtInLabel = settings.resolvedDictationPromptProfile(for: slot, appBundleID: appBundleID, privateAIAvailable: available) == nil
-                ? SettingsStore.DictationModeLabels.externalDefault : nil
+                ? SettingsStore.DictationModeLabels.external : nil
         case .profile: builtInLabel = nil
         }
         let choice = DictationProviderRoute.modelChoice(settings: settings, selection: selection, appBundleID: appBundleID)

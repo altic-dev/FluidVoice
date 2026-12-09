@@ -109,6 +109,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         // Initialize app settings (dock visibility, etc.)
         SettingsStore.shared.initializeAppSettings()
         DictationAppSession.shared.start()
+        Task.detached(priority: .utility) {
+            let installed = CleanupMode.installedDefaultAppIDs()
+            await MainActor.run {
+                SettingsStore.shared.addInstalledDefaultApps(installed: installed)
+                SettingsStore.shared.addDefaultWebsites()
+            }
+        }
         OnboardingAISetupController.live.resumePendingDownload()
         LocalAPIServer.shared.start()
         if let tool = FluidServeSkillInstaller.bundledToolURL() {

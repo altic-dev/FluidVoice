@@ -265,9 +265,9 @@ struct MeetingAgentIntegrations: View {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
                     if self.model.toolIsBundled {
                         self.agentRow(.claudeCode, assetName: "Provider_Anthropic")
-                        Divider()
+                        FluidHairline()
                         self.agentRow(.codex, assetName: "Provider_OpenAI")
-                        Divider()
+                        FluidHairline()
                         self.otherAgentsRow
                     } else {
                         self.statusLabel("This build of FluidVoice cannot share meetings with coding agents.", symbol: "exclamationmark.circle.fill", color: .orange)
@@ -298,7 +298,7 @@ struct MeetingAgentIntegrations: View {
 
     private func statusLabel(_ text: String, symbol: String, color: Color) -> some View {
         Label(text, systemImage: symbol)
-            .font(self.theme.typography.caption)
+            .fluidText(.label)
             .foregroundStyle(color)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -322,10 +322,10 @@ struct MeetingAgentIntegrations: View {
             }
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
                 Text(agent.displayName)
-                    .font(self.theme.typography.bodyStrong)
-                    .foregroundStyle(self.theme.palette.primaryText)
+                    .fluidText(.rowTitle)
+                    .foregroundStyle(self.theme.look.text)
                 Label(state.title, systemImage: state.symbol)
-                    .font(self.theme.typography.caption)
+                    .fluidText(.label)
                     .foregroundStyle(self.color(for: state.tone))
                     .accessibilityLabel("\(agent.displayName): \(state.title)")
             }
@@ -365,22 +365,22 @@ struct MeetingAgentIntegrations: View {
             }
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
                 Text("Other agents")
-                    .font(self.theme.typography.bodyStrong)
-                    .foregroundStyle(self.theme.palette.primaryText)
+                    .fluidText(.rowTitle)
+                    .foregroundStyle(self.theme.look.text)
                 if self.model.copiedAgentInstructions {
                     Label("Copied. Now paste it.", systemImage: "checkmark.circle.fill")
-                        .font(self.theme.typography.caption)
+                        .fluidText(.label)
                         .foregroundStyle(Color.fluidGreen)
                         .lineLimit(1)
                 } else if self.model.sharedOnlyWithOtherAgents {
                     Label("Sharing is on", systemImage: "checkmark.circle.fill")
-                        .font(self.theme.typography.caption)
+                        .fluidText(.label)
                         .foregroundStyle(Color.fluidGreen)
                         .lineLimit(1)
                 } else {
                     Text("Cursor, Gemini and others")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .fluidText(.label)
+                        .foregroundStyle(self.theme.look.secondaryText)
                 }
             }
             Spacer(minLength: self.theme.metrics.spacing.md)
@@ -400,7 +400,7 @@ struct MeetingAgentIntegrations: View {
         switch tone {
         case .good: return Color.fluidGreen
         case .attention: return .orange
-        case .neutral: return self.theme.palette.secondaryText
+        case .neutral: return self.theme.look.secondaryText
         }
     }
 

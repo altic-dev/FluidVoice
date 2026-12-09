@@ -117,12 +117,12 @@ struct MeetingSummaryView: View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Your meeting, summed up.")
-                    .font(.system(.title3, design: .serif).weight(.medium))
+                    .font(.fluidSystem(.title3, design: .serif).weight(.medium))
                     .foregroundStyle(self.theme.palette.primaryText)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 if !self.catalog.isEmpty {
-                    Button("Manage providers") { AppNavigationRouter.shared.request(.aiEnhancements) }
+                    Button("Manage providers") { AppNavigationRouter.shared.request(.cloudProviders) }
                         .buttonStyle(.link)
                         .disabled(self.busy)
                 }
@@ -184,11 +184,11 @@ struct MeetingSummaryView: View {
 
     private var setupPrompt: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            Text("Summaries use a provider from AI Settings. Add and verify one to summarize this meeting.")
+            Text("Summaries use a provider from Speech & AI. Add and verify one to summarize this meeting.")
                 .font(self.theme.typography.bodySmall)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Set up a provider", systemImage: "gearshape") { AppNavigationRouter.shared.request(.aiEnhancements) }
+            Button("Set up a provider", systemImage: "gearshape") { AppNavigationRouter.shared.request(.cloudProviders) }
                 .fluidGlassAction(prominent: true)
         }
     }
@@ -252,7 +252,7 @@ struct MeetingSummaryView: View {
             .help("Search models on this Mac and from verified providers")
             .accessibilityLabel("Summary model")
             .accessibilityValue(self.selectedOption.map { "\($0.displayName), \($0.providerName)" } ?? "None")
-            .popover(isPresented: self.$showModelPicker, arrowEdge: .top) {
+            .fluidPopover(isPresented: self.$showModelPicker, arrowEdge: .top) {
                 CommandModelPicker(
                     options: self.modelOptions,
                     selectedProviderID: self.selectedOption?.providerID ?? "",
@@ -453,7 +453,7 @@ struct MeetingSummaryView: View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(self.kind.title).font(.headline).accessibilityAddTraits(.isHeader)
+                    Text(self.kind.title).font(.fluidSystem(.headline)).accessibilityAddTraits(.isHeader)
                     Text("Generated with \(self.controller.outputProvenance)")
                         .font(self.theme.typography.caption)
                         .foregroundStyle(self.theme.palette.secondaryText)

@@ -38,6 +38,7 @@ final class MeetingAutoDetector {
         var cta: PromptCTA = .record
         /// Browser tier only: the meeting service behind the tab, e.g. "Google Meet".
         var serviceName: String? = nil
+        var browserCallEvidence: String? = nil
     }
 
     static func serviceName(forEvidenceKey key: String) -> String? {
@@ -823,7 +824,8 @@ final class MeetingAutoDetector {
             pid: pid,
             tier: episode.tier,
             cta: cta,
-            serviceName: Self.serviceName(forEvidenceKey: evidenceKey)
+            serviceName: Self.serviceName(forEvidenceKey: evidenceKey),
+            browserCallEvidence: evidenceKey.hasPrefix("url:") ? String(evidenceKey.dropFirst(4)) : nil
         ))
     }
 

@@ -15,12 +15,24 @@ struct VoiceEngineLanguage: Identifiable, Equatable {
 }
 
 struct VoiceEngineLanguageRoute: Identifiable, Equatable {
-    enum LanguageBinding: Equatable {
+    enum LanguageBinding: Hashable, Identifiable {
         case automatic
         case appleSpeech(localeIdentifier: String)
         case cohere(SettingsStore.CohereLanguage)
+        case cohereV2(SettingsStore.CohereV2Language)
         case nemotron(SettingsStore.NemotronLanguage)
-        case whisper(languageCode: String)
+        case whisper(languageCode: String?)
+
+        var title: String {
+            switch self {
+            case .automatic, .cohereV2(.auto), .nemotron(.auto), .whisper(nil): return "Detect automatically"
+            case let .cohere(language): return language.displayName
+            case let .cohereV2(language): return language.displayName
+            case let .nemotron(language): return language.compactDisplayName
+            case let .whisper(code?): return VoiceEngineLanguageCatalog.displayName(forLanguageID: code)
+            case let .appleSpeech(identifier): return Locale.current.localizedString(forIdentifier: identifier) ?? identifier
+            }
+        }
 
         var id: String {
             switch self {
@@ -30,10 +42,12 @@ struct VoiceEngineLanguageRoute: Identifiable, Equatable {
                 return "apple-\(localeIdentifier)"
             case let .cohere(language):
                 return "cohere-\(language.rawValue)"
+            case let .cohereV2(language):
+                return "cohere-v2-\(language.rawValue)"
             case let .nemotron(language):
                 return "nemotron-\(language.rawValue)"
             case let .whisper(languageCode):
-                return "whisper-\(languageCode)"
+                return "whisper-\(languageCode ?? "auto")"
             }
         }
     }
@@ -108,20 +122,87 @@ enum VoiceEngineLanguageCatalog {
         self.allLanguages(availableModels: availableModels).first { $0.id == id }
     }
 
+    /// Display name for a language ID without walking any routes; falls back to the system name.
+    static func displayName(forLanguageID id: String) -> String {
+        self.languageDefinitions.first { $0.id == id }?.displayName
+            ?? Locale(identifier: "en").localizedString(forLanguageCode: id)
+            ?? id
+    }
+
+    /// Every language a model can transcribe, derived from the same routes onboarding uses.
+    static func languages(
+        supportedBy model: SettingsStore.SpeechModel,
+        availableModels: [SettingsStore.SpeechModel] = SettingsStore.SpeechModel.availableModels
+    ) -> [VoiceEngineLanguage] {
+        guard availableModels.contains(model) else { return [] }
+        return self.languagesByModel[model] ?? []
+    }
+
+    private static let languagesByModel: [SettingsStore.SpeechModel: [VoiceEngineLanguage]] = {
+        var result: [SettingsStore.SpeechModel: [VoiceEngineLanguage]] = [:]
+        for language in Self.languageDefinitions {
+            for route in Self.routeCandidates(for: language) {
+                result[route.model, default: []].append(language)
+            }
+        }
+        return result
+    }()
+
+    /// The dictation picker reads the same preference the selected provider will use.
+    static func binding(for model: SettingsStore.SpeechModel, settings: SettingsStore) -> VoiceEngineLanguageRoute.LanguageBinding {
+        if model.isWhisperModel { return .whisper(languageCode: settings.selectedWhisperLanguageCode) }
+        switch model {
+        case .appleSpeech, .appleSpeechAnalyzer: return .appleSpeech(localeIdentifier: settings.selectedAppleSpeechLocaleIdentifier)
+        case .cohereTranscribeSixBit: return .cohere(settings.selectedCohereLanguage)
+        case .cohereV2, .cohereV2Nano: return .cohereV2(settings.selectedCohereV2Language)
+        case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320: return .nemotron(settings.selectedNemotronLanguage)
+        default: return .automatic
+        }
+    }
+
+    static func dictationChoices(for model: SettingsStore.SpeechModel) async -> [VoiceEngineLanguageRoute.LanguageBinding] {
+        typealias Binding = VoiceEngineLanguageRoute.LanguageBinding
+        if model.isWhisperModel {
+            return [.whisper(languageCode: nil)] + self.whisperLanguages.sorted { $0.displayName < $1.displayName }.map { .whisper(languageCode: $0.id) }
+        }
+        switch model {
+        case .cohereTranscribeSixBit: return SettingsStore.CohereLanguage.allCases.map(Binding.cohere)
+        case .cohereV2, .cohereV2Nano: return SettingsStore.CohereV2Language.allCases.map(Binding.cohereV2)
+        case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320: return SettingsStore.NemotronLanguage.allCases.map(Binding.nemotron)
+        case .appleSpeech, .appleSpeechAnalyzer:
+            let identifiers: [String]
+            if model == .appleSpeechAnalyzer, #available(macOS 26, *) {
+                identifiers = await AppleSpeechAnalyzerProvider.supportedLocaleIdentifiers()
+            } else {
+                identifiers = Array(await self.loadLegacyAppleLocaleIDs())
+            }
+            return self.appleSpeechLocaleOptions(identifiers: identifiers).map { .appleSpeech(localeIdentifier: $0.id) }
+        default: return []
+        }
+    }
+
     /// The language the selected model's own setting fixes, or nil when the model detects it.
     static func boundLanguageID(settings: SettingsStore) -> String? {
-        let model = settings.selectedSpeechModel
-        if model.isWhisperModel { return settings.selectedWhisperLanguageCode }
-        switch model {
-        case .appleSpeech, .appleSpeechAnalyzer:
-            return settings.selectedAppleSpeechLocaleIdentifier.split(separator: "-").first.map(String.init)
-        case .cohereTranscribeSixBit:
-            return settings.selectedCohereLanguage.rawValue
-        case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
-            return self.languageID(forNemotronLanguage: settings.selectedNemotronLanguage)
-        default:
-            return nil
+        switch self.binding(for: settings.selectedSpeechModel, settings: settings) {
+        case .automatic, .cohereV2(.auto), .nemotron(.auto): return nil
+        case let .whisper(code): return code
+        case let .appleSpeech(identifier): return Locale(identifier: identifier).language.languageCode?.identifier
+        case let .cohere(language): return language.rawValue
+        case let .cohereV2(language): return language.rawValue
+        case let .nemotron(language): return self.languageID(forNemotronLanguage: language)
         }
+    }
+
+    /// The language the model pickers start from: the selected model's own language setting when
+    /// it has one, otherwise the language the user chose.
+    static func preferredLanguageID(
+        settings: SettingsStore,
+        availableModels: [SettingsStore.SpeechModel] = SettingsStore.SpeechModel.availableModels
+    ) -> String {
+        if let bound = self.boundLanguageID(settings: settings), self.language(id: bound, availableModels: availableModels) != nil {
+            return bound
+        }
+        return settings.onboardingSelectedLanguageID
     }
 
     static var whisperLanguages: [VoiceEngineLanguage] {
@@ -155,7 +236,11 @@ enum VoiceEngineLanguageCatalog {
         settings.onboardingSelectedLanguageID = route.language.id
         settings.selectedSpeechModel = route.model
 
-        switch route.binding {
+        self.apply(route.binding, to: settings)
+    }
+
+    static func apply(_ binding: VoiceEngineLanguageRoute.LanguageBinding, to settings: SettingsStore) {
+        switch binding {
         case .automatic:
             break
         case let .whisper(languageCode):
@@ -164,6 +249,8 @@ enum VoiceEngineLanguageCatalog {
             settings.selectedAppleSpeechLocaleIdentifier = localeIdentifier
         case let .cohere(language):
             settings.selectedCohereLanguage = language
+        case let .cohereV2(language):
+            settings.selectedCohereV2Language = language
         case let .nemotron(language):
             settings.selectedNemotronLanguage = language
         }
@@ -186,6 +273,11 @@ enum VoiceEngineLanguageCatalog {
 
         if let cohereLanguage = Self.cohereLanguage(for: language.id) {
             routes.append(Self.route(language, .cohereTranscribeSixBit, .cohere(cohereLanguage)))
+        }
+
+        if let cohereV2Language = Self.cohereV2Language(for: language.id) {
+            routes.append(Self.route(language, .cohereV2, .cohereV2(cohereV2Language)))
+            routes.append(Self.route(language, .cohereV2Nano, .cohereV2(cohereV2Language)))
         }
 
         if let nemotronLanguage = Self.nemotronLanguage(for: language.id) {
@@ -224,6 +316,11 @@ enum VoiceEngineLanguageCatalog {
 
     private static func cohereLanguage(for languageID: String) -> SettingsStore.CohereLanguage? {
         self.cohereLanguageMap[languageID]
+    }
+
+    private static func cohereV2Language(for languageID: String) -> SettingsStore.CohereV2Language? {
+        guard languageID != SettingsStore.CohereV2Language.auto.rawValue else { return nil }
+        return SettingsStore.CohereV2Language(rawValue: languageID)
     }
 
     private static func nemotronLanguage(for languageID: String) -> SettingsStore.NemotronLanguage? {
@@ -364,7 +461,11 @@ enum VoiceEngineLanguageCatalog {
         "zh": ["zh-CN", "zh-TW", "zh-HK"],
     ]
 
-    private static let legacyAppleLocaleIDs: Set<String> = {
+    nonisolated static func loadLegacyAppleLocaleIDs() async -> Set<String> {
+        await Task.detached(priority: .userInitiated) { Self.legacyAppleLocaleIDs }.value
+    }
+
+    private nonisolated static let legacyAppleLocaleIDs: Set<String> = {
         #if canImport(Speech)
         if #available(macOS 10.15, *) {
             return Set(SFSpeechRecognizer.supportedLocales().map { Self.normalizedLocaleIdentifier($0.identifier) })
@@ -373,7 +474,7 @@ enum VoiceEngineLanguageCatalog {
         return []
     }()
 
-    private static func normalizedLocaleIdentifier(_ identifier: String) -> String {
+    private nonisolated static func normalizedLocaleIdentifier(_ identifier: String) -> String {
         identifier.replacingOccurrences(of: "_", with: "-")
     }
 

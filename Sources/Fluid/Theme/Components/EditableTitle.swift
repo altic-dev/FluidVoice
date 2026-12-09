@@ -1,5 +1,18 @@
 import SwiftUI
 
+/// One more item under Rename in a title's right-click menu, also usable in other menus for the same thing.
+struct EditableTitleMenuAction {
+    let title: String
+    let systemImage: String
+    var isEnabled = true
+    let action: () -> Void
+
+    var button: some View {
+        Button(self.title, systemImage: self.systemImage, action: self.action)
+            .disabled(!self.isEnabled)
+    }
+}
+
 /// A shared, keyboard-accessible rename affordance. Losing focus cancels rather
 /// than silently saving a draft while the user navigates to another document.
 private struct EditableTitleModifier: ViewModifier {
@@ -10,6 +23,7 @@ private struct EditableTitleModifier: ViewModifier {
     let doubleClickEnabled: Bool
     let singleClickEnabled: Bool
     let submitUnchanged: Bool
+    let menuAction: EditableTitleMenuAction?
     let onRename: (String) -> Void
 
     @State private var editing = false
@@ -73,6 +87,9 @@ private struct EditableTitleModifier: ViewModifier {
         .contextMenu {
             Button("Rename…", systemImage: "pencil", action: self.begin)
                 .disabled(!self.enabled)
+            if let menuAction {
+                menuAction.button
+            }
         }
         .onChange(of: self.focused) { _, focused in
             if !focused { self.editing = false }
@@ -111,7 +128,27 @@ private struct EditableTitleModifier: ViewModifier {
 }
 
 extension View {
-    func editableTitle(_ title: String, id: String, enabled: Bool = true, editorFont: Font? = nil, doubleClickEnabled: Bool = true, singleClickEnabled: Bool = false, submitUnchanged: Bool = false, onRename: @escaping (String) -> Void) -> some View {
-        self.modifier(EditableTitleModifier(title: title, identity: id, enabled: enabled, editorFont: editorFont, doubleClickEnabled: doubleClickEnabled, singleClickEnabled: singleClickEnabled, submitUnchanged: submitUnchanged, onRename: onRename))
+    func editableTitle(
+        _ title: String,
+        id: String,
+        enabled: Bool = true,
+        editorFont: Font? = nil,
+        doubleClickEnabled: Bool = true,
+        singleClickEnabled: Bool = false,
+        submitUnchanged: Bool = false,
+        menuAction: EditableTitleMenuAction? = nil,
+        onRename: @escaping (String) -> Void
+    ) -> some View {
+        self.modifier(EditableTitleModifier(
+            title: title,
+            identity: id,
+            enabled: enabled,
+            editorFont: editorFont,
+            doubleClickEnabled: doubleClickEnabled,
+            singleClickEnabled: singleClickEnabled,
+            submitUnchanged: submitUnchanged,
+            menuAction: menuAction,
+            onRename: onRename
+        ))
     }
 }

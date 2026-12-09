@@ -1,7 +1,10 @@
 import Foundation
 
 enum AppNavigationDestination {
-    case aiEnhancements
+    case speechModel
+    case cleanupModel
+    case cloudProviders
+    case cleanupStyles
     case history
     case dictationShortcuts
     case meetingTranscription

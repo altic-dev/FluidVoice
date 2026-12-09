@@ -119,6 +119,12 @@ final class NativeButtonStylesHitTargetTests: XCTestCase {
     }
 
     private let styleCases: [StyleCase] = [
+        StyleCase(name: "Primary action") { action in
+            AnyView(Button("Action", action: action).fluidGlassAction(prominent: true))
+        },
+        StyleCase(name: "Quiet circular action") { action in
+            AnyView(Button(action: action) { Image(systemName: "gear") }.fluidGlassAction(circular: true, quiet: true))
+        },
         StyleCase(name: "GlassButtonStyle") { action in
             AnyView(Button("Action", action: action).buttonStyle(GlassButtonStyle()))
         },
@@ -215,6 +221,17 @@ final class NativeButtonStylesHitTargetTests: XCTestCase {
                 try self.simulateClick(in: harness.window, at: harness.hostPoint(x, y), in: harness.hostingView)
             }
             XCTAssertEqual(clicks, 3, "\(style.name) must accept clicks at its center and near its padded edges")
+        }
+    }
+
+    func testDisabledButtonStylesIgnoreClicks() throws {
+        for style in self.styleCases {
+            var clicks = 0
+            let harness = self.makeHarness(style.makeButton { clicks += 1 }.disabled(true))
+            defer { harness.tearDown() }
+            let point = harness.hostPoint(harness.targetSize.width / 2, harness.targetSize.height / 2)
+            try self.simulateClick(in: harness.window, at: point, in: harness.hostingView)
+            XCTAssertEqual(clicks, 0, "\(style.name) must ignore clicks while disabled")
         }
     }
 

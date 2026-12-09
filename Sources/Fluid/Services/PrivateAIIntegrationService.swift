@@ -41,6 +41,8 @@ actor PrivateAIIntegrationService {
         var windowLines: [EditModeWindowLine]? = nil
         /// Signs what Edit Mode writes.
         var userDisplayName: String? = nil
+        /// The Fluid Intelligence style for this dictation, from the app's cleanup mode; nil is the normal style.
+        var dictationStyle: String? = nil
     }
 
     struct EnhancementResult: Equatable {
@@ -147,19 +149,25 @@ actor PrivateAIIntegrationService {
         // Event-driven presentation refreshes must see removals even when an
         // older, concurrent check populated the short-lived runtime cache.
         if !useCache { return self.provider.isModelInstalled(model) }
+        return self.cachedInstallCheck(model.id) { self.provider.isModelInstalled(model) }
+    }
+
+    /// One answer about the installed files per key, kept for `installedModelCacheLifetime` and cleared with
+    /// `invalidateInstalledModelCache` when a model is installed, updated or removed.
+    private nonisolated static func cachedInstallCheck(_ key: String, check: () -> Bool) -> Bool {
         let now = ProcessInfo.processInfo.systemUptime
         self.installedModelCacheLock.lock()
-        let cached = self.installedModelCache[model.id]
+        let cached = self.installedModelCache[key]
         self.installedModelCacheLock.unlock()
         if let cached, now - cached.checkedAt < self.installedModelCacheLifetime {
             return cached.installed
         }
 
-        let installed = self.provider.isModelInstalled(model)
+        let answer = check()
         self.installedModelCacheLock.lock()
-        self.installedModelCache[model.id] = (installed, now)
+        self.installedModelCache[key] = (answer, now)
         self.installedModelCacheLock.unlock()
-        return installed
+        return answer
     }
 
     nonisolated static let installedModelsDidChangeNotification = Notification.Name("PrivateAIInstalledModelsDidChange")
@@ -298,6 +306,18 @@ actor PrivateAIIntegrationService {
 
     nonisolated static func readsDictationContext(model: String) -> Bool {
         self.provider.readsDictationContext(model: model)
+    }
+
+    /// Whether the selected on-device model's installed copy writes emails; Email apps follow Everything else
+    /// when it doesn't. The answer reads the model folder, so it shares the installed-model cache.
+    nonisolated static var selectedModelWritesEmail: Bool {
+        let model = self.selectedModel.id
+        return self.cachedInstallCheck("email:\(model)") { self.provider.writesEmail(model: model) }
+    }
+
+    /// Whether the selected model's current release brings email writing; an update installs it.
+    nonisolated static var selectedModelOffersEmail: Bool {
+        self.provider.offersEmail(model: self.selectedModel.id)
     }
 
     func status(for runtime: RuntimeConfiguration) async -> PrivateAIStatus {

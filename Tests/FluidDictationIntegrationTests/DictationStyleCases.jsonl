@@ -1,0 +1,31 @@
+{"expected":"Hello, World!","input":"Hello, World!","options":{"style":"formal"},"source":"ios","test":"formalKeepsText"}
+{"expected":"Hello, World  ","input":"Hello, World.  ","options":{"style":"casual"},"source":"ios","test":"casualDropsFinalPeriod"}
+{"expected":"Really?","input":"Really?","options":{"style":"casual"},"source":"ios","test":"casualKeepsOtherEndings"}
+{"expected":"Quick update:\n- the build is green\n- the notes are done\n- we ship Monday","input":"Quick update:\n- the build is green\n- the notes are done\n- we ship Monday","options":{"style":"casual"},"source":"ios","test":"casualKeepsLists"}
+{"expected":"So, are we still on for tonight? I was thinking 7","input":"So, are we still on for tonight? I was thinking 7.","options":{"style":"casual"},"source":"ios","test":"casualDropsFinalPeriod"}
+{"expected":"Version 2.7.1","input":"Version 2.7.1.","options":{"style":"casual"},"source":"ios","test":"casualDropsFinalPeriod"}
+{"expected":"hello world","input":"Hello, World!","options":{"style":"veryCasual"},"source":"ios","test":"veryCasualLowercasesAndDropsPunctuation"}
+{"expected":"don't pay $27.50","input":"Don't pay $27.50!","options":{"style":"veryCasual"},"source":"ios","test":"veryCasualKeepsNumbers"}
+{"expected":"it's 1,234.56 okay","input":"It's 1,234.56; okay?","options":{"style":"veryCasual"},"source":"ios","test":"veryCasualKeepsNumbers"}
+{"expected":"open https://Example.com/Path?q=A","input":"Open https://Example.com/Path?q=A","options":{"style":"veryCasual"},"source":"ios","test":"veryCasualKeepsAddresses"}
+{"expected":"email Me@Example.com","input":"Email Me@Example.com","options":{"style":"veryCasual"},"source":"ios","test":"veryCasualKeepsAddresses"}
+{"expected":"run /Deploy now","input":"Run /Deploy now.","options":{"style":"veryCasual"},"source":"ios","test":"veryCasualKeepsAddresses"}
+{"expected":"1. first\n2. second","input":"1. First.\n2. Second!","options":{"style":"veryCasual"},"source":"ios","test":"veryCasualKeepsListNumbers"}
+{"expected":"quick update\n- the build is green\n- the notes are done\n- we ship monday","input":"Quick update:\n- the build is green\n- the notes are done\n- we ship Monday","options":{"style":"veryCasual"},"source":"ios","test":"veryCasualKeepsBullets"}
+{"expected":"i am 27","input":"I am 27.","options":{"style":"veryCasual"},"source":"ios","test":"veryCasualKeepsNumbers"}
+{"expected":"version 2.7.1","input":"Version 2.7.1.","options":{"style":"veryCasual"},"source":"ios","test":"veryCasualKeepsVersions"}
+{"expected":"it has 0.8B parameters or 100M parameters","input":"It has 0.8B parameters, or 100M parameters!","options":{"style":"veryCasual"},"source":"ios","test":"veryCasualKeepsMagnitudes"}
+{"expected":"16 GB 200 Mb 50 tokens/s 200 ms","input":"16 GB, 200 Mb, 50 tokens/s, 200 ms!","options":{"style":"veryCasual"},"source":"ios","test":"veryCasualKeepsUnits"}
+{"expected":"um so we should we should ship it on friday you know","input":"Um, so we should, we should ship it on Friday, you know.","options":{"style":"veryCasual"},"source":"ios","test":"veryCasualLowercasesAndDropsPunctuation"}
+{"expected":"  hi there  ","input":"  Hi there.  ","options":{"style":"veryCasual"},"source":"ios","test":"veryCasualKeepsWhitespace"}
+{"expected":"","input":"","options":{"style":"veryCasual"},"source":"ios","test":"emptyStaysEmpty"}
+{"expected":"","input":"","options":{"style":"casual"},"source":"ios","test":"emptyStaysEmpty"}
+{"expected": "So for Saturday, we need 3 things:\n1. Book the hotel\n2. Rent a car\n3. Pack the chargers", "input": "So for Saturday, we need 3 things:\n1. Book the hotel.\n2. Rent a car.\n3. Pack the chargers.", "options": {"style": "formal"}, "source": "spec", "test": "formalListItemsEndWithoutPeriod"}
+{"expected": "- Book the hotel\n- Rent a car\n\nSee you Friday.", "input": "- Book the hotel.\n- Rent a car.\n\nSee you Friday.", "options": {"style": "formal"}, "source": "spec", "test": "formalBulletsDropPeriodProseKeepsIt"}
+{"expected": "1) Book the hotel\n• Rent a car\n  - Pack the chargers", "input": "1) Book the hotel.\n• Rent a car.\n  - Pack the chargers.", "options": {"style": "formal"}, "source": "spec", "test": "formalEveryListMarkerDropsPeriod"}
+{"expected": "- Book the hotel. It's near the airport.", "input": "- Book the hotel. It's near the airport.", "options": {"style": "formal"}, "source": "spec", "test": "formalMultiSentenceItemKeepsPeriods"}
+{"expected": "- Meet at 9 a.m.\n- Pens, paper, etc.\n- And so on...", "input": "- Meet at 9 a.m.\n- Pens, paper, etc.\n- And so on...", "options": {"style": "formal"}, "source": "spec", "test": "formalAbbreviationsAndEllipsisKeepTheirDots"}
+{"expected": "Quick update:\n- the build is green\n- we ship Monday\n\nLet me know", "input": "Quick update:\n- the build is green.\n- we ship Monday.\n\nLet me know.", "options": {"style": "casual"}, "source": "spec", "test": "casualListItemsAndFinalPeriod"}
+{"expected": "1. book the hotel\n2. rent a car", "input": "1. Book the hotel.\n2. Rent a car.", "options": {"style": "veryCasual"}, "source": "spec", "test": "veryCasualListKeepsNumbers"}
+{"expected":"download 5GB at 10 MB/s or 80 Mb/s","input":"Download 5GB at 10 MB/s or 80 Mb/s.","options":{"style":"veryCasual"},"source":"spec","test":"veryCasualKeepsCompoundDataUnits"}
+{"expected":"copied 1.5MiB/s and 0.8B","input":"Copied 1.5MiB/s and 0.8B.","options":{"style":"veryCasual"},"source":"spec","test":"veryCasualKeepsDecimalUnitsAndMagnitudes"}
