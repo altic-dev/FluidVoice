@@ -94,7 +94,8 @@ jobs:
     name: Build FluidVoice
     if: needs.changes.outputs.relevant == 'true' && needs.lint.result == 'success'
     needs: [changes, lint]
-    runs-on: macos-latest
+    # macos-latest stops at Xcode 26; this image has the Xcode 27 release builds use.
+    runs-on: xcode-27
     timeout-minutes: 30
     env:
       CI_XCODE_CACHE_ROOT: ${{ github.workspace }}/build/xcode-ci
