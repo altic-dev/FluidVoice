@@ -303,9 +303,8 @@ struct OnboardingFlowView: View {
         self.settings.onboardingPlaygroundValidated || self.settings.onboardingPlaygroundSkipped
     }
 
-    private var onboardingShortcutDisplay: String {
-        let display = self.settings.primaryDictationShortcutDisplayString.trimmingCharacters(in: .whitespacesAndNewlines)
-        return display.isEmpty ? "your shortcut" : display
+    private var onboardingShortcuts: [String] {
+        self.settings.primaryDictationShortcuts.map(\.displayString)
     }
 
     private var isRecordingAnyShortcut: Bool {
@@ -910,6 +909,8 @@ struct OnboardingFlowView: View {
                 }
             }
 
+            self.voiceModelContinueHint
+
             self.cinematicFooterButton(
                 title: continueTitle,
                 kind: .next,
@@ -1306,7 +1307,7 @@ struct OnboardingFlowView: View {
                                     set: { self.asr.finalText = $0 }
                                 ),
                                 language: self.selectedOnboardingLanguage,
-                                shortcutDisplay: self.onboardingShortcutDisplay,
+                                shortcuts: self.onboardingShortcuts,
                                 isReady: self.isPlaygroundReady,
                                 isRunning: self.asr.isRunning,
                                 isRecordingShortcut: self.isRecordingPrimaryShortcut,
@@ -2281,6 +2282,17 @@ struct OnboardingFlowView: View {
 }
 
 private extension OnboardingFlowView {
+    @ViewBuilder
+    var voiceModelContinueHint: some View {
+        if self.isModelPreparationInProgress {
+            Text("Continue when the voice model is ready.")
+                .font(self.theme.typography.captionStrong)
+                .foregroundStyle(AppTheme.Look.dark.highlightText)
+                .multilineTextAlignment(.trailing)
+                .padding(.trailing, self.theme.metrics.spacing.sm)
+        }
+    }
+
     func updateOnboardingRoute(_ route: VoiceEngineLanguageRoute) {
         guard self.installations.canUseModelActions, !self.asr.isRunning,
               self.asr.activeExclusiveActivity == nil, !self.isModelPreparationInProgress,
@@ -2314,7 +2326,7 @@ private extension OnboardingFlowView {
             ),
             progressValue: self.compactProgressValue,
             glowCenter: self.landingGlowCenter,
-            shortcutDisplay: self.onboardingShortcutDisplay,
+            shortcuts: self.onboardingShortcuts,
             isRunning: self.asr.isRunning || self.asr.isStarting,
             isListening: self.asr.isRunning,
             isRecordingShortcut: self.isRecordingPrimaryShortcut,

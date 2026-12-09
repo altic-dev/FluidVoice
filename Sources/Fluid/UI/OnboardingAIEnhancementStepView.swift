@@ -6,7 +6,7 @@ struct OnboardingAIEnhancementStepView: View {
     @Binding var finalText: String
     let progressValue: Double
     let glowCenter: UnitPoint
-    let shortcutDisplay: String
+    let shortcuts: [String]
     let isRunning: Bool
     let isListening: Bool
     let isRecordingShortcut: Bool
@@ -426,7 +426,7 @@ struct OnboardingAIEnhancementStepView: View {
             isRunning: self.isListening,
             isProcessing: self.contentState.isProcessing,
             isActive: !self.isShowingIntroduction,
-            shortcutDisplay: self.shortcutDisplay
+            shortcuts: self.shortcuts
         )
         .onChange(of: self.isRunning) { _, running in
             if running { self.practice.beginAttempt() }

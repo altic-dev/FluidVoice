@@ -21,6 +21,13 @@ enum ShortcutKeycapsTests {
         // Mouse buttons and unknown keys pass through untouched.
         self.expect("Left ⌥ + Mouse 4", ["⌥", "Mouse 4"])
         self.expect("", [])
+        // Onboarding shows both modifier sides and gives each key in a chord its own cap.
+        precondition(ShortcutKeycaps.caps(for: "Left ⌘ + S", preservingModifierSides: true) == ["Left ⌘", "S"])
+        precondition(
+            ShortcutKeycaps.caps(for: "Right ⌥ + Left ⌃ + Space", preservingModifierSides: true) == ["Left ⌃", "Right ⌥", "space"]
+        )
+        precondition(ShortcutKeycaps.caps(for: "Left ⌘ + /", preservingModifierSides: true) == ["Left ⌘", "/"])
+        precondition(ShortcutKeycaps.caps(for: "Left ⌥ + Left Click", preservingModifierSides: true) == ["Left ⌥", "Left Click"])
         print("Shortcut keycap tests passed")
     }
 }
