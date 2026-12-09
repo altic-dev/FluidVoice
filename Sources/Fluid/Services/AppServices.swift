@@ -186,6 +186,7 @@ final class AppServices: ObservableObject {
             await coordinator.ensureRestored()
             guard SettingsStore.shared.fluidMeetEnabled else { return }
             await coordinator.sweepExpiredAudio()
+            coordinator.nameSavedMeetings()
         }
         return coordinator
     }

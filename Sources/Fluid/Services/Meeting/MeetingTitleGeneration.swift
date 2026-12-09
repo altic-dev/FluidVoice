@@ -51,6 +51,8 @@ nonisolated enum MeetingTitleGeneration {
         case titled(String)
         /// The reason is safe to log: it never contains meeting text.
         case skipped(String)
+        /// No model on this Mac: older macOS, Apple Intelligence off, or still downloading.
+        case unavailable
     }
 
     /// Fewer words than this give the model nothing to name.
@@ -74,6 +76,8 @@ nonisolated enum MeetingTitleGeneration {
                 return .skipped("unusable reply")
             }
             return .titled(title)
+        } catch Failure.unavailable {
+            return .unavailable
         } catch {
             return .skipped(String(describing: error).prefix { $0 != "(" }.description)
         }

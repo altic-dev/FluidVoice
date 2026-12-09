@@ -218,7 +218,8 @@ final class MeetingSessionCoordinator: ObservableObject {
     private let titleGenerator: MeetingTitleGenerator
     private let titleTimeout: Duration
     /// One naming run per meeting. A newer transcript replaces the run for the older one.
-    private var titleTasks: [MeetingSessionID: (id: UUID, task: Task<Void, Never>)] = [:]
+    private var titleTasks: [MeetingSessionID: (id: UUID, task: Task<MeetingTitleGeneration.Outcome?, Never>)] = [:]
+    private var savedMeetingNaming: Task<Void, Never>?
     private static let correctionUndoStackCap = 50
 
     init(
@@ -1232,26 +1233,70 @@ final class MeetingSessionCoordinator: ObservableObject {
 
     // MARK: - Generated titles
 
+    /// Names finished meetings that still have their automatic name, newest first and one at a time,
+    /// such as those recorded before titles came from the transcript. Waits out any recording,
+    /// and stops for this launch when the model is unavailable.
+    func nameSavedMeetings() {
+        guard self.savedMeetingNaming == nil else { return }
+        self.savedMeetingNaming = Task(priority: .utility) { @MainActor [weak self] in
+            guard let self else { return }
+            let sessionIDs: [MeetingSessionID]
+            do {
+                sessionIDs = try await self.store.loadHistory()
+                    .filter { $0.state == .completed && $0.canTakeGeneratedTitle }
+                    .map(\.id)
+            } catch {
+                DebugLogger.shared.log("Saved meetings were not named: history did not load", level: .warning, source: "MeetingTitle")
+                return
+            }
+            for sessionID in sessionIDs {
+                await self.waitForNoMeetingInProgress()
+                guard !Task.isCancelled else { return }
+                guard self.titleTasks[sessionID] == nil,
+                      let session = try? await self.store.loadTranscript(id: sessionID),
+                      let naming = self.generateTitleIfNeeded(for: session)
+                else { continue }
+                if await naming.value == .unavailable { return }
+            }
+        }
+    }
+
+    private func waitForNoMeetingInProgress() async {
+        for await state in self.$state.values {
+            switch state {
+            case .preparing, .recording, .recordingDegraded, .stopping, .processing:
+                continue
+            case .idle, .completed, .interrupted, .failed:
+                return
+            }
+        }
+    }
+
     /// Starts after the transcript is saved and never delays it. Any failure keeps the automatic name.
-    private func generateTitleIfNeeded(for session: MeetingSession) {
-        guard session.state == .completed, session.canTakeGeneratedTitle else { return }
+    @discardableResult
+    private func generateTitleIfNeeded(for session: MeetingSession) -> Task<MeetingTitleGeneration.Outcome?, Never>? {
+        guard session.state == .completed, session.canTakeGeneratedTitle else { return nil }
         let sessionID = session.id
         let runID = UUID()
         let generate = self.titleGenerator
         let timeout = self.titleTimeout
         self.titleTasks[sessionID]?.task.cancel()
-        let task = Task(priority: .utility) { @MainActor [weak self] in
+        let task = Task(priority: .utility) { @MainActor [weak self] () -> MeetingTitleGeneration.Outcome? in
             let outcome = await MeetingTitleGeneration.title(for: session, generate: generate, timeout: timeout)
-            guard let self, !Task.isCancelled, self.titleTasks[sessionID]?.id == runID else { return }
+            guard let self, !Task.isCancelled, self.titleTasks[sessionID]?.id == runID else { return nil }
             defer { if self.titleTasks[sessionID]?.id == runID { self.titleTasks[sessionID] = nil } }
             switch outcome {
             case let .skipped(reason):
                 DebugLogger.shared.log("Meeting \(sessionID): kept automatic title (\(reason))", source: "MeetingTitle")
+            case .unavailable:
+                DebugLogger.shared.log("Meeting \(sessionID): kept automatic title (model unavailable)", source: "MeetingTitle")
             case let .titled(title):
                 await self.saveGeneratedTitle(title, sessionID: sessionID, runID: runID)
             }
+            return outcome
         }
         self.titleTasks[sessionID] = (runID, task)
+        return task
     }
 
     private func saveGeneratedTitle(_ title: String, sessionID: MeetingSessionID, runID: UUID) async {

@@ -2764,6 +2764,68 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         XCTAssertEqual(saved?.title, "Late sync")
     }
 
+    func testSavedMeetingsStillAutomaticallyNamedAreNamedLater() async throws {
+        let model = TitleModelStub(reply: .failure(MeetingTitleGeneration.Failure.unavailable))
+        let harness = self.makeHarness(titleGenerator: model.generator, transcriptText: Self.spokenTranscript)
+        let automatic = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
+        _ = try await harness.coordinator.stopAndTranscribe()
+        try await self.waitUntil { await model.callCount == 1 }
+        try await self.settle()
+        let typed = try await harness.coordinator.startRecording(configuration: MeetingModelFixture.makeOnlineConfiguration())
+        _ = try await harness.coordinator.stopAndTranscribe()
+        try await self.settle()
+
+        await model.setReply(.title("Launch budget review"))
+        harness.coordinator.nameSavedMeetings()
+        try await self.waitUntil { await harness.store.load(id: automatic.id)?.generatedTitle != nil }
+        try await self.settle()
+        let calls = await model.callCount
+        XCTAssertEqual(calls, 2, "Only the automatically named meeting is sent")
+        let named = await harness.store.load(id: automatic.id)
+        XCTAssertEqual(named?.title, "Launch budget review")
+        let untouched = await harness.store.load(id: typed.id)
+        XCTAssertEqual(untouched?.title, typed.title)
+        XCTAssertNil(untouched?.generatedTitle)
+    }
+
+    func testNamingSavedMeetingsStopsWhenTheModelIsUnavailable() async throws {
+        let model = TitleModelStub(reply: .failure(MeetingTitleGeneration.Failure.unavailable))
+        let harness = self.makeHarness(titleGenerator: model.generator, transcriptText: Self.spokenTranscript)
+        for recorded in 1...2 {
+            _ = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
+            _ = try await harness.coordinator.stopAndTranscribe()
+            try await self.waitUntil { await model.callCount == recorded }
+            try await self.settle()
+        }
+
+        harness.coordinator.nameSavedMeetings()
+        try await self.waitUntil { await model.callCount == 3 }
+        try await self.settle()
+        let calls = await model.callCount
+        XCTAssertEqual(calls, 3, "One unavailable answer ends the pass")
+    }
+
+    func testNamingSavedMeetingsWaitsForTheRecordingToFinish() async throws {
+        let model = TitleModelStub(reply: .failure(MeetingTitleGeneration.Failure.unavailable))
+        let harness = self.makeHarness(titleGenerator: model.generator, transcriptText: Self.spokenTranscript)
+        let saved = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
+        _ = try await harness.coordinator.stopAndTranscribe()
+        try await self.waitUntil { await model.callCount == 1 }
+        try await self.settle()
+
+        await model.setReply(.title("Launch budget review"))
+        _ = try await harness.coordinator.startRecording(configuration: MeetingModelFixture.makeOnlineConfiguration())
+        harness.coordinator.nameSavedMeetings()
+        try await self.settle()
+        let callsWhileRecording = await model.callCount
+        XCTAssertEqual(callsWhileRecording, 1)
+
+        _ = try await harness.coordinator.stopAndTranscribe()
+        try await self.waitUntil { await harness.store.load(id: saved.id)?.generatedTitle != nil }
+        let named = await harness.store.load(id: saved.id)
+        XCTAssertEqual(named?.title, "Launch budget review")
+    }
+
     private func calendarEvent(
         _ title: String,
         startMinutes: TimeInterval,
