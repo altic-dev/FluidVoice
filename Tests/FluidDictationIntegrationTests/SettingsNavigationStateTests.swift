@@ -8,8 +8,11 @@ import XCTest
 final class SettingsNavigationStateTests: XCTestCase {
     func testSettingsDocumentHeightFollowsWrappedRowsOnResize() throws {
         let viewport = SettingsPersistentScrollView(
-            theme: .dark, colorScheme: .dark, searchScrollCoordinator: SettingsSearchScrollCoordinator(),
-            searchScrollTarget: nil, searchScrollRequest: 0
+            theme: .dark,
+            colorScheme: .dark,
+            searchScrollCoordinator: SettingsSearchScrollCoordinator(),
+            searchScrollTarget: nil,
+            searchScrollRequest: 0
         ) {
             VStack(alignment: .leading) {
                 Text("Recording")

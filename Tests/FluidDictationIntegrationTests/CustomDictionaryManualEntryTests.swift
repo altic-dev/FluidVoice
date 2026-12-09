@@ -128,14 +128,26 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
     func testDictionaryColumnStaysCenteredWhenResizing() throws {
         let unexpected = { XCTFail("Resizing the dictionary triggered an action") }
         let page = DictionaryHomeList(
-            entries: [.init(triggers: ["long alternative spelling", "another alternate spelling", "alternative"], replacement: "Example correction", caseSensitive: true)], notice: nil,
-            actions: .init(addWord: unexpected, edit: { _ in unexpected() }, delete: { _ in unexpected() },
-                           importDictionary: unexpected, exportDictionary: unexpected, openCustomWords: unexpected),
-            isCustomWordsPresented: .constant(false), customWords: { EmptyView() }
+            entries: [.init(triggers: ["long alternative spelling", "another alternate spelling", "alternative"], replacement: "Example correction", caseSensitive: true)],
+            notice: nil,
+            actions: .init(
+                addWord: unexpected,
+                edit: { _ in unexpected() },
+                delete: { _ in unexpected() },
+                importDictionary: unexpected,
+                exportDictionary: unexpected,
+                openCustomWords: unexpected
+            ),
+            isCustomWordsPresented: .constant(false),
+            customWords: { EmptyView() }
         )
         let host = NSHostingView(rootView: page)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 460),
-                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 460),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
         window.contentView = host
         func scrollView(in view: NSView) -> NSScrollView? {
             if let scroll = view as? NSScrollView { return scroll }
