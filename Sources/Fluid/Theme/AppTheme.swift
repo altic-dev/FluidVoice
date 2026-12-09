@@ -3,6 +3,12 @@ import SwiftUI
 /// Shared product accents. Onboarding and feature surfaces use the same source of truth.
 enum FluidBrandColors {
     static let blue = Color(red: 0.10, green: 0.46, blue: 1.0)
+    /// Colors of the apps Cleanup Styles' examples imitate, used only inside those examples: a Messages bubble,
+    /// a Gmail Send button, a Slack message.
+    static let messagesBubble = Color(red: 0.0, green: 0.48, blue: 1.0)
+    static let mailSend = Color(red: 0.04, green: 0.34, blue: 0.82)
+    static let mailHeader = Color(red: 0.25, green: 0.25, blue: 0.27)
+    static let slackGreen = Color(red: 0.0, green: 0.48, blue: 0.35)
 }
 
 /// Central theme definition for the Fluid app. All colors, spacings and materials

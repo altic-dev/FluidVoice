@@ -2577,6 +2577,10 @@ struct ContentView: View {
         let info = self.getCurrentAppInfo()
         self.recordingAppInfo = info
         self.rewriteModeService.setPromptAppBundleID(info.bundleId)
+        // A site's cleanup mode is read while the user speaks, off the start path; only browsers are read.
+        if let pid = NotchContentState.shared.recordingTargetPID {
+            DictationAppSession.shared.readWebsite(appID: info.bundleId, processID: pid)
+        }
         DebugLogger.shared.debug(
             "Captured recording app context: app=\(info.name), bundleId=\(info.bundleId), title=\(info.windowTitle)",
             source: "ContentView"
@@ -2968,7 +2972,9 @@ struct ContentView: View {
                     windowTitle: appInfo.windowTitle,
                     appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
                     textBeforeCursor: stopSnapshot?.typingContext?.textBeforeCursor,
-                    screenText: stopSnapshot?.typingContext?.screenText
+                    screenText: stopSnapshot?.typingContext?.screenText,
+                    dictationStyle: stopSnapshot.map(\.fluidIntelligenceStyle)
+                        ?? self.settings.cleanupMode(forApp: appInfo.bundleId).fluidIntelligenceStyle
                 ),
                 streamHandler: streamHandler
             )
@@ -3447,6 +3453,11 @@ struct ContentView: View {
         // Apply Continuous Dictation Mode after GAAV so smart caps use the field
         // context captured at recording start, and the trailing space enables chaining.
         finalText = ASRService.applyContinuousDictationFormatting(finalText, precedingText: stopSnapshot?.precedingText ?? self.recordingPrecedingText)
+        // The app's style comes after smart capitals, as on iPhone, and before dictionary casing restores names.
+        if let stopSnapshot {
+            if stopSnapshot.writesEmail { finalText = EmailSignOff.fill(finalText, name: MacUser.firstName) }
+            finalText = stopSnapshot.textStyle.apply(to: finalText)
+        }
         // Run after smart capitalization too: a continued sentence must not turn 5B into 5b.
         finalText = textNormalizer.normalize(finalText, phase: .afterCleanup)
         finalText = ASRService.applyCaseSensitiveDictionary(finalText, rules: finalDictionaryRules, initialRule: initialDictionaryRule)

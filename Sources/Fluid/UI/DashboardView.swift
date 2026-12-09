@@ -141,7 +141,7 @@ struct DashboardView: View {
             self.stats.activate(self.statsOwner)
             let hour = Calendar.current.component(.hour, from: Date())
             let salutation = hour < 12 ? "Good morning" : (hour < 18 ? "Good afternoon" : "Good evening")
-            let name = NSFullUserName().split(separator: " ").first.map(String.init) ?? ""
+            let name = MacUser.firstName
             self.greeting = name.isEmpty ? "\(salutation)." : "\(salutation), \(name)."
         }
         .task { if self.supportsScreenContext { await self.screenPermission.refresh() } }

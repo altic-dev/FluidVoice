@@ -143,7 +143,10 @@ final class PrivateAIProviderPromptFormatTests: XCTestCase {
         XCTAssertEqual(input.primary.unavailable.resolve(verifiedModelID: nil, modelName: { $0 }).label, "Basic")
         session.activate("snapshot.other")
         let next = DictationOverlayPresentationInput(settings: settings, appBundleID: session.appID)
-        XCTAssertEqual(next.primary.unavailable.resolve(verifiedModelID: nil, modelName: { $0 }).label, "Default · test-model")
+        XCTAssertEqual(
+            next.primary.unavailable.resolve(verifiedModelID: nil, modelName: { $0 }).label,
+            "\(SettingsStore.DictationModeLabels.external) · test-model"
+        )
         XCTAssertEqual(settings.dictationPromptSelection(for: .primary), .default)
     }
 
@@ -183,6 +186,8 @@ final class PrivateAIProviderPromptFormatTests: XCTestCase {
         settings.selectedProviderID = "openai"
         settings.dictationPromptConfigurations = [:]
         settings.setDictationPromptConfiguration(.init(providerID: "openai", modelName: "external-model"), for: .default)
+        // On-device cleanup follows each app's mode, so these apps' mode must clean up.
+        settings.setCleanupLevel(.balanced, forMode: "everything-else")
         func request(_ slot: SettingsStore.DictationShortcutSlot = .primary, app: String = "warmup.editor") -> PrivateAIProviderPromptFormat.VerificationInput? {
             DictationProviderRoute.privateAIWarmupVerification(settings: settings, slot: slot, appBundleID: app)
         }
@@ -256,7 +261,9 @@ final class PrivateAIProviderPromptFormatTests: XCTestCase {
         let configurations = settings.dictationPromptConfigurations
         let provider = settings.selectedProviderID
         let models = settings.selectedModelByProvider
+        let cleanupModes = UserDefaults.standard.data(forKey: SettingsStore.cleanupModesKey)
         return {
+            UserDefaults.standard.set(cleanupModes, forKey: SettingsStore.cleanupModesKey)
             settings.dictationPromptProfiles = profiles
             settings.appPromptBindings = bindings
             settings.selectedDictationPromptID = primary
@@ -317,53 +324,346 @@ private actor OverlayPresentationTestGate {
 }
 
 @MainActor
-final class FluidIntelligenceStyleTests: XCTestCase {
-    private var savedValue: Any?
+final class CleanupModesTests: XCTestCase {
+    private var savedDomain: [String: Any] = [:]
 
     override func setUp() {
         super.setUp()
-        self.savedValue = UserDefaults.standard.object(forKey: SettingsStore.fluidIntelligenceStyleKey)
+        self.savedDomain = Bundle.main.bundleIdentifier.flatMap { UserDefaults.standard.persistentDomain(forName: $0) } ?? [:]
+        UserDefaults.standard.removeObject(forKey: SettingsStore.cleanupModesKey)
+        UserDefaults.standard.removeObject(forKey: SettingsStore.cleanupModeSeededAppsKey)
+        UserDefaults.standard.removeObject(forKey: SettingsStore.legacyFluidIntelligenceStyleKey)
     }
 
     override func tearDown() {
-        if let savedValue = self.savedValue {
-            UserDefaults.standard.set(savedValue, forKey: SettingsStore.fluidIntelligenceStyleKey)
-        } else {
-            UserDefaults.standard.removeObject(forKey: SettingsStore.fluidIntelligenceStyleKey)
+        if let id = Bundle.main.bundleIdentifier {
+            UserDefaults.standard.setPersistentDomain(self.savedDomain, forName: id)
         }
         super.tearDown()
     }
 
-    /// The bridge reads this key and parses Fluid Intelligence's own style names; a drift sends no style at all.
-    func testStylesUseTheKeyAndNamesFluidIntelligenceReads() {
-        XCTAssertEqual(SettingsStore.fluidIntelligenceStyleKey, "FluidIntelligenceDictationStyle")
-        XCTAssertEqual(FluidIntelligenceStyle.lightTouch.rawValue, "light cleanup")
-        XCTAssertEqual(FluidIntelligenceStyle.prose.rawValue, "fewer lists")
-        XCTAssertEqual(FluidIntelligenceStyle.structured.rawValue, "more lists and paragraphs")
+    /// The same file FluidDecode keeps for every app, so the Mac matches the iPhone case for case.
+    func testStylesPassTheSharedCases() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("DictationStyleCases.jsonl")
+        let lines = try String(contentsOf: url, encoding: .utf8).split(separator: "\n")
+        XCTAssertGreaterThan(lines.count, 20)
+        for line in lines {
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+            let options = try XCTUnwrap(json["options"] as? [String: String])
+            let style = try XCTUnwrap(options["style"].flatMap(DictationTextStyle.init(rawValue:)))
+            let input = try XCTUnwrap(json["input"] as? String)
+            let expected = try XCTUnwrap(json["expected"] as? String)
+            XCTAssertEqual(style.apply(to: input), expected, "\(style.rawValue): \(input)")
+            XCTAssertEqual(style.apply(to: expected), expected, "not idempotent: \(input)")
+        }
     }
 
-    func testStandardSendsNoStyleAndOthersSendTheirName() {
+    /// Fluid Intelligence parses its own style names; a drift would quietly send no style.
+    func testLevelsSendTheStylesFluidIntelligenceReads() {
+        XCTAssertEqual(CleanupLevel.prose.fluidIntelligenceStyle, "fewer lists")
+        XCTAssertEqual(CleanupLevel.structured.fluidIntelligenceStyle, "more lists and paragraphs")
+        XCTAssertNil(CleanupLevel.balanced.fluidIntelligenceStyle)
+        XCTAssertNil(CleanupLevel.none.fluidIntelligenceStyle)
+        XCTAssertEqual(CleanupLevel.allCases, [.none, .prose, .balanced, .structured])
+        XCTAssertEqual(CleanupLevel.allCases.filter { !$0.needsStyleModel }, [.none, .balanced])
+    }
+
+    /// Email apps get the email format when the model writes emails, and follow Everything else when it doesn't.
+    /// No cleanup on the Email tab holds with any model.
+    func testEmailAppsWriteEmailsOrFollowEverythingElse() {
         let settings = SettingsStore.shared
-        settings.fluidIntelligenceStyle = .prose
-        XCTAssertEqual(UserDefaults.standard.string(forKey: SettingsStore.fluidIntelligenceStyleKey), "fewer lists")
-        XCTAssertEqual(settings.fluidIntelligenceStyle, .prose)
+        let mail = "com.example.mail"
+        settings.moveApp(.init(bundleID: mail, name: "Mail"), toMode: "email")
+        settings.setCleanupLevel(.balanced, forMode: "email")
+        settings.setDictationTextStyle(.veryCasual, forMode: "email")
+        settings.setCleanupLevel(.prose, forMode: "everything-else")
+        settings.setDictationTextStyle(.casual, forMode: "everything-else")
 
-        settings.fluidIntelligenceStyle = .standard
-        XCTAssertNil(UserDefaults.standard.object(forKey: SettingsStore.fluidIntelligenceStyleKey))
-        XCTAssertEqual(settings.fluidIntelligenceStyle, .standard)
+        let email = settings.cleanupMode(forApp: mail, writesEmail: true)
+        XCTAssertEqual(email.kind, .email)
+        XCTAssertEqual(email.fluidIntelligenceStyle, "email")
+        XCTAssertEqual(email.textStyle, .formal, "an email is always formal")
+
+        let fallback = settings.cleanupMode(forApp: mail, writesEmail: false)
+        XCTAssertEqual(fallback.kind, .everythingElse)
+        XCTAssertEqual(fallback.fluidIntelligenceStyle, "fewer lists")
+        XCTAssertEqual(fallback.textStyle, .casual)
+        XCTAssertEqual(settings.listingMode(forApp: mail).kind, .email, "the app stays listed on the Email tab")
+
+        settings.setCleanupLevel(.none, forMode: "email")
+        XCTAssertEqual(settings.cleanupMode(forApp: mail, writesEmail: false).kind, .email)
+        XCTAssertFalse(settings.cleansUp(forApp: mail, writesEmail: true))
+
+        settings.setCleanupLevel(.balanced, forMode: "email")
+        for id in ["work", "personal", "everything-else"] {
+            settings.setCleanupLevel(.none, forMode: id)
+        }
+        XCTAssertTrue(settings.cleansUp(forApp: nil, writesEmail: true))
+        XCTAssertFalse(settings.cleansUp(forApp: nil, writesEmail: false), "an email mode the model can't run is not in use")
     }
 
-    func testUnknownSavedStyleReadsAsStandard() {
-        UserDefaults.standard.set("email", forKey: SettingsStore.fluidIntelligenceStyleKey)
-        XCTAssertEqual(SettingsStore.shared.fluidIntelligenceStyle, .standard)
+    func testWebsitesNormalizeAndMatchSubdomains() {
+        XCTAssertEqual(CleanupMode.normalizedWebsite("https://www.Mail.Google.com/mail/u/0"), "mail.google.com")
+        XCTAssertEqual(CleanupMode.normalizedWebsite("  linear.app "), "linear.app")
+        XCTAssertNil(CleanupMode.normalizedWebsite("gmail"))
+        XCTAssertNil(CleanupMode.normalizedWebsite("hello world"))
+        XCTAssertTrue(CleanupMode.host("mail.google.com", belongsTo: "google.com"))
+        XCTAssertTrue(CleanupMode.host("www.notion.so", belongsTo: "notion.so"))
+        XCTAssertFalse(CleanupMode.host("notgoogle.com", belongsTo: "google.com"))
     }
 
-    /// Picking a style never changes which cleanup main dictation uses; only the cards do that.
-    func testChangingStyleLeavesTheMainSelectionAlone() {
+    /// A browser's front-tab site decides its mode; without one, the browser follows its own mode.
+    func testBrowserTabSiteDecidesTheMode() {
         let settings = SettingsStore.shared
-        let before = settings.dictationPromptSelection(for: .primary)
-        settings.fluidIntelligenceStyle = .structured
-        XCTAssertEqual(settings.dictationPromptSelection(for: .primary), before)
-        settings.fluidIntelligenceStyle = .standard
+        let browser = "com.example.browser"
+        defer { DictationAppSession.shared.setWebsiteForTesting(nil, appID: browser) }
+        XCTAssertEqual(settings.moveWebsite("https://mail.google.com/mail/u/0", toMode: "email"), "mail.google.com")
+        settings.moveWebsite("app.slack.com", toMode: "work")
+        settings.setCleanupLevel(.balanced, forMode: "email")
+
+        DictationAppSession.shared.setWebsiteForTesting("mail.google.com", appID: browser)
+        XCTAssertEqual(settings.cleanupMode(forApp: browser, writesEmail: true).kind, .email)
+        XCTAssertEqual(settings.cleanupMode(forApp: browser, writesEmail: false).kind, .everythingElse)
+        XCTAssertEqual(
+            settings.cleanupMode(forApp: "com.example.other", writesEmail: true).kind,
+            .everythingElse,
+            "a site read in one app never decides another app"
+        )
+
+        DictationAppSession.shared.setWebsiteForTesting("app.slack.com", appID: browser)
+        XCTAssertEqual(settings.cleanupMode(forApp: browser, writesEmail: true).kind, .work)
+        XCTAssertEqual(settings.listingMode(forApp: browser).kind, .everythingElse, "listing ignores the tab")
+
+        DictationAppSession.shared.setWebsiteForTesting(nil, appID: browser)
+        XCTAssertEqual(settings.cleanupMode(forApp: browser, writesEmail: true).kind, .everythingElse)
+    }
+
+    func testOneSiteOneModeAndOldModesLoad() throws {
+        let settings = SettingsStore.shared
+        settings.moveWebsite("linear.app", toMode: "work")
+        settings.moveWebsite("linear.app", toMode: "personal")
+        XCTAssertEqual(settings.cleanupModes.filter { $0.websites.contains("linear.app") }.map(\.id), ["personal"])
+        XCTAssertNil(settings.moveWebsite("not a site", toMode: "work"))
+        settings.moveWebsite("example.com", toMode: "everything-else")
+        XCTAssertFalse(settings.cleanupModes.contains { $0.websites.contains("example.com") }, "Everything else lists nothing")
+
+        let saved = try JSONEncoder().encode(settings.cleanupModes)
+        var objects = try XCTUnwrap(JSONSerialization.jsonObject(with: saved) as? [[String: Any]])
+        for index in objects.indices {
+            objects[index].removeValue(forKey: "websites")
+        }
+        let old = try JSONSerialization.data(withJSONObject: objects)
+        let loaded = try JSONDecoder().decode([CleanupMode].self, from: old)
+        XCTAssertEqual(loaded.map(\.id), settings.cleanupModes.map(\.id))
+        XCTAssertTrue(loaded.allSatisfy(\.websites.isEmpty))
+    }
+
+    /// A browser is never placed whole: adding one does nothing and one saved earlier drops out, so its sites decide.
+    func testBrowsersArePlacedBySiteNeverWhole() {
+        XCTAssertTrue(WebBrowsers.contains("com.apple.Safari"))
+        XCTAssertTrue(WebBrowsers.contains("company.thebrowser.dia"))
+        XCTAssertFalse(WebBrowsers.contains("com.tinyspeck.slackmacgap"))
+
+        let settings = SettingsStore.shared
+        settings.moveApp(CleanupMode.App(bundleID: "com.apple.Safari", name: "Safari"), toMode: "email")
+        XCTAssertFalse(settings.cleanupModes.contains { $0.apps.contains { $0.bundleID == "com.apple.safari" } })
+
+        var saved = CleanupMode.builtIn(.email, level: .balanced)
+        saved.apps = [
+            CleanupMode.App(bundleID: "com.apple.mail", name: "Mail"),
+            CleanupMode.App(bundleID: "com.apple.safari", name: "Safari"),
+        ]
+        let repaired = CleanupMode.repaired([saved], level: .balanced)
+        XCTAssertEqual(repaired.first { $0.kind == .email }?.apps.map(\.bundleID), ["com.apple.mail"])
+    }
+
+    func testDefaultWebsitesOfferedOnce() {
+        let settings = SettingsStore.shared
+        UserDefaults.standard.removeObject(forKey: SettingsStore.cleanupModeSeededWebsitesKey)
+        settings.addDefaultWebsites()
+        XCTAssertTrue(settings.cleanupModes.first { $0.id == "email" }?.websites.contains("mail.google.com") == true)
+        settings.removeWebsiteFromCleanupModes("mail.google.com")
+        settings.addDefaultWebsites()
+        XCTAssertFalse(settings.cleanupModes.contains { $0.websites.contains("mail.google.com") }, "a removed default stays removed")
+    }
+
+    /// Splash and Ripple's current releases bring email writing; it only counts once the update installs it.
+    func testEmailComesWithTheLatestSplashAndRippleReleases() throws {
+        guard PrivateAIProviderFeature.shared.isAvailable else { throw XCTSkip("Needs Fluid Intelligence") }
+        let provider = PrivateAIProviderRegistry.integration
+        for id in ["fluid-1.1-splash", "fluid-1.1-ripple"] {
+            XCTAssertTrue(provider.offersEmail(model: id), id)
+        }
+        XCTAssertFalse(provider.offersEmail(model: "fluid-1-pico-96k-dflash"))
+        XCTAssertFalse(provider.writesEmail(model: "fluid-1-pico-96k-dflash"))
+    }
+
+    func testEmailSignOffUsesTheNameOrDropsTheLine() {
+        let email = "Hi Sam,\n\nWe ship Monday.\n\nBest,\n[Name]"
+        XCTAssertEqual(EmailSignOff.fill(email, name: "Barathwaj"), "Hi Sam,\n\nWe ship Monday.\n\nBest,\nBarathwaj")
+        XCTAssertEqual(EmailSignOff.fill(email, name: "  "), "Hi Sam,\n\nWe ship Monday.\n\nBest,")
+        XCTAssertEqual(EmailSignOff.fill("No sign-off here.", name: "Barathwaj"), "No sign-off here.")
+    }
+
+    /// Hovering an example shows what cleanup took out and added against the sentence as said; list dashes and numbers
+    /// are layout, so they are never marked.
+    func testExampleMarksWhatCleanupAddedAndRemoved() {
+        let filler = CleanupChange.pieces(
+            said: "um so we should, we should ship it on friday, you know",
+            written: "So we should ship it on Friday."
+        )
+        XCTAssertEqual(filler.filter { $0.kind == .removed }.map(\.text), ["um", "we should", "you know"])
+        XCTAssertEqual(filler.filter { $0.kind == .added }.map(\.text), ["S", "F", "."])
+
+        let list = CleanupChange.pieces(
+            said: "quick update, the build is green, the notes are done and we ship monday",
+            written: "Quick update:\n- the build is green\n- the notes are done\n- we ship Monday"
+        )
+        XCTAssertEqual(list.filter { $0.kind == .removed }.map(\.text), ["and"])
+        XCTAssertEqual(list.filter { $0.kind == .added }.map(\.text), ["Q", ":", "M"])
+
+        let numbered = CleanupChange.pieces(said: "first book the hotel", written: "1. Book the hotel")
+        XCTAssertFalse(numbered.contains { $0.kind == .added && $0.text.contains("1.") })
+
+        let unchanged = CleanupChange.pieces(said: "trip update the hotel is booked", written: "trip update the hotel is booked")
+        XCTAssertEqual(unchanged, [CleanupChange.Piece(text: "trip update the hotel is booked", kind: .same)])
+    }
+
+    func testUpgradeStartsEveryModeAtTheOldLevel() {
+        let settings = SettingsStore.shared
+        settings.setDictationPromptSelection(.privateAI, for: .primary)
+        UserDefaults.standard.set("fewer lists", forKey: SettingsStore.legacyFluidIntelligenceStyleKey)
+        XCTAssertEqual(settings.cleanupModes.map(\.kind), [.work, .personal, .email, .everythingElse])
+        XCTAssertTrue(settings.cleanupModes.allSatisfy { $0.level == .prose })
+
+        UserDefaults.standard.set("more lists and paragraphs", forKey: SettingsStore.legacyFluidIntelligenceStyleKey)
+        XCTAssertTrue(settings.cleanupModes.allSatisfy { $0.level == .structured })
+
+        UserDefaults.standard.set("light cleanup", forKey: SettingsStore.legacyFluidIntelligenceStyleKey)
+        XCTAssertTrue(settings.cleanupModes.allSatisfy { $0.level == .balanced })
+
+        settings.setDictationPromptSelection(.off, for: .primary)
+        XCTAssertTrue(settings.cleanupModes.allSatisfy { $0.level == .none })
+    }
+
+    func testAppFollowsItsModeAndOthersFollowEverythingElse() {
+        let settings = SettingsStore.shared
+        settings.setDictationPromptSelection(.privateAI, for: .primary)
+        settings.moveApp(.init(bundleID: "com.example.Chat", name: "Chat"), toMode: "personal")
+        settings.setCleanupLevel(.none, forMode: "personal")
+        settings.setCleanupLevel(.balanced, forMode: "everything-else")
+
+        XCTAssertEqual(settings.cleanupMode(forApp: "com.example.chat").kind, .personal)
+        XCTAssertEqual(settings.cleanupMode(forApp: "com.example.other").kind, .everythingElse)
+        XCTAssertEqual(settings.cleanupMode(forApp: nil).kind, .everythingElse)
+        XCTAssertEqual(settings.resolvedDictationPromptSelection(for: .primary, appBundleID: "com.example.chat", privateAIAvailable: true), .off)
+        XCTAssertEqual(settings.resolvedDictationPromptSelection(for: .primary, appBundleID: "com.example.other", privateAIAvailable: true), .privateAI)
+        // A mode never turns cleanup on when the dictation key itself is off.
+        settings.setCleanupLevel(.balanced, forMode: "personal")
+        settings.setDictationPromptSelection(.off, for: .primary)
+        XCTAssertEqual(settings.resolvedDictationPromptSelection(for: .primary, appBundleID: "com.example.chat", privateAIAvailable: true), .off)
+    }
+
+    /// Asked without an app (Speech & AI, Deactivate, warm-up), cleanup is in use when any mode uses it.
+    func testCleanupCountsAsInUseWhenAnyModeUsesIt() {
+        let settings = SettingsStore.shared
+        settings.setDictationPromptSelection(.privateAI, for: .primary)
+        settings.moveApp(.init(bundleID: "com.example.slack", name: "Slack"), toMode: "work")
+        settings.setCleanupLevel(.balanced, forMode: "work")
+        for id in ["personal", "email", "everything-else"] {
+            settings.setCleanupLevel(.none, forMode: id)
+        }
+
+        XCTAssertEqual(settings.resolvedDictationPromptSelection(for: .primary, appBundleID: nil, privateAIAvailable: true), .privateAI)
+        XCTAssertEqual(settings.resolvedDictationPromptSelection(for: .primary, appBundleID: "com.example.slack", privateAIAvailable: true), .privateAI)
+        XCTAssertEqual(settings.resolvedDictationPromptSelection(for: .primary, appBundleID: "com.example.other", privateAIAvailable: true), .off)
+
+        settings.setCleanupLevel(.none, forMode: "work")
+        XCTAssertEqual(settings.resolvedDictationPromptSelection(for: .primary, appBundleID: nil, privateAIAvailable: true), .off)
+    }
+
+    func testAnAppLivesInOneModeOnly() {
+        let settings = SettingsStore.shared
+        let app = CleanupMode.App(bundleID: "com.example.chat", name: "Chat")
+        settings.moveApp(app, toMode: "work")
+        settings.moveApp(app, toMode: "personal")
+        XCTAssertEqual(settings.cleanupModes.filter { $0.apps.contains(app) }.map(\.kind), [.personal])
+
+        settings.moveApp(app, toMode: "everything-else")
+        XCTAssertTrue(settings.cleanupModes.allSatisfy { !$0.apps.contains(app) })
+        XCTAssertEqual(settings.cleanupMode(forApp: app.bundleID).kind, .everythingElse)
+    }
+
+    /// An app with its own AI provider style and an app in a mode are the same claim; the newest one wins.
+    func testAppRulesAndModesNeverClaimTheSameApp() {
+        let settings = SettingsStore.shared
+        let app = CleanupMode.App(bundleID: "com.example.chat", name: "Chat")
+        settings.moveApp(app, toMode: "work")
+        settings.upsertAppPromptBinding(for: .dictate, appBundleID: app.bundleID, appName: app.name, promptID: nil)
+        XCTAssertEqual(settings.cleanupMode(forApp: app.bundleID).kind, .everythingElse)
+
+        settings.moveApp(app, toMode: "work")
+        XCTAssertNil(settings.appPromptBinding(for: .dictate, appBundleID: app.bundleID))
+        XCTAssertEqual(settings.cleanupMode(forApp: app.bundleID).kind, .work)
+    }
+
+    func testOwnModesNeedAFreeNameAndReturnTheirAppsWhenDeleted() throws {
+        let settings = SettingsStore.shared
+        XCTAssertNil(settings.addCleanupMode(named: "work"))
+        XCTAssertNil(settings.addCleanupMode(named: "   "))
+        let docs = try XCTUnwrap(settings.addCleanupMode(named: "Docs"))
+        XCTAssertFalse(settings.renameCleanupMode(docs.id, to: "Personal"))
+        XCTAssertFalse(settings.renameCleanupMode("work", to: "Jobs"))
+        settings.moveApp(.init(bundleID: "com.example.pages", name: "Pages"), toMode: docs.id)
+        XCTAssertEqual(settings.cleanupMode(forApp: "com.example.pages").id, docs.id)
+
+        settings.deleteCleanupMode("work")
+        XCTAssertTrue(settings.cleanupModes.contains { $0.kind == .work })
+        settings.deleteCleanupMode(docs.id)
+        XCTAssertEqual(settings.cleanupMode(forApp: "com.example.pages").kind, .everythingElse)
+    }
+
+    /// Defaults are offered once: a removed app stays removed, one installed later still joins.
+    func testDefaultAppsAreOfferedOnceEach() {
+        let settings = SettingsStore.shared
+        settings.addInstalledDefaultApps(installed: ["com.apple.mobilesms"])
+        XCTAssertEqual(settings.cleanupMode(forApp: "com.apple.mobilesms").kind, .personal)
+
+        settings.removeAppFromCleanupModes("com.apple.mobilesms")
+        settings.addInstalledDefaultApps(installed: ["com.apple.mobilesms", "com.apple.mail"])
+        XCTAssertEqual(settings.cleanupMode(forApp: "com.apple.mobilesms").kind, .everythingElse)
+        XCTAssertEqual(settings.cleanupMode(forApp: "com.apple.mail").kind, .email)
+    }
+
+    /// Editing a mode changes that mode only: never the dictation key, never another mode.
+    func testEditingAModeChangesNothingElse() {
+        let settings = SettingsStore.shared
+        settings.setDictationPromptSelection(.privateAI, for: .primary)
+        let before = settings.cleanupModes
+        settings.setCleanupLevel(.none, forMode: "email")
+        settings.setDictationTextStyle(.veryCasual, forMode: "email")
+        XCTAssertEqual(settings.dictationPromptSelection(for: .primary, privateAIAvailable: true), .privateAI)
+        let after = settings.cleanupModes
+        XCTAssertEqual(after.filter { $0.id != "email" }, before.filter { $0.id != "email" })
+        XCTAssertEqual(after.first { $0.id == "email" }?.level, CleanupLevel.none)
+        XCTAssertEqual(after.first { $0.id == "email" }?.style, .veryCasual)
+    }
+
+    /// The stop snapshot freezes the app's mode, so a change mid-dictation applies from the next one.
+    func testStopSnapshotKeepsTheModeFromStop() {
+        let settings = SettingsStore.shared
+        settings.moveApp(.init(bundleID: "com.example.chat", name: "Chat"), toMode: "personal")
+        settings.setCleanupLevel(.prose, forMode: "personal")
+        settings.setDictationTextStyle(.veryCasual, forMode: "personal")
+        let snapshot = DictationStopSnapshot.capture(
+            target: nil,
+            appInfo: (name: "Chat", bundleId: "com.example.chat", windowTitle: ""),
+            slot: .primary,
+            precedingText: ""
+        )
+        settings.setCleanupLevel(.balanced, forMode: "personal")
+        settings.setDictationTextStyle(.formal, forMode: "personal")
+        XCTAssertEqual(snapshot.cleanupLevel, .prose)
+        XCTAssertEqual(snapshot.textStyle, .veryCasual)
     }
 }

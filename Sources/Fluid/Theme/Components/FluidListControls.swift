@@ -99,6 +99,8 @@ enum FluidChipStyle {
     case outlined
     /// Dashed outline for a softer suggestion, e.g. "Try first".
     case dashed
+    /// In the theme's accent, for the one fact a reader must not miss, e.g. "On device".
+    case accent
 }
 
 struct FluidChip: View {
@@ -114,7 +116,7 @@ struct FluidChip: View {
             }
             Text(self.text)
         }
-        .font(.fluidSystem(size: 11.5, weight: self.style == .outlined || self.style == .dashed ? .medium : .regular))
+        .font(.fluidSystem(size: 11.5, weight: self.style == .highlight || self.style == .neutral ? .regular : .medium))
         .tracking(-0.1)
         .lineLimit(1)
         .padding(.horizontal, 8)
@@ -136,6 +138,7 @@ struct FluidChip: View {
         case .highlight: self.theme.look.highlightText
         case .neutral: self.theme.look.secondaryText
         case .outlined, .dashed: self.theme.look.text
+        case .accent: self.theme.palette.accent
         }
     }
 
@@ -144,6 +147,7 @@ struct FluidChip: View {
         case .highlight: self.theme.look.highlightFill
         case .neutral: self.theme.look.quietFill
         case .outlined, .dashed: .clear
+        case .accent: self.theme.palette.accent.opacity(0.14)
         }
     }
 }
@@ -249,6 +253,51 @@ struct FluidChipFlow: Layout {
             subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
             x += size.width + self.spacing
             lineHeight = max(lineHeight, size.height)
+        }
+    }
+}
+
+/// A tab in a row of tabs: secondary text that lifts on hover, the selected one in full text with a line under it.
+struct FluidTabButtonStyle: ButtonStyle {
+    let isSelected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        TabBody(configuration: configuration, isSelected: self.isSelected)
+    }
+
+    private struct TabBody: View {
+        let configuration: ButtonStyleConfiguration
+        let isSelected: Bool
+        @Environment(\.theme) private var theme
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @State private var isHovered = false
+
+        var body: some View {
+            let look = self.theme.look
+            let highlighted = self.isEnabled && (self.isHovered || self.configuration.isPressed)
+            self.configuration.label
+                .fluidText(.rowTitle)
+                .foregroundStyle(self.isSelected || highlighted ? look.text : look.secondaryText)
+                .padding(.horizontal, self.theme.metrics.spacing.sm)
+                .padding(.vertical, self.theme.metrics.spacing.xs)
+                .background {
+                    Capsule()
+                        .fill(FluidInteractionVisuals.fill(self.theme.palette, isHovered: highlighted, isPressed: self.configuration.isPressed))
+                        .allowsHitTesting(false)
+                }
+                .contentShape(Capsule())
+                .padding(.bottom, self.theme.metrics.spacing.sm)
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(look.text)
+                        .frame(height: 2)
+                        .opacity(self.isSelected ? 1 : 0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                .onHover { self.isHovered = $0 }
+                .animation(self.reduceMotion ? nil : .easeOut(duration: 0.12), value: highlighted)
         }
     }
 }

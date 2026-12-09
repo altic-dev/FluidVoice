@@ -210,8 +210,8 @@ struct ModelsScreen: View {
                 symbol: .logo(.cleanup),
                 title: "Cleanup model",
                 detail: self.cleanup.selectedPrivateAIModel.displayName,
-                // Dictation routed to a cloud provider or switched off leaves nothing running on this Mac.
-                placement: self.cleanup.routesDictationThroughPrivateAI ? .onDevice : nil,
+                // Where the model runs, whether or not dictation uses it right now; the status says when it doesn't.
+                placement: .onDevice,
                 status: self.cleanupStatus,
                 actionTitle: "Change",
                 info: Self.cleanupInfo,
@@ -498,7 +498,11 @@ private struct ModelsCard: View {
                 .fluidText(.detailTitle)
                 .foregroundStyle(self.theme.look.text)
             if let placement = self.placement {
-                FluidChip(text: placement.text, style: placement == .onDevice ? .highlight : .neutral)
+                FluidChip(
+                    text: placement.text,
+                    systemImage: placement == .onDevice ? "lock.fill" : nil,
+                    style: placement == .onDevice ? .accent : .neutral
+                )
             }
         }
         .contentShape(Rectangle())

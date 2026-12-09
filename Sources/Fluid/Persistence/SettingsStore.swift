@@ -260,7 +260,9 @@ final class SettingsStore: ObservableObject {
 
     /// Shared user-facing names; persisted selection IDs remain independent.
     enum DictationModeLabels {
-        static let externalDefault = "Default"
+        static let externalDefault = "External default"
+        /// The overlay pill's short form, as Smart is for Smart — Fluid-1.
+        static let external = "External"
         static let smart = "Smart"
         static let smartWithModel = "\(smart) — Fluid-1"
     }
@@ -749,7 +751,10 @@ final class SettingsStore: ObservableObject {
         let appOnly = self.promptRoutingScope(for: .dictate) == .selectedAppsOnly
         guard appOnly || Self.dictationSelectionSupportsAppOverride(selection) else { return selection }
         guard let binding = self.appPromptBinding(for: .dictate, appBundleID: appBundleID) else {
-            return appOnly ? .off : selection
+            if appOnly { return .off }
+            // On-device cleanup follows the app's mode; a mode set to No cleanup turns it off for that app.
+            if selection == .privateAI, !self.cleansUp(forApp: appBundleID) { return .off }
+            return selection
         }
         guard let id = binding.promptID,
               self.dictationPromptProfiles.contains(where: { $0.id == id && $0.mode.normalized == .dictate })
@@ -819,7 +824,7 @@ final class SettingsStore: ObservableObject {
                 let name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
                 return name.isEmpty ? "Untitled" : name
             }
-            return "Default"
+            return DictationModeLabels.external
         case .privateAI:
             if self.isAppDictationPromptBindingActive(for: slot, appBundleID: appBundleID, privateAIAvailable: privateAIAvailable) {
                 if let profile = self.resolvedDictationPromptProfile(for: slot, appBundleID: appBundleID, privateAIAvailable: privateAIAvailable) {
@@ -898,6 +903,8 @@ final class SettingsStore: ObservableObject {
         let cleanedPromptID = promptID?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedPromptID = (cleanedPromptID?.isEmpty == true) ? nil : cleanedPromptID
         let now = Date()
+        // An app follows one rule: giving it its own dictation style takes it out of its cleanup mode.
+        if normalizedMode == .dictate { self.removeAppFromCleanupModes(normalizedBundleID) }
 
         var bindings = self.appPromptBindings
         if let idx = bindings.firstIndex(where: {

@@ -14,139 +14,258 @@ extension AIEnhancementSettingsView {
         let profiles = self.viewModel.dictationPromptProfiles.filter { $0.mode.normalized == mode }
 
         return VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
-            FluidPageHeader(
-                title: "Choose how dictation is cleaned up",
-                subtitle: "Used everywhere unless an app rule below says otherwise."
-            )
-            self.defaultStyleCards
-            self.appPromptBindingsSection(mode: mode, profiles: profiles)
-            self.moreStyles
-            VStack(alignment: .leading, spacing: 0) {
-                FluidGroupHeader(title: "Your own styles") {
-                    Button("Add Style", systemImage: "plus") {
-                        self.viewModel.openNewPromptEditor(prefillMode: mode)
-                    }
-                    .fluidAction(.primary)
-                }
-                FluidSettingsGroup {
-                    if profiles.isEmpty {
-                        FluidSettingsRow(
-                            title: "No custom styles yet",
-                            description: "Create a style for tone, formatting, or word choice."
-                        )
-                    } else {
-                        ForEach(profiles) { profile in
-                            self.customStyleRow(profile)
-                        }
-                    }
-                }
+            FluidPageHeader(title: "Choose how dictation is cleaned up")
+            self.cleanupModesCard
+            FluidHairline()
+            self.advancedCleanupToggle
+            if self.showsAdvancedCleanup {
+                self.customPromptsSection(mode: mode, profiles: profiles)
             }
         }
+        // A centred reading column, like Custom Dictionary, so the examples and choices stay together on wide windows.
+        .frame(maxWidth: FluidPageLayout.Width.reading.maximum)
+        .frame(maxWidth: .infinity)
         .sheet(item: self.$viewModel.promptEditorMode) { mode in
             self.promptEditorSheet(mode: mode)
         }
     }
 
-    /// The style main dictation uses, picked from one card each. The page leads with these.
-    private var defaultStyleCards: some View {
-        let main = self.settings.dictationPromptSelection(for: .primary)
-        let fluidAvailable = self.viewModel.isPrivateAIPromptAvailable()
-        let stylesSupported = fluidAvailable && PrivateAIIntegrationService.readsDictationContext(
-            model: PrivateAIIntegrationService.selectedModel.id
+    /// On-device cleanup per kind of writing. The page leads with it.
+    private var cleanupModesCard: some View {
+        let available = self.viewModel.isPrivateAIPromptAvailable()
+        let model = self.privateAIController.selectedPrivateAIModel
+        let offersEmail = available && PrivateAIIntegrationService.selectedModelOffersEmail
+        let writesEmail = available && PrivateAIIntegrationService.selectedModelWritesEmail
+        let updateReady = self.privateAIController.privateAIModelUpdateStatusByID[model.id]?.state == .updateAvailable
+        return CleanupModesCard(
+            settings: self.settings,
+            offersStyleLevels: available && PrivateAIIntegrationService.readsDictationContext(
+                model: PrivateAIIntegrationService.selectedModel.id
+            ),
+            writesEmail: writesEmail,
+            offersEmail: offersEmail,
+            emailUpdate: offersEmail && !writesEmail && updateReady
+                ? CleanupEmailUpdate(
+                    isUpdating: self.privateAIController.privateAILoadState.isDownloading(model.id),
+                    start: { self.privateAIController.updatePrivateAIModel(model) }
+                )
+                : nil,
+            cleanupAvailable: available,
+            notice: self.cleanupModesNotice(available: available),
+            usesCleanup: {
+                guard self.settings.dictationPromptSelection(for: .primary) == .off else { return }
+                self.useCleanupModes()
+            },
+            appsChanged: { self.viewModel.appPromptBindings = self.settings.appPromptBindings }
         )
-        let fluidStyles: [FluidIntelligenceStyle] = fluidAvailable ? (stylesSupported ? FluidIntelligenceStyle.allCases : [.standard]) : []
-        let chosen: CleanupStyleChoice? = switch main {
-        case .off: .noCleanup
-        case .privateAI: .fluid(stylesSupported ? self.settings.fluidIntelligenceStyle : .standard)
-        case .default, .profile: nil
-        }
-        let choices = fluidStyles.map(CleanupStyleChoice.fluid) + [.noCleanup]
-        return LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 190), spacing: self.theme.metrics.spacing.md, alignment: .top)],
-            alignment: .leading,
-            spacing: self.theme.metrics.spacing.md
-        ) {
-            ForEach(choices, id: \.self) { choice in
-                CleanupStyleCard(choice: choice, isSelected: choice == chosen) {
-                    self.chooseDefaultStyle(choice)
-                }
-            }
+        // Whether an update is ready comes from the release feed; ask only when it would bring email writing.
+        .task(id: model.id) {
+            if offersEmail, !writesEmail { self.privateAIController.refreshPrivateAIModelUpdateStatus(model) }
         }
     }
 
-    private func chooseDefaultStyle(_ choice: CleanupStyleChoice) {
-        switch choice {
-        case let .fluid(style):
-            guard self.viewModel.isPrivateAIPromptAvailable() else { return }
-            self.settings.fluidIntelligenceStyle = style
-            self.settings.setDictationPromptSelection(.privateAI, for: .primary)
-        case .noCleanup:
-            self.settings.setDictationPromptSelection(.off, for: .primary)
+    /// Only when the modes cannot apply: no model, cleanup off, or the dictation key set to an AI provider style.
+    private func cleanupModesNotice(available: Bool) -> CleanupModesCard.Notice? {
+        guard available else {
+            return .init(message: "Download a Fluid Intelligence model to clean up on this Mac.", actionTitle: "Open Models") {
+                AppNavigationRouter.shared.request(.speechModel)
+            }
         }
+        switch self.settings.dictationPromptSelection(for: .primary) {
+        case .privateAI:
+            return nil
+        case .off:
+            return .init(message: "Cleanup is off for your dictation key.", actionTitle: "Turn on") { self.useCleanupModes() }
+        case .default:
+            return .init(
+                message: "Your dictation key uses \(SettingsStore.DictationModeLabels.externalDefault) instead.",
+                actionTitle: "Use these"
+            ) { self.useCleanupModes() }
+        case let .profile(id):
+            let name = self.settings.dictationPromptProfiles.first { $0.id == id }?.name ?? "your own style"
+            return .init(message: "Your dictation key uses \(name) instead.", actionTitle: "Use these") { self.useCleanupModes() }
+        }
+    }
+
+    private func useCleanupModes() {
+        guard self.viewModel.isPrivateAIPromptAvailable() else { return }
+        self.settings.setDictationPromptSelection(.privateAI, for: .primary)
         NotificationCenter.default.post(name: .dictationPromptShortcutsChanged, object: nil)
     }
 
-    /// Everything that is not one of the cards: Fluid Intelligence's own key and the cloud default.
-    private var moreStyles: some View {
-        let mode = SettingsStore.PromptMode.dictate
-        let main = self.settings.dictationPromptSelection(for: .primary)
-        let external = self.styleDetails(for: .default)
-        let shortcut = self.settings.dictationPromptConfiguration(for: .privateAI).shortcut
-        return FluidSettingsGroup(title: "More styles") {
-            if self.viewModel.isPrivateAIPromptAvailable() {
-                FluidSettingsRow(
-                    title: "Fluid Intelligence key",
-                    description: "A key of its own that always cleans up on this Mac.",
-                    footnote: shortcut.map { "Shortcut \($0.displayString)" }
-                ) {
-                    Button("Edit shortcut") { self.viewModel.openPrivateAIPromptEditor() }
-                        .fluidAction()
-                        .fixedSize()
+    /// Everything past the on-device modes, folded away: your own prompts on an AI provider, app rules, a second key.
+    private var advancedCleanupToggle: some View {
+        FluidSettingsGroup {
+            Button {
+                withAnimation(.easeOut(duration: 0.2)) { self.showsAdvancedCleanup.toggle() }
+            } label: {
+                FluidSettingsBlock {
+                    HStack(alignment: .center, spacing: self.theme.metrics.spacing.md) {
+                        Image(systemName: "slider.horizontal.3")
+                            .fluidText(.rowTitle)
+                            .foregroundStyle(self.theme.look.secondaryText)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: self.theme.metrics.spacing.xs) {
+                                Text("Custom instructions")
+                                    .fluidText(.rowTitle)
+                                    .foregroundStyle(self.theme.look.text)
+                                Text("(Advanced)")
+                                    .fluidText(.label)
+                                    .foregroundStyle(self.theme.look.secondaryText)
+                            }
+                            Text("Your own prompts with OpenAI, Anthropic, LM Studio or Ollama, and app rules.")
+                                .fluidText(.body)
+                                .foregroundStyle(self.theme.look.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: self.theme.metrics.spacing.sm)
+                        Image(systemName: self.showsAdvancedCleanup ? "chevron.down" : "chevron.right")
+                            .fluidText(.label)
+                            .foregroundStyle(self.theme.look.secondaryText)
+                            .accessibilityHidden(true)
+                    }
                 }
             }
-            FluidSettingsRow(
-                title: SettingsStore.DictationModeLabels.externalDefault,
-                description: external.summary,
-                footnote: external.shortcut.map { "Shortcut \($0)" }
-            ) {
-                HStack(spacing: self.theme.metrics.spacing.sm) {
-                    if main == .default { FluidStatusLabel(text: "Your default") }
-                    Button(external.isReady ? "Edit style" : "Set up") {
+            .fluidSelectableRow(isSelected: false)
+            .accessibilityLabel("Custom instructions, advanced")
+            .accessibilityValue(self.showsAdvancedCleanup ? "Expanded" : "Collapsed")
+        }
+    }
+
+    /// Your own prompts on your own AI provider, as cards. Each shows what clicking it opens: its name, the model it
+    /// runs on and the keys that use it. Without a provider none of it can run, so the section only offers to add one.
+    private func customPromptsSection(mode: SettingsStore.PromptMode, profiles: [SettingsStore.DictationPromptProfile]) -> some View {
+        let hasProvider = self.viewModel.cachedVerifiedProviderItems.contains { !self.isPrivateAIProviderID($0.id) }
+        let spacing = self.theme.metrics.spacing
+        return VStack(alignment: .leading, spacing: spacing.sm) {
+            FluidGroupHeader(title: "Custom prompts", hint: hasProvider ? nil : "OpenAI, Anthropic, LM Studio, Ollama") {
+                EmptyView()
+            }
+            if hasProvider {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 200), spacing: spacing.sm, alignment: .top)],
+                    alignment: .leading,
+                    spacing: spacing.sm
+                ) {
+                    self.promptCard(name: SettingsStore.DictationModeLabels.externalDefault, selection: .default) {
                         self.viewModel.openDefaultPromptViewer(for: mode)
                     }
-                    .fluidAction()
+                    ForEach(profiles) { profile in
+                        self.promptCard(
+                            name: profile.name.isEmpty ? "Untitled prompt" : profile.name,
+                            selection: .profile(profile.id),
+                            delete: { self.viewModel.requestDeletePrompt(profile) },
+                            open: { self.viewModel.openEditor(for: profile) }
+                        )
+                    }
+                    self.addPromptCard { self.viewModel.openNewPromptEditor(prefillMode: mode) }
                 }
-                .fixedSize()
+                FluidSettingsGroup {
+                    self.appPromptBindingsSection(mode: mode, profiles: profiles)
+                }
+            } else {
+                FluidSettingsGroup {
+                    FluidSettingsRow(
+                        title: "Write your own cleanup prompts",
+                        description: "Add an AI provider to use your own prompts and give apps a prompt of their own."
+                    ) {
+                        Button("Add provider") { AppNavigationRouter.shared.request(.cloudProviders) }
+                            .fluidAction(.primary)
+                            .fixedSize()
+                    }
+                }
             }
         }
     }
 
-    private func customStyleRow(_ profile: SettingsStore.DictationPromptProfile) -> some View {
-        let name = profile.name.isEmpty ? "Untitled Style" : profile.name
-        let details = self.styleDetails(for: .profile(profile.id))
-        return FluidSettingsRow(
-            title: name,
-            description: details.summary,
-            footnote: details.shortcut.map { "Shortcut \($0)" }
-        ) {
-            HStack(spacing: self.theme.metrics.spacing.sm) {
-                if self.settings.dictationPromptSelection(for: .primary) == .profile(profile.id) {
-                    FluidStatusLabel(text: "Your default")
+    /// The keys that use a prompt: the main dictation key when it is set to this prompt, and the prompt's own key.
+    private func promptKeys(for selection: SettingsStore.DictationPromptSelection, ownKey: String?) -> [String] {
+        var keys: [String] = []
+        if self.settings.dictationPromptSelection(for: .primary) == selection {
+            keys.append(self.settings.hotkeyShortcut.displayString)
+        }
+        if let ownKey, !keys.contains(ownKey) { keys.append(ownKey) }
+        return keys
+    }
+
+    private func promptCard(
+        name: String,
+        selection: SettingsStore.DictationPromptSelection,
+        delete: (() -> Void)? = nil,
+        open: @escaping () -> Void
+    ) -> some View {
+        let look = self.theme.look
+        let spacing = self.theme.metrics.spacing
+        let details = self.styleDetails(for: selection)
+        let keys = self.promptKeys(for: selection, ownKey: details.shortcut)
+        let shape = RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
+        return Button(action: open) {
+            VStack(alignment: .leading, spacing: spacing.xs) {
+                Text(name)
+                    .fluidText(.itemTitle)
+                    .foregroundStyle(look.text)
+                    .lineLimit(1)
+                Text(details.summary)
+                    .fluidText(.label)
+                    .foregroundStyle(details.isReady ? look.secondaryText : look.tertiaryText)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: spacing.md)
+                HStack(spacing: spacing.xs) {
+                    if keys.isEmpty {
+                        Text("No shortcut")
+                            .fluidText(.label)
+                            .foregroundStyle(look.tertiaryText)
+                    } else {
+                        ForEach(keys, id: \.self) { FluidChip(text: $0, style: .neutral) }
+                    }
+                    Spacer(minLength: 0)
                 }
-                Button("Edit style") { self.viewModel.openEditor(for: profile) }
-                    .fluidAction()
-                    .accessibilityLabel("Edit \(name)")
-                Button(role: .destructive) {
-                    self.viewModel.requestDeletePrompt(profile)
-                } label: {
+                // Room for the delete button, which sits over this corner.
+                .padding(.trailing, delete == nil ? 0 : 28)
+            }
+            .padding(spacing.md)
+            .frame(maxWidth: .infinity, minHeight: 116, alignment: .topLeading)
+            .overlay { shape.strokeBorder(look.edge) }
+            .contentShape(shape)
+        }
+        .fluidSelectableRow(isSelected: false, cornerRadius: self.theme.metrics.corners.md)
+        .overlay(alignment: .bottomTrailing) {
+            if let delete {
+                Button(role: .destructive, action: delete) {
                     Image(systemName: "trash").fluidToolbarIcon()
                 }
                 .buttonStyle(FluidHoverIconButtonStyle())
-                .help("Delete style")
+                .help("Delete prompt")
                 .accessibilityLabel("Delete \(name)")
+                .padding(spacing.sm)
             }
-            .fixedSize()
         }
+        .accessibilityLabel(name)
+        .accessibilityValue([details.summary, keys.joined(separator: ", ")].filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityHint("Edit")
+    }
+
+    private func addPromptCard(action: @escaping () -> Void) -> some View {
+        let look = self.theme.look
+        let shape = RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
+        return Button(action: action) {
+            VStack(spacing: self.theme.metrics.spacing.xs) {
+                Image(systemName: "plus")
+                    .fluidText(.rowTitle)
+                    .foregroundStyle(look.secondaryText)
+                    .accessibilityHidden(true)
+                Text("Add prompt")
+                    .fluidText(.label)
+                    .foregroundStyle(look.secondaryText)
+            }
+            .frame(maxWidth: .infinity, minHeight: 116)
+            .overlay { shape.strokeBorder(look.edge, style: StrokeStyle(lineWidth: 1, dash: [3, 3])) }
+            .contentShape(shape)
+        }
+        .fluidSelectableRow(isSelected: false, cornerRadius: self.theme.metrics.corners.md)
+        .accessibilityLabel("Add prompt")
     }
 
     private func styleDetails(for selection: SettingsStore.DictationPromptSelection) -> (summary: String, shortcut: String?, isReady: Bool) {
@@ -607,7 +726,7 @@ extension AIEnhancementSettingsView {
     ) -> some View {
         let bindings = self.viewModel.appBindings(for: mode)
         let scope = self.viewModel.promptRoutingScope(for: mode)
-        return FluidSettingsGroup {
+        return Group {
             Button {
                 self.showsAppSpecificStyles.toggle()
             } label: {
@@ -840,7 +959,7 @@ extension AIEnhancementSettingsView {
         let title: String
         switch mode {
         case .defaultPrompt: title = "Edit \(SettingsStore.DictationModeLabels.externalDefault)"
-        case .newPrompt: title = "Add Style"
+        case .newPrompt: title = "Add prompt"
         case .edit: title = "Edit Style"
         case .privateAI: title = "\(SettingsStore.DictationModeLabels.smart) shortcut"
         }
@@ -1115,68 +1234,5 @@ extension AIEnhancementSettingsView {
 
     func savePromptEditor(mode: PromptEditorMode) {
         self.viewModel.savePromptEditor(mode: mode)
-    }
-}
-
-/// One card on the Cleanup Styles page: a Fluid Intelligence style, or no cleanup at all.
-enum CleanupStyleChoice: Hashable {
-    case fluid(FluidIntelligenceStyle)
-    case noCleanup
-
-    var title: String {
-        switch self {
-        case .fluid(.standard): "Standard"
-        case .fluid(.lightTouch): "Light touch"
-        case .fluid(.prose): "Prose"
-        case .fluid(.structured): "Structured"
-        case .noCleanup: "No cleanup"
-        }
-    }
-
-    var summary: String {
-        switch self {
-        case .fluid(.standard): "Fixes punctuation and drops fillers"
-        case .fluid(.lightTouch): "Keeps your wording, only drops fillers"
-        case .fluid(.prose): "Writes paragraphs, rarely lists"
-        case .fluid(.structured): "Uses more lists and paragraphs"
-        case .noCleanup: "Your exact words, no AI"
-        }
-    }
-}
-
-private struct CleanupStyleCard: View {
-    @Environment(\.theme) private var theme
-    let choice: CleanupStyleChoice
-    let isSelected: Bool
-    let choose: () -> Void
-
-    var body: some View {
-        Button(action: self.choose) {
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(self.choice.title)
-                        .fluidText(.itemTitle)
-                        .foregroundStyle(self.theme.look.text)
-                    Spacer(minLength: self.theme.metrics.spacing.sm)
-                    if self.isSelected {
-                        Image(systemName: "checkmark")
-                            .fluidText(.rowTitle)
-                            .foregroundStyle(self.theme.look.text)
-                            .accessibilityHidden(true)
-                    }
-                }
-                Text(self.choice.summary)
-                    .fluidText(.body)
-                    .foregroundStyle(self.theme.look.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
-        }
-        .fluidCardButton(padding: self.theme.metrics.spacing.lg)
-        .fluidLeadGlow(isOn: self.isSelected)
-        .accessibilityLabel(self.choice.title)
-        .accessibilityValue(self.isSelected ? "Your default" : "")
-        .accessibilityHint("Use for every dictation")
-        .accessibilityAddTraits(self.isSelected ? .isSelected : [])
     }
 }

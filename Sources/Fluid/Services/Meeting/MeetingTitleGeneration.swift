@@ -55,8 +55,8 @@ nonisolated enum MeetingTitleGeneration {
 
     /// Fewer words than this give the model nothing to name.
     static let minimumWords = 40
-    /// A longer reply is a sentence, not a title.
-    static let maximumWords = 10
+    /// The prompt asks for 3 to 6 words. A longer reply is a sentence, not a title.
+    static let maximumWords = 7
     static let maximumCharacters = 60
     static let timeout: Duration = .seconds(30)
 

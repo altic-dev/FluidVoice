@@ -235,6 +235,8 @@ final class MeetingGeneratedTitleTests: XCTestCase {
         XCTAssertNil(clean("meeting."), "No better than the automatic name")
         XCTAssertNil(clean("   \n  "))
         XCTAssertNil(clean("The team talked about many different things including the budget and hiring today"))
+        XCTAssertEqual(clean("Budget and hiring plan for next quarter"), "Budget and hiring plan for next quarter")
+        XCTAssertNil(clean("Budget and hiring plan for the next quarter"), "Eight words is a sentence")
         let long = clean("Quarterly infrastructure modernization and observability consolidation roadmap") ?? ""
         XCTAssertLessThanOrEqual(long.count, MeetingTitleGeneration.maximumCharacters)
         XCTAssertEqual(long, "Quarterly infrastructure modernization and observability")

@@ -23,6 +23,7 @@ struct AIEnhancementSettingsView: View {
     @State var showingRemoveProviderConfirmation = false
     @State var providerSearchText: String = ""
     @State var showsAppSpecificStyles = false
+    @State var showsAdvancedCleanup = false
     @FocusState var isPromptNameFocused: Bool
     @State var promptEditorPrimarySelectionDraft: SettingsStore.DictationPromptSelection? = nil
     @State var promptEditorShortcutDraft: HotkeyShortcut? = nil

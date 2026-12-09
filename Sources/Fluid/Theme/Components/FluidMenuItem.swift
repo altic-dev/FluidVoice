@@ -15,10 +15,12 @@ struct FluidMenu<Content: View>: View {
 }
 
 /// One action in a `FluidMenu`, with the shared row hover and press. It closes its pop-up first,
-/// so the action can open a sheet or another pop-up straight away.
+/// so the action can open a sheet or another pop-up straight away; an item that opens a next step inside the
+/// same pop-up keeps it open.
 struct FluidMenuItem: View {
     let title: String
     let systemImage: String
+    var closesMenu = true
     let action: () -> Void
 
     @Environment(\.theme) private var theme
@@ -27,7 +29,7 @@ struct FluidMenuItem: View {
 
     var body: some View {
         Button {
-            self.dismissPopover()
+            if self.closesMenu { self.dismissPopover() }
             self.action()
         } label: {
             // A fixed icon column, as in the sidebar, so every title starts at the same edge.

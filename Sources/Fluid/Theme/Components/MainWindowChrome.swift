@@ -63,7 +63,9 @@ final class MainWindowChromeConfiguratorView: NSView {
             window.styleMask.insert(.fullSizeContentView)
             window.titlebarAppearsTransparent = true
             window.titlebarSeparatorStyle = .none
-            window.isMovableByWindowBackground = true
+            // The title bar and toolbar move the window. The page doesn't, so a slider, drag or text selection in it
+            // never drags the window instead.
+            window.isMovableByWindowBackground = false
             window.isOpaque = true
             window.backgroundColor = self.chromeColor
             window.contentView?.wantsLayer = true
