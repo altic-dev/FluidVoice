@@ -2846,6 +2846,24 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         XCTAssertEqual(loaded?.title, "Launch budget review")
     }
 
+    func testAutoGenerateTitleKeepsANameTypedWhileItWorks() async throws {
+        let model = TitleModelStub(reply: .title("Launch budget review"), gated: true)
+        let harness = self.makeHarness(titleGenerator: model.generator, transcriptText: Self.spokenTranscript)
+        let typed = try await harness.coordinator.startRecording(configuration: MeetingModelFixture.makeOnlineConfiguration())
+        _ = try await harness.coordinator.stopAndTranscribe()
+        try await self.settle()
+
+        let request = Task { try await harness.coordinator.autoGenerateTitle(sessionID: typed.id) }
+        try await self.waitUntil { await model.callCount == 1 }
+        _ = try await harness.coordinator.renameSession(sessionID: typed.id, to: "Budget with Sam")
+        await model.open()
+        let saved = try await request.value
+        XCTAssertEqual(saved.title, "Budget with Sam")
+        let loaded = await harness.store.load(id: typed.id)
+        XCTAssertEqual(loaded?.title, "Budget with Sam")
+        XCTAssertEqual(harness.coordinator.titlesBeingGenerated, [])
+    }
+
     func testAutoGenerateTitleSaysWhyItMadeNoTitle() async throws {
         let cases: [(TitleModelStub.Reply, String, MeetingTitleRequestError)] = [
             (.title("Launch budget review"), "Too short to name.", .tooShort),
@@ -2912,7 +2930,7 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
     }
 
     func testCalendarMatchRetitlesAutomaticallyNamedRecording() async throws {
-        let provider = FakeCalendarProvider(events: [try self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25)])
+        let provider = try FakeCalendarProvider(events: [self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25)])
         let harness = self.makeHarness(calendarProvider: provider, calendarEnabled: true)
         _ = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
         try await self.waitForCalendar { harness.coordinator.activeSession?.calendarLink != nil }
@@ -2922,7 +2940,7 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
     }
 
     func testCalendarMatchKeepsTypedTitle() async throws {
-        let provider = FakeCalendarProvider(events: [try self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25)])
+        let provider = try FakeCalendarProvider(events: [self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25)])
         let harness = self.makeHarness(calendarProvider: provider, calendarEnabled: true)
         _ = try await harness.coordinator.startRecording(configuration: MeetingModelFixture.makeOnlineConfiguration())
         try await self.waitForCalendar { harness.coordinator.activeSession?.calendarLink != nil }
@@ -2931,9 +2949,9 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
     }
 
     func testOverlappingCalendarEventsAskInsteadOfLinking() async throws {
-        let provider = FakeCalendarProvider(events: [
-            try self.calendarEvent("First", startMinutes: -28, endMinutes: 2),
-            try self.calendarEvent("Second", startMinutes: 2, endMinutes: 32),
+        let provider = try FakeCalendarProvider(events: [
+            self.calendarEvent("First", startMinutes: -28, endMinutes: 2),
+            self.calendarEvent("Second", startMinutes: 2, endMinutes: 32),
         ])
         let harness = self.makeHarness(calendarProvider: provider, calendarEnabled: true)
         let session = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
@@ -2949,7 +2967,7 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
     }
 
     func testDisabledCalendarIsNeverRead() async throws {
-        let provider = FakeCalendarProvider(events: [try self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25)])
+        let provider = try FakeCalendarProvider(events: [self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25)])
         let harness = self.makeHarness(calendarProvider: provider, calendarEnabled: false)
         _ = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
         let completed = try await harness.coordinator.stopAndTranscribe()
@@ -2962,14 +2980,14 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         let harness = self.makeHarness(calendarProvider: provider, calendarEnabled: true)
         _ = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
         try await self.waitForCalendar { harness.coordinator.activeSession?.callLink != nil }
-        provider.events = [try self.calendarEvent("Late sync", startMinutes: -5, endMinutes: 25)]
+        provider.events = try [self.calendarEvent("Late sync", startMinutes: -5, endMinutes: 25)]
         let completed = try await harness.coordinator.stopAndTranscribe()
         XCTAssertEqual(completed.calendarLink?.event.id, "Late sync")
         XCTAssertEqual(completed.title, "Late sync")
     }
 
     func testDeclinedCalendarEventIsNotMatchedAgain() async throws {
-        let provider = FakeCalendarProvider(events: [try self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25)])
+        let provider = try FakeCalendarProvider(events: [self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25)])
         let harness = self.makeHarness(calendarProvider: provider, calendarEnabled: true)
         let configuration = self.automaticallyTitledConfiguration()
         let session = try await harness.coordinator.startRecording(configuration: configuration)
@@ -2983,7 +3001,7 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
     }
 
     func testRecordingWithoutCallLinksTheOnlyMeetingRightAway() async throws {
-        let provider = FakeCalendarProvider(events: [try self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25)])
+        let provider = try FakeCalendarProvider(events: [self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25)])
         let harness = self.makeHarness(calendarProvider: provider, calendarEnabled: true, call: nil)
         _ = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
         try await self.waitForCalendar { harness.coordinator.activeSession?.calendarLink != nil }
@@ -2995,7 +3013,7 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
     }
 
     func testMeetingThatNeverStartedIsUnlinkedAtStop() async throws {
-        let provider = FakeCalendarProvider(events: [try self.calendarEvent("Later sync", startMinutes: 4, endMinutes: 30)])
+        let provider = try FakeCalendarProvider(events: [self.calendarEvent("Later sync", startMinutes: 4, endMinutes: 30)])
         let harness = self.makeHarness(calendarProvider: provider, calendarEnabled: true, call: nil)
         let session = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
         try await self.waitForCalendar { harness.coordinator.activeSession?.calendarLink != nil }
@@ -3006,9 +3024,9 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
 
     func testAllComputerAudioUsesTheDetectedCallAmongOverlaps() async throws {
         let meet = MeetingCallLink(service: .googleMeet, room: "abc-defg-hij")
-        let provider = FakeCalendarProvider(events: [
-            try self.calendarEvent("Meet review", startMinutes: -10, endMinutes: 20, link: meet),
-            try self.calendarEvent("Zoom sync", startMinutes: 0, endMinutes: 30),
+        let provider = try FakeCalendarProvider(events: [
+            self.calendarEvent("Meet review", startMinutes: -10, endMinutes: 20, link: meet),
+            self.calendarEvent("Zoom sync", startMinutes: 0, endMinutes: 30),
         ])
         let harness = self.makeHarness(
             calendarProvider: provider,
@@ -3027,7 +3045,7 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
 
     func testMeetingOnAnotherServiceIsOnlyOffered() async throws {
         let meet = MeetingCallLink(service: .googleMeet, room: "abc-defg-hij")
-        let provider = FakeCalendarProvider(events: [try self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25, link: meet)])
+        let provider = try FakeCalendarProvider(events: [self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25, link: meet)])
         let harness = self.makeHarness(calendarProvider: provider, calendarEnabled: true)
         _ = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
         try await self.waitForCalendar { !harness.coordinator.calendarChoices.isEmpty }
@@ -3043,16 +3061,16 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         _ = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
         try await self.waitForCalendar { harness.coordinator.activeSession?.callLink != nil }
         XCTAssertNil(harness.coordinator.activeSession?.calendarLink)
-        provider.events = [try self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25)]
+        provider.events = try [self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25)]
         try await self.waitForCalendar { harness.coordinator.activeSession?.calendarLink != nil }
         XCTAssertEqual(harness.coordinator.activeSession?.title, "Design review")
         _ = try await harness.coordinator.stopAndTranscribe()
     }
 
     func testDisconnectingCalendarStopsRetries() async throws {
-        let provider = FakeCalendarProvider(events: [
-            try self.calendarEvent("First", startMinutes: -28, endMinutes: 2),
-            try self.calendarEvent("Second", startMinutes: 2, endMinutes: 32),
+        let provider = try FakeCalendarProvider(events: [
+            self.calendarEvent("First", startMinutes: -28, endMinutes: 2),
+            self.calendarEvent("Second", startMinutes: 2, endMinutes: 32),
         ])
         var enabled = true
         let harness = self.makeHarness(calendarProvider: provider, calendarEnabled: enabled, calendarRetryDelays: [0.2])
@@ -3060,7 +3078,7 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         try await self.waitForCalendar { harness.coordinator.calendarChoices.count == 2 }
 
         enabled = false
-        provider.events = [try self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25)]
+        provider.events = try [self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25)]
         try await self.waitForCalendar { harness.coordinator.calendarChoices.isEmpty }
         try await Task.sleep(nanoseconds: 400_000_000)
         XCTAssertEqual(provider.readCount, 1)
@@ -3247,7 +3265,7 @@ private actor TitleModelStub {
     }
 }
 
-nonisolated private final class FakeCalendarProvider: MeetingCalendarProviding, @unchecked Sendable {
+private final nonisolated class FakeCalendarProvider: MeetingCalendarProviding, @unchecked Sendable {
     private let lock = NSLock()
     private var storedEvents: [MeetingCalendarEvent]
     private var storedReadCount = 0

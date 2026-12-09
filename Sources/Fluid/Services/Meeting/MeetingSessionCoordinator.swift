@@ -1184,13 +1184,15 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     /// Not a transcript correction: does not push onto `correctionUndoStacks`.
+    /// `replacing` names the title this change expects; a different title, renamed in the meantime, is kept.
     @discardableResult
-    func renameSession(sessionID: MeetingSessionID, to title: String) async throws -> MeetingSession {
+    func renameSession(sessionID: MeetingSessionID, to title: String, replacing expected: String? = nil) async throws -> MeetingSession {
         if self.activeSession?.id == sessionID, self.isRecording {
             return try await self.renameRecordingSession(sessionID: sessionID, to: title)
         }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         return try await self.changeSavedTitle(sessionID: sessionID) { session in
+            if let expected, session.title != expected { return false }
             guard !trimmed.isEmpty else { throw MeetingDomainError.emptyMeetingTitle }
             // Submitting the name as shown keeps a default title default, so calendar naming still applies.
             guard session.title != trimmed, session.displayTitle != trimmed else { return false }
@@ -1289,7 +1291,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         let outcome = await MeetingTitleGeneration.title(for: session, generate: self.titleGenerator, timeout: self.titleTimeout)
         switch outcome {
         case let .titled(title):
-            return try await self.renameSession(sessionID: sessionID, to: title)
+            // A name typed while the model worked is newer than this one, so it stays.
+            return try await self.renameSession(sessionID: sessionID, to: title, replacing: session.title)
         case .tooShort:
             throw MeetingTitleRequestError.tooShort
         case .unavailable:
