@@ -1,0 +1,105 @@
+name: Probe shimmer window without the app build
+
+on:
+  push:
+    branches: [B/probe-overlay-window]
+
+permissions:
+  contents: read
+
+jobs:
+  visibility:
+    runs-on: xcode-27
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Compile and run just the original view and window assertions
+        shell: bash
+        run: |
+          test -d "$(xcode-select -p)/Platforms/MacOSX.platform"
+          xcodebuild -version
+          sw_vers
+          python3 - "$RUNNER_TEMP/ShimmerProbe.swift" <<'PY'
+          from pathlib import Path
+          import sys
+
+          source = Path("Sources/Fluid/Views/NotchContentViews.swift").read_text()
+          start = source.index("final class CompositorShimmerSweepView:")
+          end = source.index("// MARK: - Expanded View", start)
+
+          tests = Path("Tests/FluidDictationIntegrationTests/OverlayCaptionPresentationTests.swift").read_text()
+          start_test = tests.index("    func testWaitingShimmerStopsWhenItsViewOrWindowIsHidden")
+          end_test = tests.index("\n    func ", start_test + 5)
+          method = tests[start_test:end_test]
+          anchor = '        let gradient = try XCTUnwrap(view.layer?.sublayers?.first)\n'
+          assert method.count(anchor) == 1
+          method = method.replace(anchor, anchor + r'''        func report(_ step: String) {
+                      print("SHIMMER \(step) ordered=\(window.isVisible) onscreen=\(window.occlusionState.contains(.visible)) alpha=\(window.alphaValue) hidden=\(view.isHiddenOrHasHiddenAncestor) attached=\(view.window === window) screen=\(window.screen != nil) animation=\(gradient.animation(forKey: "fluid.shimmer.locations") != nil)")
+                  }
+          ''')
+          positive = '        XCTAssertNotNil(gradient.animation(forKey: "fluid.shimmer.locations"))'
+          checkpoints = ["initial_50ms", "alpha_restored", "view_unhidden", "window_reopened_100ms", "active_again"]
+          parts = method.split(positive)
+          assert len(parts) == len(checkpoints) + 1
+          method = parts[0] + "".join(
+              f'        report("{step}")\n{positive}{rest}' for step, rest in zip(checkpoints, parts[1:])
+          )
+
+          harness = r'''
+          @MainActor
+          final class WindowProbe {
+              var failures = 0
+
+              struct MissingLayer: Error {}
+
+              func XCTUnwrap<T>(_ value: T?) throws -> T {
+                  guard let value else { throw MissingLayer() }
+                  return value
+              }
+
+              func XCTAssertNotNil<T>(_ value: T?) {
+                  if value == nil { failures += 1 }
+              }
+
+              func XCTAssertNil<T>(_ value: T?, _ message: String = "") {
+                  if value != nil {
+                      failures += 1
+                      print("Expected animation to stop: \(message)")
+                  }
+              }
+          ''' + method + r'''
+          }
+
+          @main
+          struct RunProbe {
+              @MainActor
+              static func main() {
+                  let app = NSApplication.shared
+                  app.setActivationPolicy(.accessory)
+                  Task { @MainActor in
+                      let probe = WindowProbe()
+                      do {
+                          for iteration in 1...5 {
+                              print("Iteration \(iteration)")
+                              try await probe.testWaitingShimmerStopsWhenItsViewOrWindowIsHidden()
+                          }
+                          print("Failed assertions: \(probe.failures)")
+                          exit(probe.failures == 0 ? 0 : 1)
+                      } catch {
+                          print(error)
+                          exit(1)
+                      }
+                  }
+                  app.run()
+              }
+          }
+          '''
+          Path(sys.argv[1]).write_text("import AppKit\nimport Combine\n" + source[start:end] + harness)
+          PY
+          xcrun swiftc -swift-version 5 -parse-as-library "$RUNNER_TEMP/ShimmerProbe.swift" -o "$RUNNER_TEMP/shimmer-probe"
+          "$RUNNER_TEMP/shimmer-probe"
