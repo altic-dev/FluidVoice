@@ -589,6 +589,34 @@ final class CleanupModesTests: XCTestCase {
         XCTAssertEqual(settings.resolvedDictationPromptSelection(for: .primary, appBundleID: "com.example.chat", privateAIAvailable: true), .off)
     }
 
+    /// The tone and email format belong to Cleanup Styles: your own prompt or cleanup turned off never gets them.
+    func testOnlyCleanupStylesDictationsGetTheTone() {
+        let settings = SettingsStore.shared
+        let profiles = settings.dictationPromptProfiles
+        defer {
+            settings.dictationPromptProfiles = profiles
+            settings.setDictationPromptSelection(.privateAI, for: .primary)
+        }
+        settings.setDictationPromptSelection(.privateAI, for: .primary)
+        settings.moveApp(.init(bundleID: "com.example.Chat", name: "Chat"), toMode: "personal")
+        settings.setCleanupLevel(.balanced, forMode: "everything-else")
+        XCTAssertTrue(settings.dictationFollowsCleanupStyles(for: .primary, appBundleID: "com.example.other", privateAIAvailable: true))
+        settings.setCleanupLevel(.none, forMode: "personal")
+        XCTAssertTrue(
+            settings.dictationFollowsCleanupStyles(for: .primary, appBundleID: "com.example.chat", privateAIAvailable: true),
+            "a tab set to No cleanup still sets the tone"
+        )
+
+        let ownPrompt = SettingsStore.DictationPromptProfile(id: "own-prompt", name: "Keep code", prompt: "Keep code as said")
+        settings.dictationPromptProfiles = profiles + [ownPrompt]
+        settings.setDictationPromptSelection(.profile(ownPrompt.id), for: .primary)
+        XCTAssertFalse(settings.dictationFollowsCleanupStyles(for: .primary, appBundleID: "com.example.other", privateAIAvailable: true))
+        XCTAssertFalse(settings.dictationFollowsCleanupStyles(for: .primary, appBundleID: "com.example.chat", privateAIAvailable: true))
+
+        settings.setDictationPromptSelection(.off, for: .primary)
+        XCTAssertFalse(settings.dictationFollowsCleanupStyles(for: .primary, appBundleID: "com.example.other", privateAIAvailable: true))
+    }
+
     /// Asked without an app (Speech & AI, Deactivate, warm-up), cleanup is in use when any mode uses it.
     func testCleanupCountsAsInUseWhenAnyModeUsesIt() {
         let settings = SettingsStore.shared
@@ -677,6 +705,7 @@ final class CleanupModesTests: XCTestCase {
     /// The stop snapshot freezes the app's mode, so a change mid-dictation applies from the next one.
     func testStopSnapshotKeepsTheModeFromStop() {
         let settings = SettingsStore.shared
+        settings.setDictationPromptSelection(.privateAI, for: .primary)
         settings.moveApp(.init(bundleID: "com.example.chat", name: "Chat"), toMode: "personal")
         settings.setCleanupLevel(.prose, forMode: "personal")
         settings.setDictationTextStyle(.veryCasual, forMode: "personal")
@@ -684,11 +713,12 @@ final class CleanupModesTests: XCTestCase {
             target: nil,
             appInfo: (name: "Chat", bundleId: "com.example.chat", windowTitle: ""),
             slot: .primary,
-            precedingText: ""
+            precedingText: "",
+            privateAIAvailable: true
         )
         settings.setCleanupLevel(.balanced, forMode: "personal")
         settings.setDictationTextStyle(.formal, forMode: "personal")
-        XCTAssertEqual(snapshot.cleanupLevel, .prose)
-        XCTAssertEqual(snapshot.textStyle, .veryCasual)
+        XCTAssertEqual(snapshot.cleanupMode?.level, .prose)
+        XCTAssertEqual(snapshot.cleanupMode?.textStyle, .veryCasual)
     }
 }

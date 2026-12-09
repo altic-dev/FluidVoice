@@ -3454,9 +3454,9 @@ struct ContentView: View {
         // context captured at recording start, and the trailing space enables chaining.
         finalText = ASRService.applyContinuousDictationFormatting(finalText, precedingText: stopSnapshot?.precedingText ?? self.recordingPrecedingText)
         // The app's style comes after smart capitals, as on iPhone, and before dictionary casing restores names.
-        if let stopSnapshot {
-            if stopSnapshot.writesEmail { finalText = EmailSignOff.fill(finalText, name: MacUser.firstName) }
-            finalText = stopSnapshot.textStyle.apply(to: finalText)
+        if let mode = stopSnapshot?.cleanupMode {
+            if mode.writesEmail { finalText = EmailSignOff.fill(finalText, name: MacUser.firstName) }
+            finalText = mode.textStyle.apply(to: finalText)
         }
         // Run after smart capitalization too: a continued sentence must not turn 5B into 5b.
         finalText = textNormalizer.normalize(finalText, phase: .afterCleanup)

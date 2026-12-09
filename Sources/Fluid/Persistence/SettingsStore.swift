@@ -762,6 +762,20 @@ final class SettingsStore: ObservableObject {
         return .profile(id)
     }
 
+    /// Whether Cleanup Styles decide this dictation, so their tone and email format apply. A tab set to No cleanup
+    /// still decides it; your own prompt, an AI provider's style or cleanup turned off run instead.
+    func dictationFollowsCleanupStyles(for slot: DictationShortcutSlot, appBundleID: String?, privateAIAvailable: Bool? = nil) -> Bool {
+        let selection = self.resolvedDictationPromptSelection(for: slot, appBundleID: appBundleID, privateAIAvailable: privateAIAvailable)
+        if selection == .privateAI { return true }
+        // The on-device route resolves to off, with nothing else in its place, only for a tab set to No cleanup.
+        return selection == .off
+            && DictationAppSession.shared.choice(for: slot, appID: appBundleID) == nil
+            && self.dictationPromptSelection(for: slot, privateAIAvailable: privateAIAvailable) == .privateAI
+            && self.promptRoutingScope(for: .dictate) != .selectedAppsOnly
+            && self.appPromptBinding(for: .dictate, appBundleID: appBundleID) == nil
+            && !self.cleansUp(forApp: appBundleID)
+    }
+
     private func manualDictationPromptBody(_ selection: DictationPromptSelection, system: Bool) -> String {
         if selection == .off { return "" }
         if case let .profile(id) = selection,
