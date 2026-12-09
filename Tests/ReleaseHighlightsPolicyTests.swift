@@ -99,17 +99,14 @@ struct ReleaseHighlightsPolicyTests {
         for privateAI in [false, true] {
             let content = ReleaseHighlightsContent.current(hasPrivateAI: privateAI)
             precondition(!content.release.isEmpty, "The displayed release label must be present")
-            precondition((1...3).contains(content.features.count))
+            precondition(content.features.count == 3)
             precondition(Set(content.features.map(\.id)).count == content.features.count)
-            precondition(content.features.filter { $0.destination == .voiceEngine }.count == 1)
-            precondition(content.features.filter { $0.destination == .aiProviders }.count == (privateAI ? 2 : 0), "Only private builds should offer the two local cleanup models")
+            precondition(content.features.map(\.destination) == [.voiceEngine, .cleanupStyles, .meetings])
             for feature in content.features {
                 precondition(!feature.title.isEmpty && !feature.detail.isEmpty && !feature.action.isEmpty)
             }
-            if !privateAI {
-                let last = try require(content.features.last)
-                precondition(!last.title.contains("Fluid models"))
-            }
+            let stylesFeature = try require(content.features.first { $0.destination == .cleanupStyles })
+            precondition(stylesFeature.detail.contains("Email") == privateAI, "Only private builds should advertise Email cleanup")
         }
         print("PASS: version ledger, persistence, multiple owners, rapid dismissal, interruption/retry, stale callbacks, bounded history, and release content")
     }
