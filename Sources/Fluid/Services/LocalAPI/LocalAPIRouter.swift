@@ -33,6 +33,7 @@ nonisolated struct LocalAPIRouter: HTTPResponder {
             (.get, "/v1/dictionary/custom-words", dictionary),
             (.post, "/v1/dictionary/custom-words", dictionary),
             (.post, "/v1/transcribe", inference),
+            (.post, "/v1/audio/transcriptions", inference),
             (.post, "/v1/postprocess", inference),
         ]
 
