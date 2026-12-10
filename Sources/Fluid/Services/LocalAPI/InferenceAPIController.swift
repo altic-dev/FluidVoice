@@ -71,9 +71,11 @@ final class InferenceAPIController: LocalAPIRouteHandler {
         }
 
         /// Every copy of a repeated field counts; undecodable values are nil and never match "json".
+        /// Values too long to be "json" or "true" are not decoded, so a huge field can't stall the main actor.
         func values(_ name: String) -> [String?] {
             parts.filter { $0.name == name }.map {
-                String(data: $0.data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard $0.data.count <= 64 else { return "unsupported" }
+                return String(data: $0.data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             }
         }
         if values("response_format").contains(where: { $0 != "json" && $0 != "" }) {
