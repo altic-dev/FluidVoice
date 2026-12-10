@@ -558,10 +558,13 @@ final class CompositorShimmerSweepView: NSView {
         ]
     }
 
+    /// Whether macOS shows the window on a screen. Tests replace it: CI runners have no screen.
+    var isWindowOnScreen: (NSWindow) -> Bool = { $0.occlusionState.contains(.visible) }
+
     private func updateAnimation() {
         guard self.isActive, !self.isHiddenOrHasHiddenAncestor,
               let window = self.window, window.isVisible, window.alphaValue > 0,
-              window.occlusionState.contains(.visible)
+              self.isWindowOnScreen(window)
         else {
             self.gradientLayer.removeAnimation(forKey: "fluid.shimmer.locations")
             return

@@ -294,6 +294,7 @@ final class OverlayCaptionPresentationTests: XCTestCase {
 
     func testWaitingShimmerStopsWhenItsViewOrWindowIsHidden() async throws {
         let view = CompositorShimmerSweepView(frame: CGRect(x: 0, y: 0, width: 100, height: 20))
+        view.isWindowOnScreen = { _ in true }
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
