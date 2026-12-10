@@ -57,7 +57,12 @@ final class InferenceAPIController: LocalAPIRouteHandler {
     /// OpenAI-compatible upload: one multipart `file` part. Other form fields (`model`, `language`,
     /// `keywords[]`, ...) are ignored because FluidVoice transcribes with its selected model and dictionary.
     private func transcribeOpenAIUpload(_ request: LocalAPI.Request) async -> LocalAPI.Response {
-        guard let parts = try? LocalAPIMultipart.parts(body: request.body, contentType: request.headers["content-type"]) else {
+        let body = request.body
+        let contentType = request.headers["content-type"]
+        // Parse off the main actor so a large upload doesn't stall the UI.
+        guard let parts = try? await Task.detached(priority: .utility, operation: {
+            try LocalAPIMultipart.parts(body: body, contentType: contentType)
+        }).value else {
             return LocalAPI.error("Expected a multipart/form-data body.", status: 400)
         }
         let files = parts.filter { $0.name == "file" }

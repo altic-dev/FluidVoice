@@ -2,7 +2,7 @@ import Foundation
 
 /// Minimal `multipart/form-data` reader for the OpenAI-compatible transcription route.
 /// Hummingbird has no multipart support, and the route only needs part names, filenames and bytes.
-enum LocalAPIMultipart {
+nonisolated enum LocalAPIMultipart {
     struct Part: Equatable {
         let name: String
         let filename: String?
@@ -10,6 +10,9 @@ enum LocalAPIMultipart {
     }
 
     struct InvalidBody: Error {}
+
+    /// Real clients send a handful of fields; the cap bounds parsing work for hostile bodies.
+    static let maxParts = 1000
 
     /// Returns the parts in order; throws when the content type or body is not valid multipart.
     static func parts(body: Data, contentType: String?) throws -> [Part] {
@@ -41,6 +44,7 @@ enum LocalAPIMultipart {
                 filename: disposition["filename"],
                 data: Data(body[headers.upperBound..<end.lowerBound])
             ))
+            guard parts.count <= self.maxParts else { throw InvalidBody() }
             cursor = end.upperBound
         }
     }

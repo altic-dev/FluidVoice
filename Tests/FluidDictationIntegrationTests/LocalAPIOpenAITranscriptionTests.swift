@@ -39,6 +39,9 @@ final class LocalAPIOpenAITranscriptionTests: XCTestCase {
             body: Data("--\(self.boundary)\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\nunterminated".utf8),
             contentType: self.contentType
         ))
+        let atCap = Array(repeating: FormPart.field("keywords[]", "x"), count: LocalAPIMultipart.maxParts)
+        XCTAssertEqual(try LocalAPIMultipart.parts(body: self.body(atCap), contentType: self.contentType).count, LocalAPIMultipart.maxParts)
+        XCTAssertThrowsError(try LocalAPIMultipart.parts(body: self.body(atCap + [.field("x", "y")]), contentType: self.contentType))
     }
 
     func testRouteRejectsUnsupportedRequestsBeforeTranscribing() async throws {
