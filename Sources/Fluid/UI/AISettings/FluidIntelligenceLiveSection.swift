@@ -109,25 +109,19 @@ struct FluidIntelligenceLiveSection<Management: View>: View {
                     Text("Active").fluidText(.label).foregroundStyle(self.theme.look.secondaryText)
                         .accessibilityLabel("Active model")
                 } else {
-                    VStack(spacing: 4) {
-                        Button {
-                            guard let files else { return }
-                            self.controller.previewModel(model.id)
-                            self.controller.usePreviewModel(isInstalled: files.installed && !needsDownload, onReady: {})
-                        } label: {
-                            Text(needsDownload ? "Download again" : files?.installed == false ? "Download" : "Activate")
-                                .fluidText(.rowTitle)
-                                .frame(minWidth: 76, minHeight: 24)
-                        }
-                        .fluidAction()
-                        .disabled(self.controller.isBusy || files == nil || ((needsDownload || files?.installed == false) && !model.canDownload))
-                        if files?.installed == false, let bytes = model.artifact.byteCount, bytes > 0 {
-                            Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
-                                .fluidText(.label)
-                                .foregroundStyle(self.theme.look.secondaryText)
-                                .accessibilityLabel("Download size: \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))")
-                        }
+                    if files?.installed == false, let bytes = model.artifact.byteCount, bytes > 0 {
+                        Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+                            .fluidText(.label)
+                            .foregroundStyle(self.theme.look.secondaryText)
+                            .accessibilityLabel("Download size: \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))")
                     }
+                    Button(needsDownload ? "Download again" : files?.installed == false ? "Download" : "Activate") {
+                        guard let files else { return }
+                        self.controller.previewModel(model.id)
+                        self.controller.usePreviewModel(isInstalled: files.installed && !needsDownload, onReady: {})
+                    }
+                    .fluidAction()
+                    .disabled(self.controller.isBusy || files == nil || ((needsDownload || files?.installed == false) && !model.canDownload))
                 }
                 Menu {
                     if realUpdate {
