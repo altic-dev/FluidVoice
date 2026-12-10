@@ -265,7 +265,10 @@ final class MeetingAutoDetector {
     }
 
     private var shouldPollAudio: Bool {
-        self.isNativeDetectionEnabled() || self.watchedRecording != nil
+        // A snapshot costs dozens of CoreAudio and LaunchServices calls. With no native meeting
+        // app running and nothing being watched, nothing reads it, so skip it while idle.
+        (self.isNativeDetectionEnabled() && self.records.values.contains { $0.tier == .nativeTier1 })
+            || self.watchedRecording != nil
             || (self.recordingAwaitingCall != nil && self.isBrowserDetectionEnabled())
     }
 
@@ -279,7 +282,10 @@ final class MeetingAutoDetector {
         if self.watchedRecording != nil || self.recordingAwaitingCall != nil { return true }
         if !self.episodesByKey.isEmpty { return true }
         return self.records.values.contains { record in
-            record.hasLiveWindow || record.windowLostAt != nil
+            // windowLostAt is never cleared, so an old loss would keep window and tab reads
+            // running until the app quits. Past the episode-end window it says nothing new.
+            record.hasLiveWindow
+                || record.windowLostAt.map { now.timeIntervalSince($0) <= Self.micReleaseEpisodeEndSeconds } == true
                 || record.audioEvidenceAt.map { now.timeIntervalSince($0) <= Self.confirmDeadlineSeconds } == true
         }
     }

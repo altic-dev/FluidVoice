@@ -360,6 +360,43 @@ final class MeetingAutoDetectorTests: XCTestCase {
         XCTAssertEqual(h.audioProcessActivity.snapshotCount, 1)
     }
 
+    func testIdlePollSkipsAudioSnapshotUntilANativeMeetingAppRuns() async {
+        let h = DetectorHarness()
+        h.detector.start()
+        defer { h.detector.stop() }
+        h.detector.handleBackfill([.init(kind: .launched, bundleIdentifier: "com.google.Chrome", processID: 8)])
+        await h.detector.pollTick()
+        XCTAssertEqual(h.audioProcessActivity.snapshotCount, 0)
+        h.detector.handleWorkspaceEvent(.init(kind: .launched, bundleIdentifier: "us.zoom.xos", processID: 6), at: h.clock.now())
+        await h.detector.pollTick()
+        XCTAssertEqual(h.audioProcessActivity.snapshotCount, 1)
+        h.detector.handleWorkspaceEvent(.init(kind: .terminated, bundleIdentifier: "us.zoom.xos", processID: 6), at: h.clock.now())
+        await h.detector.pollTick()
+        XCTAssertEqual(h.audioProcessActivity.snapshotCount, 1)
+    }
+
+    func testOldWindowLossStopsBrowserTabReads() async {
+        let h = DetectorHarness()
+        h.detector.start()
+        defer { h.detector.stop() }
+        h.detector.handleBackfill([.init(kind: .launched, bundleIdentifier: "com.google.Chrome", processID: 8)])
+        h.detector.handleBrowserTabURL(.init(host: "meet.google.com", path: "/abc-defg-hij"), pid: 8, bundleIdentifier: "com.google.Chrome", at: h.clock.now())
+        h.detector.handleBrowserTabURL(.init(host: "example.com", path: "/"), pid: 8, bundleIdentifier: "com.google.Chrome", at: h.clock.now())
+        h.browserReader.result = .init(host: "example.com", path: "/")
+        h.advance(2)
+        await h.detector.pollTick()
+        XCTAssertEqual(h.browserReader.readPIDs, [8], "a recent loss is still watched")
+        h.advance(MeetingAutoDetector.micReleaseEpisodeEndSeconds)
+        h.detector.tick(at: h.clock.now())
+        await h.detector.pollTick()
+        XCTAssertEqual(h.browserReader.readPIDs, [8], "an old loss no longer reads the tab")
+        h.workspace.frontmostProcessID = 8
+        h.detector.handleWorkspaceEvent(.init(kind: .activated, bundleIdentifier: "com.google.Chrome", processID: 8), at: h.clock.now())
+        h.detector.handleMicEdge(.init(isActive: true), at: h.clock.now())
+        await h.detector.pollTick()
+        XCTAssertEqual(h.browserReader.readPIDs, [8, 8], "fresh mic evidence resumes reads")
+    }
+
     func testSnapshotCannotApplyToReusedPIDAfterTermination() async {
         let h = DetectorHarness()
         h.detector.handleWorkspaceEvent(.init(kind: .launched, bundleIdentifier: "com.microsoft.teams2", processID: 5), at: h.clock.now())
