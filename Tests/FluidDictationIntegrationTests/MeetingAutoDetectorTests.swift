@@ -83,6 +83,16 @@ private final class FakeBrowserTabReader: BrowserTabReading {
 }
 
 @MainActor
+private final class FakeNativeCallReader: NativeCallControlsReading {
+    var state: MeetingNativeCallState = .unknown
+    var reads: [(bundleIdentifier: String, processID: Int32)] = []
+    func callState(bundleIdentifier: String, processID: Int32) async -> MeetingNativeCallState {
+        self.reads.append((bundleIdentifier, processID))
+        return self.state
+    }
+}
+
+@MainActor
 private final class FakeActivityGate: DetectionActivityGate {
     var isIdle = true
     var preflightResult = true
@@ -107,6 +117,7 @@ private final class DetectorHarness {
     let windowProvider = FakeWindowSnapshotProvider()
     let workspace = FakeWorkspaceEvents()
     let browserReader = FakeBrowserTabReader()
+    let nativeCallReader = FakeNativeCallReader()
     var prompts: [MeetingAutoDetector.PromptRequest] = []
     var nudges = 0
     var withdrawals = 0
@@ -131,6 +142,7 @@ private final class DetectorHarness {
             audioProcessActivity: self.audioProcessActivity,
             windowSnapshotProvider: self.windowProvider,
             browserTabReader: self.browserReader,
+            nativeCallReader: self.nativeCallReader,
             activityGate: self.gate,
             clock: self.clock,
             isNativeDetectionEnabled: { flags.nativeEnabled },
@@ -2621,5 +2633,204 @@ extension MeetingManualRecordingEndTests {
         XCTAssertEqual(h.nudges, 0)
         XCTAssertTrue(h.prompts.isEmpty)
         XCTAssertNil(h.detector.automaticTarget)
+    }
+}
+
+final class MeetingNativeCallEvidenceTests: XCTestCase {
+    func testOnlyTheLeaveButtonIdentifierMeansInCall() {
+        var evidence = MeetingNativeCallEvidence()
+        evidence.observe(role: "AXGroup", domIdentifier: "app")
+        evidence.observe(role: "AXButton", domIdentifier: "hangup-button-more-options")
+        evidence.observe(role: "AXGroup", domIdentifier: "hangup-button")
+        XCTAssertEqual(evidence.state(complete: true), .noCallControls)
+        evidence.observe(role: "AXButton", domIdentifier: "hangup-button")
+        XCTAssertEqual(evidence.state(complete: false), .inCall, "a Leave button counts even in a partial read")
+    }
+
+    func testTheLeaveMenuShownWhileSharingStillMeansInCall() {
+        var evidence = MeetingNativeCallEvidence()
+        evidence.observe(role: "AXGroup", domIdentifier: "app")
+        evidence.observe(role: "AXPopUpButton", domIdentifier: "hangup-button")
+        XCTAssertEqual(evidence.state(complete: true), .inCall)
+    }
+
+    func testAbsenceOnlyCountsWhenTheWebContentWasReadInFull() {
+        var unbuilt = MeetingNativeCallEvidence()
+        unbuilt.observe(role: "AXGroup", domIdentifier: nil)
+        XCTAssertEqual(unbuilt.state(complete: true), .unknown, "an unbuilt web tree has no buttons at all")
+
+        var partial = MeetingNativeCallEvidence()
+        partial.observe(role: "AXGroup", domIdentifier: "app")
+        XCTAssertEqual(partial.state(complete: false), .unknown, "a read cut short may have missed the controls")
+    }
+
+    func testAModalDialogHidingTheWindowProvesNothing() {
+        // Teams' share picker is modal: while it is open the call window shows only the dialog.
+        var evidence = MeetingNativeCallEvidence()
+        evidence.observe(role: "AXGroup", domIdentifier: "app")
+        evidence.observe(role: "AXGroup", subrole: "AXApplicationDialog", domIdentifier: nil)
+        XCTAssertEqual(evidence.state(complete: true), .unknown)
+        evidence.observe(role: "AXButton", domIdentifier: "hangup-button")
+        XCTAssertEqual(evidence.state(complete: true), .inCall, "a non-modal popover next to the controls changes nothing")
+    }
+
+    func testOnlyNewTeamsIsSupported() {
+        XCTAssertTrue(MeetingNativeCallEvidence.supports(bundleIdentifier: "com.microsoft.teams2"))
+        XCTAssertFalse(MeetingNativeCallEvidence.supports(bundleIdentifier: "com.microsoft.teams"))
+        XCTAssertFalse(MeetingNativeCallEvidence.supports(bundleIdentifier: "us.zoom.xos"))
+    }
+}
+
+@MainActor
+final class MeetingNativeCallControlsTests: XCTestCase {
+    private let teamsPID: Int32 = 300
+    private let teams = "com.microsoft.teams2"
+
+    private func report(_ h: DetectorHarness, _ state: MeetingNativeCallState, pid: Int32? = nil) {
+        h.detector.handleNativeCallState(state, pid: pid ?? self.teamsPID, bundleIdentifier: self.teams, at: h.clock.now())
+    }
+
+    /// A Teams recording started from the prompt, with the call connected and using audio.
+    private func teamsCall() throws -> DetectorHarness {
+        let h = DetectorHarness()
+        let episodeID = try XCTUnwrap(h.confirmTeams(pid: self.teamsPID))
+        XCTAssertTrue(h.detector.startTapped(episodeID: episodeID))
+        h.detector.handleAudioProcessActivity(true, pid: self.teamsPID, at: h.clock.now())
+        self.report(h, .inCall)
+        return h
+    }
+
+    func testControlsGoneAsksEvenWhenTeamsTakesTheMicrophoneBackRightAway() throws {
+        let h = try self.teamsCall()
+        h.advance(60)
+        self.report(h, .noCallControls)
+        h.detector.handleAudioProcessActivity(false, pid: self.teamsPID, at: h.clock.now())
+        h.advance(2)
+        h.detector.handleAudioProcessActivity(true, pid: self.teamsPID, at: h.clock.now())
+        self.report(h, .noCallControls)
+        h.advance(MeetingAutoDetector.nativeCallControlsGoneGraceSeconds - 3)
+        h.detector.tick(at: h.clock.now())
+        XCTAssertEqual(h.nudges, 0, "one more read must confirm the controls are gone")
+
+        h.advance(2)
+        h.detector.tick(at: h.clock.now())
+        XCTAssertEqual(h.nudges, 1, "audio Teams takes back after hanging up must not hide the end")
+        h.advance(60)
+        h.detector.handleAudioProcessActivity(true, pid: self.teamsPID, at: h.clock.now())
+        h.detector.tick(at: h.clock.now())
+        XCTAssertEqual(h.withdrawals, 0)
+    }
+
+    func testControlsGoneDoesNotWaitForTheRoomToFallQuiet() throws {
+        let h = try self.teamsCall()
+        self.report(h, .noCallControls)
+        h.flags.lastSpeechAt = h.clock.now()
+        h.advance(MeetingAutoDetector.nativeCallControlsGoneGraceSeconds + 0.1)
+        h.flags.lastSpeechAt = h.clock.now()
+        h.detector.tick(at: h.clock.now())
+        XCTAssertEqual(h.nudges, 1)
+        h.advance(10)
+        h.flags.lastSpeechAt = h.clock.now()
+        h.detector.tick(at: h.clock.now())
+        XCTAssertEqual(h.withdrawals, 0, "talking after the call does not take the question back")
+    }
+
+    func testAPreJoinScreenWithoutControlsIsNotAnEnd() throws {
+        let h = DetectorHarness()
+        let episodeID = try XCTUnwrap(h.confirmTeams(pid: self.teamsPID))
+        XCTAssertTrue(h.detector.startTapped(episodeID: episodeID))
+        h.detector.handleAudioProcessActivity(true, pid: self.teamsPID, at: h.clock.now())
+        for _ in 0..<10 {
+            self.report(h, .noCallControls)
+            h.advance(30)
+            h.detector.handleAudioProcessActivity(true, pid: self.teamsPID, at: h.clock.now())
+            h.detector.tick(at: h.clock.now())
+        }
+        XCTAssertEqual(h.nudges, 0)
+    }
+
+    func testUnknownReadsNeitherInventNorUndoAnEnd() throws {
+        let h = try self.teamsCall()
+        for _ in 0..<10 {
+            self.report(h, .unknown)
+            h.advance(30)
+            h.detector.tick(at: h.clock.now())
+        }
+        XCTAssertEqual(h.nudges, 0)
+
+        self.report(h, .noCallControls)
+        h.advance(2)
+        self.report(h, .unknown)
+        h.advance(MeetingAutoDetector.nativeCallControlsGoneGraceSeconds)
+        h.detector.tick(at: h.clock.now())
+        XCTAssertEqual(h.nudges, 1)
+    }
+
+    func testControlsComingBackCancelsThePendingEndAndWithdrawsTheQuestion() throws {
+        let h = try self.teamsCall()
+        self.report(h, .noCallControls)
+        h.advance(2)
+        self.report(h, .inCall)
+        h.advance(30)
+        h.detector.tick(at: h.clock.now())
+        XCTAssertEqual(h.nudges, 0, "controls redrawn within the grace are not an end")
+
+        self.report(h, .noCallControls)
+        h.advance(MeetingAutoDetector.nativeCallControlsGoneGraceSeconds + 0.1)
+        h.detector.tick(at: h.clock.now())
+        XCTAssertEqual(h.nudges, 1)
+        self.report(h, .inCall)
+        h.detector.tick(at: h.clock.now())
+        XCTAssertEqual(h.withdrawals, 1, "a rejoin takes the question back")
+    }
+
+    func testAnotherProcessCannotEndOurCall() throws {
+        let h = try self.teamsCall()
+        self.report(h, .noCallControls, pid: 999)
+        h.advance(120)
+        h.detector.handleAudioProcessActivity(true, pid: self.teamsPID, at: h.clock.now())
+        h.detector.tick(at: h.clock.now())
+        XCTAssertEqual(h.nudges, 0)
+    }
+
+    func testADismissedQuestionStaysAwayAfterARejoin() throws {
+        let h = try self.teamsCall()
+        self.report(h, .noCallControls)
+        h.advance(MeetingAutoDetector.nativeCallControlsGoneGraceSeconds + 0.1)
+        h.detector.tick(at: h.clock.now())
+        XCTAssertEqual(h.nudges, 1)
+        h.detector.stillRecordingNudgeDismissed()
+        self.report(h, .inCall)
+        self.report(h, .noCallControls)
+        h.advance(120)
+        h.detector.tick(at: h.clock.now())
+        XCTAssertEqual(h.nudges, 1)
+    }
+
+    func testOnlyTheRecordedTeamsProcessIsRead() async throws {
+        let zoom = DetectorHarness()
+        let zoomEpisode = try XCTUnwrap(zoom.confirmZoom())
+        XCTAssertTrue(zoom.detector.startTapped(episodeID: zoomEpisode))
+        await zoom.detector.pollNativeCallControls()
+        XCTAssertTrue(zoom.nativeCallReader.reads.isEmpty, "only apps with known call controls are read")
+
+        let h = DetectorHarness()
+        await h.detector.pollNativeCallControls()
+        XCTAssertTrue(h.nativeCallReader.reads.isEmpty, "nothing is read without a recording")
+        let episodeID = try XCTUnwrap(h.confirmTeams(pid: self.teamsPID))
+        XCTAssertTrue(h.detector.startTapped(episodeID: episodeID))
+        h.nativeCallReader.state = .inCall
+        await h.detector.pollNativeCallControls()
+        XCTAssertEqual(h.nativeCallReader.reads.map(\.processID), [self.teamsPID])
+
+        h.nativeCallReader.state = .noCallControls
+        await h.detector.pollNativeCallControls()
+        h.advance(MeetingAutoDetector.nativeCallControlsGoneGraceSeconds + 0.1)
+        h.detector.tick(at: h.clock.now())
+        XCTAssertEqual(h.nudges, 1)
+
+        h.detector.recordingStopped()
+        await h.detector.pollNativeCallControls()
+        XCTAssertEqual(h.nativeCallReader.reads.count, 2, "reading stops with the recording")
     }
 }

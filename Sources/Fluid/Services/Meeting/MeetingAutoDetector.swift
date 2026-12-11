@@ -23,6 +23,9 @@ final class MeetingAutoDetector {
     static let endSignalGraceSeconds: TimeInterval = 20
     /// A positive post-call page does not need the reconnect grace used for ambiguous audio loss.
     static let browserPostCallGraceSeconds: TimeInterval = 2
+    /// Call controls that vanish from a native app's windows. Covers one more read, so a single
+    /// read caught mid-redraw (a view switch, screen sharing starting) cannot end the call.
+    static let nativeCallControlsGoneGraceSeconds: TimeInterval = 5
     /// People still talking means the meeting is not over for them, whatever the app did. The
     /// question waits until nobody has said anything for this long.
     static let speechQuietSeconds: TimeInterval = 45
@@ -130,6 +133,10 @@ final class MeetingAutoDetector {
         var browserMicUnknown = false
         var browserCallEvidenceKey: String?
         var browserCallEndedAt: Date?
+        /// Native apps that expose call controls (new Teams): the controls were seen during this recording.
+        var nativeCallControlsSeen = false
+        /// When a complete read of the app's windows first found the call controls gone.
+        var nativeCallEndedAt: Date?
         var asked = false
         /// The user waved the question away. It stays away for the rest of this recording.
         var silenced = false
@@ -140,6 +147,7 @@ final class MeetingAutoDetector {
     private let audioProcessActivity: any AudioProcessActivityProviding
     private let windowSnapshotProvider: any WindowSnapshotProviding
     private let browserTabReader: any BrowserTabReading
+    private let nativeCallReader: (any NativeCallControlsReading)?
     private let activityGate: any DetectionActivityGate
     private let clock: any MeetingClockProviding
     private let isNativeDetectionEnabled: () -> Bool
@@ -178,6 +186,7 @@ final class MeetingAutoDetector {
         audioProcessActivity: any AudioProcessActivityProviding,
         windowSnapshotProvider: any WindowSnapshotProviding,
         browserTabReader: any BrowserTabReading,
+        nativeCallReader: (any NativeCallControlsReading)? = nil,
         activityGate: any DetectionActivityGate,
         clock: any MeetingClockProviding,
         isNativeDetectionEnabled: @escaping () -> Bool,
@@ -190,6 +199,7 @@ final class MeetingAutoDetector {
         self.audioProcessActivity = audioProcessActivity
         self.windowSnapshotProvider = windowSnapshotProvider
         self.browserTabReader = browserTabReader
+        self.nativeCallReader = nativeCallReader
         self.activityGate = activityGate
         self.clock = clock
         self.isNativeDetectionEnabled = isNativeDetectionEnabled
@@ -244,6 +254,8 @@ final class MeetingAutoDetector {
             await self.pollAudioProcessActivity(at: now, expectedRunGeneration: runGeneration)
             guard self.isCurrentRun(runGeneration) else { return }
         }
+        await self.pollNativeCallControls(expectedRunGeneration: runGeneration)
+        guard self.isCurrentRun(runGeneration) else { return }
         if self.shouldCollectEvidence(at: now) {
             if self.isNativeDetectionEnabled() || self.watchedRecording?.tier == .nativeTier1 {
                 let nativePIDs = Set(self.records.filter { $0.value.tier == .nativeTier1 && self.shouldObserve($0.value) }.keys)
@@ -303,6 +315,54 @@ final class MeetingAutoDetector {
                 || record.windowLostAt.map { now.timeIntervalSince($0) <= Self.micReleaseEpisodeEndSeconds } == true
                 || record.audioEvidenceAt.map { now.timeIntervalSince($0) <= Self.confirmDeadlineSeconds } == true
         }
+    }
+
+    func pollNativeCallControls() async {
+        await self.pollNativeCallControls(expectedRunGeneration: nil)
+    }
+
+    /// Only the app behind our own recording is read, and only while it is still the same process.
+    private func pollNativeCallControls(expectedRunGeneration: UInt64?) async {
+        guard let reader = self.nativeCallReader,
+              let watched = self.watchedRecording, watched.tier == .nativeTier1, !watched.silenced,
+              MeetingNativeCallEvidence.supports(bundleIdentifier: watched.bundleIdentifier),
+              self.isStillRunning(watched)
+        else { return }
+        let state = await reader.callState(bundleIdentifier: watched.bundleIdentifier, processID: watched.pid)
+        guard !Task.isCancelled, expectedRunGeneration.map({ self.isCurrentRun($0) }) ?? true,
+              self.watchedRecording?.incarnation == watched.incarnation
+        else { return }
+        self.handleNativeCallState(state, pid: watched.pid, bundleIdentifier: watched.bundleIdentifier, at: self.clock.now())
+    }
+
+    func handleNativeCallState(_ state: MeetingNativeCallState, pid: Int32, bundleIdentifier: String, at now: Date) {
+        guard var watched = self.watchedRecording, watched.tier == .nativeTier1,
+              watched.pid == pid, watched.bundleIdentifier == bundleIdentifier, self.isStillRunning(watched)
+        else { return }
+        var shouldWithdraw = false
+        switch state {
+        case .inCall:
+            if !watched.nativeCallControlsSeen || watched.nativeCallEndedAt != nil {
+                DebugLogger.shared.log("native-call-state=in-call bundle=\(bundleIdentifier)", source: "MeetingAutoDetector")
+            }
+            watched.nativeCallControlsSeen = true
+            if watched.nativeCallEndedAt != nil {
+                // Rejoined, or the controls were only redrawn: the end it was waiting on did not happen.
+                watched.nativeCallEndedAt = nil
+                shouldWithdraw = watched.asked && !watched.silenced
+                watched.asked = false
+            }
+        case .noCallControls:
+            // A pre-join screen has no controls either: only controls seen and then gone are an end.
+            if watched.nativeCallControlsSeen, watched.nativeCallEndedAt == nil {
+                watched.nativeCallEndedAt = now
+                DebugLogger.shared.log("native-call-state=ended evidence=call-controls-gone bundle=\(bundleIdentifier)", source: "MeetingAutoDetector")
+            }
+        case .unknown:
+            break // An unreadable window cannot undo, or invent, an end.
+        }
+        self.watchedRecording = watched
+        if shouldWithdraw { self.onStillRecordingNudgeWithdrawn?() }
     }
 
     private func pollBrowserTabsIfDue(at now: Date, runGeneration: UInt64) async {
@@ -552,6 +612,8 @@ final class MeetingAutoDetector {
         watched.incarnation = record.incarnation
         watched.sawProcessAudio = true
         watched.appGoneAt = nil
+        watched.nativeCallControlsSeen = false
+        watched.nativeCallEndedAt = nil
         DebugLogger.shared.log("end-of-meeting-watch-followed bundle=\(record.bundleIdentifier)", source: "MeetingAutoDetector")
     }
 
@@ -1157,6 +1219,11 @@ final class MeetingAutoDetector {
                 if watched.sawProcessAudio, !self.audioQueryUnknown, let inactiveAt = record.processAudioInactiveAt {
                     moments.append(inactiveAt.addingTimeInterval(Self.endSignalGraceSeconds))
                 }
+                // Call controls seen and then gone end the call whatever the app does with its audio:
+                // Teams can take the microphone again seconds after hanging up.
+                if let endedAt = watched.nativeCallEndedAt {
+                    moments.append(endedAt.addingTimeInterval(Self.nativeCallControlsGoneGraceSeconds))
+                }
             }
             askAt = moments.min()
         } else {
@@ -1164,11 +1231,13 @@ final class MeetingAutoDetector {
             watched.appGoneAt = goneAt
             askAt = goneAt.addingTimeInterval(Self.endSignalGraceSeconds)
         }
-        // Speech can explain an ambiguous disconnect. A positive post-call page is already an
-        // explicit end; its question still leaves capture running until the user chooses Stop.
-        let hasExplicitBrowserEnd = watched.tier == .browserTier2 && watched.browserCallEndedAt != nil
-        let stillTalking = !hasExplicitBrowserEnd && self.lastSpeechAt().map { now.timeIntervalSince($0) < Self.speechQuietSeconds } == true
-        let evidenceUncertain = audioUnknown && !hasExplicitBrowserEnd && watched.appGoneAt == nil
+        // Speech can explain an ambiguous disconnect. A positive post-call page, or call controls
+        // that are gone, is already an explicit end; its question still leaves capture running
+        // until the user chooses Stop.
+        let hasExplicitEnd = (watched.tier == .browserTier2 && watched.browserCallEndedAt != nil)
+            || (watched.tier == .nativeTier1 && watched.nativeCallEndedAt != nil)
+        let stillTalking = !hasExplicitEnd && self.lastSpeechAt().map { now.timeIntervalSince($0) < Self.speechQuietSeconds } == true
+        let evidenceUncertain = audioUnknown && !hasExplicitEnd && watched.appGoneAt == nil
         let shouldAsk = askAt.map { now.timeIntervalSinceReferenceDate >= $0.timeIntervalSinceReferenceDate } == true
             && !stillTalking && !evidenceUncertain && !watched.asked
         // An automatic stop requires continued evidence. Resume, fresh speech, or an unreadable
