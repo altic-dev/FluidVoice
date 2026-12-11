@@ -3854,6 +3854,7 @@ final class SettingsStore: ObservableObject {
             selectedWhisperLanguageCode: Self.whisperLanguageBackupValue(for: self.selectedWhisperLanguageCode),
             selectedCohereLanguage: self.selectedCohereLanguage,
             selectedCohereV2Language: self.selectedCohereV2Language,
+            cohereV2FastModeModelIDs: self.cohereV2FastModeModelIDs.sorted(),
             selectedNemotronLanguage: self.selectedNemotronLanguage,
             selectedAppleSpeechLocaleIdentifier: self.selectedAppleSpeechLocaleIdentifier,
             meetingTranscriptionBackendID: self.meetingTranscriptionBackendID.rawValue,
@@ -4005,6 +4006,9 @@ final class SettingsStore: ObservableObject {
         self.selectedCohereLanguage = payload.selectedCohereLanguage
         if let selectedCohereV2Language = payload.selectedCohereV2Language {
             self.selectedCohereV2Language = selectedCohereV2Language
+        }
+        if let fastModeModelIDs = payload.cohereV2FastModeModelIDs {
+            self.cohereV2FastModeModelIDs = Set(fastModeModelIDs)
         }
         if let selectedNemotronLanguage = payload.selectedNemotronLanguage {
             self.selectedNemotronLanguage = selectedNemotronLanguage
@@ -6429,6 +6433,7 @@ private extension SettingsStore {
         static let selectedWhisperLanguageCode = "SelectedWhisperLanguageCode"
         static let selectedCohereLanguage = "SelectedCohereLanguage"
         static let selectedCohereV2Language = "SelectedCohereV2Language"
+        static let cohereV2FastModeModelIDs = "CohereV2FastModeModelIDs"
         static let selectedNemotronLanguage = "SelectedNemotronLanguage"
         static let selectedAppleSpeechLocaleIdentifier = "SelectedAppleSpeechLocaleIdentifier"
         static let externalCoreMLArtifactsDirectories = "ExternalCoreMLArtifactsDirectories"
@@ -6872,6 +6877,25 @@ extension SettingsStore {
             objectWillChange.send()
             self.defaults.set(newValue.rawValue, forKey: Keys.selectedCohereV2Language)
         }
+    }
+
+    /// Cohere v2 models the user runs in Fast mode (the Metal kernels on the GPU); the rest run on Core ML.
+    var cohereV2FastModeModelIDs: Set<String> {
+        get { Set(self.defaults.stringArray(forKey: Keys.cohereV2FastModeModelIDs) ?? []) }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue.sorted(), forKey: Keys.cohereV2FastModeModelIDs)
+        }
+    }
+
+    func isCohereV2FastModeOn(for model: SpeechModel) -> Bool {
+        self.cohereV2FastModeModelIDs.contains(model.rawValue)
+    }
+
+    func setCohereV2FastMode(_ isOn: Bool, for model: SpeechModel) {
+        var ids = self.cohereV2FastModeModelIDs
+        if isOn { ids.insert(model.rawValue) } else { ids.remove(model.rawValue) }
+        self.cohereV2FastModeModelIDs = ids
     }
 
     var selectedNemotronLanguage: NemotronLanguage {

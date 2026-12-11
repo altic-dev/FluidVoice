@@ -20,6 +20,9 @@ struct SettingsBackupPayload: Codable, Equatable {
     let selectedWhisperLanguageCode: String?
     let selectedCohereLanguage: SettingsStore.CohereLanguage
     var selectedCohereV2Language: SettingsStore.CohereV2Language? = nil
+    // Older backups have no Fast mode list; nil leaves the current choice alone.
+    // swiftlint:disable:next discouraged_optional_collection
+    var cohereV2FastModeModelIDs: [String]? = nil
     let selectedNemotronLanguage: SettingsStore.NemotronLanguage?
     let selectedAppleSpeechLocaleIdentifier: String?
     /// Stable final-meeting backend ID. Optional so backups from before backend selection decode.

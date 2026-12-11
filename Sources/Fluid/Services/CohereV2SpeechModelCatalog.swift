@@ -7,6 +7,20 @@ nonisolated enum CohereV2SpeechModelCatalog {
         case nano
     }
 
+    /// Where a model folder runs: Core ML (the default) or the Metal kernels (Fast mode).
+    enum Engine: Equatable {
+        case coreML
+        case metal
+    }
+
+    /// The Fast mode files of a model: the same model exported for the Metal kernels.
+    struct MetalArchive: Equatable {
+        let folderName: String
+        let expectedDownloadBytes: Int64
+        let archiveURL: URL?
+        let archiveSHA256: String
+    }
+
     struct Descriptor: Equatable {
         enum InstallationRevisionError: Error { case invalidChecksum }
 
@@ -29,6 +43,36 @@ nonisolated enum CohereV2SpeechModelCatalog {
         let accuracyPercent: Double
         let streamingPreviewIntervalSeconds: Double
         let minimumStreamingPreviewSeconds: Double
+        var engine: Engine = .coreML
+        var metalArchive: MetalArchive?
+
+        /// This model's Fast mode folder, when it has one: the same descriptor pointing at the Metal export.
+        var metal: Descriptor? {
+            guard self.engine == .coreML, let archive = self.metalArchive else { return nil }
+            return Descriptor(
+                modelID: self.modelID,
+                variant: self.variant,
+                folderName: archive.folderName,
+                expectedDownloadBytes: archive.expectedDownloadBytes,
+                archiveURL: archive.archiveURL,
+                archiveSHA256: archive.archiveSHA256,
+                manifestSHA256: nil,
+                displayName: self.displayName,
+                humanReadableName: self.humanReadableName,
+                languageSupport: self.languageSupport,
+                downloadSize: self.downloadSize,
+                cardDescription: self.cardDescription,
+                requiredMemoryGB: self.requiredMemoryGB,
+                speedRating: self.speedRating,
+                accuracyRating: self.accuracyRating,
+                speedPercent: self.speedPercent,
+                accuracyPercent: self.accuracyPercent,
+                streamingPreviewIntervalSeconds: self.streamingPreviewIntervalSeconds,
+                minimumStreamingPreviewSeconds: self.minimumStreamingPreviewSeconds,
+                engine: .metal,
+                metalArchive: nil
+            )
+        }
 
         var hasPinnedArchive: Bool {
             self.archiveURL != nil && self.archiveSHA256 != nil
@@ -46,11 +90,12 @@ nonisolated enum CohereV2SpeechModelCatalog {
             let manifestURL = directory.appendingPathComponent("cohere_v2.json", isDirectory: false)
             guard let manifestData = try? Data(contentsOf: manifestURL),
                   let manifest = try? JSONDecoder().decode(ManifestCheck.self, from: manifestData),
-                  manifest.size == self.variant.rawValue
+                  manifest.size == self.variant.rawValue,
+                  manifest.isMetal == (self.engine == .metal)
             else {
                 return false
             }
-            let requiredFiles = manifest.requiredFiles
+            let requiredFiles = self.engine == .metal ? manifest.metalRequiredFiles : manifest.requiredFiles
             guard !requiredFiles.isEmpty else { return false }
             return requiredFiles.allSatisfy { relative in
                 let url = directory.appendingPathComponent(relative)
@@ -144,10 +189,26 @@ nonisolated enum CohereV2SpeechModelCatalog {
         }
 
         let size: String
+        let engine: String?
         let files: Files
         let mel: Mel
         let timing: Timing
         let tokenizer: String
+
+        var isMetal: Bool { self.engine == "metal" }
+
+        /// A Metal folder: the shared host files and the Metal export, no Core ML pieces.
+        var metalRequiredFiles: [String] {
+            [
+                "cohere_v2.json",
+                self.tokenizer,
+                "tokenizer_config.json",
+                self.timing.ctcVocab,
+                self.mel.filters,
+                "weights.bin",
+                "index.json",
+            ]
+        }
 
         var requiredFiles: [String] {
             let models = self.files.modelFiles
@@ -197,7 +258,13 @@ nonisolated enum CohereV2SpeechModelCatalog {
         speedPercent: 0.96,
         accuracyPercent: 0.95,
         streamingPreviewIntervalSeconds: 0.8,
-        minimumStreamingPreviewSeconds: 0.8
+        minimumStreamingPreviewSeconds: 0.8,
+        metalArchive: MetalArchive(
+            folderName: "cohere-asr-v2-nano-metal-q8",
+            expectedDownloadBytes: 515_668_992,
+            archiveURL: URL(string: "https://models.fluidvoice.com/cohere/v2/cohere-asr-v2-nano-metal-q8.tar"),
+            archiveSHA256: "d1b5fa8941f964546e6600b53602c99cb72303552d14227cf9652d1ca0a25200"
+        )
     )
 
     static let descriptors = [

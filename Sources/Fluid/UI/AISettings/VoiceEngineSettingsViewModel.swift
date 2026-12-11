@@ -196,6 +196,16 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
         }
     }
 
+    /// Fast mode for a Cohere v2 model. For the model in use the change takes effect right away (after any recording in
+    /// progress); for another model, when it is next used.
+    func setCohereV2FastMode(_ isOn: Bool, for model: SettingsStore.SpeechModel) {
+        guard !self.areSpeechModelActionsBlocked, self.settings.isCohereV2FastModeOn(for: model) != isOn else { return }
+        self.settings.setCohereV2FastMode(isOn, for: model)
+        if model == self.settings.selectedSpeechModel, self.isSpeechModelInstalled(model) {
+            self.prepareSelectedSpeechModel()
+        }
+    }
+
     /// Downloads first so dictation never points at missing files, then switches only if
     /// the user hasn't picked another model in the meantime.
     func downloadAndActivateSpeechModel(_ model: SettingsStore.SpeechModel, language: VoiceEngineLanguageRoute.LanguageBinding) {

@@ -3,6 +3,11 @@ import Foundation
 #if arch(arm64)
 import FluidAudio
 
+extension CohereV2SpeechModelCatalog {
+    /// Whether this Mac can run Fast mode (macOS 26, an M3 or later GPU). Checked once; it compiles nothing.
+    static let fastModeIsSupported = CohereV2Engine.metalIsSupported
+}
+
 @available(macOS 15.0, *)
 final class CohereV2Provider: TranscriptionProvider {
     nonisolated deinit {}
@@ -34,6 +39,7 @@ final class CohereV2Provider: TranscriptionProvider {
     private let descriptor: CohereV2SpeechModelCatalog.Descriptor
     private let modelsDirectoryOverride: URL?
     private let languageProvider: () -> SettingsStore.CohereV2Language
+    private let fastModeProvider: () -> Bool
     private var manager: CohereV2AsrManager?
     private var activeStreamSampleCount: Int = 0
     private var activeStreamLanguage: String?
@@ -42,13 +48,15 @@ final class CohereV2Provider: TranscriptionProvider {
     init(
         model: SettingsStore.SpeechModel,
         modelsDirectory: URL? = nil,
-        languageProvider: @escaping () -> SettingsStore.CohereV2Language = { SettingsStore.shared.selectedCohereV2Language }
+        languageProvider: @escaping () -> SettingsStore.CohereV2Language = { SettingsStore.shared.selectedCohereV2Language },
+        fastModeProvider: (() -> Bool)? = nil
     ) {
         let descriptor = model.cohereV2Descriptor ?? CohereV2SpeechModelCatalog.standard
         self.descriptor = descriptor
         self.name = descriptor.displayName
         self.modelsDirectoryOverride = modelsDirectory
         self.languageProvider = languageProvider
+        self.fastModeProvider = fastModeProvider ?? { SettingsStore.shared.isCohereV2FastModeOn(for: model) }
     }
 
     func prepare(progressHandler: ((ModelPreparationProgress) -> Void)? = nil) async throws {
@@ -58,29 +66,58 @@ final class CohereV2Provider: TranscriptionProvider {
         guard let modelsRoot = self.modelsRootDirectory() else {
             throw Self.makeError("Unable to resolve the model cache directory for \(self.descriptor.displayName).")
         }
-        let directory = self.descriptor.cacheDirectory(in: modelsRoot)
         let relay = ModelPreparationProgressRelay(progressHandler)
 
-        if !self.descriptor.artifactsAreComplete(at: directory) {
-            if self.descriptor.hasPinnedArchive {
-                _ = try await CohereV2ArchiveDownloader.ensurePresent(
-                    descriptor: self.descriptor,
-                    in: modelsRoot,
-                    progressHandler: { relay.report($0) }
-                )
-            } else {
-                throw Self.makeError(
-                    "\(self.descriptor.displayName) model files were not found in \(directory.path)."
+        // The Core ML model is always the installed base: it is what "installed" means for this model and what Fast
+        // mode falls back to, so the fallback never needs a download.
+        let coreMLDirectory = try await self.ensureFiles(self.descriptor, in: modelsRoot, relay: relay)
+
+        // Fast mode runs the Metal kernels when the user turned it on and this Mac can run them; it downloads its own
+        // files the first time. Any failure falls back to Core ML, so dictation keeps working.
+        if let metal = self.descriptor.metal, self.fastModeProvider(), CohereV2SpeechModelCatalog.fastModeIsSupported {
+            do {
+                let metalDirectory = try await self.ensureFiles(metal, in: modelsRoot, relay: relay)
+                try await self.load(from: metalDirectory, engine: .metal, relay: relay)
+                return
+            } catch {
+                if error is CancellationError || Task.isCancelled { throw error }
+                DebugLogger.shared.error(
+                    "CohereV2Provider: Fast mode could not start for \(self.descriptor.modelID), using Core ML: \(error.localizedDescription)",
+                    source: "CohereV2Provider"
                 )
             }
         }
-        try Task.checkCancellation()
+        try await self.load(from: coreMLDirectory, engine: .coreML(nil), relay: relay)
+    }
 
+    /// The descriptor's folder, downloading its pinned archive when the files are not there yet.
+    private func ensureFiles(
+        _ descriptor: CohereV2SpeechModelCatalog.Descriptor,
+        in modelsRoot: URL,
+        relay: ModelPreparationProgressRelay
+    ) async throws -> URL {
+        let directory = descriptor.cacheDirectory(in: modelsRoot)
+        if !descriptor.artifactsAreComplete(at: directory) {
+            guard descriptor.hasPinnedArchive else {
+                throw Self.makeError("\(descriptor.displayName) model files were not found in \(directory.path).")
+            }
+            _ = try await CohereV2ArchiveDownloader.ensurePresent(
+                descriptor: descriptor,
+                in: modelsRoot,
+                progressHandler: { relay.report($0) }
+            )
+        }
+        try Task.checkCancellation()
+        return directory
+    }
+
+    private func load(from directory: URL, engine: CohereV2Engine, relay: ModelPreparationProgressRelay) async throws {
         let manager = CohereV2AsrManager()
         relay.report(.loading)
         let startedAt = Date()
-        // The first load builds the model for this Mac's Neural Engine, which can take a minute; report how far it is.
-        try await manager.loadModels(from: directory, computeUnits: nil, timing: true) { fraction in
+        // The first Core ML load builds the model for this Mac's Neural Engine, which can take a minute; report how
+        // far it is.
+        try await manager.loadModels(from: directory, engine: engine, timing: true) { fraction in
             relay.report(ModelPreparationProgress(phase: .loading, fractionCompleted: fraction))
         }
         try Task.checkCancellation()
@@ -91,7 +128,7 @@ final class CohereV2Provider: TranscriptionProvider {
         self.lastStreamPartialText = ""
         self.isReady = true
         DebugLogger.shared.info(
-            "CohereV2Provider: ready for \(self.descriptor.modelID) in \(String(format: "%.2f", Date().timeIntervalSince(startedAt)))s",
+            "CohereV2Provider: ready for \(self.descriptor.modelID) on \(engine) in \(String(format: "%.2f", Date().timeIntervalSince(startedAt)))s",
             source: "CohereV2Provider"
         )
     }
@@ -210,9 +247,11 @@ final class CohereV2Provider: TranscriptionProvider {
             await manager.unload()
         }
         self.manager = nil
-        guard let directory = self.modelDirectory() else { return }
+        guard let modelsRoot = self.modelsRootDirectory() else { return }
+        // Removing the model removes its Fast mode files too.
+        let directories = [self.descriptor, self.descriptor.metal].compactMap { $0?.cacheDirectory(in: modelsRoot) }
         try await Task.detached(priority: .userInitiated) {
-            if FileManager.default.fileExists(atPath: directory.path) {
+            for directory in directories where FileManager.default.fileExists(atPath: directory.path) {
                 try FileManager.default.removeItem(at: directory)
             }
         }.value
@@ -273,6 +312,10 @@ final class CohereV2Provider: TranscriptionProvider {
 }
 
 #else
+
+extension CohereV2SpeechModelCatalog {
+    static let fastModeIsSupported = false
+}
 
 final class CohereV2Provider: TranscriptionProvider {
     let name: String

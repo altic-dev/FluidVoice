@@ -1634,7 +1634,7 @@
 			repositoryURL = "https://github.com/altic-dev/FluidAudio.git";
 			requirement = {
 				kind = revision;
-				revision = 587b7c5b5f737f024f87bbc4d7eb52c674b2f4fa;
+				revision = 29e187f6c69e930bb63b12dea570d8d5099165b0;
 			};
 		};
 		7C3697872ED70F9C005874CE /* XCRemoteSwiftPackageReference "DynamicNotchKit" */ = {

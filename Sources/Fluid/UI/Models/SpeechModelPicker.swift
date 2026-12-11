@@ -160,6 +160,17 @@ struct SpeechModelPicker: View {
         )
         self.languageRow(model)
         FluidFactRow(label: "Words while you talk", value: model.supportsStreaming ? "Yes" : "No, they appear when you stop")
+        if model.cohereV2Descriptor?.metal != nil, CohereV2SpeechModelCatalog.fastModeIsSupported {
+            FluidFactRow(label: "Fast mode") {
+                Toggle("Fast mode", isOn: Binding(
+                    get: { self.settings.isCohereV2FastModeOn(for: model) },
+                    set: { self.viewModel.setCohereV2FastMode($0, for: model) }
+                ))
+                .fluidSettingsSwitch()
+                .disabled(self.viewModel.areSpeechModelActionsBlocked)
+            }
+            .help(Self.fastModeHelp)
+        }
         if let minimum = DashboardModelRecommendationPolicy.minimumMemoryGB(for: model) {
             FluidFactRow(label: "Good for", value: "\(minimum) GB Macs and up")
         }
@@ -185,6 +196,8 @@ struct SpeechModelPicker: View {
             Link("Model source", destination: source).fluidAction()
         }
     }
+
+    static let fastModeHelp = "Runs on the graphics chip: about 4 times faster, uses more power. Downloads 516 MB the first time."
 
     /// The header already shows this Mac's memory, so the reason does not repeat it.
     private var recommendationReason: String {
