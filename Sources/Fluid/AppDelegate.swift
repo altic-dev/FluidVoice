@@ -30,6 +30,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             await AppServices.shared.shutdownForTermination()
             self.restartPrepared = true
             NSApp.terminate(nil)
+            // If AppKit suppresses terminate (e.g. a sheet is open), relaunch directly so the app never stays stuck in terminating state.
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            let helper = Process()
+            helper.executableURL = URL(fileURLWithPath: "/bin/sh")
+            let waitForExit = "i=0; while kill -0 \"$1\" 2>/dev/null; do i=$((i+1)); [ \"$i\" -lt 120 ] || exit 1; sleep 1; done; exec /usr/bin/open \"$2\""
+            helper.arguments = ["-c", waitForExit, "fluidvoice-restart", String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundlePath]
+            try? helper.run()
+            exit(0)
         }
     }
 
