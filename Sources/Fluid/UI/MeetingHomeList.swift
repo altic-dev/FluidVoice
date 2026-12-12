@@ -448,7 +448,7 @@ private struct MeetingHomeRow: View {
     }
 
     private var sourceName: String {
-        self.session.capturedApplication?.displayName ?? "In-room"
+        self.session.mode == .inRoom ? "In-room" : self.session.captureSourceName
     }
 
     private var statusText: String {

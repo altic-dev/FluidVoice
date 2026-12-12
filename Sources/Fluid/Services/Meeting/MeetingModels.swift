@@ -916,6 +916,11 @@ nonisolated struct MeetingSpeakerEdits: Equatable {
 nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     static let currentSchemaVersion = 1
 
+    /// Computer audio and microphone-only sessions both have no captured application.
+    var captureSourceName: String {
+        self.capturedApplication?.displayName ?? (self.mode.capturesComputerAudio ? "Computer audio" : "In-room meeting")
+    }
+
     var schemaVersion: Int
     var id: MeetingSessionID
     var title: String

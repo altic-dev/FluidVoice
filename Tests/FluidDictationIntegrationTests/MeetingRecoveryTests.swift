@@ -1052,6 +1052,25 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(MeetingUIPreferences(), preferences, "Opening settings must not change retention, detection, or audio routing")
     }
 
+    func testMeetingSourceMatchesCaptureModeWithoutChangingSession() throws {
+        var configuration = self.makeConfiguration()
+        for mode in MeetingCaptureMode.allCases {
+            configuration.mode = mode
+            configuration.application = mode == .onlineCall ? MeetingApplicationIdentity(bundleIdentifier: "us.zoom.xos", displayName: "Zoom") : nil
+            let session = MeetingSession(configuration: configuration, startedAt: Date(), timebase: self.makeTimebase())
+            let restored = try JSONDecoder().decode(MeetingSession.self, from: JSONEncoder().encode(session))
+            let expected = switch mode {
+            case .onlineCall: "Zoom"
+            case .systemAudio: "Computer audio"
+            case .inRoom: "In-room meeting"
+            }
+            XCTAssertEqual(session.captureSourceName, expected)
+            XCTAssertEqual(restored.captureSourceName, expected)
+            XCTAssertEqual(restored.mode, mode)
+            XCTAssertEqual(restored.capturedApplication, configuration.application)
+        }
+    }
+
     func testFluidMeetCompletedActionErrorRendersWithoutSideEffects() throws {
         let preferences = MeetingUIPreferences()
         let actions = MeetingUIActionRecorder()

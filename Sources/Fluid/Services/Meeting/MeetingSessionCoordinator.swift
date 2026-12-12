@@ -324,8 +324,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     var sourceDisplayName: String {
-        self.currentSession?.capturedApplication?.displayName
-            ?? (self.currentSession?.mode == .inRoom ? "In-room meeting" : "Computer audio")
+        self.currentSession?.captureSourceName ?? "Computer audio"
     }
 
     var microphoneDisplayName: String {
