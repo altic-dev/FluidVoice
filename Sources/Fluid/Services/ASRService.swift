@@ -6910,6 +6910,8 @@ final class ASRService: ObservableObject {
             if Task.isCancelled || Self.isModelPreparationCancellation(error) {
                 throw CancellationError()
             }
+            // Free memory can change independently of the model. Deleting its files cannot fix it.
+            if error is WhisperProvider.InsufficientMemoryError { throw error }
             if let compact = provider as? FluidAudioProvider, compact.preservesInstalledCompactWeights {
                 // Repairing by deletion could silently upgrade an installed older
                 // checkpoint. Explicit Update/Delete owns that choice instead.

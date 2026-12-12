@@ -26,6 +26,7 @@ final class WhisperProvider: TranscriptionProvider {
     private let overriddenModelDirectory: URL?
     private let urlSession: URLSession
     private let languageCodeOverride: String?
+    private let availableMemoryGB: () -> Double
 
     var modelOverride: SettingsStore.SpeechModel?
 
@@ -33,12 +34,14 @@ final class WhisperProvider: TranscriptionProvider {
         modelDirectory: URL? = nil,
         urlSession: URLSession = .shared,
         modelOverride: SettingsStore.SpeechModel? = nil,
-        languageCodeOverride: String? = nil
+        languageCodeOverride: String? = nil,
+        availableMemoryGB: @escaping () -> Double = WhisperProvider.readAvailableMemoryGB
     ) {
         self.overriddenModelDirectory = modelDirectory
         self.urlSession = urlSession
         self.modelOverride = modelOverride
         self.languageCodeOverride = languageCodeOverride
+        self.availableMemoryGB = availableMemoryGB
     }
 
     deinit {
@@ -171,6 +174,7 @@ final class WhisperProvider: TranscriptionProvider {
 
         guard !self.isReady else { return }
 
+        try self.checkMemory(for: targetModel)
         try Self.backendInitialization.get()
         try self.validateBackendAvailability(for: targetModel)
 
@@ -186,12 +190,14 @@ final class WhisperProvider: TranscriptionProvider {
             try? FileManager.default.removeItem(at: self.modelURL)
         }
 
-        if !FileManager.default.fileExists(atPath: self.modelURL.path) {
+        let needsDownload = !FileManager.default.fileExists(atPath: self.modelURL.path)
+        if needsDownload {
             DebugLogger.shared.info("WhisperProvider: Downloading \(targetModel.displayName) GGUF model...", source: "WhisperProvider")
             progressHandler?(.preparingDownload)
             try await self.downloadModel { progress in
                 progressHandler?(.downloading(progress))
             }
+            try Task.checkCancellation()
         }
 
         guard self.isModelFileValid(at: self.modelURL, for: targetModel) else {
@@ -202,31 +208,10 @@ final class WhisperProvider: TranscriptionProvider {
                 userInfo: [NSLocalizedDescriptionKey: "\(targetModel.displayName) model file is missing or corrupted. Please re-download the model."]
             )
         }
+        // A download can take minutes. Keep the completed file if memory fell meanwhile.
+        if needsDownload { try self.checkMemory(for: targetModel) }
         if targetModel.isWhisperModel {
             self.removeLegacyModelIfNeeded()
-        }
-
-        let requiredMemoryGB = targetModel.requiredMemoryGB
-        let availableMemoryGB = Self.availableMemoryGB()
-        DebugLogger.shared.info(
-            "WhisperProvider: Memory check - Required: \(String(format: "%.1f", requiredMemoryGB))GB, Available: \(String(format: "%.1f", availableMemoryGB))GB",
-            source: "WhisperProvider"
-        )
-
-        if availableMemoryGB < requiredMemoryGB {
-            let errorMessage = """
-            Insufficient memory for \(targetModel.displayName).
-            Required: \(String(format: "%.1f", requiredMemoryGB)) GB
-            Available: \(String(format: "%.1f", availableMemoryGB)) GB
-
-            Please try a smaller model or close other applications to free up memory.
-            """
-            DebugLogger.shared.error("WhisperProvider: \(errorMessage)", source: "WhisperProvider")
-            throw NSError(
-                domain: "WhisperProvider",
-                code: -4,
-                userInfo: [NSLocalizedDescriptionKey: errorMessage]
-            )
         }
 
         DebugLogger.shared.info("WhisperProvider: Loading \(currentModelName) with \(self.backend)", source: "WhisperProvider")
@@ -275,7 +260,35 @@ final class WhisperProvider: TranscriptionProvider {
         }
     }
 
-    private static func availableMemoryGB() -> Double {
+    struct InsufficientMemoryError: CustomNSError {
+        let message: String
+        static let errorDomain = "WhisperProvider"
+        let errorCode = -4
+        var errorUserInfo: [String: Any] { [NSLocalizedDescriptionKey: self.message] }
+    }
+
+    private func checkMemory(for targetModel: SettingsStore.SpeechModel) throws {
+        let requiredMemoryGB = targetModel.requiredMemoryGB
+        let availableMemoryGB = self.availableMemoryGB()
+        DebugLogger.shared.info(
+            "WhisperProvider: Memory check - Required: \(String(format: "%.1f", requiredMemoryGB))GB, Available: \(String(format: "%.1f", availableMemoryGB))GB",
+            source: "WhisperProvider"
+        )
+
+        if availableMemoryGB < requiredMemoryGB {
+            let errorMessage = """
+            Insufficient memory for \(targetModel.displayName).
+            Required: \(String(format: "%.1f", requiredMemoryGB)) GB
+            Available: \(String(format: "%.1f", availableMemoryGB)) GB
+
+            Please try a smaller model or close other applications to free up memory.
+            """
+            DebugLogger.shared.error("WhisperProvider: \(errorMessage)", source: "WhisperProvider")
+            throw InsufficientMemoryError(message: errorMessage)
+        }
+    }
+
+    private static func readAvailableMemoryGB() -> Double {
         var pageSize: vm_size_t = 0
         host_page_size(mach_host_self(), &pageSize)
 
