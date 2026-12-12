@@ -264,7 +264,9 @@ final class WhisperProvider: TranscriptionProvider {
         let message: String
         static let errorDomain = "WhisperProvider"
         let errorCode = -4
-        var errorUserInfo: [String: Any] { [NSLocalizedDescriptionKey: self.message] }
+        var errorUserInfo: [String: Any] {
+            [NSLocalizedDescriptionKey: self.message]
+        }
     }
 
     private func checkMemory(for targetModel: SettingsStore.SpeechModel) throws {

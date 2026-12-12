@@ -15,6 +15,29 @@ private final class UnexpectedModelDownload: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
+private final class TinyModelDownload: URLProtocol, @unchecked Sendable {
+    override static func canInit(with request: URLRequest) -> Bool { true }
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let size = Int(SettingsStore.SpeechModel.whisperTiny.expectedDownloadBytes)
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Length": String(size)])
+        else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        let chunk = Data(count: 256 * 1024)
+        for offset in stride(from: 0, to: size, by: chunk.count) {
+            client?.urlProtocol(self, didLoad: chunk.prefix(size - offset))
+        }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
 @MainActor
 private final class DeletionFixtureProvider: TranscriptionProvider {
     let name = "Deletion fixture"
@@ -669,6 +692,40 @@ final class VoiceModelDeletionTests: XCTestCase {
                     XCTAssertEqual(FileManager.default.fileExists(atPath: directory.path), cached)
                 }
             }
+        }
+    }
+
+    func testMemoryDropDuringWhisperDownloadKeepsCompletedFile() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [TinyModelDownload.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let model = SettingsStore.SpeechModel.whisperTiny
+        var checks = 0
+        let provider = WhisperProvider(modelDirectory: directory, urlSession: session, modelOverride: model, availableMemoryGB: {
+            checks += 1
+            return checks == 1 ? model.requiredMemoryGB : 0
+        })
+        let asr = ASRService()
+        let file = directory.appendingPathComponent(try XCTUnwrap(model.whisperModelFile))
+        var downloadedFileID: NSNumber?
+        XCTAssertFalse(provider.modelsExistOnDisk())
+        for cached in [false, true] {
+            do {
+                try await asr.prepareProviderRecoveryForTesting(provider, modelsAlreadyCached: cached)
+                XCTFail("Memory must be checked again before loading the completed download")
+            } catch is WhisperProvider.InsufficientMemoryError {}
+            XCTAssertEqual(checks, cached ? 3 : 2)
+            XCTAssertFalse(provider.isReady)
+            XCTAssertTrue(provider.modelsExistOnDisk())
+            let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+            let fileID = try XCTUnwrap(attributes[.systemFileNumber] as? NSNumber)
+            if let downloadedFileID {
+                XCTAssertEqual(fileID, downloadedFileID, "Retry must keep the original download")
+            }
+            downloadedFileID = fileID
         }
     }
 
