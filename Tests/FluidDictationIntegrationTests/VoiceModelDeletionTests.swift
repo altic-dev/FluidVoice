@@ -4,6 +4,40 @@ import Foundation
 import SwiftUI
 import XCTest
 
+private final class UnexpectedModelDownload: URLProtocol, @unchecked Sendable {
+    override static func canInit(with request: URLRequest) -> Bool { true }
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        XCTFail("A failed memory check must not start a network request")
+        self.client?.urlProtocol(self, didFailWithError: URLError(.cancelled))
+    }
+
+    override func stopLoading() {}
+}
+
+private final class TinyModelDownload: URLProtocol, @unchecked Sendable {
+    override static func canInit(with request: URLRequest) -> Bool { true }
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let size = Int(SettingsStore.SpeechModel.whisperTiny.expectedDownloadBytes)
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Length": String(size)])
+        else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        let chunk = Data(count: 256 * 1024)
+        for offset in stride(from: 0, to: size, by: chunk.count) {
+            client?.urlProtocol(self, didLoad: chunk.prefix(size - offset))
+        }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
 @MainActor
 private final class DeletionFixtureProvider: TranscriptionProvider {
     let name = "Deletion fixture"
@@ -615,6 +649,95 @@ final class VoiceModelDeletionTests: XCTestCase {
         XCTAssertFalse(asr.hasActiveModelDownload)
         XCTAssertFalse(asr.isCancellingModelDownload)
         XCTAssertNil(asr.downloadingModelId)
+    }
+
+    func testLowMemoryKeepsWhisperDownloadsAndSkipsNetworkOnRepeatedAttempts() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [UnexpectedModelDownload.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let asr = ASRService()
+
+        for model in [SettingsStore.SpeechModel.whisperLargeTurbo, .qwen3Asr17B] {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let url = directory.appendingPathComponent(try XCTUnwrap(model.whisperModelFile))
+            var checks = 0
+            let provider = WhisperProvider(modelDirectory: directory, urlSession: session, modelOverride: model, availableMemoryGB: {
+                checks += 1
+                return 3
+            })
+            for cached in [false, true] {
+                if cached {
+                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
+                    let handle = try FileHandle(forWritingTo: url)
+                    try handle.truncate(atOffset: UInt64(model.expectedDownloadBytes))
+                    try handle.close()
+                }
+                XCTAssertEqual(provider.modelsExistOnDisk(), cached)
+                for _ in 0..<2 {
+                    let previous = checks
+                    do {
+                        try await asr.prepareProviderRecoveryForTesting(provider, modelsAlreadyCached: cached)
+                        XCTFail("Insufficient memory must reach the caller")
+                    } catch {
+                        XCTAssertEqual((error as NSError).domain, "WhisperProvider")
+                        XCTAssertEqual((error as NSError).code, -4)
+                        XCTAssertTrue(error.localizedDescription.contains(model.displayName))
+                    }
+                    XCTAssertEqual(checks, previous + 1)
+                    XCTAssertFalse(provider.isReady)
+                    XCTAssertEqual(provider.modelsExistOnDisk(), cached)
+                    XCTAssertEqual(FileManager.default.fileExists(atPath: directory.path), cached)
+                }
+            }
+        }
+    }
+
+    func testMemoryDropDuringWhisperDownloadKeepsCompletedFile() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [TinyModelDownload.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let model = SettingsStore.SpeechModel.whisperTiny
+        var checks = 0
+        let provider = WhisperProvider(modelDirectory: directory, urlSession: session, modelOverride: model, availableMemoryGB: {
+            checks += 1
+            return checks == 1 ? model.requiredMemoryGB : 0
+        })
+        let asr = ASRService()
+        let file = directory.appendingPathComponent(try XCTUnwrap(model.whisperModelFile))
+        var downloadedFileID: NSNumber?
+        XCTAssertFalse(provider.modelsExistOnDisk())
+        for cached in [false, true] {
+            do {
+                try await asr.prepareProviderRecoveryForTesting(provider, modelsAlreadyCached: cached)
+                XCTFail("Memory must be checked again before loading the completed download")
+            } catch is WhisperProvider.InsufficientMemoryError {}
+            XCTAssertEqual(checks, cached ? 3 : 2)
+            XCTAssertFalse(provider.isReady)
+            XCTAssertTrue(provider.modelsExistOnDisk())
+            let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+            let fileID = try XCTUnwrap(attributes[.systemFileNumber] as? NSNumber)
+            if let downloadedFileID {
+                XCTAssertEqual(fileID, downloadedFileID, "Retry must keep the original download")
+            }
+            downloadedFileID = fileID
+        }
+    }
+
+    func testUnrelatedProviderErrorWithSameCodeStillRepairsCachedFilesOnce() async throws {
+        let provider = DeletionFixtureProvider()
+        provider.cachedFilesExist = true
+        provider.prepareBody = { [weak provider] in
+            if provider?.prepareCalls == 1 { throw NSError(domain: "OtherProvider", code: -4) }
+        }
+        try await ASRService().prepareProviderRecoveryForTesting(provider, modelsAlreadyCached: true)
+        XCTAssertEqual(provider.prepareCalls, 2)
+        XCTAssertEqual(provider.clearCalls, 1)
     }
 
     func testPreparationCleanupFailureSkipsDestructiveRetryEvenWhenCancelled() async throws {
