@@ -2511,8 +2511,8 @@ private extension SettingsView {
 
             FluidSettingsGroup(title: "Memory") {
                 FluidSettingsRow(
-                    title: "Unload Models When Idle",
-                    description: "Frees memory after a break. Models reload automatically when you dictate."
+                    title: "Unload Speech Model When Idle",
+                    description: "Frees memory after a break. Reloads automatically when you dictate."
                 ) {
                     HStack(spacing: 8) {
                         FluidDropdownPicker(
@@ -2532,7 +2532,7 @@ private extension SettingsView {
                             Task { await IdleModelUnloader.shared.unloadNow() }
                         }
                         .fluidAction()
-                        .help("Release speech and private AI models right away.")
+                        .help("Release the loaded speech model right away.")
                     }
                 }
             }

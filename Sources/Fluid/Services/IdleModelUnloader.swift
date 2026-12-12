@@ -48,9 +48,9 @@ final class IdleModelUnloader {
             self.schedule(after: .seconds(60))
             return
         }
-        DebugLogger.shared.info("Idle unload: releasing models", source: "IdleModelUnloader")
+        DebugLogger.shared.info("Idle unload: releasing speech model", source: "IdleModelUnloader")
+        self.countdown?.cancel()
         self.countdown = nil
-        await PrivateAIIntegrationService.shared.unloadCachedRuntime(reason: "idle")
         asr.unloadForIdle()
     }
 }

@@ -2870,7 +2870,6 @@ final class ASRService: ObservableObject {
     ) async -> AudioCaptureStartOutcome {
         guard !forDictionaryTraining || !requiresPronunciation || DictionaryMatcherExperiment.sharedFeaturesEnabled else { return .failed }
         DebugLogger.shared.info("🎤 START() called - beginning recording session", source: "ASRService")
-        IdleModelUnloader.shared.cancel()
 
         guard self.micStatus == .authorized else {
             DebugLogger.shared.error("❌ START() blocked - mic not authorized", source: "ASRService")
@@ -2903,6 +2902,7 @@ final class ASRService: ObservableObject {
         self.audioCaptureStartGeneration &+= 1
         let startGeneration = self.audioCaptureStartGeneration
         self.isStarting = true
+        IdleModelUnloader.shared.cancel()
         // Spelling-only training owns the same isolated capture, without requiring voice matching.
         self.isPronunciationTrainingStart = forDictionaryTraining && requiresPronunciation
         self.pronunciationTrainingStartGeneration = self.isPronunciationTrainingStart ? DictionaryMatcherExperiment.generation : nil
@@ -2910,6 +2910,9 @@ final class ASRService: ObservableObject {
             self.pronunciationTrainingStartGeneration = nil
             self.isPronunciationTrainingStart = false
             self.finishAudioCaptureStart()
+            if !self.isRunning {
+                IdleModelUnloader.shared.recordActivity()
+            }
         }
 
         // A prior stop may already have disabled capture while its final live-preview
@@ -4483,6 +4486,7 @@ final class ASRService: ObservableObject {
     }
 
     private func stopWithoutTranscription(finishingRecovery: Bool) async {
+        defer { IdleModelUnloader.shared.recordActivity() }
         if self.isStarting, self.isRunning == false {
             await self.cancelPendingAudioCaptureStart(reason: "stop_without_transcription")
         }
