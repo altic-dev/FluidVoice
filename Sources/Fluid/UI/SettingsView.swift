@@ -2509,6 +2509,34 @@ private extension SettingsView {
                 .settingsSearchTarget(.accentColor)
             }
 
+            FluidSettingsGroup(title: "Memory") {
+                FluidSettingsRow(
+                    title: "Unload Models When Idle",
+                    description: "Frees memory after a break. Models reload automatically when you dictate."
+                ) {
+                    HStack(spacing: 8) {
+                        FluidDropdownPicker(
+                            "Unload models when idle",
+                            selectedTitle: self.settings.modelIdleUnloadMinutes == 0 ? "Never" : "\(self.settings.modelIdleUnloadMinutes) min",
+                            selection: self.$settings.modelIdleUnloadMinutes
+                        ) {
+                            ForEach(SettingsStore.modelIdleUnloadMinuteOptions, id: \.self) { minutes in
+                                Text(minutes == 0 ? "Never" : "\(minutes) min").tag(minutes)
+                            }
+                        }
+                        .onChange(of: self.settings.modelIdleUnloadMinutes) { _, _ in
+                            IdleModelUnloader.shared.recordActivity()
+                        }
+
+                        Button("Unload Now") {
+                            Task { await IdleModelUnloader.shared.unloadNow() }
+                        }
+                        .fluidAction()
+                        .help("Release speech and private AI models right away.")
+                    }
+                }
+            }
+
             self.updatesGroup
         }
     }

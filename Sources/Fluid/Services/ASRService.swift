@@ -1535,6 +1535,13 @@ final class ASRService: ObservableObject {
         }
     }
 
+    /// Release the loaded speech model to reclaim memory while idle.
+    func unloadForIdle() {
+        guard self.isAsrReady, !self.isRunningOrStarting else { return }
+        DebugLogger.shared.info("ASRService: unloading speech model after idle", source: "ASRService")
+        self.resetTranscriptionProvider()
+    }
+
     /// Call this when the transcription provider setting changes to reset state
     func resetTranscriptionProvider() {
         self.meetingModelResidency.vetoRestoration(owner: "speech")
@@ -2863,6 +2870,7 @@ final class ASRService: ObservableObject {
     ) async -> AudioCaptureStartOutcome {
         guard !forDictionaryTraining || !requiresPronunciation || DictionaryMatcherExperiment.sharedFeaturesEnabled else { return .failed }
         DebugLogger.shared.info("🎤 START() called - beginning recording session", source: "ASRService")
+        IdleModelUnloader.shared.cancel()
 
         guard self.micStatus == .authorized else {
             DebugLogger.shared.error("❌ START() blocked - mic not authorized", source: "ASRService")
@@ -3215,6 +3223,13 @@ final class ASRService: ObservableObject {
                 DebugLogger.shared.debug("ℹ️ No device to monitor", source: "ASRService")
             }
 
+            if !self.isAsrReady, !forDictionaryTraining {
+                DebugLogger.shared.info("Model not ready at start; preloading in background while recording", source: "ASRService")
+                Task { [weak self] in
+                    try? await self?.ensureAsrReady()
+                }
+            }
+
             // Only start streaming for models that support it (large Whisper models are too slow)
             let model = SettingsStore.shared.selectedSpeechModel
             if model.supportsStreaming, !forDictionaryTraining {
@@ -3565,7 +3580,10 @@ final class ASRService: ObservableObject {
             )
             tracePreviousAt = now
         }
-        defer { traceStop("stop_return") }
+        defer {
+            traceStop("stop_return")
+            IdleModelUnloader.shared.recordActivity()
+        }
         self.benchmarkLog("stop_start ageMs=\(self.elapsedMilliseconds(since: self.benchmarkRecordingStartedAt)) bufferedSamples=\(self.audioBuffer.count)")
 
         if self.isStarting, self.isRunning == false {
@@ -6730,6 +6748,7 @@ final class ASRService: ObservableObject {
             DebugLogger.shared.info("Total initialization time: \(String(format: "%.1f", totalDuration)) seconds", source: "ASRService")
 
             self.isAsrReady = true
+            IdleModelUnloader.shared.recordActivity()
             if !SettingsStore.shared.onboardingCompleted,
                SettingsStore.shared.analyticsOnboardingOrigin == .firstRun
             {
