@@ -3419,6 +3419,7 @@ struct ContentView: View {
                     windowTitle: appInfo.windowTitle,
                     wasAIProcessed: postProcessingModel != nil && aiFallbackReason == nil,
                     processingModel: postProcessingModel,
+                    speechModel: transcriptionModelInfo.model,
                     transcriptionDurationMilliseconds: transcriptionDurationMilliseconds,
                     parakeetProcessingDurationMilliseconds: parakeetProcessingDurationMilliseconds,
                     aiProcessingDurationMilliseconds: aiProcessingDurationMilliseconds,
@@ -3460,6 +3461,7 @@ struct ContentView: View {
                 windowTitle: appInfo.windowTitle,
                 wasAIProcessed: false,
                 processingModel: nil,
+                speechModel: transcriptionModelInfo.model,
                 transcriptionDurationMilliseconds: transcriptionDurationMilliseconds
             )
             self.persistDictationAudioIfNeeded(audioSnapshot, entryID: id, timestamp: timestamp, model: transcriptionModelInfo.model)

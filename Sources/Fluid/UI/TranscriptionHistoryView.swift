@@ -621,6 +621,10 @@ struct TranscriptionHistoryView: View {
                                 }
                             }
                             self.metadataItem(
+                                label: "Speech model",
+                                value: self.recordedSpeechModel(entry) ?? "Not recorded"
+                            )
+                            self.metadataItem(
                                 label: entry.aiProcessingError == nil ? "AI model" : "AI model (failed)",
                                 value: self.recordedModel(entry) ?? (entry.wasAIProcessed ? "Not recorded" : "No AI cleanup")
                             )
@@ -662,6 +666,15 @@ struct TranscriptionHistoryView: View {
     private func recordedModel(_ entry: TranscriptionHistoryEntry) -> String? {
         guard let model = entry.processingModel?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty else { return nil }
         return ModelDisplayName.forID(model)
+    }
+
+    private func recordedSpeechModel(_ entry: TranscriptionHistoryEntry) -> String? {
+        let raw = (entry.speechModel ?? entry.audio?.model)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let raw, !raw.isEmpty else { return nil }
+        if let builtIn = SettingsStore.SpeechModel(rawValue: raw) {
+            return builtIn.humanReadableName
+        }
+        return raw
     }
 
     @ViewBuilder private func detailButtons(_ entry: TranscriptionHistoryEntry, compact: Bool = false) -> some View {
