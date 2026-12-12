@@ -36,8 +36,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             helper.executableURL = URL(fileURLWithPath: "/bin/sh")
             let waitForExit = "i=0; while kill -0 \"$1\" 2>/dev/null; do i=$((i+1)); [ \"$i\" -lt 120 ] || exit 1; sleep 1; done; exec /usr/bin/open \"$2\""
             helper.arguments = ["-c", waitForExit, "fluidvoice-restart", String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundlePath]
-            try? helper.run()
-            exit(0)
+            do {
+                try helper.run()
+                exit(0)
+            } catch {
+                DebugLogger.shared.error("Could not schedule relaunch: \(error)", source: "AppDelegate")
+            }
         }
     }
 
