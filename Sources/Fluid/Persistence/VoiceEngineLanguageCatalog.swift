@@ -232,6 +232,23 @@ enum VoiceEngineLanguageCatalog {
         return Self.routes(for: language, availableModels: availableModels)
     }
 
+    /// A one-line hint when `model` has no route for the language, naming models that do; nil when it is supported.
+    static func unsupportedLanguageHint(
+        languageID: String,
+        model: SettingsStore.SpeechModel,
+        availableModels: [SettingsStore.SpeechModel] = SettingsStore.SpeechModel.availableModels
+    ) -> String? {
+        guard self.routes(forLanguageID: languageID, availableModels: [model]).isEmpty else { return nil }
+        let name = self.language(id: languageID, availableModels: availableModels)?.displayName ?? languageID
+        var seen = Set<String>()
+        let supporting = self.routes(forLanguageID: languageID, availableModels: availableModels)
+            .map(\.model.displayName)
+            .filter { seen.insert($0).inserted }
+            .prefix(3)
+        guard !supporting.isEmpty else { return "\(model.displayName) does not support \(name)." }
+        return "\(model.displayName) does not support \(name). Models that do: \(supporting.joined(separator: ", "))."
+    }
+
     static func apply(_ route: VoiceEngineLanguageRoute, to settings: SettingsStore = .shared) {
         settings.onboardingSelectedLanguageID = route.language.id
         settings.selectedSpeechModel = route.model

@@ -44,6 +44,9 @@ nonisolated struct SpeakerLabelingCoverage: Equatable {
 }
 
 nonisolated enum SpeakerLabeledTranscriptionPolicy {
+    /// Largest share of diarized audio that may come back without text while labels are kept.
+    static let maxSkippedRatio = 0.25
+
     static func transcribeChunks(
         _ ranges: [SpeakerTranscriptGap],
         operation: (SpeakerTranscriptGap) async throws -> SpeakerChunkTranscription?
@@ -85,10 +88,9 @@ nonisolated enum SpeakerLabeledTranscriptionPolicy {
             gaps: gaps,
             diarizedDurationSeconds: diarizedDurationSeconds
         )
-        guard coverage.maxGapDurationSeconds <= 5 else { return false }
-
-        let allowedSkippedDuration = min(30, diarizedDurationSeconds * 0.01)
-        return coverage.skippedDurationSeconds <= allowedSkippedDuration
+        // Gaps are reported to the user through `limitationNotice`, so labels survive
+        // them. Only a file that is mostly without text falls back to the plain transcript.
+        return coverage.skippedRatio <= self.maxSkippedRatio
     }
 
     static func coverage(
@@ -134,7 +136,7 @@ nonisolated enum SpeakerLabeledTranscriptionPolicy {
         guard !gaps.isEmpty else { return nil }
         let noun = gaps.count == 1 ? "section" : "sections"
         let duration = gaps.reduce(0) { $0 + $1.durationSeconds }
-        return "Speaker labels were kept, but \(gaps.count) short audio \(noun) totaling \(String(format: "%.1f", duration)) seconds produced no text."
+        return "Speaker labels were kept, but \(gaps.count) audio \(noun) totaling \(String(format: "%.1f", duration)) seconds produced no text."
     }
 
     static func assembleTurns(_ turns: [SpeakerRecognizedTurn]) -> SpeakerLabeledTranscript? {
@@ -223,6 +225,7 @@ final class FileTranscriptionService: ObservableObject {
         case audioConversionFailed(String)
         case transcriptionFailed(String)
         case fileNotSupported(String)
+        case languageNotSupported(String)
 
         var errorDescription: String? {
             switch self {
@@ -236,6 +239,8 @@ final class FileTranscriptionService: ObservableObject {
                 return "Transcription failed: \(msg)"
             case let .fileNotSupported(msg):
                 return "File format not supported: \(msg)"
+            case let .languageNotSupported(msg):
+                return msg
             }
         }
     }
@@ -260,7 +265,8 @@ final class FileTranscriptionService: ObservableObject {
     /// Transcribe an audio or video file
     /// - Parameters:
     ///   - fileURL: URL to the audio/video file
-    func transcribeFile(_ fileURL: URL) async throws -> TranscriptionResult {
+    ///   - languageID: Language for this file only (a `VoiceEngineLanguage` id); nil keeps the Voice Engine setting.
+    func transcribeFile(_ fileURL: URL, languageID: String? = nil) async throws -> TranscriptionResult {
         guard !self.isTranscribing else {
             throw TranscriptionError.activityInProgress("This file is already being transcribed.")
         }
@@ -288,6 +294,19 @@ final class FileTranscriptionService: ObservableObject {
         }
 
         do {
+            var languagePin: ProviderLanguagePin?
+            if let languageID {
+                let model = SettingsStore.shared.selectedSpeechModel
+                guard let pin = ProviderLanguagePin(languageCode: languageID, model: model, settings: .shared) else {
+                    throw TranscriptionError.languageNotSupported(
+                        VoiceEngineLanguageCatalog.unsupportedLanguageHint(languageID: languageID, model: model)
+                            ?? "The selected model does not support this language."
+                    )
+                }
+                languagePin = pin
+            }
+            defer { languagePin?.restore() }
+
             // Initialize models if not already done (reuses ASRService models)
             if !self.asrService.isAsrReady {
                 try await self.initializeModels()

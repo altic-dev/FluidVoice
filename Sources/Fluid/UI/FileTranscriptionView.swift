@@ -15,6 +15,8 @@ struct FileTranscriptionView: View {
     @ObservedObject private var settings = SettingsStore.shared
     @Binding private var revealTarget: AppSearchHit.Target?
     @State private var selectedFileURL: URL?
+    /// Language for the selected file only. Empty keeps the Voice Engine language.
+    @State private var fileLanguageID = ""
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -206,6 +208,9 @@ struct FileTranscriptionView: View {
                 self.selectedFileURL = nil
             }
         }
+        .onChange(of: self.selectedFileURL) { _, url in
+            if url == nil { self.fileLanguageID = "" }
+        }
         .onChange(of: self.transcriptionService.result?.id) { _, resultID in
             guard resultID != nil else { return }
             self.searchQuery = ""
@@ -307,7 +312,7 @@ struct FileTranscriptionView: View {
                                     Label(self.transcriptionService.isTranscribing ? "Transcribing…" : "Transcribe", systemImage: "waveform")
                                 }
                                 .meetingGlassAction(prominent: true)
-                                .disabled(self.transcriptionService.isTranscribing || self.conflictingActivity != nil)
+                                .disabled(self.transcriptionService.isTranscribing || self.conflictingActivity != nil || self.fileLanguageHint != nil)
                                 .help(self.conflictingActivity != nil ? "Wait for the active transcription to finish" : "Transcribe the selected file")
                             }
                         }
@@ -340,6 +345,8 @@ struct FileTranscriptionView: View {
                         .font(self.theme.typography.bodySmall)
                         .disabled(self.transcriptionService.isTranscribing)
                     }
+                    Divider()
+                    self.fileLanguageRow
                 }
                 .padding(self.theme.metrics.spacing.lg)
                 .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.md))
@@ -725,11 +732,56 @@ struct FileTranscriptionView: View {
         return true
     }
 
+    private var fileLanguageRow: some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
+            HStack(spacing: self.theme.metrics.spacing.md) {
+                Text("Language")
+                    .foregroundStyle(self.theme.palette.secondaryText)
+                Spacer(minLength: 0)
+                FluidDropdownPicker(
+                    "Language",
+                    selectedTitle: self.fileLanguageTitle,
+                    selection: self.$fileLanguageID
+                ) {
+                    Text("Same as Voice Engine").tag("")
+                    ForEach(VoiceEngineLanguageCatalog.allLanguages(), id: \.id) { language in
+                        Text(language.displayName).tag(language.id)
+                    }
+                }
+                .fluidDropdownStyle()
+                .frame(width: 180)
+            }
+            if let hint = self.fileLanguageHint {
+                Text(hint)
+                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .font(self.theme.typography.bodySmall)
+        .disabled(self.transcriptionService.isTranscribing)
+    }
+
+    private var fileLanguageTitle: String {
+        guard !self.fileLanguageID.isEmpty else { return "Same as Voice Engine" }
+        return VoiceEngineLanguageCatalog.language(id: self.fileLanguageID)?.displayName ?? self.fileLanguageID
+    }
+
+    private var fileLanguageHint: String? {
+        guard !self.fileLanguageID.isEmpty else { return nil }
+        return VoiceEngineLanguageCatalog.unsupportedLanguageHint(
+            languageID: self.fileLanguageID,
+            model: self.settings.selectedSpeechModel
+        )
+    }
+
     private func transcribeFile() async {
         guard let fileURL = selectedFileURL else { return }
 
         do {
-            _ = try await self.transcriptionService.transcribeFile(fileURL)
+            _ = try await self.transcriptionService.transcribeFile(
+                fileURL,
+                languageID: self.fileLanguageID.isEmpty ? nil : self.fileLanguageID
+            )
         } catch {
             DebugLogger.shared.error("Transcription error: \(error)", source: "FileTranscriptionView")
         }
