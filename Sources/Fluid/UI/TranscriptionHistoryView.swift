@@ -672,7 +672,7 @@ struct TranscriptionHistoryView: View {
         let raw = (entry.speechModel ?? entry.audio?.model)?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let raw, !raw.isEmpty else { return nil }
         if let builtIn = SettingsStore.SpeechModel(rawValue: raw) {
-            return builtIn.humanReadableName
+            return builtIn.displayName
         }
         return raw
     }
