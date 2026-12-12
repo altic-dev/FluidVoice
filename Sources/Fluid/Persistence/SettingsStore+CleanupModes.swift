@@ -362,10 +362,10 @@ extension SettingsStore {
     /// can't write emails, so they still get cleanup.
     func cleanupMode(
         forApp appBundleID: String?,
-        writesEmail: Bool = PrivateAIIntegrationService.selectedModelWritesEmail
+        writesEmail: @autoclosure () -> Bool = PrivateAIIntegrationService.selectedModelWritesEmail
     ) -> CleanupMode {
         let mode = self.websiteMode(forApp: appBundleID) ?? self.listingMode(forApp: appBundleID)
-        guard mode.writesEmail, !writesEmail else { return mode }
+        guard mode.writesEmail, !writesEmail() else { return mode }
         return self.listingMode(forApp: nil)
     }
 
@@ -395,12 +395,12 @@ extension SettingsStore {
     /// else is off.
     func cleansUp(
         forApp appBundleID: String?,
-        writesEmail: Bool = PrivateAIIntegrationService.selectedModelWritesEmail
+        writesEmail: @autoclosure () -> Bool = PrivateAIIntegrationService.selectedModelWritesEmail
     ) -> Bool {
         guard appBundleID != nil else {
-            return self.cleanupModes.contains { $0.level != .none && (!$0.writesEmail || writesEmail) }
+            return self.cleanupModes.contains { $0.level != .none && (!$0.writesEmail || writesEmail()) }
         }
-        return self.cleanupMode(forApp: appBundleID, writesEmail: writesEmail).level != .none
+        return self.cleanupMode(forApp: appBundleID, writesEmail: writesEmail()).level != .none
     }
 
     func setCleanupLevel(_ level: CleanupLevel, forMode id: String) {

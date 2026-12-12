@@ -369,6 +369,28 @@ final class CleanupModesTests: XCTestCase {
         XCTAssertEqual(CleanupLevel.allCases.filter { !$0.needsStyleModel }, [.none, .balanced])
     }
 
+    func testEmailCapabilityIsOnlyReadForAnActiveEmailMode() {
+        let settings = SettingsStore.shared
+        let app = "com.example.editor"
+        var checks = 0
+        func capability() -> Bool {
+            checks += 1
+            return false
+        }
+
+        settings.setCleanupLevel(.balanced, forMode: "everything-else")
+        XCTAssertTrue(settings.cleansUp(forApp: app, writesEmail: capability()))
+        XCTAssertEqual(checks, 0)
+
+        settings.moveApp(.init(bundleID: app, name: "Editor"), toMode: "email")
+        settings.setCleanupLevel(.balanced, forMode: "email")
+        XCTAssertEqual(settings.cleanupMode(forApp: app, writesEmail: capability()).kind, .everythingElse)
+        XCTAssertEqual(checks, 1)
+        settings.setCleanupLevel(.none, forMode: "email")
+        XCTAssertFalse(settings.cleansUp(forApp: app, writesEmail: capability()))
+        XCTAssertEqual(checks, 1)
+    }
+
     /// Email apps get the email format when the model writes emails, and follow Everything else when it doesn't.
     /// No cleanup on the Email tab holds with any model.
     func testEmailAppsWriteEmailsOrFollowEverythingElse() {

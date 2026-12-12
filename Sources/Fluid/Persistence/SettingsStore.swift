@@ -818,10 +818,18 @@ final class SettingsStore: ObservableObject {
     }
 
     func dictationOverlayLabel(for slot: DictationShortcutSlot, appBundleID: String?) -> String {
-        let selection = self.resolvedDictationPromptSelection(for: slot, appBundleID: appBundleID)
-        guard selection != .off else { return "Basic" }
         let route = DictationProviderRoute.resolve(settings: self, dictationSlot: slot, appBundleID: appBundleID)
-        let mode = self.dictationPromptDisplayName(for: slot, appBundleID: appBundleID)
+        return self.dictationOverlayLabel(for: slot, appBundleID: appBundleID, route: route, privateAIAvailable: nil)
+    }
+
+    func dictationOverlayLabel(
+        for slot: DictationShortcutSlot,
+        appBundleID: String?,
+        route: DictationProviderRoute,
+        privateAIAvailable: Bool?
+    ) -> String {
+        guard !route.model.isEmpty else { return "Basic" }
+        let mode = self.dictationPromptDisplayName(for: slot, appBundleID: appBundleID, privateAIAvailable: privateAIAvailable)
         let modelName = PrivateAIModelRegistry.model(id: route.model)?.displayName ?? route.model
         let model = modelName.replacingOccurrences(of: "Fluid-1 ", with: "")
         // An unroutable selection runs no cleanup at all, so it reads as Basic rather than
@@ -1328,16 +1336,16 @@ final class SettingsStore: ObservableObject {
         }
     }
 
-    func effectiveDictationSystemPrompt(for slot: DictationShortcutSlot, appBundleID: String? = nil) -> String {
+    func effectiveDictationSystemPrompt(for slot: DictationShortcutSlot, appBundleID: String? = nil, privateAIAvailable: Bool? = nil) -> String {
         if let manual = DictationAppSession.shared.choice(for: slot, appID: appBundleID) {
             return self.manualDictationPromptBody(manual, system: true)
         }
         if self.promptRoutingScope(for: .dictate) == .selectedAppsOnly {
-            guard self.dictationPromptSelection(for: slot) != .off else { return "" }
+            guard self.dictationPromptSelection(for: slot, privateAIAvailable: privateAIAvailable) != .off else { return "" }
             return self.effectiveSystemPrompt(for: .dictate, appBundleID: appBundleID)
         }
 
-        switch self.dictationPromptSelection(for: slot) {
+        switch self.dictationPromptSelection(for: slot, privateAIAvailable: privateAIAvailable) {
         case .off, .default, .privateAI:
             return self.effectiveSystemPrompt(for: .dictate, appBundleID: appBundleID)
         case let .profile(promptID):
@@ -6094,11 +6102,11 @@ final class SettingsStore: ObservableObject {
                 return spec.validatesInstalledArtifacts(at: directory)
             case .cohereV2, .cohereV2Nano:
                 guard let descriptor = self.cohereV2Descriptor,
-                      let directory = CohereV2SpeechModelCatalog.defaultCacheDirectory(for: descriptor)
+                      let root = CohereV2SpeechModelCatalog.defaultModelsDirectory()
                 else {
                     return false
                 }
-                return descriptor.artifactsAreComplete(at: directory)
+                return descriptor.isInstalled(in: root, fastMode: SettingsStore.shared.isCohereV2FastModeOn(for: self) && CohereV2SpeechModelCatalog.fastModeIsSupported)
             case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
                 let hint: String
                 switch self {

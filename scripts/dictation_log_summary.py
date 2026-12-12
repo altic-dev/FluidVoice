@@ -150,8 +150,8 @@ def parse_logs(lines):
             "APP_BENCH", "PIPELINE_SUMMARY", "LLM_BENCH") else None)
         if correlation and family in ("APP_BENCH", "PIPELINE_SUMMARY", "LLM_BENCH") and fields.get("id", correlation) != correlation:
             continue
-        if family == "TEXT_DELIVERY" and correlation and correlation not in by_id:
-            # Normal INFO logs can contain delivery evidence without benchmark
+        if family in ("DICTATION_SUMMARY", "TEXT_DELIVERY") and correlation and correlation not in by_id:
+            # Normal INFO logs can contain durations and delivery evidence without
             # recording/stop markers. Preserve evidence but invent no timings.
             wall = WALL.match(line)
             partial = {"id": correlation, "time": wall.group(1) if wall else "?",
@@ -289,6 +289,12 @@ def summarize(run):
     ai_call = find("APP_BENCH", {"ai_process_call"}, after)
     summary = find("PIPELINE_SUMMARY", {"summary"}, after)
     ready_summary = find_untimed("DICTATION_SUMMARY", {"summary"}, stop_event_index)
+    # Release builds omit the debug stop marker. Only use recorded durations
+    # for a matched pair. Leave all missing phase timestamps unknown.
+    if stop is None and ready_summary and ready_summary["pipeline_id"]:
+        summary = find("PIPELINE_SUMMARY", {"summary"})
+        if summary and summary["pipeline_id"] != ready_summary["pipeline_id"]:
+            summary = None
     typing_request = find_untimed("TYPING_BENCH", {"request"}, stop_event_index)
     clipboard_snapshot = find_untimed("TYPING_BENCH", {"clipboard_snapshot_complete"}, stop_event_index)
     clipboard_write = find_untimed("TYPING_BENCH", {"clipboard_write"}, stop_event_index)
@@ -448,6 +454,7 @@ def summarize(run):
         "ready_to_injection_ms": delta(phases["injection_return"], phases["text_ready"]),
         "ready_to_delivery_ms": delta(phases["delivery_callback"], phases["text_ready"]),
         "stop_to_delivery_ms": numeric_field(summary, "totalMs"),
+        "summary_output_ms": numeric_field(summary, "readyToDeliveryMs"),
         "summary_asr_ms": numeric_field(ready_summary, "asrMs"),
         "summary_ai_ms": numeric_field(ready_summary, "aiMs"),
         "summary_app_overhead_ms": numeric_field(ready_summary, "appOverheadMs"),
@@ -1097,6 +1104,20 @@ def add_boundary_diagnostics(rows):
 
 
 def render_terminal_pipeline(rows, width=None):
+    if all(row["stop_uptime"] is None for row in rows) and any(
+            row["metrics"]["summary_ready_ms"] is not None for row in rows):
+        # Normal release logs have totals but no precise phase timestamps.
+        return render_terminal_stages(rows, width, [
+            ("Final transcription", "metrics", "summary_asr_ms"),
+            ("AI cleanup", "metrics", "summary_ai_ms"),
+            ("Other app work", "metrics", "summary_app_overhead_ms"),
+            ("Stop to text ready", "metrics", "summary_ready_ms"),
+            ("Text ready to output callback", "metrics", "summary_output_ms"),
+            ("Stop to output callback", "metrics", "stop_to_delivery_ms"),
+        ], "DICTATION SUMMARY", [
+            "Timing starts when the app handles Stop. Text ready includes transcription, cleanup and other app work.",
+            "Check the outcome for each recording. The output callback does not confirm text appeared in the field.",
+        ])
     add_pipeline_breakdown(rows)
     add_boundary_diagnostics(rows)
     notes = [
