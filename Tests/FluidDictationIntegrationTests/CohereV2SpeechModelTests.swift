@@ -150,7 +150,7 @@ final class CohereV2SpeechModelTests: XCTestCase {
         XCTAssertEqual(routes.map(\.model), [.cohereTranscribeSixBit, .cohereV2, .cohereV2Nano, .whisperLargeTurbo])
     }
 
-    func testFastModeFilesArePinnedForNanoOnly() throws {
+    func testNanoFastModeHasItsOwnDownload() throws {
         let metal = try XCTUnwrap(CohereV2SpeechModelCatalog.nano.metal)
         XCTAssertEqual(metal.engine, .metal)
         XCTAssertEqual(metal.modelID, CohereV2SpeechModelCatalog.nano.modelID)
@@ -163,7 +163,35 @@ final class CohereV2SpeechModelTests: XCTestCase {
         XCTAssertEqual(metal.expectedDownloadBytes, 515_668_992)
         XCTAssertNotNil(metal.archiveSHA256?.range(of: "^[0-9a-f]{64}$", options: .regularExpression))
         XCTAssertNil(metal.metal, "a Fast mode folder has no Fast mode of its own")
-        XCTAssertNil(CohereV2SpeechModelCatalog.standard.metal, "the 2B has no Metal timing heads yet")
+    }
+
+    func testStandardFastModeRequiresLocalFilesAndKeepsTheBaseInstallSeparate() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let standard = CohereV2SpeechModelCatalog.standard
+        let metal = try XCTUnwrap(standard.metal)
+        XCTAssertFalse(metal.hasPinnedArchive)
+        XCTAssertEqual(metal.modelID, standard.modelID)
+        XCTAssertLessThanOrEqual(metal.expectedDownloadBytes, CohereV2SpeechModelCatalog.maximumArchiveBytes)
+        let probe = SpeechModelInstallationSnapshot.Probe(modelID: standard.modelID, kind: .cohereV2(standard))
+        let dir = metal.cacheDirectory(in: root)
+        try self.installCohereV2Fixture(size: "2b", at: dir, metal: true)
+        var scan = try await SpeechModelInstallationSnapshot.scanResult([probe], modelsDirectory: root)
+        XCTAssertEqual(scan.fastModeInstalledIDs, [standard.modelID])
+        XCTAssertTrue(scan.installedIDs.isEmpty)
+        XCTAssertFalse(try XCTUnwrap(CohereV2SpeechModelCatalog.nano.metal).artifactsAreComplete(at: dir))
+        XCTAssertTrue(standard.isInstalled(in: root, fastMode: true))
+        XCTAssertFalse(standard.isInstalled(in: root, fastMode: false))
+        let fast = SpeechModelInstallationSnapshot.Probe(modelID: standard.modelID, kind: .cohereV2(standard, fastMode: true))
+        scan = try await SpeechModelInstallationSnapshot.scanResult([fast], modelsDirectory: root)
+        XCTAssertEqual(scan.installedIDs, [standard.modelID])
+        XCTAssertLessThanOrEqual(metal.expectedDownloadBytes, 1_400_000_000)
+
+        try self.installCohereV2Fixture(size: "2b", at: standard.cacheDirectory(in: root))
+        try FileManager.default.removeItem(at: dir.appendingPathComponent("index.json"))
+        scan = try await SpeechModelInstallationSnapshot.scanResult([probe], modelsDirectory: root)
+        XCTAssertTrue(scan.fastModeInstalledIDs.isEmpty)
+        XCTAssertEqual(scan.installedIDs, [standard.modelID])
     }
 
     func testFastModeFolderValidatesOnlyAsMetalAndCoreMLFolderOnlyAsCoreML() throws {

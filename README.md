@@ -376,3 +376,7 @@ Follow development on X: [@fluidvoiceapp](https://x.com/fluidvoiceapp)
 The **FluidVoice Mac app** is licensed under the [GNU General Public License, Version 3.0 (GPLv3)](LICENSE) as of February 23, 2026. Earlier Mac app releases used Apache License 2.0.
 
 The **Fluid Speech Pro weights** are licensed under [Creative Commons Attribution 4.0 (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/).
+
+## Acknowledgments
+
+Fast mode for Cohere v2 and Cohere v2 Nano uses code adapted from Bradley Farquharson’s [cohere-metal](https://github.com/BradleyFarquharson/cohere-metal) ([MIT license](Sources/Fluid/Resources/cohere-metal-LICENSE.txt)).

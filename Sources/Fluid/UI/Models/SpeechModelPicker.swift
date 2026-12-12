@@ -160,7 +160,9 @@ struct SpeechModelPicker: View {
         )
         self.languageRow(model)
         FluidFactRow(label: "Words while you talk", value: model.supportsStreaming ? "Yes" : "No, they appear when you stop")
-        if model.cohereV2Descriptor?.metal != nil, CohereV2SpeechModelCatalog.fastModeIsSupported {
+        if let metal = self.viewModel.availableFastMode(for: model) {
+            let downloaded = self.viewModel.installations.value.result.fastModeInstalledIDs.contains(model.id)
+            let download = ByteCountFormatter.string(fromByteCount: metal.expectedDownloadBytes, countStyle: .file)
             FluidFactRow(label: "Fast mode") {
                 Toggle("Fast mode", isOn: Binding(
                     get: { self.settings.isCohereV2FastModeOn(for: model) },
@@ -168,8 +170,14 @@ struct SpeechModelPicker: View {
                 ))
                 .fluidSettingsSwitch()
                 .disabled(self.viewModel.areSpeechModelActionsBlocked)
+                .accessibilityHint(Self.fastModeNote)
             }
-            .help(Self.fastModeHelp)
+            .help(downloaded ? "Uses the files on this Mac." : "Downloads \(download) the first time.")
+            Text(Self.fastModeNote)
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, self.theme.metrics.spacing.sm)
         }
         if let minimum = DashboardModelRecommendationPolicy.minimumMemoryGB(for: model) {
             FluidFactRow(label: "Good for", value: "\(minimum) GB Macs and up")
@@ -197,7 +205,7 @@ struct SpeechModelPicker: View {
         }
     }
 
-    static let fastModeHelp = "Runs on the graphics chip: about 4 times faster, uses more power. Downloads 516 MB the first time."
+    private static let fastModeNote = "Up to 4× faster. Uses more battery."
 
     /// The header already shows this Mac's memory, so the reason does not repeat it.
     private var recommendationReason: String {

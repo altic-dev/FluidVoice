@@ -82,6 +82,12 @@ nonisolated enum CohereV2SpeechModelCatalog {
             modelsDirectory.appendingPathComponent(self.folderName, isDirectory: true)
         }
 
+        /// A working Fast mode install can stand alone. A Core ML copy is always usable as a fallback.
+        func isInstalled(in root: URL, fastMode: Bool) -> Bool {
+            if fastMode, let metal, metal.artifactsAreComplete(at: metal.cacheDirectory(in: root)) { return true }
+            return self.artifactsAreComplete(at: self.cacheDirectory(in: root))
+        }
+
         func artifactsAreComplete(at directory: URL) -> Bool {
             let manager = FileManager.default
             guard (try? manager.attributesOfItem(atPath: directory.path)[.type] as? FileAttributeType) == .typeDirectory else {
@@ -236,7 +242,14 @@ nonisolated enum CohereV2SpeechModelCatalog {
         speedPercent: 0.88,
         accuracyPercent: 1.00,
         streamingPreviewIntervalSeconds: 1.0,
-        minimumStreamingPreviewSeconds: 1.0
+        minimumStreamingPreviewSeconds: 1.0,
+        // Available only with a complete local export until a verified download is published.
+        metalArchive: MetalArchive(
+            folderName: "cohere-asr-v2-2b-metal-q4b16",
+            expectedDownloadBytes: 1_385_123_840,
+            archiveURL: nil,
+            archiveSHA256: "49b7071129e004bb9350f614f31c7183b05b535d97362db48a95646f3c8d3eb1"
+        )
     )
 
     static let nano = Descriptor(

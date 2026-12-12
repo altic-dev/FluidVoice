@@ -68,12 +68,7 @@ final class CohereV2Provider: TranscriptionProvider {
         }
         let relay = ModelPreparationProgressRelay(progressHandler)
 
-        // The Core ML model is always the installed base: it is what "installed" means for this model and what Fast
-        // mode falls back to, so the fallback never needs a download.
-        let coreMLDirectory = try await self.ensureFiles(self.descriptor, in: modelsRoot, relay: relay)
-
-        // Fast mode runs the Metal kernels when the user turned it on and this Mac can run them; it downloads its own
-        // files the first time. Any failure falls back to Core ML, so dictation keeps working.
+        // Load the chosen engine first. A working Fast mode install needs no second download.
         if let metal = self.descriptor.metal, self.fastModeProvider(), CohereV2SpeechModelCatalog.fastModeIsSupported {
             do {
                 let metalDirectory = try await self.ensureFiles(metal, in: modelsRoot, relay: relay)
@@ -87,6 +82,7 @@ final class CohereV2Provider: TranscriptionProvider {
                 )
             }
         }
+        let coreMLDirectory = try await self.ensureFiles(self.descriptor, in: modelsRoot, relay: relay)
         try await self.load(from: coreMLDirectory, engine: .coreML(nil), relay: relay)
     }
 
@@ -233,8 +229,8 @@ final class CohereV2Provider: TranscriptionProvider {
     }
 
     func modelsExistOnDisk() -> Bool {
-        guard let directory = self.modelDirectory() else { return false }
-        return self.descriptor.artifactsAreComplete(at: directory)
+        guard let root = self.modelsRootDirectory() else { return false }
+        return self.descriptor.isInstalled(in: root, fastMode: self.fastModeProvider() && CohereV2SpeechModelCatalog.fastModeIsSupported)
     }
 
     func clearCache() async throws {
@@ -289,10 +285,6 @@ final class CohereV2Provider: TranscriptionProvider {
 
     private func modelsRootDirectory() -> URL? {
         self.modelsDirectoryOverride ?? CohereV2SpeechModelCatalog.defaultModelsDirectory()
-    }
-
-    private func modelDirectory() -> URL? {
-        self.modelsRootDirectory().map { self.descriptor.cacheDirectory(in: $0) }
     }
 
     private func requireManager() throws -> CohereV2AsrManager {

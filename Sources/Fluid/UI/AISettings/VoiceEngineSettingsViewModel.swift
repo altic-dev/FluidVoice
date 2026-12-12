@@ -196,12 +196,23 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
         }
     }
 
+    func availableFastMode(for model: SettingsStore.SpeechModel) -> CohereV2SpeechModelCatalog.Descriptor? {
+        guard let metal = model.cohereV2Descriptor?.metal, CohereV2SpeechModelCatalog.fastModeIsSupported,
+              metal.hasPinnedArchive || self.installations.value.result.fastModeInstalledIDs.contains(model.id)
+        else { return nil }
+        return metal
+    }
+
     /// Fast mode for a Cohere v2 model. For the model in use the change takes effect right away (after any recording in
     /// progress); for another model, when it is next used.
     func setCohereV2FastMode(_ isOn: Bool, for model: SettingsStore.SpeechModel) {
-        guard !self.areSpeechModelActionsBlocked, self.settings.isCohereV2FastModeOn(for: model) != isOn else { return }
+        guard !self.areSpeechModelActionsBlocked, self.settings.isCohereV2FastModeOn(for: model) != isOn,
+              !isOn || self.availableFastMode(for: model) != nil
+        else { return }
+        let wasInstalled = self.isSpeechModelInstalled(model)
         self.settings.setCohereV2FastMode(isOn, for: model)
-        if model == self.settings.selectedSpeechModel, self.isSpeechModelInstalled(model) {
+        self.installations.refresh()
+        if model == self.settings.selectedSpeechModel, wasInstalled || (isOn && self.installations.value.result.fastModeInstalledIDs.contains(model.id)) {
             self.prepareSelectedSpeechModel()
         }
     }
@@ -322,7 +333,10 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
     }
 
     func speechModelDownloadSize(_ model: SettingsStore.SpeechModel) -> String {
-        self.installations.latestDescriptors[model.id]?.downloadSize ?? model.downloadSize
+        if self.settings.isCohereV2FastModeOn(for: model), let metal = self.availableFastMode(for: model) {
+            return ByteCountFormatter.string(fromByteCount: metal.expectedDownloadBytes, countStyle: .file)
+        }
+        return self.installations.latestDescriptors[model.id]?.downloadSize ?? model.downloadSize
     }
 
     var modelDescriptionText: String {
