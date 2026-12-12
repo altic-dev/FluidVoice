@@ -30,6 +30,7 @@ struct TranscriptionHistoryEntry: Codable, Identifiable, Equatable {
     let characterCount: Int
     let wasAIProcessed: Bool
     let processingModel: String?
+    let speechModel: String?
     let transcriptionDurationMilliseconds: Int?
     let parakeetProcessingDurationMilliseconds: Int?
     let aiProcessingDurationMilliseconds: Int?
@@ -53,6 +54,7 @@ struct TranscriptionHistoryEntry: Codable, Identifiable, Equatable {
         windowTitle: String,
         wasAIProcessed: Bool,
         processingModel: String? = nil,
+        speechModel: String? = nil,
         transcriptionDurationMilliseconds: Int? = nil,
         parakeetProcessingDurationMilliseconds: Int? = nil,
         aiProcessingDurationMilliseconds: Int? = nil,
@@ -71,6 +73,7 @@ struct TranscriptionHistoryEntry: Codable, Identifiable, Equatable {
         self.characterCount = processedText.count
         self.wasAIProcessed = wasAIProcessed
         self.processingModel = processingModel
+        self.speechModel = speechModel
         self.transcriptionDurationMilliseconds = transcriptionDurationMilliseconds
         self.parakeetProcessingDurationMilliseconds = parakeetProcessingDurationMilliseconds
         self.aiProcessingDurationMilliseconds = aiProcessingDurationMilliseconds
@@ -91,6 +94,7 @@ struct TranscriptionHistoryEntry: Codable, Identifiable, Equatable {
         characterCount: Int,
         wasAIProcessed: Bool,
         processingModel: String?,
+        speechModel: String?,
         transcriptionDurationMilliseconds: Int?,
         parakeetProcessingDurationMilliseconds: Int?,
         aiProcessingDurationMilliseconds: Int?,
@@ -109,6 +113,7 @@ struct TranscriptionHistoryEntry: Codable, Identifiable, Equatable {
         self.characterCount = characterCount
         self.wasAIProcessed = wasAIProcessed
         self.processingModel = processingModel
+        self.speechModel = speechModel
         self.transcriptionDurationMilliseconds = transcriptionDurationMilliseconds
         self.parakeetProcessingDurationMilliseconds = parakeetProcessingDurationMilliseconds
         self.aiProcessingDurationMilliseconds = aiProcessingDurationMilliseconds
@@ -130,6 +135,7 @@ struct TranscriptionHistoryEntry: Codable, Identifiable, Equatable {
         self.characterCount = try container.decode(Int.self, forKey: .characterCount)
         self.wasAIProcessed = try container.decode(Bool.self, forKey: .wasAIProcessed)
         self.processingModel = try container.decodeIfPresent(String.self, forKey: .processingModel)
+        self.speechModel = try container.decodeIfPresent(String.self, forKey: .speechModel)
         self.transcriptionDurationMilliseconds = try container.decodeIfPresent(
             Int.self,
             forKey: .transcriptionDurationMilliseconds
@@ -151,7 +157,7 @@ struct TranscriptionHistoryEntry: Codable, Identifiable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case id, timestamp, rawText, processedText, appName, windowTitle
-        case characterCount, wasAIProcessed, processingModel
+        case characterCount, wasAIProcessed, processingModel, speechModel
         case transcriptionDurationMilliseconds, parakeetProcessingDurationMilliseconds, aiProcessingDurationMilliseconds
         case aiTokensPerSecond
         case aiProcessingError, audio, searchRevision, isStarred
@@ -217,6 +223,7 @@ struct TranscriptionHistoryEntry: Codable, Identifiable, Equatable {
             characterCount: self.characterCount,
             wasAIProcessed: self.wasAIProcessed,
             processingModel: self.processingModel,
+            speechModel: self.speechModel,
             transcriptionDurationMilliseconds: self.transcriptionDurationMilliseconds,
             parakeetProcessingDurationMilliseconds: self.parakeetProcessingDurationMilliseconds,
             aiProcessingDurationMilliseconds: self.aiProcessingDurationMilliseconds,
@@ -338,6 +345,7 @@ final class TranscriptionHistoryStore: ObservableObject {
         windowTitle: String,
         wasAIProcessed: Bool? = nil,
         processingModel: String? = nil,
+        speechModel: String? = nil,
         transcriptionDurationMilliseconds: Int? = nil,
         parakeetProcessingDurationMilliseconds: Int? = nil,
         aiProcessingDurationMilliseconds: Int? = nil,
@@ -357,6 +365,7 @@ final class TranscriptionHistoryStore: ObservableObject {
             windowTitle: windowTitle,
             wasAIProcessed: wasAIProcessed ?? (processingModel != nil && aiProcessingError == nil),
             processingModel: processingModel,
+            speechModel: speechModel,
             transcriptionDurationMilliseconds: transcriptionDurationMilliseconds,
             parakeetProcessingDurationMilliseconds: parakeetProcessingDurationMilliseconds,
             aiProcessingDurationMilliseconds: aiProcessingDurationMilliseconds,
