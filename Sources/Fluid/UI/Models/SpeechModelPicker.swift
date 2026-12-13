@@ -28,6 +28,8 @@ struct SpeechModelPicker: View {
     @State private var drafts: [SettingsStore.SpeechModel: VoiceEngineLanguageRoute.LanguageBinding] = [:]
     @State private var choices: [SettingsStore.SpeechModel: [VoiceEngineLanguageRoute.LanguageBinding]] = [:]
     @State private var removalTarget: SettingsStore.SpeechModel?
+    /// A custom GGUF model picked in the list; nil while a built-in model is picked.
+    @State private var selectedCustomModelID: UUID?
     @State private var sort = ModelPickerSort.suggested
 
     init(viewModel: VoiceEngineSettingsViewModel, settings: SettingsStore, memoryBytes: UInt64?, close: @escaping () -> Void) {
@@ -36,6 +38,11 @@ struct SpeechModelPicker: View {
         self.memoryBytes = memoryBytes
         self.close = close
         self._selectedModel = State(initialValue: settings.selectedSpeechModel)
+        self._selectedCustomModelID = State(initialValue: settings.selectedSpeechModel == .customGGUF ? settings.selectedCustomSpeechModelID : nil)
+    }
+
+    private var selectedCustomModel: CustomSpeechModel? {
+        self.selectedCustomModelID.flatMap { id in self.settings.customSpeechModels.first { $0.id == id } }
     }
 
     private var language: VoiceEngineLanguageRoute.LanguageBinding {
@@ -76,18 +83,26 @@ struct SpeechModelPicker: View {
         } list: {
             ModelPickerListHeader(columns: Self.columns)
             ForEach(rows) { row in
-                ModelPickerRowView(row: row, columns: Self.columns, best: best, isSelected: row.id == self.selectedModel.id, isFirst: row.id == rows.first?.id) {
-                    if let model = SettingsStore.SpeechModel(rawValue: row.id) { self.selectedModel = model }
+                ModelPickerRowView(row: row, columns: Self.columns, best: best, isSelected: self.selectedCustomModel == nil && row.id == self.selectedModel.id, isFirst: row.id == rows.first?.id) {
+                    if let model = SettingsStore.SpeechModel(rawValue: row.id) {
+                        self.selectedCustomModelID = nil
+                        self.selectedModel = model
+                    }
                 }
             }
+            CustomSpeechModelPickerList(controller: self.viewModel.customModels, columns: Self.columns, selection: self.$selectedCustomModelID)
         } detail: {
-            if rows.isEmpty, self.content != nil {
+            if let custom = self.selectedCustomModel {
+                CustomSpeechModelPickerDetail(controller: self.viewModel.customModels, model: custom, isActionBlocked: self.viewModel.areSpeechModelActionsBlocked)
+            } else if rows.isEmpty, self.content != nil {
                 Text("No models match this provider.").fluidText(.body)
             } else if !rows.isEmpty {
                 self.detail(self.selectedModel)
             }
         } footer: {
-            if rows.isEmpty {
+            if let custom = self.selectedCustomModel {
+                CustomSpeechModelPickerFooter(controller: self.viewModel.customModels, model: custom, isActionBlocked: self.viewModel.areSpeechModelActionsBlocked, close: self.close)
+            } else if rows.isEmpty {
                 Spacer()
                 Button("Done", action: self.close).fluidAction(size: .large)
             } else {
