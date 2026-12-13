@@ -6,7 +6,7 @@ struct OnboardingAIEnhancementStepView: View {
     @Binding var finalText: String
     let progressValue: Double
     let glowCenter: UnitPoint
-    let shortcutDisplay: String
+    let shortcuts: [String]
     let isRunning: Bool
     let isListening: Bool
     let isRecordingShortcut: Bool
@@ -285,14 +285,14 @@ struct OnboardingAIEnhancementStepView: View {
                             Text(bytes.replacingOccurrences(of: " downloaded", with: " ready").replacingOccurrences(of: " download", with: ""))
                                 .font(self.theme.typography.caption)
                                 .foregroundStyle(.white.opacity(0.62))
-                                .monospacedDigit()
+                                .fluidMonospacedDigit()
                                 .fixedSize()
                         }
                     }
                     Text(self.downloadProgressTitle)
                         .font(self.theme.typography.caption)
                         .foregroundStyle(.white.opacity(0.58))
-                        .monospacedDigit()
+                        .fluidMonospacedDigit()
                 } else {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
@@ -426,7 +426,7 @@ struct OnboardingAIEnhancementStepView: View {
             isRunning: self.isListening,
             isProcessing: self.contentState.isProcessing,
             isActive: !self.isShowingIntroduction,
-            shortcutDisplay: self.shortcutDisplay
+            shortcuts: self.shortcuts
         )
         .onChange(of: self.isRunning) { _, running in
             if running { self.practice.beginAttempt() }

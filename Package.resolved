@@ -40,7 +40,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/altic-dev/FluidAudio.git",
       "state" : {
-        "revision" : "386f7195670b77f2954c7ee143ec63fcb50b6c3b"
+        "revision" : "7f06da9ef6fae6eed4715e0651fbfa091a8eec12"
       }
     },
     {

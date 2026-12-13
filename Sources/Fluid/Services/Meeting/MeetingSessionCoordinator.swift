@@ -119,6 +119,11 @@ final class MeetingSessionCoordinator: ObservableObject {
     @Published private(set) var latestCompletedSession: MeetingSession?
     @Published private(set) var trackHealth: [MeetingAudioTrackKind: MeetingTrackHealth] = [:]
     @Published private(set) var liveTranscript: MeetingLiveTranscriptSnapshot = .empty
+    @Published private(set) var calendarChoices: [MeetingCalendarEvent] = []
+    /// Meetings whose title the user asked for and is still being made.
+    @Published private(set) var titlesBeingGenerated: Set<MeetingSessionID> = []
+    /// A saved meeting whose title the transcript just named, for lists that cache saved meetings.
+    let generatedTitleSaved = PassthroughSubject<MeetingSession, Never>()
     /// When live captions last heard words in the current recording. Nil without live captions.
     private(set) var lastLiveSpeechAt: Date?
 
@@ -205,6 +210,18 @@ final class MeetingSessionCoordinator: ObservableObject {
     private var correctionUndoStacks: [MeetingSessionID: [TranscriptCorrection]] = [:]
     private let validateRecordingModels: @MainActor () async throws -> Void
     private let processingLogger: @MainActor (String) -> Void
+    private let calendarProvider: any MeetingCalendarProviding
+    private let isCalendarEnabled: @MainActor () -> Bool
+    private let readCallLink: @MainActor (MeetingApplicationIdentity) async -> MeetingCallLink?
+    private let detectedCallApplication: @MainActor () -> MeetingApplicationIdentity?
+    /// Seconds after recording starts to look again when no meeting was found: an invite made
+    /// just before the call may not have synced to this Mac yet.
+    private let calendarRetryDelays: [TimeInterval]
+    private let titleGenerator: MeetingTitleGenerator
+    private let titleTimeout: Duration
+    /// One naming run per meeting. A newer transcript replaces the run for the older one.
+    private var titleTasks: [MeetingSessionID: (id: UUID, task: Task<MeetingTitleGeneration.Outcome?, Never>)] = [:]
+    private var savedMeetingNaming: Task<Void, Never>?
     private static let correctionUndoStackCap = 50
 
     init(
@@ -214,7 +231,14 @@ final class MeetingSessionCoordinator: ObservableObject {
         audioArbiter: any MeetingAudioActivityArbitrating,
         preferredMicrophoneUID: @escaping @MainActor () -> String? = { nil },
         validateRecordingModels: @escaping @MainActor () async throws -> Void = {},
-        processingLogger: @escaping @MainActor (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingSessionCoordinator") }
+        processingLogger: @escaping @MainActor (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingSessionCoordinator") },
+        calendarProvider: any MeetingCalendarProviding = EventKitMeetingCalendarProvider(),
+        isCalendarEnabled: @escaping @MainActor () -> Bool = { SettingsStore.shared.meetingCalendarEnabled },
+        readCallLink: @escaping @MainActor (MeetingApplicationIdentity) async -> MeetingCallLink? = { await MeetingCallLinkReader.read($0) },
+        detectedCallApplication: @escaping @MainActor () -> MeetingApplicationIdentity? = { nil },
+        calendarRetryDelays: [TimeInterval] = [20, 60, 180],
+        titleGenerator: @escaping MeetingTitleGenerator = AppleIntelligenceMeetingTitler.generate,
+        titleTimeout: Duration = MeetingTitleGeneration.timeout
     ) {
         self.store = store
         self.persistence = MeetingSessionPersistenceQueue(store: store)
@@ -224,6 +248,13 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.preferredMicrophoneUID = preferredMicrophoneUID
         self.validateRecordingModels = validateRecordingModels
         self.processingLogger = processingLogger
+        self.calendarProvider = calendarProvider
+        self.isCalendarEnabled = isCalendarEnabled
+        self.readCallLink = readCallLink
+        self.detectedCallApplication = detectedCallApplication
+        self.calendarRetryDelays = calendarRetryDelays
+        self.titleGenerator = titleGenerator
+        self.titleTimeout = titleTimeout
     }
 
     var currentSession: MeetingSession? {
@@ -293,8 +324,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     var sourceDisplayName: String {
-        self.currentSession?.capturedApplication?.displayName
-            ?? (self.currentSession?.mode == .inRoom ? "In-room meeting" : "Computer audio")
+        self.currentSession?.captureSourceName ?? "Computer audio"
     }
 
     var microphoneDisplayName: String {
@@ -568,6 +598,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 throw CancellationError()
             }
             Task { @MainActor [weak self] in await self?.sweepExpiredAudio() }
+            self.scheduleCalendarMatch(for: session)
             return session
         } catch {
             await self.tearDownLiveTranscription()
@@ -1152,11 +1183,30 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     /// Not a transcript correction: does not push onto `correctionUndoStacks`.
+    /// `replacing` names the title this change expects; a different title, renamed in the meantime, is kept.
     @discardableResult
-    func renameSession(sessionID: MeetingSessionID, to title: String) async throws -> MeetingSession {
+    func renameSession(sessionID: MeetingSessionID, to title: String, replacing expected: String? = nil) async throws -> MeetingSession {
         if self.activeSession?.id == sessionID, self.isRecording {
             return try await self.renameRecordingSession(sessionID: sessionID, to: title)
         }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await self.changeSavedTitle(sessionID: sessionID) { session in
+            if let expected, session.title != expected { return false }
+            guard !trimmed.isEmpty else { throw MeetingDomainError.emptyMeetingTitle }
+            // Submitting the name as shown keeps a default title default, so calendar naming still applies.
+            guard session.title != trimmed, session.displayTitle != trimmed else { return false }
+            session.title = trimmed
+            session.defaultTitleBase = nil
+            session.generatedTitle = nil
+            return true
+        }
+    }
+
+    /// The one path that retitles a saved meeting: a rename, or a title generated from the transcript.
+    private func changeSavedTitle(
+        sessionID: MeetingSessionID,
+        _ change: (inout MeetingSession) throws -> Bool
+    ) async throws -> MeetingSession {
         guard !self.isMutatingSession else { throw MeetingCoordinatorError.activityInProgress }
         self.isMutatingSession = true
         defer { self.releaseMutationGate() }
@@ -1164,28 +1214,149 @@ final class MeetingSessionCoordinator: ObservableObject {
         await self.ensureRestored()
         await self.flushQueuedPersistence()
 
-        var target = try await self.resolveSession(sessionID)
+        let current = try await self.resolveSession(sessionID)
 
         try self.assertSafeToMutate(sessionID: sessionID)
 
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw MeetingDomainError.emptyMeetingTitle }
-        guard target.title != trimmed else { return target }
+        var target = current
+        guard try change(&target) else { return current }
 
         if let directory = try await self.store.existingSessionDirectory(for: sessionID) {
-            let snapshot = target
             try await Task.detached(priority: .utility) {
-                try MeetingSummaryController.SavedSummary.migrateLegacySummaries(in: directory, for: snapshot)
+                try MeetingSummaryController.SavedSummary.migrateLegacySummaries(in: directory, for: current)
             }.value
         }
 
-        target.title = trimmed
-        target.defaultTitleBase = nil
         target.updatedAt = Date()
         try await self.store.save(target)
 
         self.refreshSlots(with: target)
         return target
+    }
+
+    // MARK: - Generated titles
+
+    /// Names finished meetings that still have their automatic name, newest first and one at a time,
+    /// such as those recorded before titles came from the transcript. Waits out any recording,
+    /// and stops for this launch when the model is unavailable.
+    func nameSavedMeetings() {
+        guard self.savedMeetingNaming == nil else { return }
+        self.savedMeetingNaming = Task(priority: .utility) { @MainActor [weak self] in
+            guard let self else { return }
+            let sessionIDs: [MeetingSessionID]
+            do {
+                sessionIDs = try await self.store.loadHistory()
+                    .filter { $0.state == .completed && $0.canTakeGeneratedTitle }
+                    .map(\.id)
+            } catch {
+                DebugLogger.shared.log("Saved meetings were not named: history did not load", level: .warning, source: "MeetingTitle")
+                return
+            }
+            for sessionID in sessionIDs {
+                await self.waitForNoMeetingInProgress()
+                guard !Task.isCancelled else { return }
+                guard self.titleTasks[sessionID] == nil, !self.titlesBeingGenerated.contains(sessionID),
+                      let session = try? await self.store.loadTranscript(id: sessionID),
+                      let naming = self.generateTitleIfNeeded(for: session)
+                else { continue }
+                if await naming.value == .unavailable { return }
+            }
+        }
+    }
+
+    private func waitForNoMeetingInProgress() async {
+        for await state in self.$state.values {
+            switch state {
+            case .preparing, .recording, .recordingDegraded, .stopping, .processing:
+                continue
+            case .idle, .completed, .interrupted, .failed:
+                return
+            }
+        }
+    }
+
+    /// Names a finished meeting from its transcript because the user asked, whatever its name is now.
+    /// Saved like a rename, so a calendar event found later does not replace it.
+    func autoGenerateTitle(sessionID: MeetingSessionID) async throws -> MeetingSession {
+        guard !self.titlesBeingGenerated.contains(sessionID) else { throw MeetingCoordinatorError.activityInProgress }
+        self.titlesBeingGenerated.insert(sessionID)
+        defer { self.titlesBeingGenerated.remove(sessionID) }
+        await self.ensureRestored()
+        let session = try await self.resolveSession(sessionID)
+        guard session.state == .completed else { throw MeetingTitleRequestError.failed }
+        // The user's request replaces an automatic run for the same meeting.
+        self.titleTasks[sessionID]?.task.cancel()
+        self.titleTasks[sessionID] = nil
+        let outcome = await MeetingTitleGeneration.title(for: session, generate: self.titleGenerator, timeout: self.titleTimeout)
+        switch outcome {
+        case let .titled(title):
+            // A name typed while the model worked is newer than this one, so it stays.
+            return try await self.renameSession(sessionID: sessionID, to: title, replacing: session.title)
+        case .tooShort:
+            throw MeetingTitleRequestError.tooShort
+        case .unavailable:
+            throw MeetingTitleRequestError.unavailable
+        case let .failed(reason):
+            DebugLogger.shared.log("Meeting \(sessionID): no title made on request (\(reason))", source: "MeetingTitle")
+            throw MeetingTitleRequestError.failed
+        }
+    }
+
+    /// Starts after the transcript is saved and never delays it. Any failure keeps the automatic name.
+    @discardableResult
+    private func generateTitleIfNeeded(for session: MeetingSession) -> Task<MeetingTitleGeneration.Outcome?, Never>? {
+        guard session.state == .completed, session.canTakeGeneratedTitle else { return nil }
+        let sessionID = session.id
+        let runID = UUID()
+        let generate = self.titleGenerator
+        let timeout = self.titleTimeout
+        self.titleTasks[sessionID]?.task.cancel()
+        let task = Task(priority: .utility) { @MainActor [weak self] () -> MeetingTitleGeneration.Outcome? in
+            let outcome = await MeetingTitleGeneration.title(for: session, generate: generate, timeout: timeout)
+            guard let self, !Task.isCancelled, self.titleTasks[sessionID]?.id == runID else { return nil }
+            defer { if self.titleTasks[sessionID]?.id == runID { self.titleTasks[sessionID] = nil } }
+            switch outcome {
+            case .tooShort:
+                DebugLogger.shared.log("Meeting \(sessionID): kept automatic title (transcript too short)", source: "MeetingTitle")
+            case let .failed(reason):
+                DebugLogger.shared.log("Meeting \(sessionID): kept automatic title (\(reason))", source: "MeetingTitle")
+            case .unavailable:
+                DebugLogger.shared.log("Meeting \(sessionID): kept automatic title (model unavailable)", source: "MeetingTitle")
+            case let .titled(title):
+                await self.saveGeneratedTitle(title, sessionID: sessionID, runID: runID)
+            }
+            return outcome
+        }
+        self.titleTasks[sessionID] = (runID, task)
+        return task
+    }
+
+    private func saveGeneratedTitle(_ title: String, sessionID: MeetingSessionID, runID: UUID) async {
+        // The transcript was saved moments ago, so the stop, an audio sweep or an edit may still hold the session.
+        for _ in 0..<50 {
+            guard self.titleTasks[sessionID]?.id == runID, !Task.isCancelled else { return }
+            if !self.isMutatingSession, !self.hasBlockingActivityTask, !self.isDeleting { break }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        guard self.titleTasks[sessionID]?.id == runID, !Task.isCancelled else { return }
+        do {
+            let saved = try await self.changeSavedTitle(sessionID: sessionID) { session in
+                guard session.state == .completed else { return false }
+                return session.applyGeneratedTitle(title)
+            }
+            guard saved.generatedTitle?.title == title, saved.title == title else {
+                DebugLogger.shared.log("Meeting \(sessionID): kept the title it was given while naming", source: "MeetingTitle")
+                return
+            }
+            DebugLogger.shared.log("Meeting \(sessionID): named from its transcript", source: "MeetingTitle")
+            self.generatedTitleSaved.send(saved)
+        } catch {
+            DebugLogger.shared.log(
+                "Meeting \(sessionID): kept automatic title (\(String(describing: error).prefix { $0 != "(" }))",
+                level: .warning,
+                source: "MeetingTitle"
+            )
+        }
     }
 
     // MARK: - Audio retention
@@ -1275,7 +1446,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             guard Self.isSweepEligible(session) else { continue }
             guard let deadline = policy.deadline(endedAt: session.endedAt, startedAt: session.startedAt) else { continue }
 
-            guard deadline <= now else {
+            guard deadline.timeIntervalSinceReferenceDate <= now.timeIntervalSinceReferenceDate else {
                 if nextDeadline.map({ deadline < $0 }) ?? true { nextDeadline = deadline }
                 continue
             }
@@ -1859,6 +2030,9 @@ final class MeetingSessionCoordinator: ObservableObject {
                     detail: "Some recognized text could not be safely placed on the meeting timeline."
                 ))
             }
+            await self.finalizeCalendarContext(&session)
+            guard self.operationGeneration == generation else { throw CancellationError() }
+            MeetingCalendarSpeakerNamer.applyNames(to: &session)
             session.state = .completed
             session.updatedAt = Date()
             await self.flushQueuedPersistence()
@@ -1873,6 +2047,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             diagnosticStage = .completed
             // afterTranscription policy deletes here; sweep failures are logged, never affect this result.
             Task { @MainActor [weak self] in await self?.sweepExpiredAudio() }
+            self.generateTitleIfNeeded(for: session)
             #if DEBUG
             diagnosticsProcessingSucceeded = true
             #endif
@@ -2478,6 +2653,9 @@ extension MeetingSessionCoordinator {
         else { throw MeetingCoordinatorError.activityInProgress }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw MeetingDomainError.emptyMeetingTitle }
+        // The shown default name submitted as is changes nothing. Any other name, even the current
+        // one, saves again so a rename whose save failed can be retried.
+        if session.defaultTitleBase != nil, trimmed == session.displayTitle { return session }
         self.isMutatingSession = true
         defer { self.releaseMutationGate() }
         session.title = trimmed
@@ -2526,6 +2704,163 @@ private extension MeetingSessionCoordinator {
             } catch {
                 DebugLogger.shared.log("Meeting \(sessionID): transcription after the meeting app ended did not start: \(error)")
             }
+        }
+    }
+}
+
+extension MeetingSessionCoordinator {
+    /// `order` is the full list Settings shows, so ties follow it even before the user reorders.
+    private func calendarEvents(start: Date, end: Date?) async -> (events: [MeetingCalendarEvent], order: [String]) {
+        let provider = self.calendarProvider
+        let excluded = SettingsStore.shared.meetingCalendarDisabledIDs
+        let savedOrder = SettingsStore.shared.meetingCalendarOrder
+        let queryEnd = (end ?? start).addingTimeInterval(MeetingCalendarEventMatcher.earlyStart)
+        return await Task.detached(priority: .utility) {
+            let events = provider.events(from: start, to: queryEnd, excludingCalendarIDs: excluded)
+            let order = MeetingCalendarSource.ranked(provider.calendars(), order: savedOrder).map(\.id)
+            return (events, order)
+        }.value
+    }
+
+    private func canLinkCalendarEvent(to sessionID: MeetingSessionID) -> Bool {
+        guard let session = self.activeSession, session.id == sessionID, self.isRecording else { return false }
+        return session.calendarLink == nil && session.calendarLinkDeclined != true && self.isCalendarEnabled()
+    }
+
+    /// Runs beside capture so a slow calendar read can never delay recording.
+    private func scheduleCalendarMatch(for session: MeetingSession) {
+        self.calendarChoices = []
+        guard self.isCalendarEnabled() else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            var call: MeetingCallLink?
+            var savedCall: MeetingCallLink?
+            var waited: TimeInterval = 0
+            for attempt in 0...self.calendarRetryDelays.count {
+                if attempt > 0 {
+                    let delay = self.calendarRetryDelays[attempt - 1]
+                    try? await Task.sleep(nanoseconds: UInt64(max(0, delay - waited) * 1_000_000_000))
+                    waited = delay
+                }
+                // The user can disconnect Calendar mid-recording, and macOS access stays granted.
+                guard self.isCalendarEnabled() else {
+                    self.calendarChoices = []
+                    return
+                }
+                // Detection can confirm a call after recording starts, so a missing call is read again.
+                if call == nil { call = await self.currentCall(for: session) }
+                let (events, order) = await self.calendarEvents(start: session.startedAt, end: nil)
+                guard self.canLinkCalendarEvent(to: session.id) else {
+                    if !self.isCalendarEnabled() { self.calendarChoices = [] }
+                    return
+                }
+                let match = MeetingCalendarEventMatcher.match(
+                    events: events,
+                    recordingStart: session.startedAt,
+                    call: call,
+                    calendarOrder: order
+                )
+                DebugLogger.shared.log(
+                    "Meeting \(session.id): calendar attempt \(attempt + 1) read \(events.count) events for call \(call?.service.rawValue ?? "none"); \(match.logDescription)",
+                    source: "Calendar"
+                )
+                switch match {
+                case let .matched(event):
+                    await self.saveCalendarContext(call: call, event: event, sessionID: session.id)
+                    if self.activeSession?.calendarLink != nil { self.calendarChoices = [] }
+                    return
+                case .none, .choices:
+                    if call != savedCall {
+                        await self.saveCalendarContext(call: call, event: nil, sessionID: session.id)
+                        savedCall = call
+                    }
+                    guard self.canLinkCalendarEvent(to: session.id) else { return }
+                    if case let .choices(events) = match { self.calendarChoices = events }
+                }
+            }
+        }
+    }
+
+    /// A recording of all computer audio has no captured app, so the call auto-detection confirmed stands in.
+    private func currentCall(for session: MeetingSession) async -> MeetingCallLink? {
+        guard session.mode.capturesComputerAudio,
+              let application = session.capturedApplication ?? self.detectedCallApplication()
+        else { return nil }
+        return await self.readCallLink(application)
+    }
+
+    /// A link missed here is retried when processing finishes.
+    private func saveCalendarContext(call: MeetingCallLink?, event: MeetingCalendarEvent?, sessionID: MeetingSessionID) async {
+        guard call != nil || event != nil, self.canLinkCalendarEvent(to: sessionID) else { return }
+        _ = try? await self.updateRecordingCalendarLink(sessionID: sessionID) {
+            $0.callLink = call
+            if let event, $0.calendarLink == nil, $0.calendarLinkDeclined != true {
+                $0.linkCalendarEvent(event, source: .automatic)
+            }
+        }
+    }
+
+    @discardableResult
+    func chooseCalendarEvent(_ event: MeetingCalendarEvent, sessionID: MeetingSessionID) async throws -> MeetingSession {
+        let session = try await self.updateRecordingCalendarLink(sessionID: sessionID) {
+            $0.linkCalendarEvent(event, source: .user)
+        }
+        self.calendarChoices = []
+        return session
+    }
+
+    @discardableResult
+    func declineCalendarEvent(sessionID: MeetingSessionID) async throws -> MeetingSession {
+        let previous = self.activeSession?.calendarLink?.event
+        let session = try await self.updateRecordingCalendarLink(sessionID: sessionID) {
+            $0.unlinkCalendarEvent(declined: true)
+        }
+        self.calendarChoices = previous.map { [$0] } ?? []
+        return session
+    }
+
+    /// Follows `renameRecordingSession`: the serialized queue keeps this save behind newer audio state.
+    private func updateRecordingCalendarLink(
+        sessionID: MeetingSessionID,
+        _ update: (inout MeetingSession) -> Void
+    ) async throws -> MeetingSession {
+        // The audio sweep started with recording, or another calendar save, can hold the gate briefly.
+        for _ in 0..<10 {
+            guard self.activeSession?.id == sessionID, self.isRecording else { break }
+            if !self.isMutatingSession, !self.hasBlockingActivityTask, !self.isDeleting { break }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+        }
+        guard !self.isMutatingSession, !self.hasBlockingActivityTask, !self.isDeleting,
+              var session = self.activeSession, session.id == sessionID, self.isRecording
+        else { throw MeetingCoordinatorError.activityInProgress }
+        self.isMutatingSession = true
+        defer { self.releaseMutationGate() }
+        update(&session)
+        self.activeSession = session
+        try await self.persistence.save(session)
+        if let current = self.activeSession, current.id == sessionID { return current }
+        return session
+    }
+
+    private func finalizeCalendarContext(_ session: inout MeetingSession) async {
+        self.calendarChoices = []
+        // A meeting the user picked stays; one the app picked while recording is checked against the full recording.
+        guard session.calendarLink?.source != .user, session.calendarLinkDeclined != true, self.isCalendarEnabled() else { return }
+        let (events, order) = await self.calendarEvents(start: session.startedAt, end: session.endedAt)
+        let match = MeetingCalendarEventMatcher.match(
+            events: events,
+            recordingStart: session.startedAt,
+            recordingEnd: session.endedAt,
+            call: session.callLink,
+            calendarOrder: order
+        )
+        if case let .matched(event) = match {
+            if event.id != session.calendarLink?.event.id { session.linkCalendarEvent(event, source: .automatic) }
+        } else if let linked = session.calendarLink?.event, let end = session.endedAt,
+                  MeetingCalendarEventMatcher.overlap(linked, start: session.startedAt, end: end) == 0
+        {
+            // Linked as it was about to start, but the recording ended first.
+            session.unlinkCalendarEvent(declined: false)
         }
     }
 }

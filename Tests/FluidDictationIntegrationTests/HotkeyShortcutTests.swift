@@ -11,6 +11,63 @@ import XCTest
 // swiftlint:disable:next type_body_length
 final class HotkeyShortcutTests: XCTestCase {
     @MainActor
+    func testListenerRetriesStopAtFiveOrAtFirstSuccess() async throws {
+        var attempts = 0
+        let failed = try await GlobalHotkeyManager.retryListener(delay: .zero) {
+            attempts += 1
+            return false
+        }
+        XCTAssertFalse(failed)
+        XCTAssertEqual(attempts, 5)
+        attempts = 0
+        let recovered = try await GlobalHotkeyManager.retryListener(delay: .zero) {
+            attempts += 1
+            return attempts == 2
+        }
+        XCTAssertTrue(recovered)
+        XCTAssertEqual(attempts, 2)
+    }
+
+    @MainActor
+    func testCancelledListenerRetryMakesNoFurtherAttempts() async {
+        var attempts = 0
+        let task = Task { @MainActor in
+            try await GlobalHotkeyManager.retryListener(delay: .seconds(60)) {
+                attempts += 1
+                return false
+            }
+        }
+        await Task.yield()
+        task.cancel()
+        let before = attempts
+        do {
+            _ = try await task.value
+            XCTFail("Cancelled listener setup should exit")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+        XCTAssertEqual(attempts, before)
+    }
+
+    @MainActor
+    func testWindowsShareListenerAndKeepTheRecordingOwnerUntilIdle() throws {
+        XCTAssertIdentical(AppServices.shared.hotkeyManager, AppServices.shared.hotkeyManager)
+        let asr = ASRService()
+        let manager = self.makePrimaryReleaseTestManager(asr: asr, onStart: {})
+        var owners: [Int] = []
+        manager.preferWindowActions(for: UUID()) { owners.append(1) }
+        asr.isRunning = true
+        manager.preferWindowActions(for: UUID()) { owners.append(2) }
+        manager.preferWindowActions(for: UUID()) { owners.append(3) }
+        XCTAssertEqual(owners, [1])
+        asr.isRunning = false
+        let unusedKey = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 29, modifiers: [])
+        _ = manager.handleKeyEvent(type: .keyDown, event: unusedKey)
+        XCTAssertEqual(owners, [1, 3])
+        XCTAssertFalse(asr.isRunning)
+    }
+
+    @MainActor
     func testOverlayAppearanceRejectsNonfiniteTransparency() {
         let defaults = UserDefaults.standard
         let key = "OverlayGlassOpacity"

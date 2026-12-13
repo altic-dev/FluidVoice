@@ -484,12 +484,38 @@ final class SpeechModelInstallationSnapshotTests: XCTestCase {
         XCTAssertEqual(snapshot.installedIDs, ["new"])
     }
 
+    func testDownloadActivationWaitsForTheRefreshedInstallation() async throws {
+        let gate = InstallationScanGate()
+        let snapshot = SpeechModelInstallationSnapshot(capture: { [] }, scanner: { try await gate.scan($0) })
+        snapshot.refresh()
+        try await self.waitUntil { await gate.calls == 1 }
+        let activation = Task { await snapshot.waitForInstalledModel("downloaded") }
+        await Task.yield()
+        await gate.complete(.success(["downloaded"]))
+        let confirmed = await activation.value
+        XCTAssertTrue(confirmed)
+        let missing = await snapshot.waitForInstalledModel("missing")
+        XCTAssertFalse(missing)
+
+        snapshot.refresh()
+        try await self.waitUntil { await gate.calls == 2 }
+        XCTAssertTrue(snapshot.isInstalled(modelID: "downloaded"), "The display still has the old result")
+        let staleActivation = Task { await snapshot.waitForInstalledModel("downloaded") }
+        await Task.yield()
+        await gate.complete(.success([]))
+        let staleConfirmed = await staleActivation.value
+        XCTAssertFalse(staleConfirmed)
+    }
+
     func testStalledIOHasBoundedFailureAndRejectsLateSuccess() async throws {
         let gate = InstallationScanGate()
         let snapshot = SpeechModelInstallationSnapshot(timeoutNanoseconds: 20_000_000, capture: { [] }, scanner: { try await gate.scan($0) })
         snapshot.refresh()
         try await self.waitUntil { await gate.calls == 1 }
+        let activation = Task { await snapshot.waitForInstalledModel("late") }
         try await self.waitUntil { snapshot.state == .failed }
+        let confirmed = await activation.value
+        XCTAssertFalse(confirmed)
         XCTAssertTrue(snapshot.installedIDs.isEmpty)
         XCTAssertFalse(snapshot.canUseModelActions)
         await gate.complete(.success(["late"]))

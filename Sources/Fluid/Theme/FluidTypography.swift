@@ -5,6 +5,9 @@ import SwiftUI
 /// `.system` keeps Apple's native font. `.named("AvenirNext-Regular")` uses an installed
 /// PostScript font name. `.newYork` uses Apple’s native serif at every size and weight.
 /// Invalid names fall back to the original system design.
+/// Schibsted Grotesk, fluidvoice.com's face, ships in `Resources/Fonts` (Regular, Medium, SemiBold,
+/// Bold; SIL OFL) and loads through `ATSApplicationFontsPath` in Info.plist: the same files the
+/// iPhone app bundles.
 enum FluidTypography {
     enum Family {
         case system
@@ -12,7 +15,7 @@ enum FluidTypography {
         case named(String)
     }
 
-    static let standard: Family = .system
+    static let standard: Family = .named("SchibstedGrotesk-Regular")
     static let serif: Family = .system
     static let rounded: Family = .system
     static let monospace: Family = .system
@@ -88,6 +91,26 @@ extension Font {
     }
 }
 
+extension Text {
+    /// Fixed-width digits for numbers that change in place. Apple's font keeps its comma and colon
+    /// narrow in that mode; the bundled faces widen them ("4 , 528"), so they keep their own digits.
+    func fluidMonospacedDigit() -> Text {
+        FluidTypography.overridesStandard ? self : self.monospacedDigit()
+    }
+}
+
+extension View {
+    /// See `Text.fluidMonospacedDigit()`.
+    @ViewBuilder
+    func fluidMonospacedDigit() -> some View {
+        if FluidTypography.overridesStandard {
+            self
+        } else {
+            self.monospacedDigit()
+        }
+    }
+}
+
 extension NSFont {
     static func fluidSystemFont(ofSize size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
         self.fluidFont(ofSize: size, weight: weight, design: .default)
@@ -99,7 +122,10 @@ extension NSFont {
 
     private static func fluidFont(ofSize size: CGFloat, weight: NSFont.Weight, design: Font.Design) -> NSFont {
         if let name = FluidTypography.name(for: design), let font = NSFont(name: name, size: size) {
-            let descriptor = font.fontDescriptor.addingAttributes([.traits: [NSFontDescriptor.TraitKey.weight: weight.rawValue]])
+            // A weight trait on the named face keeps that face; asking the family picks the file
+            // for the weight (Inter-SemiBold for .semibold).
+            guard let family = font.familyName else { return font }
+            let descriptor = NSFontDescriptor(fontAttributes: [.family: family, .traits: [NSFontDescriptor.TraitKey.weight: weight.rawValue]])
             return NSFont(descriptor: descriptor, size: size) ?? font
         }
         if FluidTypography.systemDesign(for: design) == .serif,

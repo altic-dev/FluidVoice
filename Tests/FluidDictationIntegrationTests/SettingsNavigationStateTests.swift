@@ -1,14 +1,65 @@
 import AppKit
 import Combine
 @testable import FluidVoice_Debug
+import SwiftUI
 import XCTest
 
 @MainActor
 final class SettingsNavigationStateTests: XCTestCase {
+    func testSettingsDocumentHeightFollowsWrappedRowsOnResize() throws {
+        let viewport = SettingsPersistentScrollView(
+            theme: .dark,
+            colorScheme: .dark,
+            searchScrollCoordinator: SettingsSearchScrollCoordinator(),
+            searchScrollTarget: nil,
+            searchScrollRequest: 0
+        ) {
+            VStack(alignment: .leading) {
+                Text("Recording")
+                ForEach(0..<12) { _ in
+                    Text("Select the audio sources that should be included when you record this meeting.")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding()
+        }
+        let host = NSHostingView(rootView: viewport)
+        let window = NSWindow(
+            contentRect: NSRect(x: -10_000, y: -10_000, width: 650, height: 240),
+            styleMask: .borderless,
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+
+        func scrollView(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+        }
+
+        func documentHeight(at width: CGFloat) throws -> CGFloat {
+            window.setContentSize(NSSize(width: width, height: 240))
+            host.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            host.layoutSubtreeIfNeeded()
+            let scroll = try XCTUnwrap(scrollView(in: host))
+            let document = try XCTUnwrap(scroll.documentView)
+            XCTAssertEqual(document.bounds.width, scroll.contentSize.width, accuracy: 1)
+            XCTAssertEqual(scroll.documentVisibleRect.minY, 0, accuracy: 1)
+            return document.bounds.height
+        }
+
+        let wideHeight = try documentHeight(at: 650)
+        XCTAssertGreaterThan(try documentHeight(at: 330), wideHeight)
+        XCTAssertEqual(try documentHeight(at: 650), wideHeight, accuracy: 1)
+    }
+
     func testFluidMeetHasASettingsDestinationEvenWhenDisabled() {
         var state = SettingsNavigationState()
         state.present(.fluidMeet, returningTo: .history)
-        XCTAssertEqual(state.selectedSection?.title, "FluidMeet Settings")
+        XCTAssertEqual(state.selectedSection?.title, "FluidMeet")
         XCTAssertEqual(SettingsSection.fluidMeet.searchTarget, .fluidMeet)
         XCTAssertEqual(SettingsSearchTarget.fluidMeet.section, .fluidMeet)
         XCTAssertEqual(SettingsSearchIndex.results(for: "disable meetings").first?.section, .fluidMeet)
@@ -75,7 +126,7 @@ final class SettingsNavigationStateTests: XCTestCase {
 
     func testLeavingForAppDismissesSettings() {
         var state = SettingsNavigationState()
-        state.present(.overlay, returningTo: .voiceEngine)
+        state.present(.overlay, returningTo: .models)
 
         state.leaveForApp()
 
@@ -92,14 +143,12 @@ final class SettingsNavigationStateTests: XCTestCase {
         XCTAssertFalse(state.isLeaving(.dictation, for: .dictation))
     }
 
-    func testAIProviderAndCleanupRoutesMapToSeparateSections() {
-        XCTAssertEqual(SidebarItem.aiEnhancements.aiEnhancementConfigurationSection, .providers)
-        XCTAssertEqual(SidebarItem.cleanupStyles.aiEnhancementConfigurationSection, .advancedPrompts)
-    }
-
-    func testUnrelatedRoutesDoNotSelectAIConfigurationSections() {
-        XCTAssertNil(SidebarItem.voiceEngine.aiEnhancementConfigurationSection)
-        XCTAssertNil(SidebarItem.customDictionary.aiEnhancementConfigurationSection)
+    func testCleanupStylesIsNoLongerASidebarPage() {
+        let sidebarTitles = SidebarItem.allCases.map(\.title)
+        XCTAssertTrue(sidebarTitles.contains("Speech & AI"))
+        XCTAssertFalse(sidebarTitles.contains("AI Settings"))
+        XCTAssertFalse(sidebarTitles.contains("Modes"))
+        XCTAssertFalse(sidebarTitles.contains("Cleanup Styles"))
     }
 
     func testInactiveSettingsSearchResignsFirstResponder() {
@@ -153,7 +202,7 @@ final class SettingsNavigationStateTests: XCTestCase {
     func testSettingsSectionsHaveStableTitlesAndIcons() {
         XCTAssertEqual(
             SettingsSection.allCases.map(\.title),
-            ["General", "FluidMeet Settings", "Dictation", "Dictation Formatting", "Shortcuts", "Notifications", "Audio", "Overlay", "Data & Diagnostics", "Experimental"]
+            ["General", "FluidMeet", "Dictation", "Dictation Formatting", "Shortcuts", "Notifications", "Audio", "Overlay", "Data & Diagnostics", "Experimental"]
         )
         XCTAssertTrue(SettingsSection.allCases.allSatisfy { !$0.systemImage.isEmpty })
         XCTAssertEqual(SettingsSection.overlay.systemImage, "rectangle.on.rectangle")
@@ -164,9 +213,9 @@ final class SettingsNavigationStateTests: XCTestCase {
         XCTAssertEqual(SettingsSearchIndex.results(for: "Copy to Clipboard").first?.section, .dictation)
         XCTAssertEqual(SettingsSearchTarget.commandModeShortcut.section, .shortcuts)
         var state = SettingsNavigationState()
-        state.present(.shortcuts, returningTo: .cleanupStyles)
+        state.present(.shortcuts, returningTo: .models)
         XCTAssertTrue(state.isLeaving(.shortcuts, for: .dictation))
-        XCTAssertEqual(state.dismiss(), .cleanupStyles)
+        XCTAssertEqual(state.dismiss(), .models)
     }
 
     func testFormattingSearchRoutesToDedicatedSection() {
@@ -175,6 +224,12 @@ final class SettingsNavigationStateTests: XCTestCase {
         XCTAssertEqual(SettingsSearchIndex.results(for: "Spoken Formatting").first?.section, .dictationFormatting)
         XCTAssertEqual(SettingsSearchIndex.results(for: "Remove Filler Words").first?.section, .dictationFormatting)
         XCTAssertEqual(SettingsSearchTarget.copyToClipboard.section, .dictation)
+        // Settings about how shortcuts are pressed and how messages are sent live on the Shortcuts page.
+        XCTAssertEqual(SettingsSearchTarget.activationMode.section, .shortcuts)
+        XCTAssertEqual(SettingsSearchTarget.holdSpaceToMute.section, .shortcuts)
+        XCTAssertEqual(SettingsSearchTarget.spokenSend.section, .shortcuts)
+        XCTAssertEqual(SettingsSearchIndex.results(for: "Spoken Send").first?.section, .shortcuts)
+        XCTAssertEqual(SettingsSearchIndex.results(for: "Press Style").first?.section, .shortcuts)
         XCTAssertEqual(SettingsSearchTarget.inputDevicePriority.section, .audio)
     }
 
@@ -218,7 +273,7 @@ final class SettingsNavigationStateTests: XCTestCase {
     func testSettingsSearchKeepsSectionsInNavigationOrder() {
         XCTAssertEqual(
             SettingsSearchIndex.matchingSections(for: "mic"),
-            [.dictation, .notifications, .audio]
+            [.dictation, .shortcuts, .notifications, .audio]
         )
     }
 
@@ -279,6 +334,7 @@ final class SettingsNavigationStateTests: XCTestCase {
             (.cancelRecordingShortcut, "cancel recording shortcut"),
             (.pasteLastTranscriptionShortcut, "paste last transcription shortcut"),
             (.activationMode, "activation mode"),
+            (.holdSpaceToMute, "hold space to mute"),
             (.copyToClipboard, "copy to clipboard"),
             (.textInsertionMode, "text insertion mode"),
             (.spokenSend, "spoken send"),

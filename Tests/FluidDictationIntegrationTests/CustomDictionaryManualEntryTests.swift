@@ -125,6 +125,46 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
         XCTAssertTrue(invalid.accepted.isEmpty)
     }
 
+    func testDictionaryColumnStaysCenteredWhenResizing() throws {
+        let unexpected = { XCTFail("Resizing the dictionary triggered an action") }
+        let page = DictionaryHomeList(
+            entries: [.init(triggers: ["long alternative spelling", "another alternate spelling", "alternative"], replacement: "Example correction", caseSensitive: true)],
+            notice: nil,
+            actions: .init(
+                addWord: unexpected,
+                edit: { _ in unexpected() },
+                delete: { _ in unexpected() },
+                importDictionary: unexpected,
+                exportDictionary: unexpected,
+                openCustomWords: unexpected
+            ),
+            isCustomWordsPresented: .constant(false),
+            customWords: { EmptyView() }
+        )
+        let host = NSHostingView(rootView: page)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 460),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = host
+        func scrollView(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+        }
+        for width: CGFloat in [480, 879, 880, 881, 1156, 1512, 480] {
+            window.setContentSize(NSSize(width: width, height: 460))
+            host.layoutSubtreeIfNeeded()
+            let list = try XCTUnwrap(scrollView(in: host))
+            let bounds = list.convert(list.bounds, to: host)
+            // The list sits on a card with the page margin around it, capped at the reading width.
+            let expected = min(width - 2 * FluidPageLayout.inset, FluidPageLayout.Width.reading.maximum)
+            XCTAssertEqual(bounds.width, expected, accuracy: 1)
+            XCTAssertEqual(bounds.midX, width / 2, accuracy: 1)
+        }
+    }
+
     func testTrainingPauseAndVisibleSpellingsRenderWithoutInvokingActions() async throws {
         let entries = SettingsStore.shared.customDictionaryEntries
         var actions = 0

@@ -11,6 +11,10 @@ struct DashboardModelRecommendation: Identifiable, Equatable {
     let downloadSize: String
     let installed: Bool
     var languageID: String? = nil
+    var isFeaturedSpeech: Bool {
+        self.kind == .speech && self.modelID == SettingsStore.SpeechModel.cohereV2.id
+    }
+
     var id: String {
         "\(self.kind.rawValue):\(self.modelID)"
     }
@@ -35,6 +39,14 @@ enum DashboardModelRecommendationPolicy {
             guard let minimum = self.minimumMemoryGB(for: model), available.contains(model) else { return false }
             return memoryBytes >= UInt64(minimum) * 1024 * 1024 * 1024
         }
+    }
+
+    static func canFeatureCohere(memoryBytes: UInt64, language: String?, available: [SettingsStore.SpeechModel]) -> Bool {
+        let model = SettingsStore.SpeechModel.cohereV2
+        return available.contains(model)
+            && memoryBytes >= UInt64(model.requiredMemoryGB * 1_073_741_824)
+            && model.cohereV2Descriptor?.hasPinnedArchive == true
+            && (language.map { SettingsStore.CohereV2Language(rawValue: $0) != nil } ?? true)
     }
 
     /// Smallest Mac memory each recommendable speech model is suggested for; nil means never suggested.
@@ -82,15 +94,16 @@ enum DashboardModelRecommendationPolicy {
     }
 }
 
-/// One dismissal per category: it survives relaunch, but a genuinely new model can be suggested.
+/// Remember each dismissal separately, including the single model saved by older versions.
 struct DashboardRecommendationDismissals {
     let defaults: UserDefaults
-    func modelID(for kind: DashboardModelRecommendation.Kind) -> String? {
-        self.defaults.string(forKey: "DashboardRecommendationDismissed.\(kind.rawValue)")
+    func dismissedID(for kind: DashboardModelRecommendation.Kind, targetID: String) -> String? {
+        let key = "DashboardRecommendationDismissed.\(kind.rawValue)"
+        return self.defaults.bool(forKey: "\(key).\(targetID)") || self.defaults.string(forKey: key) == targetID ? targetID : nil
     }
 
     func dismiss(_ recommendation: DashboardModelRecommendation) {
-        self.defaults.set(recommendation.modelID, forKey: "DashboardRecommendationDismissed.\(recommendation.kind.rawValue)")
+        self.defaults.set(true, forKey: "DashboardRecommendationDismissed.\(recommendation.kind.rawValue).\(recommendation.modelID)")
     }
 }
 

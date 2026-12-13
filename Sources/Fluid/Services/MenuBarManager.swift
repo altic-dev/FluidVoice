@@ -9,7 +9,7 @@ enum MenuBarNavigationDestination: String {
     case meetingTranscription
     case preferences
     case cleanupStyles
-    case aiSettings
+    case editModeSettings
 }
 
 @MainActor
@@ -289,13 +289,13 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         case .recording, .recordingDegraded:
             self.meetingMenuPresentation = MeetingMenuPresentation(
                 activity: .recording,
-                sourceName: activeSession?.capturedApplication?.displayName ?? "In-room meeting",
+                sourceName: activeSession?.captureSourceName,
                 startedAt: activeSession?.startedAt
             )
         case .stopping:
             self.meetingMenuPresentation = MeetingMenuPresentation(
                 activity: .stopping,
-                sourceName: activeSession?.capturedApplication?.displayName ?? "In-room meeting",
+                sourceName: activeSession?.captureSourceName,
                 startedAt: activeSession?.startedAt
             )
         case .processing:
@@ -1561,8 +1561,8 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         self.stopMeetingRecordingHandler?()
     }
 
-    func openAISettings() {
-        self.openNavigationDestination(.aiSettings)
+    func openEditModeSettings() {
+        self.openNavigationDestination(.editModeSettings)
     }
 
     func openCleanupStyles() {

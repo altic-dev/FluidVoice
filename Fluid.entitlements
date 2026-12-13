@@ -12,6 +12,8 @@
 	<array>
 		<string>com.apple.loginitems</string>
 	</array>
+	<key>com.apple.security.personal-information.calendars</key>
+	<true/>
 	<key>com.apple.security.cs.disable-library-validation</key>
 	<true/>
 </dict>

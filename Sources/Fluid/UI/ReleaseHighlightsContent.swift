@@ -2,8 +2,8 @@ import Foundation
 
 /// Edit this definition for each release. The renderer and acknowledgement logic stay unchanged.
 struct ReleaseHighlightsContent {
-    enum Destination { case meetings, dashboard, aiProviders, voiceEngine }
-    enum Preview { case meeting, dashboard, ripple, splash, speech }
+    enum Destination { case meetings, dashboard, aiProviders, voiceEngine, cleanupStyles }
+    enum Preview { case cohere, cleanupStyles, meeting }
 
     struct Feature: Identifiable {
         let id: String
@@ -22,43 +22,43 @@ struct ReleaseHighlightsContent {
     let features: [Feature]
 
     static func current(hasPrivateAI: Bool) -> Self {
-        let ripple = Feature(
-            id: "ripple",
-            preview: .ripple,
-            eyebrow: "FASTER CLEANUP",
-            title: "Fluid 1.1 Ripple",
-            detail: "Fast, multilingual cleanup on your Mac. Research preview: review your text before sending.",
-            action: "Explore Ripple",
-            destination: .aiProviders
-        )
-        let splash = Feature(
-            id: "splash",
-            preview: .splash,
-            eyebrow: "HIGHER-QUALITY CLEANUP",
-            title: "Fluid 1.1 Splash",
-            detail: "Our most capable multilingual cleanup model. Research preview: review your text before sending.",
-            action: "Explore Splash",
-            destination: .aiProviders
-        )
-        let speechPro = Feature(
-            id: "speech-pro",
-            preview: .speech,
-            eyebrow: "NEW SPEECH MODEL",
-            title: "Fluid Speech Pro",
-            detail: "Our most accurate dictation model. Runs on Apple Silicon, with support for 25 languages.",
-            action: "Explore Speech Pro",
+        let cohere = Feature(
+            id: "cohere-v2",
+            preview: .cohere,
+            eyebrow: "NEW SPEECH MODELS",
+            title: "Cohere v2 & Nano",
+            detail: "Dictate in 14 languages on your Mac. It detects the language as you speak.",
+            action: "Explore Speech & AI",
             destination: .voiceEngine
         )
+        let cleanupStyles = Feature(
+            id: "cleanup-styles",
+            preview: .cleanupStyles,
+            eyebrow: "CLEANUP STYLES",
+            title: "Cleanup that fits each app",
+            detail: hasPrivateAI
+                ? "Set the cleanup and tone for your Work, Personal and Email apps and websites. Splash and Ripple can write emails."
+                : "Give each dictation shortcut its own cleanup style, and send right after you dictate.",
+            action: "Set up styles",
+            destination: .cleanupStyles
+        )
+        let fluidMeet = Feature(
+            id: "fluidmeet",
+            preview: .meeting,
+            eyebrow: "FLUIDMEET",
+            title: "Names, notes and voices",
+            detail: "Meetings get their names from Apple Calendar or the transcript. Take notes, and hear a speaker before naming them.",
+            action: "Open FluidMeet",
+            destination: .meetings
+        )
         return Self(
-            release: "1.6.13",
-            title: hasPrivateAI ? "Better dictation. Smarter cleanup." : "Meet Fluid Speech Pro",
-            subtitle: hasPrivateAI
-                ? "Explore our latest on-device models for dictation and cleanup."
-                : "On-device dictation in 25 languages, built for Apple Silicon.",
+            release: "1.6.14",
+            title: "A fresh look. Smarter dictation.",
+            subtitle: "Every screen is redesigned. Here’s what else is new.",
             officialSiteNotice: "**Help people find the real FluidVoice.** A site impersonating FluidVoice is appearing above us in search results, making it harder for people to find us. "
                 + "Our official websites are [fluidvoice.com](https://fluidvoice.com) and [altic.dev/fluid](https://altic.dev/fluid). "
                 + "If FluidVoice has helped you, please visit [fluidvoice.com](https://fluidvoice.com) and explore. Bookmark and share it to help others find the real app. Thank you for supporting us.",
-            features: hasPrivateAI ? [speechPro, ripple, splash] : [speechPro]
+            features: [cohere, cleanupStyles, fluidMeet]
         )
     }
 }

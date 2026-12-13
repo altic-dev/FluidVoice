@@ -17,9 +17,15 @@ final class SettingsSearchScrollCoordinator {
         }
     }
 
+    private weak var scrollView: NSScrollView?
     private var anchors: [SettingsSearchTarget: WeakAnchor] = [:]
     private var requestedTarget: SettingsSearchTarget?
     private var requestedID: Int?
+
+    func attach(_ scrollView: NSScrollView) {
+        self.scrollView = scrollView
+        self.scheduleRequestedScroll()
+    }
 
     func register(_ view: NSView, for target: SettingsSearchTarget) {
         self.anchors[target] = WeakAnchor(view)
@@ -43,10 +49,10 @@ final class SettingsSearchScrollCoordinator {
 
     private func performRequestedScroll() {
         guard let target = self.requestedTarget,
+              let scrollView = self.scrollView,
+              let documentView = scrollView.documentView,
               let anchorView = self.anchors[target]?.view,
-              anchorView.window != nil,
-              let scrollView = anchorView.enclosingScrollView,
-              let documentView = scrollView.documentView
+              anchorView.window != nil
         else { return }
 
         // Scroll the match to just below the toolbar. scrollToVisible ignores the
@@ -96,8 +102,10 @@ private struct SettingsSearchAnchor: NSViewRepresentable {
 private struct SettingsSearchTargetModifier: ViewModifier {
     let target: SettingsSearchTarget
 
+    @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @Environment(\.settingsSearchPresentation) private var presentation
+    @Environment(\.isInsideFluidSettingsGroup) private var isInsideGroup
 
     private var isMatched: Bool {
         self.presentation?.matchedTargets.contains(self.target) == true
@@ -107,14 +115,19 @@ private struct SettingsSearchTargetModifier: ViewModifier {
         self.presentation?.primaryTarget == self.target
     }
 
+    /// A row on a group's card fills its own bounds; anything else gets a ring just outside it.
+    private var showsRing: Bool {
+        self.isMatched && !self.isInsideGroup
+    }
+
     func body(content: Content) -> some View {
         content
             .background {
                 ZStack {
                     if self.isMatched {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.accentColor.opacity(self.isPrimary ? 0.12 : 0.07))
-                            .padding(-6)
+                        RoundedRectangle(cornerRadius: self.isInsideGroup ? 0 : 8, style: .continuous)
+                            .fill(self.theme.look.text.opacity(self.isPrimary ? 0.08 : 0.04))
+                            .padding(self.isInsideGroup ? 0 : -6)
                     }
 
                     if let presentation {
@@ -126,10 +139,10 @@ private struct SettingsSearchTargetModifier: ViewModifier {
                 }
             }
             .overlay {
-                if self.isMatched {
+                if self.showsRing {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .stroke(
-                            Color.accentColor.opacity(self.isPrimary ? 0.72 : 0.38),
+                            self.theme.look.text.opacity(self.isPrimary ? 0.6 : 0.3),
                             lineWidth: self.isPrimary ? 1.5 : 1
                         )
                         .padding(-6)
@@ -147,5 +160,123 @@ private struct SettingsSearchTargetModifier: ViewModifier {
 extension View {
     func settingsSearchTarget(_ target: SettingsSearchTarget) -> some View {
         modifier(SettingsSearchTargetModifier(target: target))
+    }
+}
+
+final class SettingsPersistentScroller: NSScroller {
+    /// Pinned settings above the scroll view share its document column.
+    static let gutterWidth = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+
+    override static var isCompatibleWithOverlayScrollers: Bool {
+        false
+    }
+}
+
+struct SettingsPersistentScrollView<Content: View>: View {
+    private let theme: AppTheme
+    private let colorScheme: ColorScheme
+    private let searchScrollCoordinator: SettingsSearchScrollCoordinator
+    private let searchScrollTarget: SettingsSearchTarget?
+    private let searchScrollRequest: Int
+    private let content: Content
+
+    init(
+        theme: AppTheme,
+        colorScheme: ColorScheme,
+        searchScrollCoordinator: SettingsSearchScrollCoordinator,
+        searchScrollTarget: SettingsSearchTarget?,
+        searchScrollRequest: Int,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.theme = theme
+        self.colorScheme = colorScheme
+        self.searchScrollCoordinator = searchScrollCoordinator
+        self.searchScrollTarget = searchScrollTarget
+        self.searchScrollRequest = searchScrollRequest
+        self.content = content()
+    }
+
+    var body: some View {
+        GeometryReader { viewport in
+            // AppKit asks the document for its ideal height without proposing a width.
+            // Give SwiftUI the real column width so wrapped rows are counted at their full height.
+            let width = max(0, viewport.size.width - SettingsPersistentScroller.gutterWidth)
+            SettingsScrollHost(
+                hostedContent: AnyView(
+                    self.content
+                        .frame(width: width, alignment: .topLeading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .appTheme(self.theme)
+                        .environment(\.colorScheme, self.colorScheme)
+                ),
+                searchScrollCoordinator: self.searchScrollCoordinator,
+                searchScrollTarget: self.searchScrollTarget,
+                searchScrollRequest: self.searchScrollRequest
+            )
+        }
+    }
+}
+
+private struct SettingsScrollHost: NSViewRepresentable {
+    let hostedContent: AnyView
+    let searchScrollCoordinator: SettingsSearchScrollCoordinator
+    let searchScrollTarget: SettingsSearchTarget?
+    let searchScrollRequest: Int
+
+    func makeNSView(context _: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.drawsBackground = false
+        // SwiftUI already keeps this view below the toolbar. Left on, AppKit adds a second
+        // toolbar-height inset on macOS 26 and paints its blurred edge effect in the gap.
+        scrollView.automaticallyAdjustsContentInsets = false
+        scrollView.contentInsets = NSEdgeInsetsZero
+        scrollView.scrollerInsets = NSEdgeInsetsZero
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = false
+        scrollView.scrollerStyle = .legacy
+        scrollView.verticalScroller = SettingsPersistentScroller()
+        scrollView.verticalScroller?.isHidden = false
+        scrollView.verticalScroller?.alphaValue = 1
+        scrollView.verticalScrollElasticity = .allowed
+        scrollView.horizontalScrollElasticity = .none
+
+        let hostingView = NSHostingView(rootView: self.hostedContent)
+        hostingView.translatesAutoresizingMaskIntoConstraints = false
+        hostingView.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        hostingView.setContentHuggingPriority(.required, for: .vertical)
+
+        scrollView.documentView = hostingView
+        NSLayoutConstraint.activate([
+            hostingView.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
+            hostingView.trailingAnchor.constraint(equalTo: scrollView.contentView.trailingAnchor),
+            hostingView.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
+            hostingView.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor),
+        ])
+
+        self.updateSearchScrolling(for: scrollView)
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context _: Context) {
+        (scrollView.documentView as? NSHostingView<AnyView>)?.rootView = self.hostedContent
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = false
+        scrollView.scrollerStyle = .legacy
+        if !(scrollView.verticalScroller is SettingsPersistentScroller) {
+            scrollView.verticalScroller = SettingsPersistentScroller()
+        }
+        scrollView.verticalScroller?.isHidden = false
+        scrollView.verticalScroller?.alphaValue = 1
+        self.updateSearchScrolling(for: scrollView)
+    }
+
+    private func updateSearchScrolling(for scrollView: NSScrollView) {
+        self.searchScrollCoordinator.attach(scrollView)
+        self.searchScrollCoordinator.requestScroll(
+            to: self.searchScrollTarget,
+            requestID: self.searchScrollRequest
+        )
     }
 }

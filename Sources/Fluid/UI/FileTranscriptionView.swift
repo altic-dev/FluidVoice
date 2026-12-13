@@ -264,15 +264,7 @@ struct FileTranscriptionView: View {
         .font(self.theme.typography.bodySmall)
         .foregroundStyle(self.theme.palette.secondaryText)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
-        .background(
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.lg, style: .continuous)
-                .fill(self.theme.palette.cardBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.lg, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder.opacity(0.45), lineWidth: 1)
-                )
-        )
+        .padding(.vertical, self.theme.metrics.spacing.xs)
         .accessibilityLabel(
             "File transcription unavailable. Wait for the active \(activity.displayName) to finish."
         )
@@ -369,15 +361,17 @@ struct FileTranscriptionView: View {
                     .frame(maxWidth: .infinity, minHeight: 88)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .fluidSelectableRow(isSelected: false, cornerRadius: self.theme.metrics.corners.md)
                 .keyboardShortcut("n", modifiers: .command)
                 .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.md))
                 .overlay {
                     RoundedRectangle(cornerRadius: self.theme.metrics.corners.md)
                         .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-                        .foregroundStyle(self.theme.palette.secondaryText.opacity(self.isDropTargeted ? 0.7 : 0.2))
+                        .foregroundStyle(self.theme.look.secondaryText.opacity(self.isDropTargeted ? 0.7 : 0.2))
                         .allowsHitTesting(false)
                 }
+                // The accent shows only while a file is over it: the one moment the drop zone leads.
+                .fluidLeadGlow(cornerRadius: self.theme.metrics.corners.md, dash: [5, 4], isEmphasized: true, isOn: self.isDropTargeted)
                 .accessibilityLabel("Drop audio or video to transcribe, or choose a file")
                 .help(FileTranscriptionService.supportedFormatsDescription)
                 .onDrop(of: [.fileURL], isTargeted: self.$isDropTargeted) { providers in
@@ -420,22 +414,6 @@ struct FileTranscriptionView: View {
     private var transcriptHome: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-                HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
-                    MeetingDocumentTitle(title: "Transcripts")
-                    Text("\(self.fileHistoryStore.entries.count)")
-                        .font(self.theme.typography.badge)
-                        .foregroundStyle(self.theme.palette.secondaryText)
-                    Spacer()
-                    Button("Delete all", systemImage: "trash", role: .destructive) {
-                        self.showingDeleteAllConfirmation = true
-                    }
-                    .font(self.theme.typography.bodySmall)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .padding(self.theme.metrics.spacing.sm)
-                    .meetingHoverFeedback()
-                    .disabled(self.fileHistoryStore.entries.isEmpty)
-                }
                 self.fileSelectionCard
                 if let activity = self.conflictingActivity {
                     self.activityConflictCard(activity: activity)
@@ -449,22 +427,22 @@ struct FileTranscriptionView: View {
                 if let message = self.dropErrorMessage {
                     self.dropErrorCard(message: message)
                 }
-                HStack(spacing: self.theme.metrics.spacing.sm) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Search transcripts", text: self.$searchQuery)
-                        .textFieldStyle(.plain)
-                        .accessibilityLabel("Search filenames and transcript text")
-                    if !self.searchQuery.isEmpty {
-                        Button { self.searchQuery = "" } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                // Sits right above the list it searches.
+                FluidListHeader(
+                    searchText: self.$searchQuery,
+                    total: self.fileHistoryStore.entries.count,
+                    itemName: "transcript",
+                    itemsName: "transcripts",
+                    searchAccessibilityLabel: "Search filenames and transcript text",
+                    searchLeads: true
+                ) {
+                    if !self.fileHistoryStore.entries.isEmpty {
+                        Button("Delete all", systemImage: "trash", role: .destructive) {
+                            self.showingDeleteAllConfirmation = true
                         }
-                        .buttonStyle(.plain)
-                        .meetingHoverFeedback()
-                        .accessibilityLabel("Clear transcript search")
+                        .fluidGlassAction(tone: self.theme.palette.secondaryText, quiet: true)
                     }
                 }
-                .padding(self.theme.metrics.spacing.md)
-                .fluidDropdownSurface()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, FluidPageLayout.inset)
@@ -482,6 +460,7 @@ struct FileTranscriptionView: View {
                 onDelete: { self.pendingDeleteEntry = $0 }
             )
         }
+        .fluidPageColumn(.standard)
     }
 
     private func exportTranscript(_ entry: FileTranscriptionEntry, format: ExportFormat) {

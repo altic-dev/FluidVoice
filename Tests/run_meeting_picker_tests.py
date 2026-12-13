@@ -91,10 +91,10 @@ class MeetingFloatingCaptionsPanel: NSPanel {}
 '''
     swift += declaration(page, 'private func selectPreferredApplication(') + '\n'
     swift += declaration(page, 'private func applyPendingSourceChoiceRefresh()') + '\n'
-    # Exercise the complete source/microphone persistence path; retention and sheet dismissal
+    # Exercise the complete source/microphone persistence path; retention and editor state
     # are covered elsewhere and are unrelated to the source-write ordering regression.
     save = declaration(page, 'private func saveMeetingSettings()').split('        let previousRetentionPolicy')[0]
-    swift += save.replace('private func', 'func', 1) + '}\n}\n'
+    swift += save.replace('private func', 'func', 1) + 'return true\n}\n}\n'
     preferences = (ROOT / 'Sources/Fluid/Persistence/SettingsStore.swift').read_text()
     swift += '\n@MainActor final class ChoicePreferences {\nlet defaults: UserDefaults\ninit(_ defaults: UserDefaults) { self.defaults = defaults }\nenum Keys { static let meetingRecentApplication = "MeetingRecentApplication"; static let meetingRecordingDefaults = "MeetingRecordingDefaults" }\n'
     swift += declaration(preferences, 'var meetingRecentApplication:') + '\n' + declaration(preferences, 'var meetingRecordingDefaults:') + '\n}\n'
@@ -191,7 +191,7 @@ final class TargetServices { var meetingAutomaticTarget: MeetingAutoDetector.Res
         check(page.setupDraft.selectedMicrophoneID == "custom-mic" && page.setupDraft.title == "My custom title", "choice event preserves microphone and edited title")
         page.canRefreshSetupAfterBackupRestore = false
         settings.meetingRecentApplication = zoom; page.changed()
-        check(page.pendingSourceChoiceRefresh && page.setupDraft.selectedApplicationID == MeetingApplicationOption(identity: safari).id, "active capture or editing sheet defers app change")
+        check(page.pendingSourceChoiceRefresh && page.setupDraft.selectedApplicationID == MeetingApplicationOption(identity: safari).id, "active capture defers app change")
         settings.meetingRecentApplication = browser; page.changed()
         page.safe()
         check(!page.pendingSourceChoiceRefresh && page.setupDraft.selectedApplicationID == nil, "safe point uses latest pick and cannot substitute missing app")
@@ -233,7 +233,7 @@ final class TargetServices { var meetingAutomaticTarget: MeetingAutoDetector.Res
         check(page.pendingSourceChoiceRefresh, "busy page defers source refresh")
         page.safe()
         check(page.setupDraft.selectedApplicationID == page.applications[1].id, "deferred refresh keeps latest complete choice")
-        // Keep a sheet on Browser while another control selects Automatic. Saving its
+        // Keep the settings editor on Browser while another control selects Automatic. Saving its
         // microphone/language must not restore the stale Browser source.
         page.canRefreshSetupAfterBackupRestore = false
         page.setupDraft.applicationSelectionWasEdited = false
@@ -241,14 +241,14 @@ final class TargetServices { var meetingAutomaticTarget: MeetingAutoDetector.Res
         automaticDefaults.mode = .systemAudio
         automaticDefaults.applicationBundleIdentifier = nil; automaticDefaults.applicationDisplayName = nil
         settings.saveMeetingRecordingSource(automaticDefaults, recentApplication: nil)
-        let beforeSheetSave = sourceEvents.value
-        page.saveMeetingSettings()
-        check(settings.meetingRecordingDefaults.mode == .systemAudio && settings.meetingRecentApplication == nil, "unmodified sheet source cannot overwrite a newer Automatic choice")
-        check(sourceEvents.value == beforeSheetSave, "microphone and language save emits no source event")
-        check(settings.meetingRecordingDefaults.microphoneCaptureDeviceID == "custom-mic" && settings.meetingRecordingDefaults.languageCode == "fr", "sheet still saves the requested microphone and language")
+        let beforeSettingsSave = sourceEvents.value
+        check(page.saveMeetingSettings(), "settings save accepts the microphone and language")
+        check(settings.meetingRecordingDefaults.mode == .systemAudio && settings.meetingRecentApplication == nil, "unmodified source cannot overwrite a newer Automatic choice")
+        check(sourceEvents.value == beforeSettingsSave, "microphone and language save emits no source event")
+        check(settings.meetingRecordingDefaults.microphoneCaptureDeviceID == "custom-mic" && settings.meetingRecordingDefaults.languageCode == "fr", "settings save applies the requested microphone and language")
         page.setupDraft.applicationSelectionWasEdited = true
-        page.saveMeetingSettings()
-        check(settings.meetingRecordingDefaults.applicationBundleIdentifier == browser.bundleIdentifier && settings.meetingRecentApplication?.bundleIdentifier == browser.bundleIdentifier, "explicit sheet source edit wins as one complete choice")
+        check(page.saveMeetingSettings(), "settings save accepts the explicit source")
+        check(settings.meetingRecordingDefaults.applicationBundleIdentifier == browser.bundleIdentifier && settings.meetingRecentApplication?.bundleIdentifier == browser.bundleIdentifier, "explicit source edit wins as one complete choice")
         page.safe()
         subscription.cancel()
         settings.meetingRecordingDefaults = .init(); settings.meetingRecentApplication = nil

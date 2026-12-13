@@ -9,6 +9,9 @@ import Foundation
     }
 
     static func main() {
+        self.check(CommandFailurePresentation.summary(for: "Error: HTTP 400: {raw response}") == "The model provider returned an error", "Provider payloads start collapsed")
+        self.check(CommandFailurePresentation.summary(for: "Error: Network error: could not connect to API host.") == "Couldn’t reach the model provider", "Network failures have a plain summary")
+        self.check(CommandFailurePresentation.summary(for: "Command cancelled.") == nil, "Keep short local messages visible")
         self.draftsBelongToTheirSessions()
         self.nilAndRemovedSessionsAreEmpty()
         self.rapidSessionTurnoverRetainsOnlyExistingDrafts()

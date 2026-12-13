@@ -84,7 +84,7 @@ struct DictionaryAudioInspectionView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Recording \(index + 1)").font(self.theme.typography.caption)
                         Text(self.comparing ? "…" : self.scoreText(index))
-                            .font(self.theme.typography.bodyStrong).monospacedDigit()
+                            .font(self.theme.typography.bodyStrong).fluidMonospacedDigit()
                             .foregroundStyle(self.theme.palette.accent)
                     }
                 }
@@ -187,7 +187,7 @@ struct DictionaryAudioInspectionView: View {
             HStack {
                 Text("Recording \(index + 1)").font(self.theme.typography.bodyStrong)
                 Spacer()
-                Text(self.comparing ? "…" : self.scoreText(index)).monospacedDigit()
+                Text(self.comparing ? "…" : self.scoreText(index)).fluidMonospacedDigit()
                     .font(self.theme.typography.bodyStrong).foregroundStyle(self.theme.palette.accent)
             }
             if let audio = self.references[index] {
@@ -259,7 +259,7 @@ private struct DictionaryAudioCutView: View {
             HStack {
                 Text(self.title).font(self.theme.typography.bodyStrong)
                 Spacer()
-                Text(String(format: "%.2f s", self.audio.duration)).font(self.theme.typography.caption).monospacedDigit()
+                Text(String(format: "%.2f s", self.audio.duration)).font(self.theme.typography.caption).fluidMonospacedDigit()
             }
             Canvas { context, size in
                 let duration = max(0.08, self.audio.duration)
@@ -326,7 +326,7 @@ private struct DictionaryAudioCutView: View {
             Text(title).frame(width: 34, alignment: .leading)
             Slider(value: value, in: 0...max(0.08, self.audio.duration), step: 0.08)
                 .accessibilityLabel("\(self.title) \(title.lowercased())")
-            Text(String(format: "%.2f s", value.wrappedValue)).monospacedDigit().frame(width: 56, alignment: .trailing)
+            Text(String(format: "%.2f s", value.wrappedValue)).fluidMonospacedDigit().frame(width: 56, alignment: .trailing)
         }
         .font(self.theme.typography.caption)
     }

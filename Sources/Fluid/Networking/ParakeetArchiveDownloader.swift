@@ -37,7 +37,7 @@ nonisolated enum ParakeetArchiveDownloader {
             case .checksumMismatch: return "The downloaded voice model failed verification. Please try again."
             case .invalidArchive: return "The voice model archive contains invalid or unsafe files."
             case .incompleteModel: return "The voice model archive is incomplete."
-            case .targetExists: return "A different or incomplete voice model is already cached. Delete this model in Voice Engine settings, then download it again."
+            case .targetExists: return "A different or incomplete voice model is already cached. Delete this model in Speech & AI, then download it again."
             case let .cleanupFailed(url): return "Voice model temporary files could not be removed: \(url.path)"
             case .capacityUnavailable: return "Available disk space could not be checked. Your installed model was kept. Please try again."
             case .insufficientSpace: return "There is not enough free disk space to safely update this voice model. Free some space and try again. Your installed model was kept."

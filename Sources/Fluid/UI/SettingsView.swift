@@ -11,18 +11,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SettingsView: View {
-    private struct ShortcutRowContent {
-        let icon: String
-        let iconColor: Color
-        let title: String
-        let description: String
-    }
-
-    private struct SearchScrollRequest: Equatable {
-        let target: SettingsSearchTarget?
-        let id: Int
-    }
-
     @EnvironmentObject var appServices: AppServices
     private var asr: ASRService {
         self.appServices.asr
@@ -36,6 +24,7 @@ struct SettingsView: View {
     let selectedSection: SettingsSection
     let searchResults: [SettingsSearchResult]
     let searchScrollRequest: Int
+    let meetingSettingsEditor: () -> AnyView
     @ObservedObject var microphonePreferenceCoordinator: MicrophonePreferenceCoordinator
     @Binding var appear: Bool
     @Binding var visualizerNoiseThreshold: Double
@@ -54,7 +43,6 @@ struct SettingsView: View {
     @Binding var commandModeShortcutEnabled: Bool
     @Binding var rewriteShortcutEnabled: Bool
     @Binding var pasteLastTranscriptionShortcutEnabled: Bool
-    @Binding var hotkeyManagerInitialized: Bool
     @Binding var hotkeyMode: HotkeyActivationMode
     @Binding var enableStreamingPreview: Bool
     @Binding var copyToClipboard: Bool
@@ -182,7 +170,8 @@ struct SettingsView: View {
         } label: {
             Text(title).lineLimit(1)
         }
-        .fluidDropdownStyle()
+        .fluidDropdownStyle(fillsWidth: true)
+        .frame(width: Self.dictationStyleColumnWidth)
         .disabled(self.isRecordingAnyShortcut)
         .accessibilityLabel("Cleanup style for \(package.key.displayString)")
         .accessibilityValue(title)
@@ -210,1244 +199,14 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        let searchRequest = SearchScrollRequest(target: self.selectedSectionSearchResults.first?.target, id: self.searchScrollRequest)
-        FluidScrollView {
-            let standardSections = VStack(alignment: .leading, spacing: 32) {
-                if self.selectedSection == .fluidMeet {
-                    self.settingsSection {
-                        VStack(alignment: .leading, spacing: 14) {
-                            Label("FluidMeet Settings", systemImage: "person.2")
-                                .font(.fluidSystem(.headline))
-                                .foregroundStyle(.primary)
-                            self.settingsToggleRow(
-                                title: "Enable FluidMeet",
-                                description: "Record and transcribe meetings. Turning this off hides FluidMeet and stops meeting detection. Your saved meetings are kept.",
-                                footnote: self.appServices.hasActiveMeetingSessionActivity
-                                    ? "Finish the current meeting recording or processing before turning FluidMeet off." : nil,
-                                isOn: Binding(
-                                    get: { self.settings.fluidMeetEnabled },
-                                    set: { self.appServices.setFluidMeetEnabled($0) }
-                                )
-                            )
-                            .disabled(self.appServices.hasActiveMeetingSessionActivity)
-                        }
-                    }
-                    .settingsSearchTarget(.fluidMeet)
-                }
-
-                // App Settings Card
-                self.settingsSection {
-                    VStack(alignment: .leading, spacing: 14) {
-                        // Section header
-                        Label("App Settings", systemImage: "power")
-                            .font(.fluidSystem(.headline))
-                            .foregroundStyle(.primary)
-
-                        VStack(spacing: 16) {
-                            // Launch at startup
-                            self.settingsToggleRow(
-                                title: "Launch at startup",
-                                description: "Automatically start FluidVoice when you log in",
-                                footnote: self.settings.launchAtStartupStatusMessage,
-                                errorMessage: self.settings.launchAtStartupErrorMessage,
-                                isOn: self.launchAtStartupBinding
-                            )
-                            .settingsSearchTarget(.launchAtStartup)
-                            Divider().opacity(0.2)
-
-                            // Show window when launched at login
-                            self.settingsToggleRow(
-                                title: "Show window when launched at login",
-                                description: "When off, FluidVoice starts silently in the menu bar at login. Opening the app yourself always shows the window.",
-                                isOn: Binding(
-                                    get: { SettingsStore.shared.showMainWindowAtLoginLaunch },
-                                    set: { SettingsStore.shared.showMainWindowAtLoginLaunch = $0 }
-                                )
-                            )
-                            .settingsSearchTarget(.showWindowAtLogin)
-                            Divider().opacity(0.2)
-
-                            // Hide from Dock & App Switcher
-                            self.settingsToggleRow(
-                                title: "Hide from Dock & App Switcher",
-                                description: "Keep FluidVoice in the menu bar only (hides Dock icon and Cmd+Tab entry)",
-                                footnote: "Note: May require app restart to take effect.",
-                                isOn: Binding(
-                                    get: { SettingsStore.shared.hideFromDockAndAppSwitcher },
-                                    set: { SettingsStore.shared.hideFromDockAndAppSwitcher = $0 }
-                                )
-                            )
-                            .settingsSearchTarget(.dockVisibility)
-                            Divider().opacity(0.2)
-
-                            // Accent Color
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack(alignment: .center) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("Accent Color")
-                                            .font(self.theme.typography.bodyStrong)
-                                            .foregroundStyle(self.settingsTitleText)
-                                        Text("Pick a preset or a custom color.")
-                                            .font(self.theme.typography.bodySmall)
-                                            .foregroundStyle(self.settingsSecondaryText)
-                                    }
-
-                                    Spacer()
-
-                                    HStack(spacing: 10) {
-                                        ForEach(SettingsStore.AccentColorOption.allCases) { option in
-                                            let isSelected = self.settings.customAccentColorHex == nil && self.settings.accentColorOption == option
-                                            Button {
-                                                self.settings.accentColorOption = option
-                                            } label: {
-                                                Circle()
-                                                    .fill(Color(hex: option.hex) ?? .gray)
-                                                    .frame(width: 16, height: 16)
-                                                    .overlay(
-                                                        Circle()
-                                                            .stroke(
-                                                                isSelected ? self.theme.palette.accent : self.theme.palette.cardBorder.opacity(0.5),
-                                                                lineWidth: isSelected ? 2 : 1
-                                                            )
-                                                    )
-                                                    .padding(4)
-                                            }
-                                            .buttonStyle(.plain)
-                                            .accessibilityLabel(option.rawValue)
-                                            .help(option.rawValue)
-                                        }
-
-                                        let isCustom = self.settings.customAccentColorHex != nil
-                                        Button {
-                                            AccentColorPanelTarget.shared.open(with: self.settings.accentColor)
-                                        } label: {
-                                            Circle()
-                                                .fill(AngularGradient(
-                                                    colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red],
-                                                    center: .center
-                                                ))
-                                                .frame(width: 16, height: 16)
-                                                .overlay(
-                                                    Circle()
-                                                        .fill(self.settings.accentColor)
-                                                        .frame(width: 7, height: 7)
-                                                        .opacity(isCustom ? 1 : 0)
-                                                )
-                                                .overlay(
-                                                    Circle()
-                                                        .stroke(
-                                                            isCustom ? self.theme.palette.accent : self.theme.palette.cardBorder.opacity(0.5),
-                                                            lineWidth: isCustom ? 2 : 1
-                                                        )
-                                                )
-                                                .padding(4)
-                                        }
-                                        .buttonStyle(.plain)
-                                        .accessibilityLabel("Custom")
-                                        .help("Custom")
-                                    }
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 4)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .fill(self.theme.palette.contentBackground)
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                    .stroke(self.theme.palette.cardBorder.opacity(0.4), lineWidth: 1)
-                                            )
-                                    )
-                                }
-                            }
-                            .settingsSearchTarget(.accentColor)
-                        }
-                    }
-                }
-                .shownInSettingsSection(.general, selectedSection: self.selectedSection)
-
-                self.updateSettingsCard
-                    .shownInSettingsSection(.general, selectedSection: self.selectedSection)
-
-                if self.asr.micStatus != .authorized {
-                    // Only surface microphone permission when the user needs to act.
-                    self.settingsSection {
-                        VStack(alignment: .leading, spacing: 14) {
-                            Label("Microphone Permission", systemImage: "mic.fill")
-                                .font(.fluidSystem(.headline))
-                                .foregroundStyle(.primary)
-
-                            VStack(alignment: .leading, spacing: 12) {
-                                HStack(spacing: 10) {
-                                    Circle()
-                                        .fill(self.theme.palette.warning)
-                                        .frame(width: 8, height: 8)
-
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(
-                                            self.asr.micStatus == .denied
-                                                ? "Microphone access denied"
-                                                : "Microphone access not determined"
-                                        )
-                                        .font(self.theme.typography.bodyStrong)
-                                        .foregroundStyle(self.theme.palette.warning)
-
-                                        Text("Microphone access is required for voice recording")
-                                            .font(self.theme.typography.bodySmall)
-                                            .foregroundStyle(self.settingsSecondaryText)
-                                    }
-                                    Spacer()
-
-                                    if self.asr.micStatus == .notDetermined {
-                                        Button {
-                                            self.asr.requestMicAccess()
-                                        } label: {
-                                            Label("Grant Access", systemImage: "mic.fill")
-                                        }
-                                        .buttonStyle(.borderedProminent)
-                                        .tint(self.theme.palette.accent)
-                                        .controlSize(.regular)
-                                    } else if self.asr.micStatus == .denied {
-                                        Button {
-                                            self.asr.openSystemSettingsForMic()
-                                        } label: {
-                                            Label("Open Settings", systemImage: "gear")
-                                        }
-                                        .fluidOutlinedButton()
-                                        .controlSize(.regular)
-                                    }
-                                }
-
-                                self.instructionsBox(
-                                    title: "How to enable microphone access:",
-                                    steps: self.asr.micStatus == .notDetermined
-                                        ? ["Click **Grant Access** above", "Choose **Allow** in the system dialog"]
-                                        : [
-                                            "Click **Open Settings** above",
-                                            "Find **\(self.appDisplayName)** in the microphone list",
-                                            "Toggle **\(self.appDisplayName) ON** to allow access",
-                                        ]
-                                )
-                            }
-                        }
-                    }
-                    .settingsSearchTarget(.microphonePermission)
-                    .shownInSettingsSection(.dictation, selectedSection: self.selectedSection)
-                }
-
-                // Shortcuts and dictation behavior
-                self.settingsSection {
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack(spacing: 8) {
-                            Label(self.selectedSection == .shortcuts ? "Shortcuts" : "Dictation behavior", systemImage: self.selectedSection == .shortcuts ? "keyboard" : "mic")
-                                .font(.fluidSystem(.headline))
-                                .foregroundStyle(.primary)
-
-                            Spacer()
-
-                            if self.selectedSection == .shortcuts && self.accessibilityEnabled {
-                                if self.isRecordingAnyShortcut {
-                                    Text("Recording…")
-                                        .font(.fluidSystem(.caption).weight(.semibold))
-                                        .foregroundStyle(.orange)
-                                } else if !self.hotkeyManagerInitialized {
-                                    Text("Initializing…")
-                                        .font(.fluidSystem(.caption).weight(.semibold))
-                                        .foregroundStyle(self.settingsSecondaryText)
-                                }
-                            }
-                        }
-                        .settingsSearchTarget(self.selectedSection == .shortcuts ? .globalHotkey : .dictation)
-
-                        if self.accessibilityEnabled {
-                            VStack(alignment: .leading, spacing: 12) {
-                                if self.selectedSection == .shortcuts {
-                                    if self.isRecordingAnyShortcut {
-                                        HStack(spacing: 8) {
-                                            Image(systemName: "hand.point.up.left.fill")
-                                                .foregroundStyle(.orange)
-                                            Text("Press your new hotkey combination now…")
-                                                .font(.fluidSystem(.caption))
-                                                .foregroundStyle(.orange)
-                                        }
-                                    } else if !self.hotkeyManagerInitialized {
-                                        HStack(spacing: 8) {
-                                            ProgressView()
-                                                .controlSize(.small)
-                                                .fixedSize()
-                                            Text("Hotkey initializing…")
-                                                .font(.fluidSystem(.caption))
-                                                .foregroundStyle(self.settingsSecondaryText)
-                                        }
-                                    }
-
-                                    // MARK: - Shortcuts Section
-
-                                    VStack(alignment: .leading, spacing: 16) {
-                                        self.dictationShortcutPackages
-                                            .settingsSearchTarget(.primaryDictationShortcuts)
-                                        self.shortcutGroupDivider
-                                        self.shortcutGroup {
-                                            self.shortcutRow(
-                                                content: .init(
-                                                    icon: "terminal.fill",
-                                                    iconColor: .secondary,
-                                                    title: "Command Mode",
-                                                    description: "Execute voice commands"
-                                                ),
-                                                shortcut: self.commandModeShortcut,
-                                                isRecording: self.isRecording(.command),
-                                                isAnyRecordingActive: self.isRecordingAnyShortcut,
-                                                recordingMessage: self.isRecording(.command) ? self.shortcutRecordingMessage : nil,
-                                                isEnabled: self.$commandModeShortcutEnabled,
-                                                onChangePressed: {
-                                                    DebugLogger.shared.debug("Starting to record new command mode shortcut", source: "SettingsView")
-                                                    self.shortcutRecordingMessage = nil
-                                                    self.activeShortcutRecordingTarget = .command
-                                                },
-                                                onRemovePressed: {
-                                                    if self.activeShortcutRecordingTarget == .command {
-                                                        self.shortcutRecordingMessage = nil
-                                                        self.activeShortcutRecordingTarget = nil
-                                                    }
-                                                    self.commandModeShortcut = nil
-                                                    self.commandModeShortcutEnabled = false
-                                                }
-                                            )
-                                            .settingsSearchTarget(.commandModeShortcut)
-                                            self.shortcutGroupDivider
-
-                                            self.shortcutRow(
-                                                content: .init(
-                                                    icon: "pencil.and.outline",
-                                                    iconColor: .secondary,
-                                                    title: "Edit Mode",
-                                                    description: "Select text and speak how to edit, or generate new content"
-                                                ),
-                                                shortcut: self.rewriteShortcut,
-                                                isRecording: self.isRecording(.edit),
-                                                isAnyRecordingActive: self.isRecordingAnyShortcut,
-                                                recordingMessage: self.isRecording(.edit) ? self.shortcutRecordingMessage : nil,
-                                                isEnabled: self.$rewriteShortcutEnabled,
-                                                onChangePressed: {
-                                                    DebugLogger.shared.debug("Starting to record new write mode shortcut", source: "SettingsView")
-                                                    self.shortcutRecordingMessage = nil
-                                                    self.activeShortcutRecordingTarget = .edit
-                                                }
-                                            )
-                                            .settingsSearchTarget(.editModeShortcut)
-                                        }
-                                        self.shortcutGroupDivider
-                                        self.shortcutGroup {
-                                            self.shortcutRow(
-                                                content: .init(
-                                                    icon: "xmark.circle.fill",
-                                                    iconColor: .secondary,
-                                                    title: "Cancel Recording",
-                                                    description: "Stop without pasting; save to History when enabled"
-                                                ),
-                                                shortcut: self.cancelRecordingShortcut,
-                                                isRecording: self.isRecording(.cancel),
-                                                isAnyRecordingActive: self.isRecordingAnyShortcut,
-                                                recordingMessage: self.isRecording(.cancel) ? self.shortcutRecordingMessage : nil,
-                                                onChangePressed: {
-                                                    DebugLogger.shared.debug("Starting to record new cancel shortcut", source: "SettingsView")
-                                                    self.shortcutRecordingMessage = nil
-                                                    self.activeShortcutRecordingTarget = .cancel
-                                                },
-                                                onRemovePressed: { self.cancelRecordingShortcut = nil }
-                                            )
-                                            .settingsSearchTarget(.cancelRecordingShortcut)
-                                            self.shortcutGroupDivider
-
-                                            self.shortcutRow(
-                                                content: .init(
-                                                    icon: "arrow.down.doc",
-                                                    iconColor: .secondary,
-                                                    title: "Paste Last Transcription",
-                                                    description: "Re-insert your most recent transcription using your selected insertion method"
-                                                ),
-                                                shortcut: self.pasteLastTranscriptionShortcut,
-                                                isRecording: self.isRecording(.pasteLast),
-                                                isAnyRecordingActive: self.isRecordingAnyShortcut,
-                                                recordingMessage: self.isRecording(.pasteLast) ? self.shortcutRecordingMessage : nil,
-                                                isEnabled: self.$pasteLastTranscriptionShortcutEnabled,
-                                                onChangePressed: {
-                                                    DebugLogger.shared.debug("Starting to record new paste last transcription shortcut", source: "SettingsView")
-                                                    self.shortcutRecordingMessage = nil
-                                                    self.activeShortcutRecordingTarget = .pasteLast
-                                                },
-                                                onRemovePressed: {
-                                                    if self.activeShortcutRecordingTarget == .pasteLast {
-                                                        self.shortcutRecordingMessage = nil
-                                                        self.activeShortcutRecordingTarget = nil
-                                                    }
-                                                    self.pasteLastTranscriptionShortcut = nil
-                                                    self.pasteLastTranscriptionShortcutEnabled = false
-                                                }
-                                            )
-                                            .settingsSearchTarget(.pasteLastTranscriptionShortcut)
-                                            self.shortcutGroupDivider
-                                            self.shortcutRow(
-                                                content: .init(
-                                                    icon: "person.2.wave.2",
-                                                    iconColor: .secondary,
-                                                    title: "Start / Stop Meeting",
-                                                    description: self.settings.fluidMeetEnabled
-                                                        ? "Choose sources, press again to record, or stop an active meeting"
-                                                        : "Enable FluidMeet in FluidMeet Settings to use this shortcut"
-                                                ),
-                                                shortcut: self.settings.meetingRecordingHotkeyShortcut,
-                                                isRecording: self.isRecording(.meeting),
-                                                isAnyRecordingActive: self.isRecordingAnyShortcut,
-                                                recordingMessage: self.isRecording(.meeting) ? self.shortcutRecordingMessage : nil,
-                                                onChangePressed: {
-                                                    self.shortcutRecordingMessage = nil
-                                                    self.activeShortcutRecordingTarget = .meeting
-                                                },
-                                                onRemovePressed: {
-                                                    if self.activeShortcutRecordingTarget == .meeting {
-                                                        self.shortcutRecordingMessage = nil
-                                                        self.activeShortcutRecordingTarget = nil
-                                                    }
-                                                    self.settings.meetingRecordingHotkeyShortcut = nil
-                                                }
-                                            )
-                                            .settingsSearchTarget(.meetingRecordingShortcut)
-                                        }
-                                    }
-                                }
-                                if self.selectedSection == .dictation {
-                                    // MARK: - Options Section
-
-                                    VStack(spacing: 12) {
-                                        HStack(alignment: .center) {
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text("Activation Mode")
-                                                    .font(self.theme.typography.bodyStrong)
-                                                    .foregroundStyle(self.settingsTitleText)
-                                                Text(self.hotkeyMode.description)
-                                                    .font(self.theme.typography.bodySmall)
-                                                    .foregroundStyle(self.settingsSecondaryText)
-                                                    .fixedSize(horizontal: false, vertical: true)
-                                            }
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                                            FluidDropdownPicker("Activation mode", selectedTitle: self.hotkeyMode.displayName, selection: self.$hotkeyMode) {
-                                                ForEach(HotkeyActivationMode.allCases) { mode in
-                                                    Text(mode.displayName).tag(mode)
-                                                }
-                                            }
-                                            .fluidDropdownStyle()
-                                            .frame(width: 170, alignment: .trailing)
-                                        }
-                                        .onChange(of: self.hotkeyMode) { _, newValue in
-                                            SettingsStore.shared.hotkeyMode = newValue
-                                            self.hotkeyManager?.setHotkeyMode(newValue)
-                                        }
-                                        .settingsSearchTarget(.activationMode)
-                                        Divider().opacity(0.2)
-
-                                        HStack {
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text("Transcription Sounds")
-                                                    .font(self.theme.typography.bodyStrong)
-                                                    .foregroundStyle(self.settingsTitleText)
-                                                Text("Choose a recording sound. Paired sounds preview start and stop.")
-                                                    .fixedSize(horizontal: false, vertical: true)
-                                                    .font(self.theme.typography.bodySmall)
-                                                    .foregroundStyle(self.settingsSecondaryText)
-                                            }
-
-                                            Spacer()
-
-                                            FluidDropdownPicker("Transcription sound", selectedTitle: SettingsStore.shared.transcriptionStartSound.displayName, selection: Binding(
-                                                get: { SettingsStore.shared.transcriptionStartSound },
-                                                set: { newValue in
-                                                    SettingsStore.shared.transcriptionStartSound = newValue
-                                                    TranscriptionSoundPlayer.shared.playPreview(sound: newValue)
-                                                }
-                                            )) {
-                                                ForEach(SettingsStore.TranscriptionStartSound.allCases) { option in
-                                                    Text(option.displayName).tag(option)
-                                                }
-                                            }
-                                            .fluidDropdownStyle()
-                                            .frame(width: 170, alignment: .trailing)
-                                        }
-                                        .settingsSearchTarget(.transcriptionSounds)
-
-                                        if SettingsStore.shared.transcriptionStartSound != .none {
-                                            HStack {
-                                                VStack(alignment: .leading, spacing: 2) {
-                                                    Text("Volume")
-                                                        .font(self.theme.typography.bodyStrong)
-                                                        .foregroundStyle(self.settingsTitleText)
-                                                    Text("Adjust the recording sound cue volume.")
-                                                        .font(self.theme.typography.bodySmall)
-                                                        .foregroundStyle(self.settingsSecondaryText)
-                                                }
-
-                                                Spacer()
-
-                                                Slider(
-                                                    value: Binding(
-                                                        get: { Double(SettingsStore.shared.transcriptionSoundVolume) },
-                                                        set: { SettingsStore.shared.transcriptionSoundVolume = Float($0) }
-                                                    ),
-                                                    in: 0...1,
-                                                    step: 0.05
-                                                ) { editing in
-                                                    if !editing {
-                                                        TranscriptionSoundPlayer.shared.playPreviewAtVolume(
-                                                            SettingsStore.shared.transcriptionSoundVolume
-                                                        )
-                                                    }
-                                                }
-                                                .frame(width: 150)
-                                            }
-                                        }
-                                        Divider().opacity(0.2)
-
-                                        self.optionToggleRow(
-                                            title: "Hold Space to Mute",
-                                            description: "During dictation, hold Space to mute and release to resume. A quick tap types a space. Other Space shortcuts take priority.",
-                                            isOn: self.$settings.holdSpaceToMute
-                                        )
-                                        .settingsSearchTarget(.holdSpaceToMute)
-                                        Divider().opacity(0.2)
-
-                                        self.optionToggleRow(
-                                            title: "Copy to Clipboard",
-                                            description: "Automatically copy transcribed text to clipboard as a backup.",
-                                            isOn: self.$copyToClipboard
-                                        )
-                                        .onChange(of: self.copyToClipboard) { _, newValue in
-                                            SettingsStore.shared.copyTranscriptionToClipboard = newValue
-                                        }
-                                        .settingsSearchTarget(.copyToClipboard)
-                                        Divider().opacity(0.2)
-
-                                        HStack(alignment: .center) {
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text("Text Insertion Mode")
-                                                    .font(self.theme.typography.bodyStrong)
-                                                    .foregroundStyle(self.settingsTitleText)
-                                                Text(SettingsStore.shared.textInsertionMode.description)
-                                                    .font(self.theme.typography.bodySmall)
-                                                    .foregroundStyle(self.settingsSecondaryText)
-                                                    .fixedSize(horizontal: false, vertical: true)
-                                            }
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                                            FluidDropdownPicker("Text insertion", selectedTitle: SettingsStore.shared.textInsertionMode.displayName, selection: Binding(
-                                                get: { SettingsStore.shared.textInsertionMode },
-                                                set: { SettingsStore.shared.textInsertionMode = $0 }
-                                            )) {
-                                                ForEach(SettingsStore.TextInsertionMode.allCases) { mode in
-                                                    Text(mode.displayName).tag(mode)
-                                                }
-                                            }
-                                            .fluidDropdownStyle()
-                                            .fixedSize(horizontal: true, vertical: false)
-                                            .frame(minWidth: 170, alignment: .trailing)
-                                        }
-                                        .settingsSearchTarget(.textInsertionMode)
-                                        Divider().opacity(0.2)
-
-                                        self.spokenSendSettings
-                                            .settingsSearchTarget(.spokenSend)
-                                        Divider().opacity(0.2)
-
-                                        self.optionToggleRow(
-                                            title: "Save Transcription History",
-                                            description: "Save transcriptions for stats tracking. Disable for privacy.",
-                                            isOn: Binding(
-                                                get: { SettingsStore.shared.saveTranscriptionHistory },
-                                                set: {
-                                                    SettingsStore.shared.saveTranscriptionHistory = $0
-                                                    self.refreshAudioHistoryUsage()
-                                                }
-                                            )
-                                        )
-                                        .settingsSearchTarget(.transcriptionHistory)
-                                        Divider().opacity(0.2)
-
-                                        self.optionToggleRow(
-                                            title: "Save Audio With History",
-                                            description: "Store actual microphone audio locally with dictation history. Disabled by default.",
-                                            isOn: Binding(
-                                                get: { SettingsStore.shared.saveAudioWithTranscriptionHistory },
-                                                set: {
-                                                    SettingsStore.shared.saveAudioWithTranscriptionHistory = $0
-                                                    self.refreshAudioHistoryUsage()
-                                                }
-                                            )
-                                        )
-                                        .disabled(!SettingsStore.shared.saveTranscriptionHistory)
-                                        .settingsSearchTarget(.audioHistory)
-
-                                        if SettingsStore.shared.saveTranscriptionHistory,
-                                           SettingsStore.shared.saveAudioWithTranscriptionHistory
-                                        {
-                                            self.audioHistoryControls()
-                                                .padding(.top, 2)
-                                                .settingsSearchTarget(.audioStorage)
-                                            Divider().opacity(0.2)
-                                        } else {
-                                            Divider().opacity(0.2)
-                                        }
-
-                                        self.optionToggleRow(
-                                            title: "Weekends Don't Break Streak",
-                                            description: "Skip Saturday and Sunday when calculating usage streaks. Perfect for weekday-only users.",
-                                            isOn: Binding(
-                                                get: { SettingsStore.shared.weekendsDontBreakStreak },
-                                                set: { SettingsStore.shared.weekendsDontBreakStreak = $0 }
-                                            )
-                                        )
-                                        .settingsSearchTarget(.usageStreak)
-                                        Divider().opacity(0.2)
-
-                                        self.optionToggleRow(
-                                            title: "Skip Silent Recordings",
-                                            description: "Avoid transcription when a recording up to four seconds contains only clear silence. Disabled by default to preserve quiet speech.",
-                                            isOn: Binding(
-                                                get: { SettingsStore.shared.skipSilentRecordingsEnabled },
-                                                set: { SettingsStore.shared.skipSilentRecordingsEnabled = $0 }
-                                            )
-                                        )
-                                        .settingsSearchTarget(.skipSilentRecordings)
-                                        Divider().opacity(0.2)
-
-                                        self.optionToggleRow(
-                                            title: "Pause Media During Transcription",
-                                            description: "Automatically pause currently playing audio/video when transcription starts. Resumes only if FluidVoice paused it.",
-                                            isOn: Binding(
-                                                get: { SettingsStore.shared.pauseMediaDuringTranscription },
-                                                set: { SettingsStore.shared.pauseMediaDuringTranscription = $0 }
-                                            )
-                                        )
-                                        .settingsSearchTarget(.pauseMedia)
-                                        Divider().opacity(0.2)
-
-                                        DictionarySuggestionsSettingsRow()
-                                            .settingsSearchTarget(.dictionarySuggestions)
-                                        Divider().opacity(0.2)
-
-                                        self.optionToggleRow(
-                                            title: "Share Detailed Anonymous Analytics",
-                                            description: "Share anonymous daily feature, insertion performance, onboarding, and model metrics. " +
-                                                "When off, FluidVoice still records the anonymous daily activity signal and, in beta builds, daily ASR and Fluid Intelligence timing summaries. " +
-                                                "Never includes transcription text or prompts.",
-                                            isOn: self.detailedAnalyticsToggleBinding
-                                        )
-                                        .settingsSearchTarget(.analyticsPrivacy)
-
-                                        HStack {
-                                            Button("What we collect") {
-                                                self.showAnalyticsPrivacy = true
-                                            }
-                                            .buttonStyle(.link)
-
-                                            Spacer()
-                                        }
-                                        .padding(.top, 6)
-                                    }
-                                    .padding(12)
-                                }
-                            }
-                        } else {
-                            // Hotkey disabled - accessibility not enabled
-                            VStack(alignment: .leading, spacing: 12) {
-                                HStack(spacing: 10) {
-                                    Circle()
-                                        .fill(self.theme.palette.warning)
-                                        .frame(width: 8, height: 8)
-
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        HStack(spacing: 6) {
-                                            Image(systemName: "exclamationmark.triangle.fill")
-                                                .foregroundStyle(self.theme.palette.warning)
-                                            Text("Accessibility permissions required")
-                                                .font(self.theme.typography.bodyStrong)
-                                                .foregroundStyle(self.theme.palette.warning)
-                                        }
-                                        Text("Required for global hotkey functionality")
-                                            .font(self.theme.typography.bodySmall)
-                                            .foregroundStyle(self.settingsSecondaryText)
-                                    }
-                                    Spacer()
-
-                                    Button("Open Accessibility Settings") {
-                                        self.openAccessibilitySettings()
-                                    }
-                                    .buttonStyle(.borderedProminent)
-                                    .tint(self.theme.palette.accent)
-                                    .controlSize(.regular)
-                                }
-
-                                self.instructionsBox(
-                                    title: "Follow these steps to enable Accessibility:",
-                                    steps: [
-                                        "Click **Open Accessibility Settings** above",
-                                        "In the Accessibility window, click the **+ button**",
-                                        "Select **\(self.appDisplayName)**; use **Reveal in Finder** below if needed",
-                                        "Click **Open**, then toggle **\(self.appDisplayName) ON** in the list",
-                                    ],
-                                    warningStyle: true
-                                )
-
-                                HStack(spacing: 10) {
-                                    Button("Reveal in Finder") {
-                                        self.revealAppInFinder()
-                                    }
-                                    .fluidOutlinedButton()
-                                    .controlSize(.small)
-
-                                    Button("Open Applications") {
-                                        self.openApplicationsFolder()
-                                    }
-                                    .fluidOutlinedButton()
-                                    .controlSize(.small)
-                                }
-                            }
-                            .settingsSearchTarget(.accessibilityPermission)
-                        }
-                    }
-                }
-                .shownInSettingsSection(self.selectedSection == .shortcuts ? .shortcuts : .dictation, selectedSection: self.selectedSection)
-
-                // Notification Settings Card
-                self.settingsSection {
-                    VStack(alignment: .leading, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            self.optionToggleRow(
-                                title: "AI Enhancement Failures",
-                                description: "Notify when AI Enhancement fails and raw transcription is typed.",
-                                isOn: Binding(
-                                    get: { SettingsStore.shared.notifyAIProcessingFailures },
-                                    set: { SettingsStore.shared.notifyAIProcessingFailures = $0 }
-                                )
-                            )
-                            .settingsSearchTarget(.aiEnhancementFailures)
-
-                            Divider().opacity(0.2)
-
-                            self.optionToggleRow(
-                                title: "Microphone Changes",
-                                description: "Show an alert when FluidVoice changes or loses its microphone.",
-                                isOn: Binding(
-                                    get: { self.settings.showMicrophoneChangeAlerts },
-                                    set: { enabled in
-                                        self.settings.showMicrophoneChangeAlerts = enabled
-                                        if enabled == false {
-                                            MicrophoneChangeOverlayController.shared.hide()
-                                        }
-                                    }
-                                )
-                            )
-                            .settingsSearchTarget(.microphoneChanges)
-
-                            Divider().opacity(0.2)
-
-                            self.optionToggleRow(
-                                title: "Paste Check",
-                                description: "Show a card when FluidVoice can't confirm that pasted text landed.",
-                                isOn: Binding(
-                                    get: { self.settings.showPasteCheckAlerts },
-                                    set: { self.settings.showPasteCheckAlerts = $0 }
-                                )
-                            )
-                            .settingsSearchTarget(.pasteCheck)
-                        }
-                    }
-                }
-                .shownInSettingsSection(.notifications, selectedSection: self.selectedSection)
-
-                // Audio Devices Card
-                self.settingsSection {
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack {
-                            Label("Audio Devices", systemImage: "speaker.wave.2.fill")
-                                .font(.fluidSystem(.headline))
-                                .foregroundStyle(.primary)
-
-                            Spacer()
-
-                            Button {
-                                self.refreshDevices()
-                                // Update cached default device names on refresh
-                                let defaultInput = AudioDevice.getDefaultInputDevice()
-                                self.cachedDefaultInputUID = defaultInput?.uid ?? ""
-                                self.cachedDefaultOutputName = AudioDevice.getDefaultOutputDevice()?.name ?? ""
-                            } label: {
-                                Label("Refresh", systemImage: "arrow.clockwise")
-                            }
-                            .fluidOutlinedButton()
-                            .controlSize(.small)
-                        }
-
-                        VStack(alignment: .leading, spacing: 12) {
-                            self.microphonePrioritySection
-                                .settingsSearchTarget(.inputDevicePriority)
-                                .onChange(of: self.inputDevices) { _, newDevices in
-                                    let defaultInput = AudioDevice.getDefaultInputDevice()
-                                    self.cachedDefaultInputUID = defaultInput?.uid ?? ""
-                                    guard newDevices.isEmpty == false else { return }
-                                    if let selectedInput = self.appServices.microphonePreferenceCoordinator
-                                        .reconcileMicrophoneSelection(
-                                            availableInputs: newDevices,
-                                            defaultInputUID: self.cachedDefaultInputUID
-                                        )
-                                    {
-                                        self.selectedInputUID = selectedInput.uid
-                                    }
-                                }
-
-                            HStack {
-                                Text("Output Device")
-                                    .font(self.theme.typography.bodyStrong)
-                                    .foregroundStyle(self.settingsTitleText)
-                                Spacer()
-                                FluidDropdownPicker(
-                                    "Output device",
-                                    selectedTitle: self.outputDevices.first(where: { $0.uid == self.selectedOutputUID }).map { $0.name == self.cachedDefaultOutputName ? "\($0.name) (System Default)" : $0.name } ?? "Loading...",
-                                    selection: self.$selectedOutputUID
-                                ) {
-                                    // Handle empty state gracefully
-                                    if self.outputDevices.isEmpty {
-                                        Text("Loading...").tag("")
-                                    } else {
-                                        ForEach(self.outputDevices, id: \.uid) { dev in
-                                            // Add "(System Default)" tag using cached name to avoid CoreAudio calls during layout
-                                            let isSystemDefault = !self.cachedDefaultOutputName.isEmpty && dev.name == self.cachedDefaultOutputName
-                                            Text(isSystemDefault ? "\(dev.name) (System Default)" : dev.name).tag(dev.uid)
-                                        }
-                                    }
-                                }
-                                .fluidDropdownStyle()
-                                .frame(width: 240)
-                                .disabled(self.asr.isRunning) // Disable device changes during recording
-                                .onChange(of: self.selectedOutputUID) { oldUID, newUID in
-                                    guard !newUID.isEmpty else { return }
-
-                                    // Prevent device changes during active recording
-                                    if self.asr.isRunning {
-                                        DebugLogger.shared.warning("Cannot change output device during recording", source: "SettingsView")
-                                        // Revert to previous value
-                                        self.selectedOutputUID = oldUID
-                                        return
-                                    }
-
-                                    SettingsStore.shared.preferredOutputDeviceUID = newUID
-                                    _ = AudioDevice.setDefaultOutputDevice(uid: newUID)
-                                }
-                                // Sync selection when devices load or change
-                                .onChange(of: self.outputDevices) { _, newDevices in
-                                    // Update cached default device name when device list changes
-                                    self.cachedDefaultOutputName = AudioDevice.getDefaultOutputDevice()?.name ?? ""
-
-                                    if !newDevices.isEmpty {
-                                        let currentValid = newDevices.contains { $0.uid == self.selectedOutputUID }
-                                        if !currentValid {
-                                            if let prefUID = SettingsStore.shared.preferredOutputDeviceUID,
-                                               newDevices.contains(where: { $0.uid == prefUID })
-                                            {
-                                                self.selectedOutputUID = prefUID
-                                            } else if let defaultUID = AudioDevice.getDefaultOutputDevice()?.uid,
-                                                      newDevices.contains(where: { $0.uid == defaultUID })
-                                            {
-                                                self.selectedOutputUID = defaultUID
-                                            } else {
-                                                self.selectedOutputUID = newDevices.first?.uid ?? ""
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            .settingsSearchTarget(.outputDevice)
-
-                            self.microphoneQualityGuidance
-                        }
-                    }
-                }
-                .shownInSettingsSection(.audio, selectedSection: self.selectedSection)
-
-                // Overlay Settings Card
-                self.settingsSection {
-                    VStack(alignment: .leading, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            if self.settings.overlayPosition == .bottom {
-                                self.overlayMaterialSettings
-                                Divider().padding(.vertical, 8)
-                            }
-
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(self.settings.overlayPosition == .bottom ? "Dictation Overlay Size" : "Notch Style")
-                                        .font(self.theme.typography.bodyStrong)
-                                        .foregroundStyle(self.settingsTitleText)
-                                    Text(
-                                        self.settings.overlayPosition == .bottom
-                                            ? "How large the recording indicator appears"
-                                            : "Choose the regular notch or the compact layout"
-                                    )
-                                    .font(self.theme.typography.bodySmall)
-                                    .foregroundStyle(self.settingsSecondaryText)
-                                }
-
-                                Spacer()
-
-                                if self.settings.overlayPosition == .bottom {
-                                    FluidDropdownPicker("Overlay size", selectedTitle: self.settings.overlaySize.displayName, selection: self.$settings.overlaySize) {
-                                        ForEach(SettingsStore.OverlaySize.allCases, id: \.self) { size in
-                                            Text(size.displayName).tag(size)
-                                        }
-                                    }
-                                    .fluidDropdownStyle()
-                                    .frame(width: 170, alignment: .trailing)
-                                } else {
-                                    FluidDropdownPicker(
-                                        "Notch presentation",
-                                        selectedTitle: self.settings.notchPresentationMode.displayName,
-                                        selection: self.$settings.notchPresentationMode
-                                    ) {
-                                        ForEach(SettingsStore.NotchPresentationMode.allCases, id: \.self) { mode in
-                                            Text(mode.displayName).tag(mode)
-                                        }
-                                    }
-                                    .fluidDropdownStyle()
-                                    .frame(width: 170, alignment: .trailing)
-                                }
-                            }
-                            .settingsSearchTarget(.overlayStyle)
-
-                            Divider().padding(.vertical, 4)
-
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Meeting Overlay")
-                                        .font(self.theme.typography.bodyStrong)
-                                        .foregroundStyle(self.settingsTitleText)
-                                    Text("Choose the display used when your next meeting starts")
-                                        .font(self.theme.typography.bodySmall)
-                                        .foregroundStyle(self.settingsSecondaryText)
-                                }
-
-                                Spacer()
-
-                                Picker("", selection: self.$settings.meetingOverlayPreference) {
-                                    ForEach(MeetingOverlayPreference.allCases, id: \.self) { preference in
-                                        Text(preference == .pill ? "Pill" : "Captions").tag(preference)
-                                    }
-                                }
-                                .pickerStyle(.menu)
-                                .frame(width: 170, alignment: .trailing)
-                            }
-
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Live Preview")
-                                        .font(self.theme.typography.bodyStrong)
-                                        .foregroundStyle(self.settingsTitleText)
-                                    Text("Show transcription text in the overlay while you speak")
-                                        .font(self.theme.typography.bodySmall)
-                                        .foregroundStyle(self.settingsSecondaryText)
-                                }
-
-                                Spacer()
-
-                                Toggle("", isOn: self.$enableStreamingPreview)
-                                    .fluidSwitch()
-                                    .labelsHidden()
-                                    .onChange(of: self.enableStreamingPreview) { _, newValue in
-                                        SettingsStore.shared.enableStreamingPreview = newValue
-                                    }
-                            }
-                            .settingsSearchTarget(.livePreview)
-
-                            // Bottom overlay specific settings (only show when bottom is selected)
-                            if self.settings.overlayPosition == .bottom {
-                                Divider().padding(.vertical, 4)
-
-                                // Bottom Offset
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("Bottom Offset")
-                                            .font(self.theme.typography.bodyStrong)
-                                            .foregroundStyle(self.settingsTitleText)
-                                        Text("Distance from bottom of screen")
-                                            .font(self.theme.typography.bodySmall)
-                                            .foregroundStyle(self.settingsSecondaryText)
-                                    }
-
-                                    Spacer()
-
-                                    HStack(spacing: 6) {
-                                        Slider(value: self.$settings.overlayBottomOffset, in: 20...500)
-                                            .frame(width: 110)
-                                            .controlSize(.small)
-
-                                        Text("\(Int(self.settings.overlayBottomOffset)) px")
-                                            .font(.fluidSystem(.caption, design: .monospaced))
-                                            .foregroundStyle(self.settingsSecondaryText)
-                                            .frame(width: 54, alignment: .trailing)
-                                    }
-                                    .frame(width: 170, alignment: .trailing)
-                                }
-                                .settingsSearchTarget(.bottomOffset)
-                            }
-
-                            Divider().padding(.vertical, 12)
-                            Text("Behavior & placement")
-                                .font(self.theme.typography.bodyStrong)
-                                .padding(.bottom, 4)
-
-                            // Overlay Position
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Overlay Position")
-                                        .font(self.theme.typography.bodyStrong)
-                                        .foregroundStyle(self.settingsTitleText)
-                                    Text("Where the recording indicator appears on screen")
-                                        .font(self.theme.typography.bodySmall)
-                                        .foregroundStyle(self.settingsSecondaryText)
-                                }
-
-                                Spacer()
-
-                                FluidDropdownPicker("Overlay position", selectedTitle: self.settings.overlayPosition.displayName, selection: self.$settings.overlayPosition) {
-                                    ForEach(SettingsStore.OverlayPosition.allCases, id: \.self) { position in
-                                        Text(position.displayName).tag(position)
-                                    }
-                                }
-                                .fluidDropdownStyle()
-                                .frame(width: 170, alignment: .trailing)
-                            }
-                            .settingsSearchTarget(.overlayPosition)
-
-                            Divider().padding(.vertical, 8)
-
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Sensitivity")
-                                        .font(self.theme.typography.bodyStrong)
-                                        .foregroundStyle(self.settingsTitleText)
-                                    Text("Control how sensitive the audio visualizer is to sound input")
-                                        .font(self.theme.typography.bodySmall)
-                                        .foregroundStyle(self.settingsSecondaryText)
-                                }
-
-                                Spacer()
-
-                                Button("Reset") {
-                                    self.visualizerNoiseThreshold = 0.4
-                                    SettingsStore.shared.visualizerNoiseThreshold = self.visualizerNoiseThreshold
-                                }
-                                .fluidOutlinedButton()
-                                .controlSize(.small)
-                            }
-                            .settingsSearchTarget(.overlaySensitivity)
-
-                            HStack(spacing: 10) {
-                                Text("More")
-                                    .font(.fluidSystem(.caption))
-                                    .foregroundStyle(self.settingsSecondaryText)
-                                    .frame(width: 36, alignment: .trailing)
-
-                                Slider(value: self.$visualizerNoiseThreshold, in: 0.01...0.8, step: 0.01)
-                                    .controlSize(.regular)
-
-                                Text("Less")
-                                    .font(.fluidSystem(.caption))
-                                    .foregroundStyle(self.settingsSecondaryText)
-                                    .frame(width: 36, alignment: .leading)
-
-                                Text(String(format: "%.2f", self.visualizerNoiseThreshold))
-                                    .font(.fluidSystem(.caption, design: .monospaced))
-                                    .foregroundStyle(self.settingsTertiaryText)
-                                    .frame(width: 36)
-                            }
-
-                            Divider().padding(.vertical, 8)
-
-                            VStack(alignment: .leading, spacing: 10) {
-                                HStack(alignment: .top) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("Transcription Preview Length")
-                                            .font(self.theme.typography.bodyStrong)
-                                            .foregroundStyle(self.settingsTitleText)
-                                        Text("How many recent characters appear in the notch/pill preview")
-                                            .font(self.theme.typography.bodySmall)
-                                            .foregroundStyle(self.settingsSecondaryText)
-                                    }
-
-                                    Spacer()
-
-                                    Text("\(self.settings.transcriptionPreviewCharLimit) chars")
-                                        .font(.fluidSystem(.caption, design: .monospaced))
-                                        .foregroundStyle(self.settingsSecondaryText)
-                                }
-
-                                HStack(spacing: 10) {
-                                    Text("Less")
-                                        .font(.fluidSystem(.caption))
-                                        .foregroundStyle(self.settingsSecondaryText)
-                                        .frame(width: 36, alignment: .trailing)
-
-                                    Slider(
-                                        value: Binding(
-                                            get: { Double(self.settings.transcriptionPreviewCharLimit) },
-                                            set: { self.settings.transcriptionPreviewCharLimit = Int($0.rounded()) }
-                                        ),
-                                        in: Double(SettingsStore.transcriptionPreviewCharLimitRange.lowerBound)...Double(SettingsStore.transcriptionPreviewCharLimitRange.upperBound),
-                                        step: Double(SettingsStore.transcriptionPreviewCharLimitStep)
-                                    )
-                                    .controlSize(.regular)
-
-                                    Text("More")
-                                        .font(.fluidSystem(.caption))
-                                        .foregroundStyle(self.settingsSecondaryText)
-                                        .frame(width: 36, alignment: .leading)
-                                }
-                            }
-                            .settingsSearchTarget(.transcriptionPreviewLength)
-
-                            Divider().padding(.vertical, 4)
-
-                            if self.asr.isRunning {
-                                Text("Settings are disabled during active recording")
-                                    .font(.fluidSystem(.caption))
-                                    .foregroundStyle(self.settingsSecondaryText)
-                                    .italic()
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.top, 4)
-                            }
-                        }
-                    }
-                }
-                .shownInSettingsSection(.overlay, selectedSection: self.selectedSection)
-
-                // Backup & Restore Card
-                self.settingsSection {
-                    self.backupUtilityRow()
-                }
-                .settingsSearchTarget(.backupAndRestore)
-                .shownInSettingsSection(.dataAndDiagnostics, selectedSection: self.selectedSection)
-
-                // Debug Settings Card
-                self.settingsSection {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Label("Debug Settings", systemImage: "ladybug.fill")
-                            .font(.fluidSystem(.headline))
-                            .foregroundStyle(.primary)
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            self.settingsToggleRow(
-                                title: "Show Debug Logs in App",
-                                description: "File logs are always collected for diagnostics.",
-                                isOn: Binding(
-                                    get: { SettingsStore.shared.enableDebugLogs },
-                                    set: { SettingsStore.shared.enableDebugLogs = $0 }
-                                )
-                            )
-
-                            Divider().padding(.vertical, 8)
-
-                            Button {
-                                let url = FileLogger.shared.currentLogFileURL()
-                                if FileManager.default.fileExists(atPath: url.path) {
-                                    NSWorkspace.shared.activateFileViewerSelecting([url])
-                                } else {
-                                    DebugLogger.shared.info("Log file not found at \(url.path)", source: "SettingsView")
-                                }
-                            } label: {
-                                Label("Reveal Log File", systemImage: "doc.richtext")
-                            }
-                            .fluidOutlinedButton()
-                            .controlSize(.regular)
-
-                            Text("The debug log contains detailed information about app operations and can help with troubleshooting.")
-                                .font(self.theme.typography.bodySmall)
-                                .foregroundStyle(self.settingsSecondaryText)
-                            Text("Crash diagnostics are written to Library/Logs/Fluid/Fluid.log by default.")
-                                .font(self.theme.typography.bodySmall)
-                                .foregroundStyle(self.settingsSecondaryText)
-                        }
-                    }
-                }
-                .settingsSearchTarget(.debugLogs)
-                .shownInSettingsSection(.dataAndDiagnostics, selectedSection: self.selectedSection)
-
-                self.settingsSection {
-                    VStack(alignment: .leading, spacing: 14) {
-                        self.returnToStartingFieldToggle
-
-                        Divider().padding(.vertical, 4)
-
-                        DictionaryMatcherExperimentSettings()
-                            .disabled(self.asr.isRunningOrStarting)
-                            .settingsSearchTarget(.dictionaryMatcherExperiments)
-
-                        Divider().padding(.vertical, 4)
-
-                        self.settingsToggleRow(
-                            title: "Faster Long Dictation",
-                            description: "For long recordings, reuse completed live windows and process only the remaining tail when you stop.",
-                            footnote: "Parakeet only. Falls back to normal transcription if reuse is unavailable or fails.",
-                            isOn: Binding(
-                                get: { SettingsStore.shared.experimentalParakeetUnifiedFinalEnabled },
-                                set: { SettingsStore.shared.experimentalParakeetUnifiedFinalEnabled = $0 }
-                            )
-                        )
-
-                        Divider().padding(.vertical, 4)
-
-                        self.overlayClosingAnimationSetting
-
-                        Divider().padding(.vertical, 4)
-
-                        self.settingsToggleRow(
-                            title: "Show Performance in History",
-                            description: "Display transcription time, cleanup time, and Fluid Intelligence speed.",
-                            isOn: Binding(
-                                get: { SettingsStore.shared.showHistoryPerformanceMetrics },
-                                set: { SettingsStore.shared.showHistoryPerformanceMetrics = $0 }
-                            )
-                        )
-                        .settingsSearchTarget(.historyPerformance)
-                    }
-                }
-                .settingsSearchTarget(.fasterLongDictation)
-                .shownInSettingsSection(.experimental, selectedSection: self.selectedSection)
-
-                if PrivateAIProviderFeature.shared.isAvailable {
-                    self.settingsSection {
-                        VStack(alignment: .leading, spacing: 16) {
-                            Label("Fluid Intelligence", systemImage: "sparkles")
-                                .font(.fluidSystem(.headline))
-                            DictationScreenContextSettings(settings: self.settings, isBusy: self.asr.isRunningOrStarting)
-                        }
-                    }
-                    .settingsSearchTarget(.dictationScreenContext)
-                    .shownInSettingsSection(.experimental, selectedSection: self.selectedSection)
-                }
+        Group {
+            if self.selectedSection == .fluidMeet {
+                self.fluidMeetPage
+            } else {
+                self.settingsScrollView
             }
-
-            Group {
-                if self.selectedSection == .dictationFormatting {
-                    self.dictationFormattingSections
-                } else {
-                    standardSections
-                }
-            }
-            .fluidPageContent()
-            .settingsSearchTarget(self.selectedSection.searchTarget)
-            .environment(\.settingsSearchPresentation, self.settingsSearchPresentation)
         }
         .id(self.selectedSection)
-        .onChange(of: searchRequest, initial: true) { _, request in
-            self.searchScrollCoordinator.requestScroll(to: request.target, requestID: request.id)
-        }
         .sheet(isPresented: self.$showAnalyticsPrivacy) {
             AnalyticsPrivacyView()
                 .frame(minWidth: 520, minHeight: 520)
@@ -1477,92 +236,460 @@ struct SettingsView: View {
         }
     }
 
-    private var dictationFormattingSections: some View {
-        VStack(alignment: .leading, spacing: 32) {
-            self.settingsSection {
-                VStack(alignment: .leading, spacing: 14) {
-                    Label("Text Formatting", systemImage: "textformat")
-                        .font(.fluidSystem(.headline))
-                        .foregroundStyle(.primary)
+    private var fluidMeetPage: some View {
+        VStack(spacing: 0) {
+            self.fluidMeetEnableCard
+                .padding([.horizontal, .top], FluidPageLayout.inset)
+                .padding(.bottom, self.theme.metrics.spacing.sm)
+                .frame(maxWidth: FluidPageLayout.Width.form.maximum)
+                .frame(maxWidth: .infinity)
+                .padding(.trailing, SettingsPersistentScroller.gutterWidth)
 
-                    VStack(spacing: 16) {
-                        self.settingsToggleRow(
-                            title: "Lowercase First Letter",
-                            description: "Start each transcription with a lowercase letter.",
-                            isOn: Binding(
-                                get: { self.settings.gaavLowercaseFirstLetterEnabled },
-                                set: { self.settings.gaavLowercaseFirstLetterEnabled = $0 }
-                            )
-                        )
-                        Divider().opacity(0.2)
-
-                        self.settingsToggleRow(
-                            title: "Remove Trailing Period",
-                            description: "Drop a final period from transcriptions.",
-                            isOn: Binding(
-                                get: { self.settings.gaavRemoveTrailingPeriodEnabled },
-                                set: { self.settings.gaavRemoveTrailingPeriodEnabled = $0 }
-                            )
-                        )
-                        Divider().opacity(0.2)
-
-                        self.settingsToggleRow(
-                            title: "Slash Commands & @ Formatting",
-                            description: "Convert spoken slash commands and supported @ mentions into symbols.",
-                            isOn: Binding(
-                                get: { self.settings.literalDictationFormattingEnabled },
-                                set: { self.settings.literalDictationFormattingEnabled = $0 }
-                            )
-                        )
-                        Divider().opacity(0.2)
-
-                        self.settingsToggleRow(
-                            title: "Space Between Dictations",
-                            description: "Add spacing when consecutive dictations are joined.",
-                            isOn: Binding(
-                                get: { self.settings.continuousDictationSpacingEnabled },
-                                set: { self.settings.continuousDictationSpacingEnabled = $0 }
-                            )
-                        )
-                        Divider().opacity(0.2)
-
-                        self.settingsToggleRow(
-                            title: "Smart Capitalization",
-                            description: "Use text before the cursor to choose uppercase or lowercase.",
-                            isOn: Binding(
-                                get: { self.settings.contextAwareCapitalizationEnabled },
-                                set: { self.settings.contextAwareCapitalizationEnabled = $0 }
-                            )
-                        )
-                    }
+            if self.settings.fluidMeetEnabled {
+                SettingsPersistentScrollView(
+                    theme: self.theme,
+                    colorScheme: self.colorScheme,
+                    searchScrollCoordinator: self.searchScrollCoordinator,
+                    searchScrollTarget: self.selectedSectionSearchResults.first?.target == .meetingIntegrations ? .meetingIntegrations : nil,
+                    searchScrollRequest: self.searchScrollRequest
+                ) {
+                    self.meetingSettingsEditor()
+                        .fluidPageContent(width: .form)
+                        .environment(\.settingsSearchPresentation, self.settingsSearchPresentation)
                 }
+            } else {
+                Spacer(minLength: 0)
             }
-            .settingsSearchTarget(.textFormatting)
-
-            CustomDictionaryView(formattingOnly: true, revealTarget: .constant(nil))
-                .settingsSearchTarget(.spokenFormatting)
-            self.settingsSection {
-                VStack(alignment: .leading, spacing: 14) {
-                    self.settingsToggleRow(
-                        title: "Remove Filler Words",
-                        description: "Remove filler sounds like ‘um’, ‘uh’, and ‘er’ from transcriptions.",
-                        isOn: Binding(
-                            get: { self.settings.removeFillerWordsEnabled },
-                            set: { self.settings.removeFillerWordsEnabled = $0 }
-                        )
-                    )
-                    if self.settings.removeFillerWordsEnabled {
-                        FillerWordsEditor()
-                    }
-                }
-            }
-            .settingsSearchTarget(.fillerWords)
         }
     }
 
-    private func settingsSection<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        content()
-            .frame(maxWidth: .infinity, alignment: .leading)
+    private var fluidMeetEnableCard: some View {
+        FluidSettingsGroup {
+            self.switchRow(
+                title: "Enable FluidMeet",
+                description: "Record and transcribe meetings. Turning this off hides FluidMeet and stops meeting detection. Your saved meetings are kept.",
+                footnote: self.appServices.hasActiveMeetingSessionActivity
+                    ? "Finish the current meeting recording or processing before turning FluidMeet off." : nil,
+                isOn: Binding(
+                    get: { self.settings.fluidMeetEnabled },
+                    set: { self.appServices.setFluidMeetEnabled($0) }
+                )
+            )
+            .disabled(self.appServices.hasActiveMeetingSessionActivity)
+        }
+        .settingsSearchTarget(.fluidMeet)
+        .environment(\.settingsSearchPresentation, self.settingsSearchPresentation)
+    }
+
+    private var settingsScrollView: some View {
+        SettingsPersistentScrollView(
+            theme: self.theme,
+            colorScheme: self.colorScheme,
+            searchScrollCoordinator: self.searchScrollCoordinator,
+            searchScrollTarget: self.selectedSectionSearchResults.first?.target,
+            searchScrollRequest: self.searchScrollRequest
+        ) {
+            VStack(spacing: 16) {
+                self.generalPage
+                    .shownInSettingsSection(.general, selectedSection: self.selectedSection)
+
+                // Shortcuts needs Accessibility; without it the page shows how to turn it on.
+                if self.selectedSection == .shortcuts {
+                    if self.accessibilityEnabled {
+                        self.shortcutsPage
+                    } else {
+                        self.accessibilityAccessGroup
+                            .settingsSearchTarget(.globalHotkey)
+                            .shownInSettingsSection(.shortcuts, selectedSection: self.selectedSection)
+                    }
+                }
+
+                self.dictationPage
+                    .shownInSettingsSection(.dictation, selectedSection: self.selectedSection)
+
+                if self.selectedSection == .dictationFormatting {
+                    self.formattingPage
+                }
+
+                // The page title already says these are notifications, so the group has no title.
+                FluidSettingsGroup {
+                    self.switchRow(
+                        title: "AI Enhancement Failures",
+                        description: "Notify when AI Enhancement fails and raw transcription is typed.",
+                        isOn: Binding(
+                            get: { SettingsStore.shared.notifyAIProcessingFailures },
+                            set: { SettingsStore.shared.notifyAIProcessingFailures = $0 }
+                        )
+                    )
+                    .settingsSearchTarget(.aiEnhancementFailures)
+
+                    self.switchRow(
+                        title: "Microphone Changes",
+                        description: "Show an alert when FluidVoice changes or loses its microphone.",
+                        isOn: Binding(
+                            get: { self.settings.showMicrophoneChangeAlerts },
+                            set: { enabled in
+                                self.settings.showMicrophoneChangeAlerts = enabled
+                                if enabled == false {
+                                    MicrophoneChangeOverlayController.shared.hide()
+                                }
+                            }
+                        )
+                    )
+                    .settingsSearchTarget(.microphoneChanges)
+
+                    self.switchRow(
+                        title: "Paste Check",
+                        description: "Show a card when FluidVoice can't confirm that pasted text landed.",
+                        isOn: Binding(
+                            get: { self.settings.showPasteCheckAlerts },
+                            set: { self.settings.showPasteCheckAlerts = $0 }
+                        )
+                    )
+                    .settingsSearchTarget(.pasteCheck)
+                }
+                .shownInSettingsSection(.notifications, selectedSection: self.selectedSection)
+
+                // Audio devices: the microphone order FluidVoice tries, and where sound plays.
+                VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+                    FluidSettingsGroup(
+                        title: "Microphones",
+                        hint: "Tried from top to bottom",
+                        footnote: "Drag to reorder; unavailable devices keep their place. This order applies only to FluidVoice and does not change your macOS input."
+                    ) {
+                        self.microphonePriorityRows
+                        if self.selectedInputDevice?.isBluetooth == true {
+                            FluidSettingsBlock {
+                                Label(
+                                    "Bluetooth microphone mode can reduce headphone playback quality. Prefer a wired, USB, or display microphone when available.",
+                                    systemImage: "exclamationmark.triangle"
+                                )
+                                .fluidText(.body)
+                                .foregroundStyle(self.theme.look.text)
+                                .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        FluidSettingsBlock {
+                            HStack(spacing: self.theme.metrics.spacing.sm) {
+                                Button("Refresh") {
+                                    self.refreshDevices()
+                                    // Update cached default device names on refresh
+                                    let defaultInput = AudioDevice.getDefaultInputDevice()
+                                    self.cachedDefaultInputUID = defaultInput?.uid ?? ""
+                                    self.cachedDefaultOutputName = AudioDevice.getDefaultOutputDevice()?.name ?? ""
+                                }
+                                .fluidAction()
+                                if self.settings.suppressedMicrophoneUIDs.isEmpty == false {
+                                    Button("Restore Removed") {
+                                        self.settings.restoreRemovedMicrophones(with: self.inputDevices)
+                                        self.refreshActiveInputSelection()
+                                    }
+                                    .fluidAction()
+                                    .disabled(self.isMicrophonePriorityEditingDisabled)
+                                }
+                            }
+                        }
+                    }
+                    .settingsSearchTarget(.inputDevicePriority)
+                    .onChange(of: self.inputDevices) { _, newDevices in
+                        let defaultInput = AudioDevice.getDefaultInputDevice()
+                        self.cachedDefaultInputUID = defaultInput?.uid ?? ""
+                        guard newDevices.isEmpty == false else { return }
+                        if let selectedInput = self.appServices.microphonePreferenceCoordinator
+                            .reconcileMicrophoneSelection(
+                                availableInputs: newDevices,
+                                defaultInputUID: self.cachedDefaultInputUID
+                            )
+                        {
+                            self.selectedInputUID = selectedInput.uid
+                        }
+                    }
+
+                    FluidSettingsGroup(title: "Output") {
+                        FluidSettingsRow(title: "Output Device") {
+                            FluidDropdownPicker(
+                                "Output device",
+                                selectedTitle: self.outputDevices.first(where: { $0.uid == self.selectedOutputUID }).map { $0.name == self.cachedDefaultOutputName ? "\($0.name) (System Default)" : $0.name } ?? "Loading...",
+                                selection: self.$selectedOutputUID
+                            ) {
+                                // Handle empty state gracefully
+                                if self.outputDevices.isEmpty {
+                                    Text("Loading...").tag("")
+                                } else {
+                                    ForEach(self.outputDevices, id: \.uid) { dev in
+                                        // Add "(System Default)" tag using cached name to avoid CoreAudio calls during layout
+                                        let isSystemDefault = !self.cachedDefaultOutputName.isEmpty && dev.name == self.cachedDefaultOutputName
+                                        Text(isSystemDefault ? "\(dev.name) (System Default)" : dev.name).tag(dev.uid)
+                                    }
+                                }
+                            }
+                            .fluidDropdownStyle()
+                            .frame(width: 240)
+                            .disabled(self.asr.isRunning) // Disable device changes during recording
+                            .onChange(of: self.selectedOutputUID) { oldUID, newUID in
+                                guard !newUID.isEmpty else { return }
+
+                                // Prevent device changes during active recording
+                                if self.asr.isRunning {
+                                    DebugLogger.shared.warning("Cannot change output device during recording", source: "SettingsView")
+                                    // Revert to previous value
+                                    self.selectedOutputUID = oldUID
+                                    return
+                                }
+
+                                SettingsStore.shared.preferredOutputDeviceUID = newUID
+                                _ = AudioDevice.setDefaultOutputDevice(uid: newUID)
+                            }
+                            // Sync selection when devices load or change
+                            .onChange(of: self.outputDevices) { _, newDevices in
+                                // Update cached default device name when device list changes
+                                self.cachedDefaultOutputName = AudioDevice.getDefaultOutputDevice()?.name ?? ""
+
+                                if !newDevices.isEmpty {
+                                    let currentValid = newDevices.contains { $0.uid == self.selectedOutputUID }
+                                    if !currentValid {
+                                        if let prefUID = SettingsStore.shared.preferredOutputDeviceUID,
+                                           newDevices.contains(where: { $0.uid == prefUID })
+                                        {
+                                            self.selectedOutputUID = prefUID
+                                        } else if let defaultUID = AudioDevice.getDefaultOutputDevice()?.uid,
+                                                  newDevices.contains(where: { $0.uid == defaultUID })
+                                        {
+                                            self.selectedOutputUID = defaultUID
+                                        } else {
+                                            self.selectedOutputUID = newDevices.first?.uid ?? ""
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .settingsSearchTarget(.outputDevice)
+                    }
+                }
+                .shownInSettingsSection(.audio, selectedSection: self.selectedSection)
+
+                // Overlay: its look (bottom overlay only), where and how it shows, and the visualizer.
+                VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+                    if self.settings.overlayPosition == .bottom {
+                        FluidSettingsGroup(title: "Look") {
+                            self.overlayMaterialSettings
+                        }
+                    }
+
+                    FluidSettingsGroup(
+                        title: "Placement & Behavior",
+                        footnote: self.asr.isRunning ? "Settings are disabled during active recording." : nil
+                    ) {
+                        FluidSettingsRow(title: "Overlay Position", description: "Where the recording indicator appears on screen.") {
+                            FluidDropdownPicker("Overlay position", selectedTitle: self.settings.overlayPosition.displayName, selection: self.$settings.overlayPosition) {
+                                ForEach(SettingsStore.OverlayPosition.allCases, id: \.self) { position in
+                                    Text(position.displayName).tag(position)
+                                }
+                            }
+                            .fluidDropdownStyle()
+                            .frame(width: 170, alignment: .trailing)
+                        }
+                        .settingsSearchTarget(.overlayPosition)
+
+                        FluidSettingsRow(
+                            title: self.settings.overlayPosition == .bottom ? "Dictation Overlay Size" : "Notch Style",
+                            description: self.settings.overlayPosition == .bottom
+                                ? "How large the recording indicator appears."
+                                : "Choose the regular notch or the compact layout."
+                        ) {
+                            if self.settings.overlayPosition == .bottom {
+                                FluidDropdownPicker("Overlay size", selectedTitle: self.settings.overlaySize.displayName, selection: self.$settings.overlaySize) {
+                                    ForEach(SettingsStore.OverlaySize.allCases, id: \.self) { size in
+                                        Text(size.displayName).tag(size)
+                                    }
+                                }
+                                .fluidDropdownStyle()
+                                .frame(width: 170, alignment: .trailing)
+                            } else {
+                                FluidDropdownPicker(
+                                    "Notch presentation",
+                                    selectedTitle: self.settings.notchPresentationMode.displayName,
+                                    selection: self.$settings.notchPresentationMode
+                                ) {
+                                    ForEach(SettingsStore.NotchPresentationMode.allCases, id: \.self) { mode in
+                                        Text(mode.displayName).tag(mode)
+                                    }
+                                }
+                                .fluidDropdownStyle()
+                                .frame(width: 170, alignment: .trailing)
+                            }
+                        }
+                        .settingsSearchTarget(.overlayStyle)
+
+                        if self.settings.overlayPosition == .bottom {
+                            FluidSettingsRow(title: "Bottom Offset", description: "Distance from the bottom of the screen.") {
+                                HStack(spacing: 6) {
+                                    Slider(value: self.$settings.overlayBottomOffset, in: 20...500)
+                                        .tint(self.theme.look.switchOn)
+                                        .controlSize(.small)
+                                        .frame(width: 110)
+                                        .accessibilityLabel("Bottom offset")
+                                    Text("\(Int(self.settings.overlayBottomOffset)) px")
+                                        .fluidText(.label)
+                                        .fluidMonospacedDigit()
+                                        .foregroundStyle(self.theme.look.secondaryText)
+                                        .frame(width: 54, alignment: .trailing)
+                                }
+                                .frame(width: 170, alignment: .trailing)
+                            }
+                            .settingsSearchTarget(.bottomOffset)
+                        }
+
+                        self.switchRow(
+                            title: "Live Preview",
+                            description: "Show transcription text in the overlay while you speak.",
+                            isOn: self.$enableStreamingPreview
+                        )
+                        .onChange(of: self.enableStreamingPreview) { _, newValue in
+                            SettingsStore.shared.enableStreamingPreview = newValue
+                        }
+                        .settingsSearchTarget(.livePreview)
+
+                        FluidSettingsRow(title: "Meeting Overlay", description: "Choose the display used when your next meeting starts.") {
+                            FluidDropdownPicker(
+                                "Meeting overlay",
+                                selectedTitle: self.settings.meetingOverlayPreference == .pill ? "Pill" : "Captions",
+                                selection: self.$settings.meetingOverlayPreference
+                            ) {
+                                ForEach(MeetingOverlayPreference.allCases, id: \.self) { preference in
+                                    Text(preference == .pill ? "Pill" : "Captions").tag(preference)
+                                }
+                            }
+                            .fluidDropdownStyle()
+                            .frame(width: 170, alignment: .trailing)
+                        }
+                    }
+
+                    FluidSettingsGroup(title: "Visualizer") {
+                        VStack(spacing: 0) {
+                            FluidSettingsRow(title: "Sensitivity", description: "How strongly the visualizer reacts to sound.") {
+                                Button("Reset") {
+                                    self.visualizerNoiseThreshold = 0.4
+                                    SettingsStore.shared.visualizerNoiseThreshold = self.visualizerNoiseThreshold
+                                }
+                                .fluidAction()
+                            }
+                            self.overlaySliderLine(low: "More", high: "Less", value: String(format: "%.2f", self.visualizerNoiseThreshold)) {
+                                Slider(value: self.$visualizerNoiseThreshold, in: 0.01...0.8, step: 0.01)
+                                    .accessibilityLabel("Sensitivity")
+                            }
+                        }
+                        .settingsSearchTarget(.overlaySensitivity)
+
+                        VStack(spacing: 0) {
+                            FluidSettingsRow(
+                                title: "Transcription Preview Length",
+                                description: "How many recent characters appear in the notch or pill preview."
+                            ) {
+                                Text("\(self.settings.transcriptionPreviewCharLimit) chars")
+                                    .fluidText(.label)
+                                    .fluidMonospacedDigit()
+                                    .foregroundStyle(self.theme.look.secondaryText)
+                            }
+                            self.overlaySliderLine(low: "Less", high: "More", value: nil) {
+                                Slider(
+                                    value: Binding(
+                                        get: { Double(self.settings.transcriptionPreviewCharLimit) },
+                                        set: { self.settings.transcriptionPreviewCharLimit = Int($0.rounded()) }
+                                    ),
+                                    in: Double(SettingsStore.transcriptionPreviewCharLimitRange.lowerBound)...Double(SettingsStore.transcriptionPreviewCharLimitRange.upperBound),
+                                    step: Double(SettingsStore.transcriptionPreviewCharLimitStep)
+                                )
+                                .accessibilityLabel("Transcription preview length")
+                            }
+                        }
+                        .settingsSearchTarget(.transcriptionPreviewLength)
+                    }
+                }
+                .shownInSettingsSection(.overlay, selectedSection: self.selectedSection)
+
+                // Data & Diagnostics: backups of your data, and logs for troubleshooting.
+                VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+                    FluidSettingsGroup(title: "Backup") {
+                        self.backupUtilityRow()
+                    }
+                    .settingsSearchTarget(.backupAndRestore)
+
+                    FluidSettingsGroup(
+                        title: "Logs",
+                        footnote: "Crash diagnostics are written to Library/Logs/Fluid/Fluid.log by default."
+                    ) {
+                        self.switchRow(
+                            title: "Show Debug Logs in App",
+                            description: "File logs are always collected for diagnostics.",
+                            isOn: Binding(
+                                get: { SettingsStore.shared.enableDebugLogs },
+                                set: { SettingsStore.shared.enableDebugLogs = $0 }
+                            )
+                        )
+                        FluidSettingsRow(
+                            title: "Debug Log",
+                            description: "Detailed information about what the app did, to help with troubleshooting."
+                        ) {
+                            Button("Reveal in Finder") {
+                                let url = FileLogger.shared.currentLogFileURL()
+                                if FileManager.default.fileExists(atPath: url.path) {
+                                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                                } else {
+                                    DebugLogger.shared.info("Log file not found at \(url.path)", source: "SettingsView")
+                                }
+                            }
+                            .fluidAction()
+                        }
+                    }
+                    .settingsSearchTarget(.debugLogs)
+                }
+                .shownInSettingsSection(.dataAndDiagnostics, selectedSection: self.selectedSection)
+
+                // Experimental: features still being tried out.
+                VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+                    FluidSettingsGroup {
+                        self.returnToStartingFieldToggle
+                        DictionaryMatcherExperimentSettings()
+                            .disabled(self.asr.isRunningOrStarting)
+                            .settingsSearchTarget(.dictionaryMatcherExperiments)
+                        self.switchRow(
+                            title: "Faster Long Dictation",
+                            description: "For long recordings, reuse completed live windows and process only the remaining tail when you stop.",
+                            footnote: "Parakeet only. Falls back to normal transcription if reuse is unavailable or fails.",
+                            isOn: Binding(
+                                get: { SettingsStore.shared.experimentalParakeetUnifiedFinalEnabled },
+                                set: { SettingsStore.shared.experimentalParakeetUnifiedFinalEnabled = $0 }
+                            )
+                        )
+                        .settingsSearchTarget(.fasterLongDictation)
+                        self.overlayClosingAnimationSetting
+                        self.switchRow(
+                            title: "Show Performance in History",
+                            description: "Display transcription time, cleanup time, and Fluid Intelligence speed.",
+                            isOn: Binding(
+                                get: { SettingsStore.shared.showHistoryPerformanceMetrics },
+                                set: { SettingsStore.shared.showHistoryPerformanceMetrics = $0 }
+                            )
+                        )
+                        .settingsSearchTarget(.historyPerformance)
+                    }
+
+                    if PrivateAIProviderFeature.shared.isAvailable {
+                        FluidSettingsGroup(title: "Fluid Intelligence") {
+                            DictationScreenContextSettings(settings: self.settings, isBusy: self.asr.isRunningOrStarting)
+                        }
+                        .settingsSearchTarget(.dictationScreenContext)
+                    }
+                }
+                .shownInSettingsSection(.experimental, selectedSection: self.selectedSection)
+            }
+            .padding(.bottom, 28)
+            // Settings read best at a fixed width; a bigger popup adds margin, not longer rows.
+            .fluidPageContent(width: .form)
+            .settingsSearchTarget(self.selectedSection.searchTarget)
+            .environment(\.settingsSearchPresentation, self.settingsSearchPresentation)
+        }
     }
 
     private func openIssueReportingPage() {
@@ -1774,156 +901,75 @@ struct SettingsView: View {
 
     // MARK: - Helper Views
 
-    private func settingsToggleRow(
-        title: String,
-        description: String,
-        footnote: String? = nil,
-        errorMessage: String? = nil,
-        isOn: Binding<Bool>
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(self.theme.typography.bodyStrong)
-                        .foregroundStyle(self.settingsTitleText)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(description)
-                        .font(self.theme.typography.bodySmall)
-                        .foregroundStyle(self.settingsSecondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer()
-
-                Toggle(title, isOn: isOn)
-                    .fluidSwitch()
-                    .tint(self.theme.palette.accent)
-                    .labelsHidden()
-                    .accessibilityLabel(title)
-            }
-
-            if let footnote = footnote {
-                Text(footnote)
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.settingsSecondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if let errorMessage = errorMessage {
-                Text(errorMessage)
-                    .font(.fluidSystem(.caption))
-                    .foregroundStyle(self.theme.palette.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
     private func backupUtilityRow() -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "externaldrive.fill")
-                .font(.fluidSystem(.headline))
-                .foregroundStyle(.primary)
-                .frame(width: 24, alignment: .center)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Backup & Restore")
-                    .font(self.theme.typography.bodyStrong)
-                    .foregroundStyle(self.settingsTitleText)
-                Text("Export or import settings, prompt profiles, history, and stats. API keys excluded.")
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.settingsSecondaryText)
+        FluidSettingsRow(
+            title: "Settings, Profiles, History & Stats",
+            description: "Export them to a file, or import a backup. API keys are left out."
+        ) {
+            HStack(spacing: self.theme.metrics.spacing.sm) {
+                Button("Export", action: self.exportBackup)
+                    .fluidAction()
+                Button("Import", action: self.importBackup)
+                    .fluidAction()
             }
-
-            Spacer(minLength: 16)
-
-            HStack(spacing: 8) {
-                Button(action: self.exportBackup) {
-                    Label("Export", systemImage: "square.and.arrow.up")
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(self.theme.palette.accent)
-                .controlSize(.regular)
-
-                Button(action: self.importBackup) {
-                    Label("Import", systemImage: "square.and.arrow.down")
-                }
-                .fluidOutlinedButton()
-                .controlSize(.regular)
-            }
+            .fixedSize()
         }
     }
 
-    private func audioHistoryControls() -> some View {
-        VStack(spacing: 12) {
-            LegacyHistoryRecoveryControls()
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Audio Storage")
-                        .font(self.theme.typography.bodyStrong)
-                        .foregroundStyle(self.settingsTitleText)
-                    Text(
-                        "Audio history: \(DictationAudioHistoryStore.formattedGigabytes(self.audioHistoryUsageBytes)) / \(Self.audioBudgetText(for: SettingsStore.shared.audioHistoryBudgetGB)) GB Budget"
-                    )
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.settingsSecondaryText)
-
-                    ProgressView(value: self.audioHistoryUsageFraction())
-                        .progressViewStyle(.linear)
-                        .frame(maxWidth: 220)
-                }
-
-                Spacer(minLength: 16)
-
-                HStack(spacing: 8) {
-                    Text("Budget")
-                        .font(.fluidSystem(.caption))
-                        .foregroundStyle(self.settingsSecondaryText)
-
-                    TextField("4", text: self.$audioHistoryBudgetText)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 58)
-
-                    Text("GB")
-                        .font(.fluidSystem(.caption))
-                        .foregroundStyle(self.settingsSecondaryText)
-
-                    Button("Apply") {
-                        self.applyAudioHistoryBudget()
-                    }
-                    .controlSize(.small)
-                }
+    /// Saved audio use against its budget, with the budget field beside it.
+    private var audioStorageRow: some View {
+        HStack(alignment: .center, spacing: self.theme.metrics.spacing.md + 2) {
+            VStack(alignment: .leading, spacing: 5) {
+                LegacyHistoryRecoveryControls()
+                Text("Audio Storage")
+                    .fluidText(.rowTitle)
+                    .foregroundStyle(self.theme.look.text)
+                Text(
+                    "Audio history: \(DictationAudioHistoryStore.formattedGigabytes(self.audioHistoryUsageBytes)) of \(Self.audioBudgetText(for: SettingsStore.shared.audioHistoryBudgetGB)) GB"
+                )
+                .fluidText(.body)
+                .foregroundStyle(self.theme.look.secondaryText)
+                ProgressView(value: self.audioHistoryUsageFraction())
+                    .progressViewStyle(.linear)
+                    .tint(self.theme.look.switchOn)
+                    .frame(maxWidth: 220)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            Divider().opacity(0.2)
-
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Export Audio")
-                        .font(self.theme.typography.bodyStrong)
-                        .foregroundStyle(self.settingsTitleText)
-                    Text("ZIP with manifest.jsonl and WAV audio.")
-                        .font(self.theme.typography.bodySmall)
-                        .foregroundStyle(self.settingsSecondaryText)
-                }
-
-                Spacer(minLength: 16)
-
-                Button {
-                    self.exportAudioZip()
-                } label: {
-                    Label("Export ZIP", systemImage: "square.and.arrow.up")
-                }
-                .controlSize(.small)
-
-                Button(role: .destructive) {
-                    self.deleteSavedAudio()
-                } label: {
-                    Label("Delete Audio", systemImage: "trash")
-                }
-                .controlSize(.small)
-                .disabled(self.audioHistoryUsageBytes <= 0)
+            HStack(spacing: self.theme.metrics.spacing.sm) {
+                Text("Budget")
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
+                TextField("4", text: self.$audioHistoryBudgetText)
+                    .textFieldStyle(.plain)
+                    .fluidText(.body)
+                    .multilineTextAlignment(.trailing)
+                    .padding(.horizontal, 8)
+                    .frame(width: 58, height: 28)
+                    .fluidDropdownSurface(cornerRadius: 8)
+                    .accessibilityLabel("Audio budget in gigabytes")
+                Text("GB")
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
+                Button("Apply") { self.applyAudioHistoryBudget() }
+                    .fluidAction()
             }
+            .fixedSize()
+        }
+        .padding(.horizontal, FluidSettingsLayout.rowInset)
+        .padding(.vertical, FluidSettingsLayout.rowVerticalPadding)
+    }
+
+    private var audioExportRow: some View {
+        FluidSettingsRow(title: "Export Audio", description: "ZIP with manifest.jsonl and WAV audio.") {
+            HStack(spacing: self.theme.metrics.spacing.sm) {
+                Button("Export ZIP") { self.exportAudioZip() }
+                    .fluidAction()
+                Button("Delete Audio", role: .destructive) { self.deleteSavedAudio() }
+                    .fluidAction()
+                    .disabled(self.audioHistoryUsageBytes <= 0)
+            }
+            .fixedSize()
         }
     }
 
@@ -1937,67 +983,6 @@ struct SettingsView: View {
         let budget = SettingsStore.shared.audioHistoryBudgetBytes
         guard budget > 0 else { return 0 }
         return min(1, Double(self.audioHistoryUsageBytes) / Double(budget))
-    }
-
-    private func optionToggleRow(
-        title: String,
-        description: String,
-        isOn: Binding<Bool>
-    ) -> some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(self.theme.typography.bodyStrong)
-                    .foregroundStyle(self.settingsTitleText)
-                Text(description)
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.settingsSecondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Toggle("", isOn: isOn)
-                .fluidSwitch()
-                .tint(self.theme.palette.accent)
-                .labelsHidden()
-        }
-    }
-
-    private func instructionsBox(
-        title: String,
-        steps: [String],
-        warningStyle: Bool = false
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "info.circle.fill")
-                    .foregroundStyle(warningStyle ? self.theme.palette.warning : self.theme.palette.accent)
-                    .font(.fluidSystem(.caption))
-                Text(title)
-                    .font(self.theme.typography.bodySmallStrong)
-                    .foregroundStyle(self.settingsTitleText)
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-                    HStack(alignment: .top, spacing: 8) {
-                        Text("\(index + 1).")
-                            .font(.fluidSystem(.caption))
-                            .foregroundStyle(warningStyle ? self.theme.palette.warning : self.theme.palette.accent)
-                            .fontWeight(.semibold)
-                            .frame(width: 16, alignment: .trailing)
-                        Text(.init(step))
-                            .font(.fluidSystem(.caption))
-                            .foregroundStyle(.primary)
-                    }
-                }
-            }
-        }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill((warningStyle ? self.theme.palette.warning : self.theme.palette.accent).opacity(0.12))
-        )
     }
 
     private var dictationRouting: DictationRouting {
@@ -2022,67 +1007,253 @@ struct SettingsView: View {
         )
     }
 
-    private var dictationShortcutPackages: some View {
+    // MARK: - Shortcuts page
+
+    private static var shortcutsGroupInset: CGFloat {
+        FluidSettingsLayout.rowInset
+    }
+
+    private static let dictationStyleColumnWidth: CGFloat = 184
+    private static let dictationAutoSendColumnWidth: CGFloat = 64
+
+    private var shortcutsPage: some View {
+        VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+            if let hotkeyManager { ShortcutListenerStatusRow(manager: hotkeyManager) }
+            self.shortcutsSection(
+                title: "Dictation",
+                hint: "Hold or tap a key to dictate",
+                footnote: "Auto-send presses your send key after your text is inserted."
+            ) {
+                self.dictationShortcutRows
+            }
+            .settingsSearchTarget(.primaryDictationShortcuts)
+
+            self.shortcutsSection(title: "While You Dictate") {
+                self.whileDictatingRows
+            }
+
+            self.shortcutsSection(title: "Actions") {
+                self.actionShortcutRows
+            }
+        }
+        .padding(.top, 4)
+        .settingsSearchTarget(.globalHotkey)
+        .shownInSettingsSection(.shortcuts, selectedSection: self.selectedSection)
+    }
+
+    private func shortcutsSection<Content: View>(
+        title: String,
+        hint: String? = nil,
+        footnote: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        // Shortcuts draws its own lines, so a row can span the table or carry its warning.
+        let rows = content()
+        return FluidSettingsGroup(title: title, hint: hint, footnote: footnote, separated: false) { rows }
+    }
+
+    /// Hairline between rows, inset from the leading edge like system settings lists.
+    private var shortcutsRowDivider: some View {
+        FluidHairline().padding(.leading, Self.shortcutsGroupInset)
+    }
+
+    @ViewBuilder
+    private var dictationShortcutRows: some View {
         let routing = self.dictationRouting
+        let packages = routing.packages
         let addTarget = ShortcutRecordingTarget.primaryDictation(.add)
-        return self.shortcutGroup {
-            ForEach(Array(routing.packages.enumerated()), id: \.offset) { index, package in
-                if index > 0 { self.shortcutGroupDivider }
-                self.dictationPackageRow(package, routing: routing)
+        if !packages.isEmpty {
+            HStack(spacing: 14) {
+                Text("Key").frame(width: ShortcutKeyField.width, alignment: .center)
+                Text("Cleanup").frame(width: Self.dictationStyleColumnWidth, alignment: .leading)
+                Text("Auto-send").frame(width: Self.dictationAutoSendColumnWidth, alignment: .center)
+                Spacer(minLength: 0)
             }
-            if self.isRecording(addTarget) {
-                self.shortcutControls(
-                    shortcut: nil,
-                    isRecording: true,
-                    title: "New dictation shortcut",
-                    onEdit: {},
-                    onRemove: nil
-                )
-                self.shortcutRecordingWarning
-            } else {
-                Button {
-                    self.shortcutRecordingMessage = nil
-                    self.activeShortcutRecordingTarget = addTarget
-                } label: {
-                    Label("Add dictation shortcut", systemImage: "plus")
-                }
-                .buttonStyle(FluidHoverIconButtonStyle())
-                .disabled(self.isRecordingAnyShortcut)
-            }
+            .fluidText(.label)
+            .foregroundStyle(self.theme.look.tertiaryText)
+            .lineLimit(1)
+            .padding(.horizontal, Self.shortcutsGroupInset)
+            .padding(.top, 10)
+            .padding(.bottom, 2)
+            .accessibilityHidden(true)
         }
-    }
-
-    @ViewBuilder
-    private func dictationPackageRow(_ package: DictationRouting.Package, routing: DictationRouting) -> some View {
-        if let target = self.recordingTarget(for: package) {
-            let isRecording = self.isRecording(target)
+        ForEach(Array(packages.enumerated()), id: \.offset) { index, package in
+            if index > 0 { self.shortcutsRowDivider }
+            self.dictationPackageRow(package, routing: routing)
+        }
+        if !packages.isEmpty { self.shortcutsRowDivider }
+        if self.isRecording(addTarget) {
             VStack(alignment: .leading, spacing: 6) {
-                self.shortcutControls(
-                    shortcut: package.key,
-                    isRecording: isRecording,
-                    title: package.key.displayString,
-                    onEdit: {
-                        self.shortcutRecordingMessage = nil
-                        self.activeShortcutRecordingTarget = target
-                    },
-                    onRemove: { self.removeDictationPackage(package) }
+                ShortcutKeyField(
+                    shortcut: nil,
+                    title: "New dictation",
+                    isRecording: true,
+                    isLocked: false,
+                    onToggleRecording: { self.toggleRecording(addTarget) }
                 )
-                if isRecording {
-                    self.shortcutRecordingWarning
-                } else {
-                    HStack(spacing: 12) {
-                        self.dictationStylePicker(for: package, routing: routing)
-                        self.autoSendToggle(for: package.key)
-                    }
-                }
+                self.shortcutRecordingWarning(isRecording: true)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Self.shortcutsGroupInset)
+            .padding(.vertical, 9)
+        } else {
+            Button {
+                self.toggleRecording(addTarget)
+            } label: {
+                Label("Add shortcut", systemImage: "plus")
+                    .fluidText(.body)
+                    .foregroundStyle(self.theme.look.text)
+                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    .padding(.horizontal, Self.shortcutsGroupInset)
+            }
+            .fluidSelectableRow(isSelected: false)
+            .disabled(self.isRecordingAnyShortcut)
         }
     }
 
+    private func dictationPackageRow(_ package: DictationRouting.Package, routing: DictationRouting) -> some View {
+        let target = self.recordingTarget(for: package)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 14) {
+                if let target {
+                    ShortcutKeyField(
+                        shortcut: package.key,
+                        title: "Dictation",
+                        isRecording: self.isRecording(target),
+                        isLocked: self.isRecordingAnyShortcut,
+                        onToggleRecording: { self.toggleRecording(target) }
+                    )
+                }
+                self.dictationStylePicker(for: package, routing: routing)
+                self.autoSendToggle(for: package.key)
+                    .labelsHidden()
+                    .frame(width: Self.dictationAutoSendColumnWidth, alignment: .center)
+                Spacer(minLength: 0)
+                let isLastShortcut = routing.packages.count <= 1
+                Button {
+                    self.removeDictationPackage(package)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.fluidSystem(size: 12, weight: .semibold))
+                }
+                .fluidGlassAction(circular: true, quiet: true)
+                .disabled(self.isRecordingAnyShortcut || isLastShortcut)
+                .accessibilityLabel("Remove \(package.key.displayString) shortcut")
+                .help(isLastShortcut ? "You need at least one dictation shortcut" : "Remove shortcut")
+            }
+            self.shortcutRecordingWarning(isRecording: target.map(self.isRecording) ?? false)
+        }
+        .padding(.horizontal, Self.shortcutsGroupInset)
+        .padding(.vertical, 9)
+    }
+
     @ViewBuilder
-    private var shortcutRecordingWarning: some View {
-        if let message = self.shortcutRecordingMessage, !message.isEmpty {
-            Text(message).font(self.theme.typography.bodySmall).foregroundStyle(self.theme.palette.warning)
+    private var actionShortcutRows: some View {
+        self.actionShortcutRow(
+            title: "Edit Mode",
+            description: "Speak to edit selected text or write new text",
+            shortcut: self.rewriteShortcutEnabled ? self.rewriteShortcut : nil,
+            target: .edit,
+            onClear: { self.rewriteShortcutEnabled = false }
+        )
+        .settingsSearchTarget(.editModeShortcut)
+        self.shortcutsRowDivider
+        self.actionShortcutRow(
+            title: "Command Mode",
+            description: "Execute voice commands",
+            shortcut: self.commandModeShortcutEnabled ? self.commandModeShortcut : nil,
+            target: .command,
+            onClear: {
+                self.commandModeShortcut = nil
+                self.commandModeShortcutEnabled = false
+            }
+        )
+        .settingsSearchTarget(.commandModeShortcut)
+        self.shortcutsRowDivider
+        self.actionShortcutRow(
+            title: "Cancel Recording",
+            description: "Stop without pasting",
+            shortcut: self.cancelRecordingShortcut,
+            target: .cancel,
+            onClear: { self.cancelRecordingShortcut = nil }
+        )
+        .settingsSearchTarget(.cancelRecordingShortcut)
+        self.shortcutsRowDivider
+        self.actionShortcutRow(
+            title: "Paste Last Transcription",
+            description: "Insert your last dictation again",
+            shortcut: self.pasteLastTranscriptionShortcutEnabled ? self.pasteLastTranscriptionShortcut : nil,
+            target: .pasteLast,
+            onClear: {
+                self.pasteLastTranscriptionShortcut = nil
+                self.pasteLastTranscriptionShortcutEnabled = false
+            }
+        )
+        .settingsSearchTarget(.pasteLastTranscriptionShortcut)
+        self.shortcutsRowDivider
+        self.actionShortcutRow(
+            title: "Start / Stop Meeting",
+            description: self.settings.fluidMeetEnabled
+                ? "Pick sources, record, or stop a meeting"
+                : "Turn on FluidMeet to use this shortcut",
+            shortcut: self.settings.meetingRecordingHotkeyShortcut,
+            target: .meeting,
+            onClear: { self.settings.meetingRecordingHotkeyShortcut = nil }
+        )
+        .disabled(!self.settings.fluidMeetEnabled)
+        .settingsSearchTarget(.meetingRecordingShortcut)
+    }
+
+    private func actionShortcutRow(
+        title: String,
+        description: String,
+        shortcut: HotkeyShortcut?,
+        target: ShortcutRecordingTarget,
+        onClear: @escaping () -> Void
+    ) -> some View {
+        let isRecording = self.isRecording(target)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .fluidText(.rowTitle)
+                        .foregroundStyle(self.theme.look.text)
+                    Text(description)
+                        .fluidText(.body)
+                        .foregroundStyle(self.theme.look.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                ShortcutKeyField(
+                    shortcut: shortcut,
+                    title: title,
+                    isRecording: isRecording,
+                    isLocked: self.isRecordingAnyShortcut,
+                    onToggleRecording: { self.toggleRecording(target) },
+                    onClear: {
+                        if isRecording { self.toggleRecording(target) }
+                        onClear()
+                    }
+                )
+            }
+            self.shortcutRecordingWarning(isRecording: isRecording)
+        }
+        .padding(.horizontal, Self.shortcutsGroupInset)
+        .padding(.vertical, FluidSettingsLayout.rowVerticalPadding)
+    }
+
+    /// Starts recording a shortcut for `target`, or stops if it is already recording.
+    private func toggleRecording(_ target: ShortcutRecordingTarget) {
+        self.shortcutRecordingMessage = nil
+        self.activeShortcutRecordingTarget = self.isRecording(target) ? nil : target
+    }
+
+    @ViewBuilder
+    private func shortcutRecordingWarning(isRecording: Bool) -> some View {
+        if isRecording, let message = self.shortcutRecordingMessage, !message.isEmpty {
+            Label(message, systemImage: "exclamationmark.triangle")
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.text)
         }
     }
 
@@ -2127,6 +1298,8 @@ struct SettingsView: View {
     }
 
     private func removeDictationPackage(_ package: DictationRouting.Package) {
+        // Dictation must always have a key, so the last shortcut stays.
+        guard self.dictationRouting.packages.count > 1 else { return }
         switch package.source {
         case let .main(index):
             guard self.primaryDictationShortcuts.indices.contains(index), self.primaryDictationShortcuts[index] == package.key else { return }
@@ -2142,9 +1315,7 @@ struct SettingsView: View {
             get: { self.settings.autoSendEnabled(for: shortcut) },
             set: { self.settings.setAutoSendEnabled($0, for: shortcut) }
         ))
-        .fluidSwitch()
-        .tint(self.theme.palette.accent)
-        .font(self.theme.typography.bodySmall)
+        .fluidSettingsSwitch()
         .fixedSize()
         .disabled(self.isRecordingAnyShortcut)
         .accessibilityLabel("Auto-send for \(shortcut.displayString)")
@@ -2153,140 +1324,8 @@ struct SettingsView: View {
 }
 
 private extension SettingsView {
-    private func shortcutLabel(icon: String, color: Color, title: String, description: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: icon).foregroundStyle(color).frame(width: 20).padding(.top, 2)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(self.theme.typography.bodyStrong).foregroundStyle(self.settingsTitleText)
-                Text(description).font(self.theme.typography.bodySmall).foregroundStyle(self.settingsSecondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private func shortcutControls(
-        shortcut: HotkeyShortcut?,
-        isRecording: Bool,
-        title: String,
-        onEdit: @escaping () -> Void,
-        onRemove: (() -> Void)?
-    ) -> some View {
-        HStack(spacing: 12) {
-            if isRecording {
-                self.shortcutCapturePill()
-            } else if let shortcut {
-                self.shortcutDisplayPill(shortcut.displayString)
-            } else {
-                Text("Off").foregroundStyle(self.settingsSecondaryText)
-            }
-            Button {
-                if isRecording {
-                    self.shortcutRecordingMessage = nil
-                    self.activeShortcutRecordingTarget = nil
-                } else {
-                    onEdit()
-                }
-            } label: {
-                Group {
-                    if isRecording {
-                        Image(systemName: "xmark").font(.fluidSystem(size: 14, weight: .medium))
-                    } else {
-                        FluidPencilShape().stroke(style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round))
-                            .frame(width: 20, height: 20)
-                    }
-                }
-                .frame(width: 28, height: 28)
-            }
-            .buttonStyle(FluidHoverIconButtonStyle())
-            .help(isRecording ? "Cancel recording" : "Set shortcut")
-            .accessibilityLabel(isRecording ? "Cancel recording \(title)" : "Edit \(title)")
-            .disabled(!isRecording && self.isRecordingAnyShortcut)
-
-            Button {
-                onRemove?()
-            } label: {
-                Image(systemName: "trash").frame(width: 28, height: 28)
-            }
-            .buttonStyle(FluidHoverIconButtonStyle())
-            .help("Remove shortcut")
-            .accessibilityLabel("Remove \(title)")
-            .disabled(onRemove == nil || shortcut == nil || self.isRecordingAnyShortcut)
-            .opacity(onRemove == nil || shortcut == nil || isRecording ? 0 : 1)
-            .accessibilityHidden(onRemove == nil || shortcut == nil || isRecording)
-        }
-        .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private func shortcutCapturePill() -> some View {
-        Text("Press shortcut...")
-            .font(.fluidSystem(.caption).weight(.medium))
-            .foregroundStyle(.orange)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(.orange.opacity(0.2))
-            )
-    }
-
-    private func shortcutDisplayPill(_ text: String) -> some View {
-        Text(text)
-            .font(.fluidSystem(.caption, design: .monospaced).weight(.medium))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(.quaternary.opacity(0.5))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(.primary.opacity(0.15), lineWidth: 1)
-                    )
-            )
-    }
-
-    @ViewBuilder
-    private func shortcutRow(
-        content: ShortcutRowContent,
-        shortcut: HotkeyShortcut?,
-        isRecording: Bool,
-        isAnyRecordingActive: Bool,
-        recordingMessage: String? = nil,
-        isEnabled: Binding<Bool>? = nil,
-        onChangePressed: @escaping () -> Void,
-        onRemovePressed: (() -> Void)? = nil
-    ) -> some View {
-        let enabledValue = isEnabled?.wrappedValue ?? true
-        let remove: (() -> Void)? = onRemovePressed ?? isEnabled.map { binding in
-            { binding.wrappedValue = false }
-        }
-        HStack(alignment: .center, spacing: 20) {
-            self.shortcutLabel(
-                icon: content.icon,
-                color: content.iconColor,
-                title: content.title,
-                description: content.description
-            )
-            Spacer(minLength: 12)
-            VStack(alignment: .trailing, spacing: 4) {
-                self.shortcutControls(
-                    shortcut: enabledValue ? shortcut : nil,
-                    isRecording: isRecording,
-                    title: content.title,
-                    onEdit: onChangePressed,
-                    onRemove: remove
-                )
-                if isRecording, let recordingMessage, !recordingMessage.isEmpty {
-                    Text(recordingMessage).font(self.theme.typography.bodySmall).foregroundStyle(self.theme.palette.warning)
-                }
-            }
-        }
-        .padding(.vertical, 6)
-    }
-}
-
-private extension SettingsView {
     var overlayClosingAnimationSetting: some View {
-        self.settingsToggleRow(
+        self.switchRow(
             title: "Animate overlay closing",
             description: "Off closes immediately. Turn on to try the closing transition.",
             isOn: self.$settings.overlayClosingAnimationEnabled
@@ -2295,17 +1334,6 @@ private extension SettingsView {
 
     var overlayMaterialSettings: some View {
         OverlayAppearanceEditor()
-    }
-
-    private func shortcutGroup<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12, content: content)
-    }
-
-    private var shortcutGroupDivider: some View {
-        Rectangle()
-            .fill(self.theme.palette.cardBorder)
-            .frame(height: 1)
-            .padding(.vertical, 2)
     }
 
     var isRecordingAnyShortcut: Bool {
@@ -2325,76 +1353,17 @@ private extension SettingsView {
         )
     }
 
-    var settingsTitleText: Color {
-        Color(nsColor: .labelColor)
-    }
-
-    var settingsSecondaryText: Color {
-        self.colorScheme == .light ? Color(nsColor: .labelColor).opacity(0.90) : self.theme.palette.primaryText.opacity(0.82)
-    }
-
-    var settingsTertiaryText: Color {
-        self.colorScheme == .light ? Color(nsColor: .labelColor).opacity(0.85) : self.theme.palette.secondaryText
-    }
-
-    var microphonePrioritySection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Input Device Priority")
-                    .font(self.theme.typography.bodyStrong)
-                    .foregroundStyle(self.settingsTitleText)
-
-                Spacer()
-
-                if self.settings.suppressedMicrophoneUIDs.isEmpty == false {
-                    Button {
-                        self.settings.restoreRemovedMicrophones(with: self.inputDevices)
-                        self.refreshActiveInputSelection()
-                    } label: {
-                        Label("Restore Removed", systemImage: "arrow.uturn.backward")
-                    }
-                    .buttonStyle(.plain)
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.accent)
-                    .disabled(self.isMicrophonePriorityEditingDisabled)
-                }
-            }
-
-            VStack(spacing: 0) {
-                if self.settings.microphonePriority.isEmpty {
-                    HStack(spacing: 8) {
-                        Image(systemName: "mic.slash")
-                            .foregroundStyle(self.settingsSecondaryText)
-                        Text(self.inputDevices.isEmpty ? "No microphones available" : "No microphones in priority")
-                            .font(self.theme.typography.bodySmall)
-                            .foregroundStyle(self.settingsSecondaryText)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 42)
-                } else {
-                    ForEach(Array(self.settings.microphonePriority.enumerated()), id: \.element.uid) { index, entry in
-                        if index > 0 {
-                            Divider().opacity(0.55)
-                        }
-                        self.microphonePriorityRow(entry, rank: index + 1)
-                    }
-                }
-            }
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(self.theme.palette.cardBackground.opacity(self.colorScheme == .light ? 0.72 : 0.52))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(self.theme.palette.cardBorder.opacity(0.7), lineWidth: 1)
-                    )
+    /// One row per microphone in priority order, or one line saying there are none.
+    @ViewBuilder
+    var microphonePriorityRows: some View {
+        if self.settings.microphonePriority.isEmpty {
+            FluidSettingsRow(
+                title: self.inputDevices.isEmpty ? "No microphones available" : "No microphones in priority"
             )
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-            Text("FluidVoice tries microphones from top to bottom. Drag to reorder; unavailable devices keep their place.")
-                .font(self.theme.typography.bodySmall)
-                .foregroundStyle(self.settingsSecondaryText)
-                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            ForEach(Array(self.settings.microphonePriority.enumerated()), id: \.element.uid) { index, entry in
+                self.microphonePriorityRow(entry, rank: index + 1)
+            }
         }
     }
 
@@ -2412,40 +1381,31 @@ private extension SettingsView {
         return HStack(spacing: 10) {
             Image(systemName: "line.3.horizontal")
                 .font(.fluidSystem(size: 11, weight: .semibold))
-                .foregroundStyle(self.settingsTertiaryText.opacity(self.isMicrophonePriorityEditingDisabled ? 0.35 : 0.72))
+                .foregroundStyle(self.theme.look.tertiaryText.opacity(self.isMicrophonePriorityEditingDisabled ? 0.5 : 1))
                 .frame(width: 18, height: 30)
                 .contentShape(Rectangle())
                 .onDrag {
                     self.draggedMicrophoneUID = entry.uid
                     return NSItemProvider(object: entry.uid as NSString)
                 } preview: {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(self.theme.palette.cardBackground)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .stroke(self.theme.palette.cardBorder.opacity(0.8), lineWidth: 1)
-                            )
-
-                        Image(systemName: "line.3.horizontal")
-                            .font(.fluidSystem(size: 11, weight: .semibold))
-                            .foregroundStyle(self.settingsTitleText)
-                    }
-                    .frame(width: 30, height: 30)
-                    .shadow(color: Color.black.opacity(0.18), radius: 5, y: 2)
+                    Image(systemName: "line.3.horizontal")
+                        .font(.fluidSystem(size: 11, weight: .semibold))
+                        .foregroundStyle(self.theme.look.text)
+                        .frame(width: 30, height: 30)
+                        .fluidLit(self.theme.look.card, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .allowsHitTesting(self.isMicrophonePriorityEditingDisabled == false)
                 .accessibilityHidden(true)
 
             Text("\(rank).")
-                .font(self.theme.typography.bodySmall)
-                .foregroundStyle(self.settingsSecondaryText)
-                .monospacedDigit()
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.tertiaryText)
+                .fluidMonospacedDigit()
                 .frame(width: 22, alignment: .trailing)
 
             Text(entry.name)
-                .font(self.theme.typography.bodyStrong)
-                .foregroundStyle(isAvailable ? self.settingsTitleText : self.settingsSecondaryText)
+                .fluidText(.rowTitle)
+                .foregroundStyle(isAvailable ? self.theme.look.text : self.theme.look.secondaryText)
                 .lineLimit(1)
 
             Spacer(minLength: 8)
@@ -2456,29 +1416,24 @@ private extension SettingsView {
                 } label: {
                     Image(systemName: "trash")
                         .font(.fluidSystem(size: 11, weight: .semibold))
-                        .foregroundStyle(Color(nsColor: .systemRed).opacity(0.82))
                         .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FluidHoverIconButtonStyle())
                 .disabled(self.isMicrophonePriorityEditingDisabled)
                 .help("Remove \(entry.name) from microphone priority")
                 .accessibilityLabel("Remove \(entry.name)")
                 .transition(.opacity)
             } else if isActive {
-                Circle()
-                    .fill(Color(nsColor: .systemGreen))
-                    .frame(width: 7, height: 7)
-                    .shadow(color: Color(nsColor: .systemGreen).opacity(0.45), radius: 3)
-                    .accessibilityLabel("Active microphone")
+                // Which microphone FluidVoice is using right now, in words rather than a colored dot.
+                FluidStatusLabel(text: "In use")
             } else if isAvailable == false {
                 Text("Unavailable")
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.settingsSecondaryText)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
             }
         }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 42)
+        .padding(.horizontal, FluidSettingsLayout.rowInset)
+        .frame(minHeight: 44)
         .contentShape(Rectangle())
         .opacity(isAvailable ? 1 : 0.62)
         .onHover { isHovering in
@@ -2566,38 +1521,6 @@ private extension SettingsView {
             return nil
         }
         return self.inputDevices.first { $0.uid == confirmedUID }
-    }
-
-    @ViewBuilder
-    var microphoneQualityGuidance: some View {
-        if self.selectedInputDevice?.isBluetooth == true {
-            self.microphoneQualityGuidanceRow(
-                message: "Bluetooth microphone mode can reduce headphone playback quality. Prefer a wired, USB, or display microphone when available.",
-                systemImage: "exclamationmark.triangle.fill",
-                color: self.theme.palette.warning
-            )
-        } else {
-            self.microphoneQualityGuidanceRow(
-                message: "This order applies only to FluidVoice and does not change your macOS input.",
-                systemImage: "info.circle",
-                color: self.settingsSecondaryText
-            )
-        }
-    }
-
-    func microphoneQualityGuidanceRow(
-        message: String,
-        systemImage: String,
-        color: Color
-    ) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: systemImage)
-                .foregroundStyle(color)
-            Text(message)
-                .font(self.theme.typography.bodySmall)
-                .foregroundStyle(color)
-                .fixedSize(horizontal: false, vertical: true)
-        }
     }
 }
 
@@ -2737,43 +1660,44 @@ struct FillerWordsEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Filler words to remove:")
-                .font(self.theme.typography.bodySmall)
-                .foregroundStyle(.secondary)
+            Text("Filler words to remove")
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.tertiaryText)
 
-            // Word chips
             FlowLayout(spacing: 6) {
                 ForEach(self.fillerWords, id: \.self) { word in
-                    HStack(spacing: 4) {
+                    HStack(spacing: 2) {
                         Text(word)
-                            .font(.fluidSystem(.caption))
+                            .fluidText(.body)
+                            .foregroundStyle(self.theme.look.text)
                         Button {
                             self.removeWord(word)
                         } label: {
                             Image(systemName: "xmark")
-                                .font(.fluidSystem(.caption2))
+                                .font(.fluidSystem(size: 9, weight: .semibold))
+                                .frame(width: 16, height: 16)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(FluidHoverIconButtonStyle())
+                        .accessibilityLabel("Remove \(word)")
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(.quaternary)
-                    )
+                    .padding(.leading, 10)
+                    .padding(.trailing, 4)
+                    .padding(.vertical, 3)
+                    .background(self.theme.look.quietFill, in: Capsule())
                 }
             }
 
-            // Add new word
             HStack(spacing: 8) {
                 TextField("Add word", text: self.$newWord)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 100)
+                    .textFieldStyle(.plain)
+                    .fluidText(.body)
+                    .padding(.horizontal, 10)
+                    .frame(width: 140, height: 28)
+                    .fluidDropdownSurface(cornerRadius: 8)
                     .onSubmit { self.addWord() }
 
                 Button("Add") { self.addWord() }
-                    .fluidOutlinedButton()
-                    .controlSize(.small)
+                    .fluidAction()
                     .disabled(self.newWord.trimmingCharacters(in: .whitespaces).isEmpty)
 
                 Spacer()
@@ -2782,8 +1706,7 @@ struct FillerWordsEditor: View {
                     self.fillerWords = SettingsStore.defaultFillerWords
                     SettingsStore.shared.fillerWords = self.fillerWords
                 }
-                .fluidOutlinedButton()
-                .controlSize(.small)
+                .fluidAction()
             }
         }
     }
@@ -2878,32 +1801,86 @@ struct FlowLayout: Layout {
     }
 }
 
+// MARK: - Shortcuts: While You Dictate
+
 private extension SettingsView {
-    var spokenSendSettings: some View {
-        Group {
-            self.optionToggleRow(
-                title: "Spoken Send",
-                description: "Say the phrase and pause to stop dictation and send.",
-                isOn: Binding(
-                    get: { self.settings.spokenSendEnabled },
-                    set: { self.settings.spokenSendEnabled = $0 }
-                )
-            )
+    /// Extra room before Spoken Send's own rows, so they read as part of it.
+    static let shortcutsSubRowIndent: CGFloat = 18
 
-            if self.settings.spokenSendEnabled {
-                VStack(spacing: 10) {
-                    HStack(alignment: .center) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Send Phrase")
-                                .font(self.theme.typography.bodyStrong)
-                                .foregroundStyle(self.settingsTitleText)
-                            Text("Say it at the end. Say “literal \(self.settings.spokenSendPhrase)” to dictate it normally.")
-                                .font(self.theme.typography.bodySmall)
-                                .foregroundStyle(self.settingsSecondaryText)
+    var whileDictatingRows: some View {
+        VStack(spacing: 0) {
+            self.shortcutsSettingRow(
+                title: "Press Style",
+                description: self.hotkeyMode.description
+            ) {
+                FluidDropdownPicker("Press style", selectedTitle: self.hotkeyMode.displayName, selection: self.$hotkeyMode) {
+                    ForEach(HotkeyActivationMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .fluidDropdownStyle(fillsWidth: true)
+                .frame(width: ShortcutKeyField.width)
+            }
+            .onChange(of: self.hotkeyMode) { _, newValue in
+                SettingsStore.shared.hotkeyMode = newValue
+                self.hotkeyManager?.setHotkeyMode(newValue)
+            }
+            .settingsSearchTarget(.activationMode)
+
+            self.shortcutsRowDivider
+
+            self.shortcutsSettingRow(
+                title: "Hold Space to Mute",
+                description: "Hold Space to mute, release to resume. A quick tap types a space. Other Space shortcuts take priority."
+            ) {
+                self.shortcutsSwitch(isOn: self.$settings.holdSpaceToMute, label: "Hold Space to Mute")
+            }
+            .settingsSearchTarget(.holdSpaceToMute)
+
+            self.shortcutsRowDivider
+
+            // One stack, so a search for Spoken Send highlights these rows as a single block.
+            VStack(spacing: 0) {
+                self.shortcutsSettingRow(
+                    title: "Send Key",
+                    description: "The key Auto-send and Spoken Send press. Pick what the app expects."
+                ) {
+                    FluidDropdownPicker("Send key", selectedTitle: self.settings.spokenSendKey.displayName, selection: Binding(
+                        get: { self.settings.spokenSendKey },
+                        set: { self.settings.spokenSendKey = $0 }
+                    )) {
+                        ForEach(SettingsStore.SpokenSendKey.allCases) { key in
+                            Text(key.displayName).tag(key)
                         }
+                    }
+                    .fluidDropdownStyle(fillsWidth: true)
+                    .frame(width: ShortcutKeyField.width)
+                }
 
-                        Spacer()
+                self.shortcutsRowDivider
 
+                self.shortcutsSettingRow(
+                    title: "Spoken Send",
+                    description: "Say the phrase and pause. It stops and sends by itself."
+                ) {
+                    self.shortcutsSwitch(
+                        isOn: Binding(
+                            get: { self.settings.spokenSendEnabled },
+                            set: { self.settings.spokenSendEnabled = $0 }
+                        ),
+                        label: "Spoken Send"
+                    )
+                }
+
+                if self.settings.spokenSendEnabled {
+                    self.shortcutsRowDivider
+                        .padding(.leading, Self.shortcutsSubRowIndent)
+
+                    self.shortcutsSettingRow(
+                        title: "Send Phrase",
+                        description: "Say “literal \(self.settings.spokenSendPhrase)” to type it instead.",
+                        indent: Self.shortcutsSubRowIndent
+                    ) {
                         TextField(
                             "send it",
                             text: Binding(
@@ -2911,23 +1888,22 @@ private extension SettingsView {
                                 set: { self.settings.spokenSendPhrase = $0 }
                             )
                         )
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 170)
+                        .textFieldStyle(.plain)
+                        .fluidText(.body)
+                        .padding(.horizontal, 10)
+                        .frame(width: ShortcutKeyField.width, height: ShortcutKeyField.height)
+                        .fluidDropdownSurface(cornerRadius: 10)
                         .accessibilityLabel("Spoken Send phrase")
                     }
 
-                    HStack(alignment: .center) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Wait Before Sending")
-                                .font(self.theme.typography.bodyStrong)
-                                .foregroundStyle(self.settingsTitleText)
-                            Text("How long to wait after you say the send phrase.")
-                                .font(self.theme.typography.bodySmall)
-                                .foregroundStyle(self.settingsSecondaryText)
-                        }
+                    self.shortcutsRowDivider
+                        .padding(.leading, Self.shortcutsSubRowIndent)
 
-                        Spacer()
-
+                    self.shortcutsSettingRow(
+                        title: "Wait Before Sending",
+                        description: "How long to stay quiet after the phrase. Talk again to cancel.",
+                        indent: Self.shortcutsSubRowIndent
+                    ) {
                         FluidDropdownPicker("Wait before sending", selectedTitle: self.settings.spokenSendWait.displayName, selection: Binding(
                             get: { self.settings.spokenSendWait },
                             set: { self.settings.spokenSendWait = $0 }
@@ -2936,125 +1912,94 @@ private extension SettingsView {
                                 Text(wait.displayName).tag(wait)
                             }
                         }
-                        .fluidDropdownStyle()
-                        .frame(width: 170, alignment: .trailing)
+                        .fluidDropdownStyle(fillsWidth: true)
+                        .frame(width: ShortcutKeyField.width)
                     }
                 }
-                .padding(.leading, 12)
             }
-
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Send Key")
-                        .font(self.theme.typography.bodyStrong)
-                        .foregroundStyle(self.settingsTitleText)
-                    Text("The key Auto-send and Spoken Send press.")
-                        .font(self.theme.typography.bodySmall)
-                        .foregroundStyle(self.settingsSecondaryText)
-                }
-
-                Spacer()
-
-                FluidDropdownPicker("Send key", selectedTitle: self.settings.spokenSendKey.displayName, selection: Binding(
-                    get: { self.settings.spokenSendKey },
-                    set: { self.settings.spokenSendKey = $0 }
-                )) {
-                    ForEach(SettingsStore.SpokenSendKey.allCases) { key in
-                        Text(key.displayName).tag(key)
-                    }
-                }
-                .fluidDropdownStyle()
-                .frame(width: 170, alignment: .trailing)
-            }
+            .settingsSearchTarget(.spokenSend)
         }
+    }
+
+    /// A titled row in a Shortcuts group, with its control in the same trailing column as the shortcut keys.
+    func shortcutsSettingRow<Control: View>(
+        title: String,
+        description: String,
+        indent: CGFloat = 0,
+        @ViewBuilder control: () -> Control
+    ) -> some View {
+        let control = control()
+        return FluidSettingsRow(title: title, description: description, indent: indent) { control }
+    }
+
+    /// Same size as the Auto-send switches in the Dictation group above.
+    func shortcutsSwitch(isOn: Binding<Bool>, label: String) -> some View {
+        Toggle(label, isOn: isOn).fluidSettingsSwitch()
     }
 }
 
+/// Learning from corrections, and its two follow-up settings while it is on. Returns separate rows
+/// so the group draws a line between each.
 private struct DictionarySuggestionsSettingsRow: View {
-    @Environment(\.theme) private var theme
     @ObservedObject private var settings = SettingsStore.shared
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Learn from my corrections")
-                        .font(self.theme.typography.bodyStrong)
-                        .foregroundStyle(self.theme.palette.primaryText)
-                    Text("If you retype a word FluidVoice got wrong, it asks to add the right spelling to your dictionary.")
-                        .font(self.theme.typography.bodySmall)
-                        .foregroundStyle(self.theme.palette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+    /// Follow-up rows sit a little in, so they read as part of the switch above them.
+    private static let subRowIndent: CGFloat = 18
 
-                Toggle("Learn from my corrections", isOn: Binding(
-                    get: { self.settings.automaticDictionaryLearningEnabled },
-                    set: { enabled in
-                        self.settings.automaticDictionaryLearningEnabled = enabled
-                        if !enabled {
-                            AutomaticDictionaryCorrectionTracker.shared.cancel()
-                        }
+    var body: some View {
+        FluidSettingsRow(
+            title: "Learn from my corrections",
+            description: "If you retype a word FluidVoice got wrong, it asks to add the right spelling to your dictionary."
+        ) {
+            Toggle("Learn from my corrections", isOn: Binding(
+                get: { self.settings.automaticDictionaryLearningEnabled },
+                set: { enabled in
+                    self.settings.automaticDictionaryLearningEnabled = enabled
+                    if !enabled {
+                        AutomaticDictionaryCorrectionTracker.shared.cancel()
                     }
-                ))
-                .fluidSwitch()
-                .tint(self.theme.palette.accent)
-                .labelsHidden()
+                }
+            ))
+            .fluidSettingsSwitch()
+        }
+        .settingsSearchTarget(.dictionarySuggestions)
+
+        // The threshold only matters while learning is on.
+        if self.settings.automaticDictionaryLearningEnabled {
+            FluidSettingsRow(
+                title: "Ask after",
+                description: "Wait until you've fixed the same word this many times. Pick 2 or 3 if it asks too often.",
+                indent: Self.subRowIndent
+            ) {
+                FluidDropdownPicker(
+                    "Ask after",
+                    selectedTitle: self.settings.automaticDictionarySuggestionFrequency.displayName,
+                    selection: self.$settings.automaticDictionarySuggestionFrequency
+                ) {
+                    ForEach(SettingsStore.AutomaticDictionarySuggestionFrequency.allCases) { frequency in
+                        Text(frequency.displayName).tag(frequency)
+                    }
+                }
+                .fluidDropdownStyle()
+                .fixedSize()
             }
 
-            // The threshold only matters while learning is on; keep it visibly subordinate.
-            if self.settings.automaticDictionaryLearningEnabled {
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Ask after")
-                            .font(self.theme.typography.bodyStrong)
-                            .foregroundStyle(self.theme.palette.primaryText)
-                        Text("Wait until you've fixed the same word this many times. Pick 2 or 3 if it asks too often.")
-                            .font(self.theme.typography.bodySmall)
-                            .foregroundStyle(self.theme.palette.secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
+            FluidSettingsRow(
+                title: "Prompt delay",
+                description: "Wait this long after you stop editing. Shorter delays may ask while you're still correcting.",
+                indent: Self.subRowIndent
+            ) {
+                FluidDropdownPicker(
+                    "Prompt delay",
+                    selectedTitle: self.settings.automaticDictionaryPromptDelay.displayName,
+                    selection: self.$settings.automaticDictionaryPromptDelay
+                ) {
+                    ForEach(SettingsStore.AutomaticDictionaryPromptDelay.allCases) { delay in
+                        Text(delay.displayName).tag(delay)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    FluidDropdownPicker(
-                        "Ask after",
-                        selectedTitle: self.settings.automaticDictionarySuggestionFrequency.displayName,
-                        selection: self.$settings.automaticDictionarySuggestionFrequency
-                    ) {
-                        ForEach(SettingsStore.AutomaticDictionarySuggestionFrequency.allCases) { frequency in
-                            Text(frequency.displayName).tag(frequency)
-                        }
-                    }
-                    .fluidDropdownStyle()
-                    .fixedSize()
                 }
-                .padding(.leading, 16)
-
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Prompt delay")
-                            .font(self.theme.typography.bodyStrong)
-                            .foregroundStyle(self.theme.palette.primaryText)
-                        Text("Wait this long after you stop editing. Shorter delays may ask while you're still correcting.")
-                            .font(self.theme.typography.bodySmall)
-                            .foregroundStyle(self.theme.palette.secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    FluidDropdownPicker(
-                        "Prompt delay",
-                        selectedTitle: self.settings.automaticDictionaryPromptDelay.displayName,
-                        selection: self.$settings.automaticDictionaryPromptDelay
-                    ) {
-                        ForEach(SettingsStore.AutomaticDictionaryPromptDelay.allCases) { delay in
-                            Text(delay.displayName).tag(delay)
-                        }
-                    }
-                    .fluidDropdownStyle()
-                    .fixedSize()
-                }
-                .padding(.leading, 16)
+                .fluidDropdownStyle()
+                .fixedSize()
             }
         }
     }
@@ -3074,12 +2019,14 @@ struct AnalyticsConfirmationView: View {
 
         if let emailRange = text.range(of: "alticdev@gmail.com") {
             text[emailRange].link = URL(string: "mailto:alticdev@gmail.com")
-            text[emailRange].foregroundColor = self.theme.palette.accent
+            text[emailRange].foregroundColor = self.theme.look.text
+            text[emailRange].underlineStyle = .single
         }
 
         if let githubRange = text.range(of: "GitHub") {
             text[githubRange].link = URL(string: "https://github.com/altic-dev/FluidVoice")
-            text[githubRange].foregroundColor = self.theme.palette.accent
+            text[githubRange].foregroundColor = self.theme.look.text
+            text[githubRange].underlineStyle = .single
         }
 
         return text
@@ -3088,29 +2035,29 @@ struct AnalyticsConfirmationView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Stop sharing detailed anonymous analytics?")
-                .font(.fluidSystem(.headline))
+                .fluidText(.sheetTitle)
 
             Text("We never collect audio, transcription text, prompts, or other personal information.")
-                .font(self.theme.typography.bodySmall)
-                .foregroundStyle(.secondary)
+                .fluidText(.body)
+                .foregroundStyle(self.theme.look.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
                 .background(
                     RoundedRectangle(cornerRadius: 8)
-                        .fill(self.theme.palette.cardBackground)
+                        .fill(self.theme.look.sheet)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 8)
-                        .stroke(self.theme.palette.cardBorder.opacity(0.6), lineWidth: 1)
+                        .stroke(self.theme.look.edge.opacity(0.6), lineWidth: 1)
                 )
 
             Text(self.contactInfoText)
-                .font(self.theme.typography.bodySmall)
-                .foregroundStyle(.secondary)
+                .fluidText(.body)
+                .foregroundStyle(self.theme.look.secondaryText)
                 .textSelection(.enabled)
 
-            Divider()
+            FluidHairline()
 
             HStack {
                 Spacer()
@@ -3118,12 +2065,12 @@ struct AnalyticsConfirmationView: View {
                 Button("Cancel") {
                     self.onCancel()
                 }
+                .fluidAction()
 
                 Button("Stop Detailed Analytics") {
                     self.onConfirm()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
+                .fluidAction(.primary)
             }
         }
         .padding(20)
@@ -3133,7 +2080,7 @@ struct AnalyticsConfirmationView: View {
 
 private extension SettingsView {
     var returnToStartingFieldToggle: some View {
-        self.settingsToggleRow(
+        self.switchRow(
             title: "Return to Starting Field",
             description: "Paste dictation into the field where you started recording, even if you switch apps.",
             footnote: "Off by default. When off, dictation follows your current cursor. Applies to dictation only.",
@@ -3147,76 +2094,508 @@ private extension SettingsView {
 }
 
 private extension SettingsView {
-    private var updateSettingsCard: some View {
-        self.settingsSection {
-            VStack(alignment: .leading, spacing: 14) {
-                Label("Updates", systemImage: "arrow.triangle.2.circlepath")
-                    .font(.fluidSystem(.headline))
-                    .foregroundStyle(.primary)
-
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .center, spacing: 24) {
-                        self.installedVersionLabel.fixedSize()
-                        Spacer(minLength: 16)
-                        self.updateActions
-                    }
-                    VStack(alignment: .leading, spacing: 14) {
-                        self.installedVersionLabel
-                        self.updateActions
-                    }
-                }
-
-                self.updateCheckStatus
-
-                Divider().opacity(0.2)
-                VStack(spacing: 16) {
-                    self.settingsToggleRow(
-                        title: "Automatic update checks",
-                        description: "Check for new versions once per hour.",
-                        isOn: Binding(
-                            get: { self.settings.autoUpdateCheckEnabled },
-                            set: { self.settings.autoUpdateCheckEnabled = $0 }
-                        )
-                    )
-                    Divider().opacity(0.2)
-                    self.settingsToggleRow(
-                        title: "Show update pop-ups",
-                        description: "When off, available updates still appear in the top bar and here.",
-                        isOn: Binding(
-                            get: { self.settings.showUpdatePopups },
-                            set: { self.settings.showUpdatePopups = $0 }
-                        )
-                    )
-                    Divider().opacity(0.2)
-                    self.settingsToggleRow(
-                        title: "Include beta releases",
-                        description: "Check stable and preview releases. Preview builds may be less reliable.",
-                        isOn: Binding(
-                            get: { self.settings.betaReleasesEnabled },
-                            set: { self.settings.betaReleasesEnabled = $0 }
-                        )
-                    )
-                }
-
-                Divider().opacity(0.2)
-                self.rollbackControls
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+    /// A titled setting with a switch, in the shared settings look.
+    func switchRow(
+        title: String,
+        description: String? = nil,
+        footnote: String? = nil,
+        error: String? = nil,
+        isOn: Binding<Bool>
+    ) -> some View {
+        FluidSettingsRow(title: title, description: description, footnote: footnote, error: error) {
+            Toggle(title, isOn: isOn)
+                .fluidSettingsSwitch()
+                .accessibilityLabel(title)
         }
-        .settingsSearchTarget(.automaticUpdates)
     }
 
-    private var installedVersionLabel: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Version \(self.currentAppVersion)")
-                .font(self.theme.typography.bodyStrong)
-                .foregroundStyle(self.settingsTitleText)
-                .textSelection(.enabled)
-            Text(self.lastUpdateCheckLabel)
-                .font(self.theme.typography.bodySmall)
-                .foregroundStyle(self.settingsSecondaryText)
+    /// A full-width slider under its row, with a word at each end and an optional value.
+    private func overlaySliderLine(low: String, high: String, value: String?, @ViewBuilder slider: () -> some View) -> some View {
+        HStack(spacing: 10) {
+            Text(low)
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
+                .frame(width: 36, alignment: .leading)
+            slider()
+                .tint(self.theme.look.switchOn)
+            Text(high)
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
+                .frame(width: 36, alignment: .trailing)
+            if let value {
+                Text(value)
+                    .fluidText(.label)
+                    .fluidMonospacedDigit()
+                    .foregroundStyle(self.theme.look.tertiaryText)
+                    .frame(width: 36, alignment: .trailing)
+            }
         }
-        .accessibilityElement(children: .combine)
+        .padding(.horizontal, FluidSettingsLayout.rowInset)
+        .padding(.bottom, FluidSettingsLayout.rowVerticalPadding)
+    }
+
+    // MARK: - Dictation Formatting page
+
+    /// Three groups whose first rows already say what they hold, so none needs a title of its own.
+    private var formattingPage: some View {
+        VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+            FluidSettingsGroup {
+                self.switchRow(
+                    title: "Lowercase First Letter",
+                    description: "Start each transcription with a lowercase letter.",
+                    isOn: Binding(
+                        get: { self.settings.gaavLowercaseFirstLetterEnabled },
+                        set: { self.settings.gaavLowercaseFirstLetterEnabled = $0 }
+                    )
+                )
+                self.switchRow(
+                    title: "Remove Trailing Period",
+                    description: "Drop a final period from transcriptions.",
+                    isOn: Binding(
+                        get: { self.settings.gaavRemoveTrailingPeriodEnabled },
+                        set: { self.settings.gaavRemoveTrailingPeriodEnabled = $0 }
+                    )
+                )
+                self.switchRow(
+                    title: "Slash Commands & @ Formatting",
+                    description: "Convert spoken slash commands and supported @ mentions into symbols.",
+                    isOn: Binding(
+                        get: { self.settings.literalDictationFormattingEnabled },
+                        set: { self.settings.literalDictationFormattingEnabled = $0 }
+                    )
+                )
+                self.switchRow(
+                    title: "Space Between Dictations",
+                    description: "Add spacing when consecutive dictations are joined.",
+                    isOn: Binding(
+                        get: { self.settings.continuousDictationSpacingEnabled },
+                        set: { self.settings.continuousDictationSpacingEnabled = $0 }
+                    )
+                )
+                self.switchRow(
+                    title: "Smart Capitalization",
+                    description: "Use text before the cursor to choose uppercase or lowercase.",
+                    isOn: Binding(
+                        get: { self.settings.contextAwareCapitalizationEnabled },
+                        set: { self.settings.contextAwareCapitalizationEnabled = $0 }
+                    )
+                )
+            }
+            .settingsSearchTarget(.textFormatting)
+
+            // A card like its neighbours, so the row lines up with the other settings groups.
+            FluidSettingsGroup {
+                FluidSettingsBlock {
+                    CustomDictionaryView(formattingOnly: true, revealTarget: .constant(nil))
+                }
+            }
+            .settingsSearchTarget(.spokenFormatting)
+
+            FluidSettingsGroup {
+                self.switchRow(
+                    title: "Remove Filler Words",
+                    description: "Remove filler sounds like ‘um’, ‘uh’, and ‘er’ from transcriptions.",
+                    isOn: Binding(
+                        get: { self.settings.removeFillerWordsEnabled },
+                        set: { self.settings.removeFillerWordsEnabled = $0 }
+                    )
+                )
+                if self.settings.removeFillerWordsEnabled {
+                    FluidSettingsBlock { FillerWordsEditor() }
+                }
+            }
+            .settingsSearchTarget(.fillerWords)
+        }
+    }
+
+    // MARK: - Dictation page
+
+    private var dictationPage: some View {
+        VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+            if self.asr.micStatus != .authorized {
+                // Only surface microphone permission when the user needs to act.
+                self.microphoneAccessGroup
+                    .settingsSearchTarget(.microphonePermission)
+            }
+            if self.accessibilityEnabled {
+                self.dictationBehaviorGroups
+            } else {
+                self.accessibilityAccessGroup
+            }
+        }
+    }
+
+    private var microphoneAccessGroup: some View {
+        FluidSettingsGroup {
+            FluidSettingsRow(
+                title: self.asr.micStatus == .denied ? "Microphone access is off" : "Microphone access isn't set up",
+                description: "FluidVoice needs the microphone to hear you."
+            ) {
+                if self.asr.micStatus == .notDetermined {
+                    Button("Grant Access") { self.asr.requestMicAccess() }
+                        .fluidAction(.primary)
+                } else if self.asr.micStatus == .denied {
+                    Button("Open Settings") { self.asr.openSystemSettingsForMic() }
+                        .fluidAction(.primary)
+                }
+            }
+            self.accessSteps(
+                self.asr.micStatus == .notDetermined
+                    ? ["Click **Grant Access** above", "Choose **Allow** in the system dialog"]
+                    : [
+                        "Click **Open Settings** above",
+                        "Find **\(self.appDisplayName)** in the microphone list",
+                        "Turn **\(self.appDisplayName)** on to allow access",
+                    ]
+            )
+        }
+    }
+
+    private var accessibilityAccessGroup: some View {
+        FluidSettingsGroup {
+            FluidSettingsRow(
+                title: "Accessibility access is off",
+                description: "FluidVoice needs it for keyboard shortcuts."
+            ) {
+                Button("Open Accessibility Settings") { self.openAccessibilitySettings() }
+                    .fluidAction(.primary)
+            }
+            self.accessSteps([
+                "Click **Open Accessibility Settings** above",
+                "In the Accessibility window, click the **+ button**",
+                "Select **\(self.appDisplayName)**; use **Reveal in Finder** below if needed",
+                "Click **Open**, then turn **\(self.appDisplayName)** on in the list",
+            ])
+            FluidSettingsBlock {
+                HStack(spacing: self.theme.metrics.spacing.sm) {
+                    Button("Reveal in Finder") { self.revealAppInFinder() }
+                        .fluidAction()
+                    Button("Open Applications") { self.openApplicationsFolder() }
+                        .fluidAction()
+                }
+            }
+        }
+        .settingsSearchTarget(.accessibilityPermission)
+    }
+
+    /// Numbered steps for turning on a permission, under the row that asks for it.
+    private func accessSteps(_ steps: [String]) -> some View {
+        FluidSettingsBlock {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("To turn it on:")
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.tertiaryText)
+                ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("\(index + 1).")
+                            .fluidText(.label)
+                            .foregroundStyle(self.theme.look.tertiaryText)
+                            .frame(width: 16, alignment: .trailing)
+                        Text(.init(step))
+                            .fluidText(.body)
+                            .foregroundStyle(self.theme.look.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var dictationBehaviorGroups: some View {
+        FluidSettingsGroup(title: "Sound") {
+            FluidSettingsRow(
+                title: "Transcription Sounds",
+                description: "Choose a recording sound. Paired sounds preview start and stop."
+            ) {
+                FluidDropdownPicker("Transcription sound", selectedTitle: SettingsStore.shared.transcriptionStartSound.displayName, selection: Binding(
+                    get: { SettingsStore.shared.transcriptionStartSound },
+                    set: { newValue in
+                        SettingsStore.shared.transcriptionStartSound = newValue
+                        TranscriptionSoundPlayer.shared.playPreview(sound: newValue)
+                    }
+                )) {
+                    ForEach(SettingsStore.TranscriptionStartSound.allCases) { option in
+                        Text(option.displayName).tag(option)
+                    }
+                }
+                .fluidDropdownStyle()
+                .frame(width: 170, alignment: .trailing)
+            }
+            .settingsSearchTarget(.transcriptionSounds)
+
+            if SettingsStore.shared.transcriptionStartSound != .none {
+                FluidSettingsRow(title: "Volume", description: "Adjust the recording sound cue volume.") {
+                    Slider(
+                        value: Binding(
+                            get: { Double(SettingsStore.shared.transcriptionSoundVolume) },
+                            set: { SettingsStore.shared.transcriptionSoundVolume = Float($0) }
+                        ),
+                        in: 0...1,
+                        step: 0.05
+                    ) { editing in
+                        if !editing {
+                            TranscriptionSoundPlayer.shared.playPreviewAtVolume(SettingsStore.shared.transcriptionSoundVolume)
+                        }
+                    }
+                    .tint(self.theme.look.switchOn)
+                    .frame(width: 170)
+                    .accessibilityLabel("Volume")
+                }
+            }
+        }
+        .settingsSearchTarget(.dictation)
+
+        FluidSettingsGroup(title: "Typing") {
+            FluidSettingsRow(
+                title: "Text Insertion Mode",
+                description: SettingsStore.shared.textInsertionMode.description
+            ) {
+                FluidDropdownPicker("Text insertion", selectedTitle: SettingsStore.shared.textInsertionMode.displayName, selection: Binding(
+                    get: { SettingsStore.shared.textInsertionMode },
+                    set: { SettingsStore.shared.textInsertionMode = $0 }
+                )) {
+                    ForEach(SettingsStore.TextInsertionMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .fluidDropdownStyle()
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: 170, alignment: .trailing)
+            }
+            .settingsSearchTarget(.textInsertionMode)
+
+            self.switchRow(
+                title: "Copy to Clipboard",
+                description: "Copy transcribed text to the clipboard too, as a backup.",
+                isOn: self.$copyToClipboard
+            )
+            .onChange(of: self.copyToClipboard) { _, newValue in
+                SettingsStore.shared.copyTranscriptionToClipboard = newValue
+            }
+            .settingsSearchTarget(.copyToClipboard)
+        }
+
+        FluidSettingsGroup(title: "Recording") {
+            self.switchRow(
+                title: "Skip Silent Recordings",
+                description: "Avoid transcription when a recording up to four seconds contains only clear silence. Off by default to preserve quiet speech.",
+                isOn: Binding(
+                    get: { SettingsStore.shared.skipSilentRecordingsEnabled },
+                    set: { SettingsStore.shared.skipSilentRecordingsEnabled = $0 }
+                )
+            )
+            .settingsSearchTarget(.skipSilentRecordings)
+
+            self.switchRow(
+                title: "Pause Media During Transcription",
+                description: "Pause playing audio or video when transcription starts. It resumes only if FluidVoice paused it.",
+                isOn: Binding(
+                    get: { SettingsStore.shared.pauseMediaDuringTranscription },
+                    set: { SettingsStore.shared.pauseMediaDuringTranscription = $0 }
+                )
+            )
+            .settingsSearchTarget(.pauseMedia)
+        }
+
+        FluidSettingsGroup(title: "History & Stats") {
+            self.switchRow(
+                title: "Save Transcription History",
+                description: "Save transcriptions for stats tracking. Turn off for privacy.",
+                isOn: Binding(
+                    get: { SettingsStore.shared.saveTranscriptionHistory },
+                    set: {
+                        SettingsStore.shared.saveTranscriptionHistory = $0
+                        self.refreshAudioHistoryUsage()
+                    }
+                )
+            )
+            .settingsSearchTarget(.transcriptionHistory)
+
+            self.switchRow(
+                title: "Save Audio With History",
+                description: "Keep the microphone audio on this Mac with your dictation history. Off by default.",
+                isOn: Binding(
+                    get: { SettingsStore.shared.saveAudioWithTranscriptionHistory },
+                    set: {
+                        SettingsStore.shared.saveAudioWithTranscriptionHistory = $0
+                        self.refreshAudioHistoryUsage()
+                    }
+                )
+            )
+            .disabled(!SettingsStore.shared.saveTranscriptionHistory)
+            .settingsSearchTarget(.audioHistory)
+
+            if SettingsStore.shared.saveTranscriptionHistory, SettingsStore.shared.saveAudioWithTranscriptionHistory {
+                self.audioStorageRow
+                    .settingsSearchTarget(.audioStorage)
+                self.audioExportRow
+            }
+
+            self.switchRow(
+                title: "Weekends Don't Break Streak",
+                description: "Skip Saturday and Sunday when counting usage streaks.",
+                isOn: Binding(
+                    get: { SettingsStore.shared.weekendsDontBreakStreak },
+                    set: { SettingsStore.shared.weekendsDontBreakStreak = $0 }
+                )
+            )
+            .settingsSearchTarget(.usageStreak)
+        }
+
+        FluidSettingsGroup(title: "Dictionary") {
+            DictionarySuggestionsSettingsRow()
+        }
+
+        FluidSettingsGroup(title: "Privacy") {
+            FluidSettingsRow(
+                title: "Share Detailed Anonymous Analytics",
+                description: "Share anonymous daily feature, insertion performance, onboarding, and model metrics. " +
+                    "When off, FluidVoice still records the anonymous daily activity signal and, in beta builds, daily ASR and Fluid Intelligence timing summaries. " +
+                    "Never includes transcription text or prompts."
+            ) {
+                HStack(spacing: self.theme.metrics.spacing.md) {
+                    Button("What we collect") { self.showAnalyticsPrivacy = true }
+                        .fluidAction()
+                    Toggle("Share Detailed Anonymous Analytics", isOn: self.detailedAnalyticsToggleBinding)
+                        .fluidSettingsSwitch()
+                }
+                .fixedSize()
+            }
+            .settingsSearchTarget(.analyticsPrivacy)
+        }
+    }
+
+    // MARK: - General page
+
+    private var generalPage: some View {
+        VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+            FluidSettingsGroup(title: "Startup") {
+                self.switchRow(
+                    title: "Launch at startup",
+                    description: "Start FluidVoice when you log in.",
+                    footnote: self.settings.launchAtStartupStatusMessage,
+                    error: self.settings.launchAtStartupErrorMessage,
+                    isOn: self.launchAtStartupBinding
+                )
+                .settingsSearchTarget(.launchAtStartup)
+
+                self.switchRow(
+                    title: "Show window when launched at login",
+                    description: "When off, FluidVoice starts quietly in the menu bar at login. Opening the app yourself always shows the window.",
+                    isOn: Binding(
+                        get: { SettingsStore.shared.showMainWindowAtLoginLaunch },
+                        set: { SettingsStore.shared.showMainWindowAtLoginLaunch = $0 }
+                    )
+                )
+                .settingsSearchTarget(.showWindowAtLogin)
+            }
+
+            FluidSettingsGroup(title: "Appearance") {
+                self.switchRow(
+                    title: "Hide from Dock & App Switcher",
+                    description: "Keep FluidVoice in the menu bar only, without a Dock icon or a Cmd+Tab entry.",
+                    footnote: "May need a restart to take effect.",
+                    isOn: Binding(
+                        get: { SettingsStore.shared.hideFromDockAndAppSwitcher },
+                        set: { SettingsStore.shared.hideFromDockAndAppSwitcher = $0 }
+                    )
+                )
+                .settingsSearchTarget(.dockVisibility)
+
+                FluidSettingsRow(title: "Accent Color", description: "Changes the color of highlights and controls.") {
+                    self.accentColorSwatches
+                }
+                .settingsSearchTarget(.accentColor)
+            }
+
+            self.updatesGroup
+        }
+    }
+
+    /// The accent color's own values are colors, so this is the one place colors show on the page.
+    private var accentColorSwatches: some View {
+        HStack(spacing: 2) {
+            ForEach(SettingsStore.AccentColorOption.allCases) { option in
+                let isSelected = self.settings.customAccentColorHex == nil && self.settings.accentColorOption == option
+                Button {
+                    self.settings.accentColorOption = option
+                } label: {
+                    self.accentSwatch(
+                        Circle().fill(Color(hex: option.hex) ?? self.theme.look.quietFill),
+                        isSelected: isSelected
+                    )
+                }
+                .buttonStyle(FluidHoverIconButtonStyle())
+                .accessibilityLabel(option.rawValue)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .help(option.rawValue)
+            }
+
+            let isCustom = self.settings.customAccentColorHex != nil
+            Button {
+                AccentColorPanelTarget.shared.open(with: self.settings.accentColor)
+            } label: {
+                self.accentSwatch(
+                    Circle()
+                        .fill(AngularGradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red], center: .center))
+                        .overlay(Circle().fill(self.settings.accentColor).frame(width: 7, height: 7).opacity(isCustom ? 1 : 0)),
+                    isSelected: isCustom
+                )
+            }
+            .buttonStyle(FluidHoverIconButtonStyle())
+            .accessibilityLabel("Custom")
+            .accessibilityAddTraits(isCustom ? .isSelected : [])
+            .help("Custom")
+        }
+    }
+
+    /// A swatch with a ring around the chosen one.
+    private func accentSwatch(_ swatch: some View, isSelected: Bool) -> some View {
+        swatch
+            .frame(width: 16, height: 16)
+            .padding(3)
+            .overlay(Circle().strokeBorder(isSelected ? self.theme.look.text : .clear, lineWidth: 1.5))
+            .frame(width: 26, height: 26)
+    }
+
+    private var updatesGroup: some View {
+        FluidSettingsGroup(title: "Updates") {
+            FluidSettingsRow(title: "Version \(self.currentAppVersion)", description: self.lastUpdateCheckLabel) {
+                self.updateActions
+            }
+
+            if self.updater.isCheckingForUpdates || self.updater.isUpdateInProgress || self.updater.availableUpdateVersion != nil {
+                FluidSettingsBlock { self.updateCheckStatus }
+            }
+
+            self.switchRow(
+                title: "Automatic update checks",
+                description: "Check for new versions once per hour.",
+                isOn: Binding(
+                    get: { self.settings.autoUpdateCheckEnabled },
+                    set: { self.settings.autoUpdateCheckEnabled = $0 }
+                )
+            )
+            self.switchRow(
+                title: "Show update pop-ups",
+                description: "When off, available updates still appear in the top bar and here.",
+                isOn: Binding(
+                    get: { self.settings.showUpdatePopups },
+                    set: { self.settings.showUpdatePopups = $0 }
+                )
+            )
+            self.switchRow(
+                title: "Include beta releases",
+                description: "Check stable and preview releases. Preview builds may be less reliable.",
+                isOn: Binding(
+                    get: { self.settings.betaReleasesEnabled },
+                    set: { self.settings.betaReleasesEnabled = $0 }
+                )
+            )
+            self.rollbackControls
+        }
+        .settingsSearchTarget(.automaticUpdates)
     }
 
     private var lastUpdateCheckLabel: String {
@@ -3225,33 +2604,33 @@ private extension SettingsView {
         } ?? "Not checked yet"
     }
 
+    /// "View Update" is the page's one main action, and only while an update is waiting.
     private var updateActions: some View {
-        FluidGlassControlGroup {
-            HStack(spacing: 8) {
-                Button(self.updateActionTitle) {
-                    if self.updater.availableUpdateVersion != nil {
-                        self.updater.showAvailableUpdate()
-                    } else {
-                        self.updater.checkForUpdatesManually()
-                    }
-                }
-                .fluidGlassAction(prominent: true)
-                .disabled(self.updater.isCheckingForUpdates || self.updater.isUpdateInProgress || self.isRollingBack)
-
+        HStack(spacing: self.theme.metrics.spacing.sm) {
+            Button(self.updateActionTitle) {
                 if self.updater.availableUpdateVersion != nil {
-                    Button("Check Again") { self.updater.checkForUpdatesManually() }
-                        .fluidGlassAction()
-                        .disabled(self.updater.isCheckingForUpdates || self.updater.isUpdateInProgress || self.isRollingBack)
+                    self.updater.showAvailableUpdate()
+                } else {
+                    self.updater.checkForUpdatesManually()
                 }
-
-                Button("Release Notes") {
-                    if let url = URL(string: "https://github.com/altic-dev/Fluid-oss/releases") {
-                        NSWorkspace.shared.open(url)
-                    }
-                }
-                .fluidGlassAction()
             }
+            .fluidAction(self.updater.availableUpdateVersion != nil ? .primary : .secondary)
+            .disabled(self.updater.isCheckingForUpdates || self.updater.isUpdateInProgress || self.isRollingBack)
+
+            if self.updater.availableUpdateVersion != nil {
+                Button("Check Again") { self.updater.checkForUpdatesManually() }
+                    .fluidAction()
+                    .disabled(self.updater.isCheckingForUpdates || self.updater.isUpdateInProgress || self.isRollingBack)
+            }
+
+            Button("Release Notes") {
+                if let url = URL(string: "https://github.com/altic-dev/Fluid-oss/releases") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            .fluidAction()
         }
+        .fixedSize()
     }
 
     private var updateActionTitle: String {
@@ -3265,19 +2644,24 @@ private extension SettingsView {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text(self.updater.isUpdateInProgress ? "Installing an update…" : "Checking for updates…")
-                    .font(self.theme.typography.bodySmall)
+                    .fluidText(.body)
+                    .foregroundStyle(self.theme.look.secondaryText)
             }
         } else if let version = self.updater.availableUpdateVersion {
             Label("Version \(version) is available", systemImage: "arrow.down.circle")
-                .font(self.theme.typography.bodySmallStrong)
-                .foregroundStyle(self.theme.palette.accent)
+                .fluidText(.rowTitle)
+                .foregroundStyle(self.theme.look.text)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private var rollbackControls: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            FluidManagementRow(title: "Roll back", detail: "Choose an earlier version. FluidVoice will restart.") {
+        FluidSettingsRow(
+            title: "Roll back",
+            description: "Choose an earlier version. FluidVoice will restart.",
+            footnote: self.rollbackStatusNote
+        ) {
+            VStack(alignment: .trailing, spacing: self.theme.metrics.spacing.xs) {
                 HStack(spacing: self.theme.metrics.spacing.sm) {
                     FluidDropdownPicker(
                         "Rollback version",
@@ -3297,29 +2681,24 @@ private extension SettingsView {
                     Button(self.isRollingBack ? "Rolling Back…" : "Roll Back") {
                         self.restorePreviousVersion()
                     }
-                    .fluidGlassAction()
+                    .fluidAction()
                     .disabled(self.selectedRollbackVersion.isEmpty || self.isRollingBack || self.updater.isUpdateInProgress)
                 }
-            }
-            if self.isLoadingRollbackVersions {
-                HStack(spacing: self.theme.metrics.spacing.sm) {
-                    ProgressView().controlSize(.mini)
-                    Text("Loading versions…").font(self.theme.typography.caption)
-                }
-                .foregroundStyle(self.settingsSecondaryText)
-            } else if let error = self.rollbackVersionsError {
-                HStack {
-                    Text(error).font(self.theme.typography.caption)
-                        .foregroundStyle(self.settingsSecondaryText)
+                if self.rollbackVersionsError != nil {
                     Button("Try Again") { Task { await self.loadRollbackVersions() } }
-                        .buttonStyle(.link)
+                        .fluidAction()
                 }
-            } else if self.rollbackOptions.isEmpty, self.rollbackVersion.isEmpty {
-                Text("No earlier versions are available.")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.settingsSecondaryText)
             }
+            .fixedSize()
         }
+    }
+
+    /// Loading, failure or "nothing to roll back to", under the Roll back row.
+    private var rollbackStatusNote: String? {
+        if self.isLoadingRollbackVersions { return "Loading versions…" }
+        if let error = self.rollbackVersionsError { return error }
+        if self.rollbackOptions.isEmpty, self.rollbackVersion.isEmpty { return "No earlier versions are available." }
+        return nil
     }
 
     private var selectedRollbackTitle: String {
@@ -3449,14 +2828,17 @@ private struct LegacyHistoryRecoveryControls: View {
         if self.history.audioPruningDeferred {
             VStack(alignment: .leading, spacing: 8) {
                 Label("Audio cleanup is paused", systemImage: "exclamationmark.triangle")
-                    .font(self.theme.typography.bodyStrong)
+                    .fluidText(.rowTitle)
+                    .foregroundStyle(self.theme.look.text)
                 Text("Older history needs recovery. Your recordings are being kept, even above the storage budget.")
-                    .font(self.theme.typography.bodySmall)
+                    .fluidText(.body)
+                    .foregroundStyle(self.theme.look.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
                 Button(self.isRecovering ? "Saving recovery copy…" : "Review recovery options…", action: self.reviewRecovery)
-                    .fluidOutlinedButton()
+                    .fluidAction()
                     .disabled(self.isRecovering)
             }
-            .foregroundStyle(self.theme.palette.primaryText)
+            .padding(.bottom, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("history-audio-recovery")
         }
@@ -3485,6 +2867,27 @@ private struct LegacyHistoryRecoveryControls: View {
                 failure.messageText = "Audio cleanup remains paused"
                 failure.informativeText = error.localizedDescription
                 failure.runModal()
+            }
+        }
+    }
+}
+
+private struct ShortcutListenerStatusRow: View {
+    @ObservedObject var manager: GlobalHotkeyManager
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        switch self.manager.listenerStatus {
+        case .ready:
+            EmptyView()
+        case .starting:
+            HStack(spacing: self.theme.metrics.spacing.sm) {
+                ProgressView().controlSize(.small)
+                Text("Starting shortcuts…").fluidText(.body)
+            }
+        case .unavailable:
+            FluidSettingsRow(title: "Keyboard shortcuts are unavailable", description: "Check FluidVoice in macOS Accessibility settings, then try again.") {
+                Button("Try again") { self.manager.reinitialize() }.fluidGlassAction()
             }
         }
     }

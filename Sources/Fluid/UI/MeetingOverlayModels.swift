@@ -6,6 +6,20 @@ enum MeetingOverlayPreference: String, Codable, CaseIterable, Equatable {
     case captions
 }
 
+nonisolated enum MeetingOverlayAudioLevel {
+    /// Writers publish health about every 250 ms. Expire levels even if a source stops sending buffers.
+    private static let sampleTimeout: TimeInterval = 0.75
+
+    static func current(in trackHealth: [MeetingAudioTrackKind: MeetingTrackHealth], at now: Date) -> Float {
+        trackHealth.values.reduce(0) { level, health in
+            guard let lastSampleAt = health.lastSampleAt,
+                  now.timeIntervalSince(lastSampleAt) < self.sampleTimeout
+            else { return level }
+            return max(level, health.level)
+        }
+    }
+}
+
 enum MeetingOverlayPresentation: Equatable {
     case pill
     case captions

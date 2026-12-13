@@ -193,13 +193,18 @@ final class FluidServeTests: XCTestCase {
 
     func testASingleDashArgumentCannotSwitchAccessOn() throws {
         try self.save(self.session(title: "Private planning"))
-        let sneaky = FluidServeCommand.run(
-            arguments: ["meet", "list", "-\(FluidServeMeetings.accessDefaultsKey)", "YES"],
-            root: self.root,
-            accessEnabled: false
-        )
-        XCTAssertEqual(sneaky.exitCode, 2)
-        XCTAssertFalse(sneaky.output.contains("Private planning"))
+        // Parser-level: access is already decided before options are parsed, so a dash argument never
+        // flips the injected gate. The process-level argument-domain case is covered by
+        // testTheBundledCommandReallyRunsAndObeysTheSwitch.
+        for value in ["YES", "<true/>", "1"] {
+            let sneaky = FluidServeCommand.run(
+                arguments: ["meet", "list", "-\(FluidServeMeetings.accessDefaultsKey)", value],
+                root: self.root,
+                accessEnabled: false
+            )
+            XCTAssertEqual(sneaky.exitCode, 2, value)
+            XCTAssertFalse(sneaky.output.contains("Private planning"), value)
+        }
         XCTAssertEqual(self.run("meet", "list", "-\(FluidServeMeetings.accessDefaultsKey)", "YES").exitCode, 1, "Even with access on, a stray dash option is an error")
     }
 
@@ -740,9 +745,24 @@ final class FluidServeTests: XCTestCase {
         UserDefaults.standard.set(false, forKey: key)
         CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
         XCTAssertEqual(FluidServeSelfCheck.run(tool: tool), .accessOff)
-        let sneaky = try self.output(of: tool, ["status", "-\(key)", "YES"])
-        XCTAssertFalse(sneaky.contains("Meeting access: on"), "A defaults-style argument must not switch access on: \(sneaky)")
-        XCTAssertFalse(sneaky.contains("Meetings available"), "An unverifiable argument override must not read meetings")
+        // CFPreferencesCopyAppValue also searches the process argument domain. A plist boolean such as
+        // <true/> reads as Bool true (unlike the strings YES/1), so those forms must be rejected too.
+        // After `--` the parser treats the flag as text, which is how a caller can still pass it through.
+        let accessOffMessage = FluidServeMeetings.ReadError.accessOff.localizedDescription
+        for value in ["YES", "<true/>", "1"] {
+            let status = try self.runProcess(tool, ["status", "-\(key)", value])
+            XCTAssertFalse(status.output.contains("Meeting access: on"), "status -\(key) \(value): \(status.output)")
+            XCTAssertTrue(status.output.contains("Meeting access: off"), "status -\(key) \(value): \(status.output)")
+            XCTAssertFalse(status.output.contains("Meetings available"), "status -\(key) \(value): \(status.output)")
+
+            let listed = try self.runProcess(tool, ["meet", "list", "--", "-\(key)", value])
+            XCTAssertEqual(listed.exitCode, 2, "meet list -- -\(key) \(value): \(listed.output)")
+            XCTAssertTrue(listed.output.contains(accessOffMessage), listed.output)
+
+            let shown = try self.runProcess(tool, ["meet", "show", "latest", "--", "-\(key)", value])
+            XCTAssertEqual(shown.exitCode, 2, "meet show latest -- -\(key) \(value): \(shown.output)")
+            XCTAssertTrue(shown.output.contains(accessOffMessage), shown.output)
+        }
 
         UserDefaults.standard.set(true, forKey: key)
         CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
@@ -751,13 +771,13 @@ final class FluidServeTests: XCTestCase {
         }
 
         // The real program reports its own real location, which is what a pasted command must contain.
-        let printed = try self.output(of: tool, ["skill"])
+        let printed = try self.runProcess(tool, ["skill"]).output
         XCTAssertEqual(printed, FluidServeSkillInstaller.skillDocument(toolPath: tool.resolvingSymlinksInPath().path))
 
         // Skills and pasted instructions from before the rename call the old name.
         let alias = tool.deletingLastPathComponent().appendingPathComponent(FluidServeSkillInstaller.legacyToolName)
         XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: alias.path), FluidServeMeetings.toolName)
-        XCTAssertEqual(try self.output(of: alias, ["skill"]), printed, "The old name runs the same program and prints the new path")
+        XCTAssertEqual(try self.runProcess(alias, ["skill"]).output, printed, "The old name runs the same program and prints the new path")
 
         guard case .failed = FluidServeSelfCheck.run(tool: URL(fileURLWithPath: "/nonexistent/fluidvoice")) else {
             return XCTFail("A missing command must be reported as a failure")
@@ -865,7 +885,7 @@ final class FluidServeTests: XCTestCase {
         try JSONEncoder().encode(saved).write(to: self.directory(for: session).appendingPathComponent("manual-summary-\(style).json"))
     }
 
-    private func output(of tool: URL, _ arguments: [String]) throws -> String {
+    private func runProcess(_ tool: URL, _ arguments: [String]) throws -> (output: String, exitCode: Int32) {
         let process = Process()
         let pipe = Pipe()
         process.executableURL = tool
@@ -874,7 +894,8 @@ final class FluidServeTests: XCTestCase {
         process.standardError = pipe
         try process.run()
         process.waitUntilExit()
-        return String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let output = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        return (output, process.terminationStatus)
     }
 
     private func directory(for session: MeetingSession) -> URL {

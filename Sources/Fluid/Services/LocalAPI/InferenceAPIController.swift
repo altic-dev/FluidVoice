@@ -33,6 +33,8 @@ final class InferenceAPIController: LocalAPIRouteHandler {
         switch request.path {
         case "/v1/transcribe":
             return await self.transcribe(request)
+        case "/v1/audio/transcriptions":
+            return await self.transcribeOpenAIUpload(request)
         case "/v1/postprocess":
             return await self.postprocess(request)
         default:
@@ -46,17 +48,62 @@ final class InferenceAPIController: LocalAPIRouteHandler {
                 return try await self.transcribeFile(fileURL)
             }
 
-            let temporaryFileURL = try await self.decodeUploadedAudioFile(from: request)
-            do {
-                let response = try await self.transcribeFile(temporaryFileURL)
-                await LocalAPIAudioDecoder.removeTemporaryFile(at: temporaryFileURL)
-                return response
-            } catch {
-                await LocalAPIAudioDecoder.removeTemporaryFile(at: temporaryFileURL)
-                throw error
-            }
+            return try await self.transcribeTemporaryFile(self.decodeUploadedAudioFile(from: request))
         } catch {
             return LocalAPI.error(error.localizedDescription, status: 400)
+        }
+    }
+
+    /// OpenAI-compatible upload: one multipart `file` part. Other form fields (`model`, `language`,
+    /// `keywords[]`, ...) are ignored because FluidVoice transcribes with its selected model and dictionary.
+    private func transcribeOpenAIUpload(_ request: LocalAPI.Request) async -> LocalAPI.Response {
+        let body = request.body
+        let contentType = request.headers["content-type"]
+        // Parse off the main actor so a large upload doesn't stall the UI.
+        guard let parts = try? await Task.detached(priority: .utility, operation: {
+            try LocalAPIMultipart.parts(body: body, contentType: contentType)
+        }).value else {
+            return LocalAPI.error("Expected a multipart/form-data body.", status: 400)
+        }
+        let files = parts.filter { $0.name == "file" }
+        guard files.count == 1, let file = files.first, !file.data.isEmpty else {
+            return LocalAPI.error("Expected exactly one nonempty file part.", status: 400)
+        }
+
+        /// Every copy of a repeated field counts; undecodable values are nil and never match "json".
+        /// Values too long to be "json" or "true" are not decoded, so a huge field can't stall the main actor.
+        func values(_ name: String) -> [String?] {
+            parts.filter { $0.name == name }.map {
+                guard $0.data.count <= 64 else { return "unsupported" }
+                return String(data: $0.data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            }
+        }
+        if values("response_format").contains(where: { $0 != "json" && $0 != "" }) {
+            return LocalAPI.error("Only response_format=json is supported.", status: 400)
+        }
+        if values("stream").contains("true") {
+            return LocalAPI.error("Streaming is not supported.", status: 400)
+        }
+
+        do {
+            let fileURL = try await LocalAPIAudioDecoder.temporaryFile(
+                fromAudioData: file.data,
+                suggestedExtension: URL(fileURLWithPath: file.filename ?? "").pathExtension
+            )
+            return try await self.transcribeTemporaryFile(fileURL)
+        } catch {
+            return LocalAPI.error(error.localizedDescription, status: 400)
+        }
+    }
+
+    private func transcribeTemporaryFile(_ fileURL: URL) async throws -> LocalAPI.Response {
+        do {
+            let response = try await self.transcribeFile(fileURL)
+            await LocalAPIAudioDecoder.removeTemporaryFile(at: fileURL)
+            return response
+        } catch {
+            await LocalAPIAudioDecoder.removeTemporaryFile(at: fileURL)
+            throw error
         }
     }
 

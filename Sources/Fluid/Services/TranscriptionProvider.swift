@@ -53,7 +53,8 @@ final nonisolated class ModelPreparationProgressRelay: @unchecked Sendable {
                 return (true, nil)
             }
 
-            guard progress.phase == .downloading else { return (false, nil) }
+            // Within a step, only a changed percent goes out: downloads always count, other steps when they report one.
+            guard progress.phase == .downloading || progress.fractionCompleted != nil else { return (false, nil) }
 
             let percentage = Int((progress.fractionCompleted ?? 0) * 100)
             guard percentage != self.lastDeliveredPercentage else { return (false, nil) }

@@ -19,6 +19,7 @@ struct SettingsBackupPayload: Codable, Equatable {
     let selectedSpeechModel: SettingsStore.SpeechModel
     let selectedWhisperLanguageCode: String?
     let selectedCohereLanguage: SettingsStore.CohereLanguage
+    var selectedCohereV2Language: SettingsStore.CohereV2Language? = nil
     let selectedNemotronLanguage: SettingsStore.NemotronLanguage?
     let selectedAppleSpeechLocaleIdentifier: String?
     /// Stable final-meeting backend ID. Optional so backups from before backend selection decode.
@@ -169,6 +170,9 @@ struct AppBackupDocument: Codable, Equatable {
     // Absent in older backups; restoring one of those keeps the current file transcripts.
     // swiftlint:disable:next discouraged_optional_collection
     var fileTranscriptionHistory: [FileTranscriptionEntry]? = nil
+    // Absent in backups from before cleanup modes; restoring one of those keeps the current modes.
+    // swiftlint:disable:next discouraged_optional_collection
+    var cleanupModes: [CleanupMode]? = nil
 }
 
 enum BackupServiceError: LocalizedError {
@@ -218,7 +222,8 @@ final class BackupService {
             appPromptBindings: SettingsStore.shared.appPromptBindings,
             transcriptionHistory: TranscriptionHistoryStore.shared.makeBackupPayload(),
             pronunciationProfiles: pronunciationProfiles,
-            fileTranscriptionHistory: FileTranscriptionHistoryStore.shared.makeBackupPayload()
+            fileTranscriptionHistory: FileTranscriptionHistoryStore.shared.makeBackupPayload(),
+            cleanupModes: SettingsStore.shared.cleanupModes
         )
     }
 
@@ -268,6 +273,7 @@ final class BackupService {
             promptProfiles: document.promptProfiles,
             appPromptBindings: document.appPromptBindings
         )
+        if let cleanupModes = document.cleanupModes { SettingsStore.shared.cleanupModes = cleanupModes }
         // Commit settings, History and synchronous observers together before
         // yielding to another actor, keeping the settings/History snapshot consistent.
         TranscriptionHistoryStore.shared.restore(from: document.transcriptionHistory)

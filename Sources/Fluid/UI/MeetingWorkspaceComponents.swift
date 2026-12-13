@@ -81,10 +81,29 @@ struct MeetingDocumentTitle: View {
 
     var body: some View {
         Text(self.title)
-            .font(.system(.largeTitle, design: .serif).weight(.medium))
+            .font(.fluidSystem(.largeTitle, design: .serif).weight(.medium))
             .foregroundStyle(self.theme.palette.primaryText)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Keep the count on the title's baseline and center the actions beside the title.
+/// How meeting lists write a meeting's length and start, so every list reads the same.
+enum MeetingTimeText {
+    static func duration(_ duration: TimeInterval) -> String {
+        let totalMinutes = max(0, Int(duration / 60))
+        if totalMinutes >= 60 {
+            return "\(totalMinutes / 60)h \(totalMinutes % 60)m"
+        }
+        return "\(max(1, totalMinutes))m"
+    }
+
+    /// Same wording as History: "3d ago".
+    static func relative(_ date: Date) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .abbreviated
+        return formatter.localizedString(for: date, relativeTo: Date())
     }
 }
 

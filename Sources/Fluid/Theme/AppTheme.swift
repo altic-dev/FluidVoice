@@ -3,6 +3,12 @@ import SwiftUI
 /// Shared product accents. Onboarding and feature surfaces use the same source of truth.
 enum FluidBrandColors {
     static let blue = Color(red: 0.10, green: 0.46, blue: 1.0)
+    /// Colors of the apps Cleanup Styles' examples imitate, used only inside those examples: a Messages bubble,
+    /// a Gmail Send button, a Slack message.
+    static let messagesBubble = Color(red: 0.0, green: 0.48, blue: 1.0)
+    static let mailSend = Color(red: 0.04, green: 0.34, blue: 0.82)
+    static let mailHeader = Color(red: 0.25, green: 0.25, blue: 0.27)
+    static let slackGreen = Color(red: 0.0, green: 0.48, blue: 0.35)
 }
 
 /// Central theme definition for the Fluid app. All colors, spacings and materials
@@ -111,10 +117,7 @@ struct AppTheme {
             let y: CGFloat
             let opacity: Double
 
-            static func subtle(color: Color, opacity: Double = 0.45) -> Shadow {
-                // Wide and low: reads as ambient depth rather than a hard drop.
-                Shadow(color: color, radius: 18, x: 0, y: 4, opacity: opacity)
-            }
+            static let flat = Shadow(color: .clear, radius: 0, x: 0, y: 0, opacity: 0)
         }
 
         struct FormRow {
@@ -277,6 +280,7 @@ struct AppTheme {
     let typography: Typography
     let metrics: Metrics
     let materials: Materials
+    var look: Look = .dark
 
     static func adaptive(accent: Color, colorScheme: ColorScheme) -> AppTheme {
         switch colorScheme {
@@ -293,14 +297,14 @@ struct AppTheme {
     static func light(accent: Color) -> AppTheme {
         AppTheme(
             palette: Palette(
-                windowBackground: Color(nsColor: .windowBackgroundColor),
-                contentBackground: Color(nsColor: .controlBackgroundColor),
-                sidebarBackground: Color(nsColor: .windowBackgroundColor),
-                cardBackground: Color(nsColor: .controlBackgroundColor),
-                elevatedCardBackground: Color(nsColor: .windowBackgroundColor),
-                toolbarBackground: Color(nsColor: .windowBackgroundColor),
+                windowBackground: Look.light.canvas,
+                contentBackground: Look.light.sheet,
+                sidebarBackground: Look.light.sidebar,
+                cardBackground: Look.light.sheet,
+                elevatedCardBackground: Look.light.sheet,
+                toolbarBackground: Look.light.canvas,
 
-                cardBorder: Color.black.opacity(0.12),
+                cardBorder: Look.light.edge,
                 separator: Color(nsColor: .separatorColor),
                 primaryText: Color(nsColor: .labelColor),
                 secondaryText: Color(nsColor: .secondaryLabelColor),
@@ -318,8 +322,8 @@ struct AppTheme {
                 cardSurface: .defaults,
                 onboardingSurface: .standard,
                 window: .standard,
-                cardShadow: .subtle(color: .black, opacity: 0.12),
-                elevatedCardShadow: .subtle(color: .black, opacity: 0.16)
+                cardShadow: .flat,
+                elevatedCardShadow: .flat
             ),
             materials: Materials(
                 window: .thinMaterial,
@@ -328,7 +332,8 @@ struct AppTheme {
                 elevatedCard: .regularMaterial,
                 formRow: .ultraThinMaterial,
                 toolbar: .ultraThinMaterial
-            )
+            ),
+            look: .light
         )
     }
 
@@ -336,14 +341,14 @@ struct AppTheme {
     static func dark(accent: Color) -> AppTheme {
         AppTheme(
             palette: Palette(
-                windowBackground: Color(red: 0.07, green: 0.07, blue: 0.07),
-                contentBackground: Color(red: 0.09, green: 0.09, blue: 0.09),
-                sidebarBackground: Color(red: 0.06, green: 0.06, blue: 0.06),
-                cardBackground: Color(red: 0.08, green: 0.08, blue: 0.08),
-                elevatedCardBackground: Color(red: 0.11, green: 0.11, blue: 0.11),
-                toolbarBackground: Color(red: 0.06, green: 0.06, blue: 0.06),
+                windowBackground: Look.dark.canvas,
+                contentBackground: Look.dark.sheet,
+                sidebarBackground: Look.dark.sidebar,
+                cardBackground: Look.dark.sheet,
+                elevatedCardBackground: Look.dark.sheet,
+                toolbarBackground: Look.dark.canvas,
 
-                cardBorder: Color.white.opacity(0.10),
+                cardBorder: Look.dark.edge,
                 separator: Color.white.opacity(0.16),
                 primaryText: Color(nsColor: .labelColor),
                 secondaryText: Color(nsColor: .secondaryLabelColor),
@@ -361,8 +366,8 @@ struct AppTheme {
                 cardSurface: .defaults,
                 onboardingSurface: .standard,
                 window: .standard,
-                cardShadow: .subtle(color: .black, opacity: 0.45),
-                elevatedCardShadow: .subtle(color: .black, opacity: 0.55)
+                cardShadow: .flat,
+                elevatedCardShadow: .flat
             ),
             materials: Materials(
                 window: .thinMaterial,
@@ -371,7 +376,8 @@ struct AppTheme {
                 elevatedCard: .regularMaterial,
                 formRow: .ultraThinMaterial,
                 toolbar: .ultraThinMaterial
-            )
+            ),
+            look: .dark
         )
     }
 

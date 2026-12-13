@@ -15,6 +15,16 @@ enum PrivateAIModelRegistry {
 @main
 struct HistoryPresentationTests {
     static func main() async throws {
+        for width in 400...1600 {
+            let columns = HistoryColumnLayout(width: CGFloat(width))
+            precondition(columns.listMinimum + columns.detailMinimum + 1 <= CGFloat(width), "Both panes must fit including their divider")
+            precondition(columns.listIdeal >= columns.listMinimum)
+            precondition(columns.detailMinimum > 0)
+            if width >= 681 {
+                precondition(columns.listMinimum == 280 && columns.detailMinimum == 400 && columns.listIdeal == 408)
+            }
+        }
+        print("PASS: History column sizing at narrow, threshold and wide widths")
         let pinID = UUID()
         let otherID = UUID()
         let pinRequest = HistoryPinRevealRequest(entryID: pinID)
@@ -88,7 +98,7 @@ struct HistoryPresentationTests {
             requestedID: missingID, selectedID: enhanced.id, allEntries: [enhanced], visibleEntries: []
         ), "An older search request cannot override a newer local selection")
         let viewSource = try String(contentsOfFile: "Sources/Fluid/UI/TranscriptionHistoryView.swift", encoding: .utf8)
-        let parent = viewSource.components(separatedBy: "private var entryListView:").first ?? ""
+        let parent = viewSource.components(separatedBy: "private func entryListView(").first ?? ""
         precondition(parent.contains(".onChange(of: self.historyStore.searchSelectionRequest)"), "External selection must be observed outside the conditionally absent list")
         precondition(!parent.contains(".onChange(of: self.historyStore.selectedEntryID)"), "Local selection must not become an external reveal event")
         precondition(parent.contains("self.revealExternalSelection()"), "Parent must use the tested policy")
