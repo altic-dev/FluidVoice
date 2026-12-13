@@ -201,7 +201,9 @@ nonisolated enum CohereV2SpeechModelCatalog {
         let timing: Timing
         let tokenizer: String
 
-        var isMetal: Bool { self.engine == "metal" }
+        var isMetal: Bool {
+            self.engine == "metal"
+        }
 
         /// A Metal folder: the shared host files and the Metal export, no Core ML pieces.
         var metalRequiredFiles: [String] {
