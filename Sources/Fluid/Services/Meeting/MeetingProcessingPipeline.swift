@@ -3290,7 +3290,7 @@ nonisolated enum MeetingProcessingError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unsupportedLanguage:
-            return "This meeting's language needs a voice engine that supports it with word timings. Choose one in Settings → Voice Engine."
+            return "This meeting's language needs a voice engine that supports it with word timings. Choose one in Models → Speech model."
         case .noRecoverableAudio:
             return "No finalized meeting audio is available to transcribe."
         case .dictationActive:

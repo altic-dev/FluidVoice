@@ -8,15 +8,16 @@ nonisolated enum CustomSpeechModelError: LocalizedError, Equatable {
     case invalidReference
     case noGGUFFiles
     case selectionRequired
+    case downloadSizeMismatch
 
     var errorDescription: String? {
         switch self {
         case .notGGUF:
             return "This file is not a GGUF speech model."
         case let .fileMissing(name):
-            return "“\(name)” model file is missing. Re-download it or remove it in Settings → Voice Engine."
+            return "“\(name)” model file is missing. Re-download it or remove it in Models → Speech model."
         case let .fileDamaged(name):
-            return "“\(name)” model file is damaged. Re-download it or remove it in Settings → Voice Engine."
+            return "“\(name)” model file is damaged. Re-download it or remove it in Models → Speech model."
         case .unsupportedHost:
             return "Only Hugging Face (https://huggingface.co) links are supported."
         case .invalidReference:
@@ -25,6 +26,8 @@ nonisolated enum CustomSpeechModelError: LocalizedError, Equatable {
             return "This Hugging Face repository has no .gguf files."
         case .selectionRequired:
             return "Choose one of the repository's .gguf files."
+        case .downloadSizeMismatch:
+            return "The download was incomplete. Please try again."
         }
     }
 }

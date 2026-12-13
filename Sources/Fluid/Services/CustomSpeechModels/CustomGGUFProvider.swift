@@ -99,6 +99,14 @@ final class CustomGGUFProvider: TranscriptionProvider {
         return (ASRTranscriptionResult(text: text), words)
     }
 
+    /// Samples in the model's declared audio limit at 16 kHz; 0 (one window) when there is no limit
+    /// or the file declares one too large to count, so a crafted value cannot overflow and crash.
+    static func maxSamples(forMilliseconds milliseconds: Int64?) -> Int {
+        guard let milliseconds, milliseconds > 0 else { return 0 }
+        let (samples, overflow) = milliseconds.multipliedReportingOverflow(by: 16)
+        return overflow ? 0 : Int(samples)
+    }
+
     /// Consecutive windows no longer than `maxSamples` (0 = one window for everything).
     static func chunkRanges(sampleCount: Int, maxSamples: Int) -> [Range<Int>] {
         guard maxSamples > 0, sampleCount > maxSamples else { return [0..<sampleCount] }
@@ -108,7 +116,7 @@ final class CustomGGUFProvider: TranscriptionProvider {
     /// Splits audio at the model's declared length limit, then joins text and shifts word times
     /// back onto the caller's timeline.
     private func runChunked(_ samples: [Float], timestamps: TimestampKind) async throws -> (String, [ASRWordTiming]) {
-        let maxSamples = Int((self.model.maxAudioMilliseconds ?? 0) * 16) // 16 kHz input
+        let maxSamples = Self.maxSamples(forMilliseconds: self.model.maxAudioMilliseconds)
         var texts: [String] = []
         var words: [ASRWordTiming] = []
         for range in Self.chunkRanges(sampleCount: samples.count, maxSamples: maxSamples) {

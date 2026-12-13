@@ -101,7 +101,7 @@ struct SpeechModelPicker: View {
             }
         } footer: {
             if let custom = self.selectedCustomModel {
-                CustomSpeechModelPickerFooter(controller: self.viewModel.customModels, model: custom, isActionBlocked: self.viewModel.areSpeechModelActionsBlocked, close: self.close)
+                CustomSpeechModelPickerFooter(viewModel: self.viewModel, controller: self.viewModel.customModels, model: custom, close: self.close)
             } else if rows.isEmpty {
                 Spacer()
                 Button("Done", action: self.close).fluidAction(size: .large)

@@ -278,11 +278,11 @@ final class CustomSpeechModelLibraryTests: CustomSpeechModelSettingsTestCase {
     func testMissingAndDamagedErrorsNameTheModelAndTheFix() {
         XCTAssertEqual(
             CustomSpeechModelError.fileMissing(name: "Turkish").errorDescription,
-            "“Turkish” model file is missing. Re-download it or remove it in Settings → Voice Engine."
+            "“Turkish” model file is missing. Re-download it or remove it in Models → Speech model."
         )
         XCTAssertEqual(
             CustomSpeechModelError.fileDamaged(name: "Turkish").errorDescription,
-            "“Turkish” model file is damaged. Re-download it or remove it in Settings → Voice Engine."
+            "“Turkish” model file is damaged. Re-download it or remove it in Models → Speech model."
         )
     }
 }
@@ -306,7 +306,7 @@ final class CustomGGUFProviderTests: CustomSpeechModelSettingsTestCase {
             XCTFail("expected fileMissing")
         } catch let error as CustomSpeechModelError {
             XCTAssertEqual(error, .fileMissing(name: "Turkish"))
-            XCTAssertTrue(error.localizedDescription.contains("Settings → Voice Engine"))
+            XCTAssertTrue(error.localizedDescription.contains("Models → Speech model"))
         } catch {
             XCTFail("unexpected \(error)")
         }
@@ -1010,5 +1010,70 @@ final class CustomSpeechModelReviewFixTests: CustomSpeechModelSettingsTestCase {
             from: JSONEncoder().encode(self.makeModel())
         )
         XCTAssertNil(decoded?.maxAudioMilliseconds)
+    }
+
+    // A crafted GGUF must not overflow the sample count and crash transcription.
+    func testMaxSamplesIgnoresMissingAndOverflowingLimits() {
+        XCTAssertEqual(CustomGGUFProvider.maxSamples(forMilliseconds: nil), 0)
+        XCTAssertEqual(CustomGGUFProvider.maxSamples(forMilliseconds: 0), 0)
+        XCTAssertEqual(CustomGGUFProvider.maxSamples(forMilliseconds: -5), 0)
+        XCTAssertEqual(CustomGGUFProvider.maxSamples(forMilliseconds: 30_000), 480_000)
+        XCTAssertEqual(CustomGGUFProvider.maxSamples(forMilliseconds: Int64.max / 16 + 1), 0)
+        XCTAssertEqual(CustomGGUFProvider.maxSamples(forMilliseconds: Int64.max), 0)
+    }
+
+    func testDownloadSizeMustMatchContentLength() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).gguf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("GGUF".utf8).write(to: url)
+        XCTAssertNoThrow(try CustomSpeechModelDownloader.verifySize(of: url, expected: 4))
+        XCTAssertNoThrow(try CustomSpeechModelDownloader.verifySize(of: url, expected: -1), "no Content-Length")
+        XCTAssertThrowsError(try CustomSpeechModelDownloader.verifySize(of: url, expected: 5)) {
+            XCTAssertEqual($0 as? CustomSpeechModelError, .downloadSizeMismatch)
+        }
+        try Data().write(to: url)
+        XCTAssertThrowsError(try CustomSpeechModelDownloader.verifySize(of: url, expected: -1), "empty file")
+    }
+
+    func testBackupRestoresTheBackedUpCustomModel() {
+        let settings = SettingsStore.shared
+        let first = self.makeModel(name: "first")
+        let second = self.makeModel(name: "second")
+        settings.customSpeechModels = [first, second]
+        settings.selectedCustomSpeechModelID = second.id
+        settings.selectedSpeechModel = .customGGUF
+
+        settings.restoreSpeechModelSelection(.customGGUF, customModelID: first.id)
+
+        XCTAssertEqual(settings.selectedSpeechModel, .customGGUF)
+        XCTAssertEqual(settings.selectedCustomSpeechModelID, first.id)
+    }
+
+    func testBackupOfRemovedCustomModelFallsBackToLastBuiltInEngine() {
+        let settings = SettingsStore.shared
+        let installed = self.makeModel(name: "installed")
+        settings.customSpeechModels = [installed]
+        settings.selectedSpeechModel = .whisperBase
+        settings.selectedCustomSpeechModelID = installed.id
+        settings.selectedSpeechModel = .customGGUF
+
+        settings.restoreSpeechModelSelection(.customGGUF, customModelID: UUID())
+
+        XCTAssertEqual(settings.selectedSpeechModel, .whisperBase)
+    }
+
+    func testBackupPayloadCarriesCustomModelIDAndDecodesOlderBackups() throws {
+        let settings = SettingsStore.shared
+        let model = self.makeModel()
+        settings.customSpeechModels = [model]
+        settings.selectedCustomSpeechModelID = model.id
+        settings.selectedSpeechModel = .customGGUF
+        let payload = settings.makeBackupPayload()
+        XCTAssertEqual(payload.selectedCustomSpeechModelID, model.id)
+
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(payload)) as? [String: Any])
+        json.removeValue(forKey: "selectedCustomSpeechModelID")
+        let older = try JSONDecoder().decode(SettingsBackupPayload.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertNil(older.selectedCustomSpeechModelID)
     }
 }

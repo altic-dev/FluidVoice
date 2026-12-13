@@ -3851,6 +3851,7 @@ final class SettingsStore: ObservableObject {
             privateAIBackendPreference: self.privateAIBackendPreference,
             privateAIContextTokenLimit: self.privateAIContextTokenLimit,
             selectedSpeechModel: self.selectedSpeechModel,
+            selectedCustomSpeechModelID: self.selectedSpeechModel == .customGGUF ? self.selectedCustomSpeechModelID : nil,
             selectedWhisperLanguageCode: Self.whisperLanguageBackupValue(for: self.selectedWhisperLanguageCode),
             selectedCohereLanguage: self.selectedCohereLanguage,
             selectedCohereV2Language: self.selectedCohereV2Language,
@@ -3998,7 +3999,7 @@ final class SettingsStore: ObservableObject {
         if let privateAIIdleUnload = payload.privateAIIdleUnload {
             self.privateAIIdleUnload = privateAIIdleUnload
         }
-        self.selectedSpeechModel = payload.selectedSpeechModel
+        self.restoreSpeechModelSelection(payload.selectedSpeechModel, customModelID: payload.selectedCustomSpeechModelID)
         if let selectedWhisperLanguageCode = payload.selectedWhisperLanguageCode {
             self.selectedWhisperLanguageCode = Self.whisperLanguageCode(fromBackupValue: selectedWhisperLanguageCode)
         }
@@ -6897,6 +6898,15 @@ extension SettingsStore {
                 self.defaults.set(encoded, forKey: Keys.customSpeechModels)
             }
         }
+    }
+
+    /// Restores a backed-up engine. The custom model is set first so the selection resolves to it,
+    /// or to the last built-in engine when that model is no longer installed.
+    func restoreSpeechModelSelection(_ model: SpeechModel, customModelID: UUID?) {
+        if model == .customGGUF, let customModelID {
+            self.selectedCustomSpeechModelID = customModelID
+        }
+        self.selectedSpeechModel = model
     }
 
     /// Which custom model `SpeechModel.customGGUF` means.

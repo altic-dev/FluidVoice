@@ -99,7 +99,22 @@ final class CustomSpeechModelDownloader: CustomSpeechModelDownloading {
                 userInfo: [NSLocalizedDescriptionKey: "Hugging Face returned HTTP \(http.statusCode) for \(path)."]
             )
         }
+        do {
+            try Self.verifySize(of: temporaryURL, expected: response.expectedContentLength)
+        } catch {
+            try? FileManager.default.removeItem(at: temporaryURL)
+            throw error
+        }
         return (temporaryURL, url)
+    }
+
+    /// Rejects an empty or truncated download before native code parses it, like the Whisper
+    /// downloader. `expected` is the response's Content-Length; -1 when the server sent none.
+    nonisolated static func verifySize(of fileURL: URL, expected: Int64) throws {
+        let actual = ((try? FileManager.default.attributesOfItem(atPath: fileURL.path))?[.size] as? NSNumber)?.int64Value ?? 0
+        guard actual > 0, expected <= 0 || actual == expected else {
+            throw CustomSpeechModelError.downloadSizeMismatch
+        }
     }
 
     nonisolated static func decodeListing(_ data: Data) throws -> HuggingFaceGGUFListing {

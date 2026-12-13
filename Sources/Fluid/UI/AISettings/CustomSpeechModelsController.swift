@@ -1,7 +1,7 @@
 import Combine
 import Foundation
 
-/// Drives the Custom models section of Settings → Voice Engine.
+/// Drives the Custom models section of the Speech model picker.
 @MainActor
 final class CustomSpeechModelsController: ObservableObject {
     enum Operation: Equatable {

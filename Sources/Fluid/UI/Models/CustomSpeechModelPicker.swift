@@ -237,16 +237,28 @@ struct CustomSpeechModelPickerDetail: View {
     }
 }
 
-/// Footer for a selected custom model, matching the built-in model footer.
+/// Footer for a selected custom model, matching the built-in model footer: "Done" only once the
+/// model is loaded, so a model that failed to load can be loaded again.
 struct CustomSpeechModelPickerFooter: View {
     @Environment(\.theme) private var theme
+    @ObservedObject var viewModel: VoiceEngineSettingsViewModel
     @ObservedObject var controller: CustomSpeechModelsController
     let model: CustomSpeechModel
-    let isActionBlocked: Bool
     let close: () -> Void
 
+    private var isActionBlocked: Bool {
+        self.viewModel.areSpeechModelActionsBlocked
+    }
+
     var body: some View {
-        if self.controller.isActive(self.model) {
+        let isActive = self.controller.isActive(self.model)
+        if isActive && self.viewModel.isPreparingSelectedModel {
+            Text(self.viewModel.asr.modelPreparationStatusText).fluidText(.label)
+            Spacer()
+            Button("Cancel preparation", action: self.viewModel.cancelActiveModelPreparation)
+                .fluidAction(size: .large)
+                .disabled(self.viewModel.asr.isCancellingModelPreparation)
+        } else if isActive && self.viewModel.asr.isAsrReady {
             Spacer(minLength: 0)
             Button("Done", action: self.close)
                 .fluidAction(.primary, size: .large)
@@ -263,7 +275,7 @@ struct CustomSpeechModelPickerFooter: View {
             Button("Cancel", action: self.close)
                 .fluidAction(size: .large)
                 .keyboardShortcut(.cancelAction)
-            Button("Use this model") {
+            Button(isActive ? "Load again" : "Use this model") {
                 self.controller.use(self.model.id)
                 self.close()
             }
