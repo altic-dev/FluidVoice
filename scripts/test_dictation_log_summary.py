@@ -19,6 +19,75 @@ class DictationLogSummaryTests(unittest.TestCase):
     def parse(self, *lines):
         return [summarize(run) for run in parse_logs(lines)]
 
+    def test_release_durations_match_by_pipeline_without_debug_events(self):
+        a, b = self.parse(
+            "pipelineID=A DICTATION_SUMMARY asrMs=55 aiMs=72 appOverheadMs=115 readyMs=242 outcome=success",
+            "pipelineID=B DICTATION_SUMMARY asrMs=19 aiMs=-1 readyMs=31 outcome=success",
+            "pipelineID=B PIPELINE_SUMMARY id=A t=2 totalMs=999 outcome=input_dispatched",
+            "pipelineID=B PIPELINE_SUMMARY id=B t=3 totalMs=40 outcome=input_dispatched",
+            "pipelineID=A TEXT_DELIVERY path=clipboard result=commandPosted",
+            "pipelineID=A PIPELINE_SUMMARY id=A t=4 readyToDeliveryMs=10.32 totalMs=252.075 outcome=input_dispatched",
+        )
+        self.assertTrue(a["partial_start"])
+        self.assertIsNone(a["stop_uptime"])
+        self.assertEqual(a["metrics"]["summary_asr_ms"], 55)
+        self.assertEqual(a["metrics"]["summary_app_overhead_ms"], 115)
+        self.assertEqual(a["metrics"]["stop_to_delivery_ms"], 252.075)
+        self.assertEqual(a["metrics"]["summary_output_ms"], 10.32)
+        self.assertIsNone(b["metrics"]["summary_output_ms"])
+        report = render_terminal_pipeline([a, b], width=80)
+        self.assertIn("Final transcription", report)
+        self.assertIn("252.1", report)
+        self.assertEqual(b["metrics"]["stop_to_delivery_ms"], 40)
+        self.assertIsNone(b["metrics"]["summary_ai_ms"])
+
+    def test_mixed_logs_keep_release_totals_and_debug_timeline_separate(self):
+        release = self.parse(
+            "pipelineID=R DICTATION_SUMMARY asrMs=55 aiMs=72 appOverheadMs=115 readyMs=242 outcome=success",
+            "pipelineID=R PIPELINE_SUMMARY id=R t=4 totalMs=252 outcome=input_dispatched",
+        )[0]
+        debug = self.latency_fixture()[0]
+        for rows in ([release, debug], [debug, release]):
+            report = render_terminal_pipeline(rows, width=100)
+            self.assertIn("DICTATION SUMMARY", report)
+            summary, timeline = report.split("FULL TIMELINE", 1)
+            self.assertIn("55.0", summary)
+            self.assertIn("252.0", summary)
+            self.assertIn("270.00", timeline)
+            self.assertNotIn("252.00", timeline)
+            self.assertIsNone(release["pipeline"]["total_ms"])
+        self.assertNotIn("DICTATION SUMMARY", render_terminal_pipeline([debug]))
+        self.assertNotIn("FULL TIMELINE", render_terminal_pipeline([release]))
+
+    def test_mixed_markdown_keeps_recording_columns_and_delivery_scope(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "mixed.log"
+            log.write_text("\n".join([
+                "pipelineID=R DICTATION_SUMMARY asrMs=55 readyMs=72 outcome=success",
+                row("APP_BENCH", 1, "pipeline_begin id=A pipelineID=A"),
+            ]))
+            for extra in ([], ["--delivery"]):
+                with patch("sys.argv", ["dictation_log_summary.py", "--log", str(log), "--markdown", *extra]):
+                    with contextlib.redirect_stdout(io.StringIO()) as output:
+                        main()
+                text = output.getvalue()
+                if extra:
+                    self.assertNotIn("Dictation summary", text)
+                else:
+                    self.assertIn("| Final transcription | 55.00 | — |", text)
+                    self.assertIn("Full timeline", text)
+                    self.assertIn("Boundary diagnostics", text)
+
+    def test_release_summary_does_not_cross_restart_or_accept_unscoped_total(self):
+        result = self.parse(
+            "pipelineID=A DICTATION_SUMMARY asrMs=37 outcome=success",
+            "PIPELINE_SUMMARY id=A t=2 totalMs=999 outcome=input_dispatched",
+            "[RUN] PID=2",
+            "pipelineID=A PIPELINE_SUMMARY id=A t=3 totalMs=40 outcome=input_dispatched",
+        )
+        self.assertEqual(len(result), 1)
+        self.assertIsNone(result[0]["metrics"]["stop_to_delivery_ms"])
+
     def test_info_only_clipboard_read_does_not_confirm_insertion(self):
         result = self.parse(
             "[12:00:00.000] pipelineID=A TEXT_DELIVERY path=clipboard result=commandPosted elapsedMs=2",

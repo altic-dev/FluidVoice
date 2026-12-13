@@ -12,7 +12,7 @@ let package = Package(
         .package(path: "Vendor/WebRTCAudioProcessing"),
         .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.28.1"),
         .package(url: "https://github.com/mxcl/AppUpdater.git", from: "1.0.0"),
-        .package(url: "https://github.com/altic-dev/FluidAudio.git", revision: "7f06da9ef6fae6eed4715e0651fbfa091a8eec12"),
+        .package(url: "https://github.com/altic-dev/FluidAudio.git", revision: "74810d00fe2c92ad675a339d2a9ee61b5a2b03a7"),
         .package(url: "https://github.com/mxcl/PromiseKit", from: "6.0.0"),
         .package(url: "https://github.com/altic-dev/DynamicNotchKit.git", revision: "50dc8565469cc80bbbe3c0d5dd902585a2d67986"),
         .package(url: "https://github.com/altic-dev/transcribe-cpp-swift.git", exact: "0.1.2"),
@@ -40,6 +40,7 @@ let package = Package(
                 .product(name: "ZeppelinEmbed", package: "zeppelin-embed"),
             ],
             resources: [
+                .copy("Resources/cohere-metal-LICENSE.txt"),
                 .copy("Resources/speech-model-check.pcm"),
                 .process("Resources/FluidSpeechProPreprocessor.mlpackage"),
             ],

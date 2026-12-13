@@ -818,10 +818,18 @@ final class SettingsStore: ObservableObject {
     }
 
     func dictationOverlayLabel(for slot: DictationShortcutSlot, appBundleID: String?) -> String {
-        let selection = self.resolvedDictationPromptSelection(for: slot, appBundleID: appBundleID)
-        guard selection != .off else { return "Basic" }
         let route = DictationProviderRoute.resolve(settings: self, dictationSlot: slot, appBundleID: appBundleID)
-        let mode = self.dictationPromptDisplayName(for: slot, appBundleID: appBundleID)
+        return self.dictationOverlayLabel(for: slot, appBundleID: appBundleID, route: route, privateAIAvailable: nil)
+    }
+
+    func dictationOverlayLabel(
+        for slot: DictationShortcutSlot,
+        appBundleID: String?,
+        route: DictationProviderRoute,
+        privateAIAvailable: Bool?
+    ) -> String {
+        guard !route.model.isEmpty else { return "Basic" }
+        let mode = self.dictationPromptDisplayName(for: slot, appBundleID: appBundleID, privateAIAvailable: privateAIAvailable)
         let modelName = PrivateAIModelRegistry.model(id: route.model)?.displayName ?? route.model
         let model = modelName.replacingOccurrences(of: "Fluid-1 ", with: "")
         // An unroutable selection runs no cleanup at all, so it reads as Basic rather than
@@ -1328,16 +1336,16 @@ final class SettingsStore: ObservableObject {
         }
     }
 
-    func effectiveDictationSystemPrompt(for slot: DictationShortcutSlot, appBundleID: String? = nil) -> String {
+    func effectiveDictationSystemPrompt(for slot: DictationShortcutSlot, appBundleID: String? = nil, privateAIAvailable: Bool? = nil) -> String {
         if let manual = DictationAppSession.shared.choice(for: slot, appID: appBundleID) {
             return self.manualDictationPromptBody(manual, system: true)
         }
         if self.promptRoutingScope(for: .dictate) == .selectedAppsOnly {
-            guard self.dictationPromptSelection(for: slot) != .off else { return "" }
+            guard self.dictationPromptSelection(for: slot, privateAIAvailable: privateAIAvailable) != .off else { return "" }
             return self.effectiveSystemPrompt(for: .dictate, appBundleID: appBundleID)
         }
 
-        switch self.dictationPromptSelection(for: slot) {
+        switch self.dictationPromptSelection(for: slot, privateAIAvailable: privateAIAvailable) {
         case .off, .default, .privateAI:
             return self.effectiveSystemPrompt(for: .dictate, appBundleID: appBundleID)
         case let .profile(promptID):
@@ -3854,6 +3862,7 @@ final class SettingsStore: ObservableObject {
             selectedWhisperLanguageCode: Self.whisperLanguageBackupValue(for: self.selectedWhisperLanguageCode),
             selectedCohereLanguage: self.selectedCohereLanguage,
             selectedCohereV2Language: self.selectedCohereV2Language,
+            cohereV2FastModeModelIDs: self.cohereV2FastModeModelIDs.sorted(),
             selectedNemotronLanguage: self.selectedNemotronLanguage,
             selectedAppleSpeechLocaleIdentifier: self.selectedAppleSpeechLocaleIdentifier,
             meetingTranscriptionBackendID: self.meetingTranscriptionBackendID.rawValue,
@@ -4005,6 +4014,9 @@ final class SettingsStore: ObservableObject {
         self.selectedCohereLanguage = payload.selectedCohereLanguage
         if let selectedCohereV2Language = payload.selectedCohereV2Language {
             self.selectedCohereV2Language = selectedCohereV2Language
+        }
+        if let fastModeModelIDs = payload.cohereV2FastModeModelIDs {
+            self.cohereV2FastModeModelIDs = Set(fastModeModelIDs)
         }
         if let selectedNemotronLanguage = payload.selectedNemotronLanguage {
             self.selectedNemotronLanguage = selectedNemotronLanguage
@@ -6090,11 +6102,11 @@ final class SettingsStore: ObservableObject {
                 return spec.validatesInstalledArtifacts(at: directory)
             case .cohereV2, .cohereV2Nano:
                 guard let descriptor = self.cohereV2Descriptor,
-                      let directory = CohereV2SpeechModelCatalog.defaultCacheDirectory(for: descriptor)
+                      let root = CohereV2SpeechModelCatalog.defaultModelsDirectory()
                 else {
                     return false
                 }
-                return descriptor.artifactsAreComplete(at: directory)
+                return descriptor.isInstalled(in: root, fastMode: SettingsStore.shared.isCohereV2FastModeOn(for: self) && CohereV2SpeechModelCatalog.fastModeIsSupported)
             case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
                 let hint: String
                 switch self {
@@ -6429,6 +6441,7 @@ private extension SettingsStore {
         static let selectedWhisperLanguageCode = "SelectedWhisperLanguageCode"
         static let selectedCohereLanguage = "SelectedCohereLanguage"
         static let selectedCohereV2Language = "SelectedCohereV2Language"
+        static let cohereV2FastModeModelIDs = "CohereV2FastModeModelIDs"
         static let selectedNemotronLanguage = "SelectedNemotronLanguage"
         static let selectedAppleSpeechLocaleIdentifier = "SelectedAppleSpeechLocaleIdentifier"
         static let externalCoreMLArtifactsDirectories = "ExternalCoreMLArtifactsDirectories"
@@ -6872,6 +6885,25 @@ extension SettingsStore {
             objectWillChange.send()
             self.defaults.set(newValue.rawValue, forKey: Keys.selectedCohereV2Language)
         }
+    }
+
+    /// Cohere v2 models the user runs in Fast mode (the Metal kernels on the GPU); the rest run on Core ML.
+    var cohereV2FastModeModelIDs: Set<String> {
+        get { Set(self.defaults.stringArray(forKey: Keys.cohereV2FastModeModelIDs) ?? []) }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue.sorted(), forKey: Keys.cohereV2FastModeModelIDs)
+        }
+    }
+
+    func isCohereV2FastModeOn(for model: SpeechModel) -> Bool {
+        self.cohereV2FastModeModelIDs.contains(model.rawValue)
+    }
+
+    func setCohereV2FastMode(_ isOn: Bool, for model: SpeechModel) {
+        var ids = self.cohereV2FastModeModelIDs
+        if isOn { ids.insert(model.rawValue) } else { ids.remove(model.rawValue) }
+        self.cohereV2FastModeModelIDs = ids
     }
 
     var selectedNemotronLanguage: NemotronLanguage {

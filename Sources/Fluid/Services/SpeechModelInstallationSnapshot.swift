@@ -19,7 +19,7 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
             case parakeet(ParakeetSpeechModelCatalog.Descriptor)
             case realtime(folder: String, requiredModels: [String])
             case cohere(ExternalCoreMLASRModelSpec, storedPath: String?)
-            case cohereV2(CohereV2SpeechModelCatalog.Descriptor)
+            case cohereV2(CohereV2SpeechModelCatalog.Descriptor, fastMode: Bool = false)
             case nemotron(folder: String)
             case whisper(file: String, expectedBytes: Int64)
             case unavailable
@@ -32,12 +32,14 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
 
     nonisolated struct ScanResult: Equatable {
         let installedIDs: Set<String>
+        let fastModeInstalledIDs: Set<String>
         let updateAvailableIDs: Set<String>
         let installedArchiveHashes: [String: String]
         let installedManifestHashes: [String: String]
 
-        init(installedIDs: Set<String>, updateAvailableIDs: Set<String> = [], installedArchiveHashes: [String: String] = [:], installedManifestHashes: [String: String] = [:]) {
+        init(installedIDs: Set<String>, fastModeInstalledIDs: Set<String> = [], updateAvailableIDs: Set<String> = [], installedArchiveHashes: [String: String] = [:], installedManifestHashes: [String: String] = [:]) {
             self.installedIDs = installedIDs
+            self.fastModeInstalledIDs = fastModeInstalledIDs
             self.updateAvailableIDs = updateAvailableIDs
             self.installedArchiveHashes = installedArchiveHashes
             self.installedManifestHashes = installedManifestHashes
@@ -202,7 +204,7 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
             if let descriptor = CompactSpeechModelReleaseCatalog.shared.descriptor(for: model) ?? model.parakeetDescriptor {
                 kind = .parakeet(descriptor)
             } else if let descriptor = model.cohereV2Descriptor {
-                kind = .cohereV2(descriptor)
+                kind = .cohereV2(descriptor, fastMode: SettingsStore.shared.isCohereV2FastModeOn(for: model) && CohereV2SpeechModelCatalog.fastModeIsSupported)
             } else if let spec = model.externalCoreMLSpec {
                 kind = .cohere(spec, storedPath: SettingsStore.shared.storedExternalCoreMLArtifactsPath(for: model))
             } else if let file = model.whisperModelFile {
@@ -235,6 +237,7 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
 
     @concurrent static func scanResult(_ probes: [Probe], cachesDirectory: URL? = nil, modelsDirectory: URL? = nil) async throws -> ScanResult {
         var installed: Set<String> = []
+        var fastModeInstalled: Set<String> = []
         var updates: Set<String> = []
         var hashes: [String: String] = [:]
         var manifests: [String: String] = [:]
@@ -280,8 +283,12 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
             case let .cohere(spec, storedPath):
                 let directory = storedPath.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? spec.defaultCacheDirectory
                 exists = directory.map { spec.validatesInstalledArtifacts(at: $0) } ?? false
-            case let .cohereV2(descriptor):
-                exists = models.map { descriptor.artifactsAreComplete(at: descriptor.cacheDirectory(in: $0)) } ?? false
+            case let .cohereV2(descriptor, fastMode):
+                if let models, let metal = descriptor.metal, metal.artifactsAreComplete(at: metal.cacheDirectory(in: models)) {
+                    fastModeInstalled.insert(probe.modelID)
+                }
+                exists = (fastMode && fastModeInstalled.contains(probe.modelID))
+                    || (models.map { descriptor.artifactsAreComplete(at: descriptor.cacheDirectory(in: $0)) } ?? false)
             case let .nemotron(folder):
                 #if arch(arm64)
                 exists = caches.map { NemotronProvider.artifactsAreComplete(at: $0.appendingPathComponent(folder, isDirectory: true)) } ?? false
@@ -298,6 +305,6 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
             if exists { installed.insert(probe.modelID) }
         }
         try Task.checkCancellation()
-        return ScanResult(installedIDs: installed, updateAvailableIDs: updates, installedArchiveHashes: hashes, installedManifestHashes: manifests)
+        return ScanResult(installedIDs: installed, fastModeInstalledIDs: fastModeInstalled, updateAvailableIDs: updates, installedArchiveHashes: hashes, installedManifestHashes: manifests)
     }
 }

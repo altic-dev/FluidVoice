@@ -2677,17 +2677,17 @@ struct ContentView: View {
             windowTitle: ""
         )
         if !useOriginal { DictationAppSession.shared.activate(target?.bundleIdentifier) }
-        let label = self.settings.dictationOverlayLabel(for: slot, appBundleID: info.bundleId)
-        if NotchContentState.shared.stopSnapshotLabel != label {
-            NotchContentState.shared.stopSnapshotLabel = label
-        }
-        return .capture(
+        let snapshot = DictationStopSnapshot.capture(
             target: target,
             appInfo: info,
             slot: slot,
             precedingText: useOriginal ? self.recordingPrecedingText : "",
             readsContextFromFocusedField: !useOriginal
         )
+        if NotchContentState.shared.stopSnapshotLabel != snapshot.overlayLabel {
+            NotchContentState.shared.stopSnapshotLabel = snapshot.overlayLabel
+        }
+        return snapshot
     }
 
     private func completeDictationStopSnapshot(_ stopSnapshot: inout DictationStopSnapshot?) {
@@ -3227,8 +3227,9 @@ struct ContentView: View {
             route == .normal && !wasRewriteMode && !wasCommandMode
                 && !promptTest.isActive && !shouldUseAIOnStop && !self.settings.spokenSendEnabled && !autoSendAtStop
         )
+        let routingMs = Int(((ProcessInfo.processInfo.systemUptime - pipelineStartedAt) * 1000).rounded())
         DebugLogger.shared.info(
-            "Routing decision snapshot | activeMode=\(modeAtStop.rawValue) | rewrite=\(wasRewriteMode) | command=\(wasCommandMode) | overlay=\(NotchContentState.shared.mode.rawValue)",
+            "Routing decision snapshot | activeMode=\(modeAtStop.rawValue) | rewrite=\(wasRewriteMode) | command=\(wasCommandMode) | overlay=\(NotchContentState.shared.mode.rawValue) | routingMs=\(routingMs)",
             source: "ContentView"
         )
 
