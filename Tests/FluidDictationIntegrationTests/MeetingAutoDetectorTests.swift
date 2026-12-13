@@ -62,10 +62,11 @@ private final class FakeAudioProcessActivity: AudioProcessActivityProviding {
 @MainActor
 private final class FakeWindowSnapshotProvider: WindowSnapshotProviding {
     var axTitles: [String] = []
+    var windows: [WindowSnapshot] = []
     var lastInterestPIDs: Set<Int32> = []
     func snapshot(interestPIDs: Set<Int32>) -> [WindowSnapshot] {
         self.lastInterestPIDs = interestPIDs
-        return []
+        return self.windows
     }
 
     func titles(processID: Int32) async -> [String] { self.axTitles }
@@ -395,6 +396,23 @@ final class MeetingAutoDetectorTests: XCTestCase {
         h.detector.handleMicEdge(.init(isActive: true), at: h.clock.now())
         await h.detector.pollTick()
         XCTAssertEqual(h.browserReader.readPIDs, [8, 8], "fresh mic evidence resumes reads")
+    }
+
+    func testTeamsWindowAloneDoesNotKeepBrowserReadsRunning() async {
+        let h = DetectorHarness()
+        h.detector.start()
+        defer { h.detector.stop() }
+        h.detector.handleBackfill([.init(kind: .launched, bundleIdentifier: "com.google.Chrome", processID: 8)])
+        h.browserReader.result = .init(host: "example.com", path: "/")
+        h.windowProvider.windows = [.init(processID: 300, windowID: 950, title: nil, layer: 0)] // Teams stays open
+        h.gate.isIdle = false // dictating into Teams: evidence is kept, no prompt
+        h.confirmTeams()
+        XCTAssertTrue(h.prompts.isEmpty)
+        await h.detector.pollTick()
+        XCTAssertEqual(h.browserReader.readPIDs, [8], "fresh mic evidence is still watched")
+        h.advance(MeetingAutoDetector.confirmDeadlineSeconds + 1)
+        await h.detector.pollTick()
+        XCTAssertEqual(h.browserReader.readPIDs, [8], "a Teams window on its own is not a call")
     }
 
     func testSnapshotCannotApplyToReusedPIDAfterTermination() async {

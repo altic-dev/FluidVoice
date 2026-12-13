@@ -284,7 +284,8 @@ final class MeetingAutoDetector {
         return self.records.values.contains { record in
             // windowLostAt is never cleared, so an old loss would keep window and tab reads
             // running until the app quits. Past the episode-end window it says nothing new.
-            record.hasLiveWindow
+            // Teams and Webex count any window as live, and keep one open all day: not a call.
+            (record.hasLiveWindow && (record.tier == .browserTier2 || record.bundleIdentifier == "us.zoom.xos"))
                 || record.windowLostAt.map { now.timeIntervalSince($0) <= Self.micReleaseEpisodeEndSeconds } == true
                 || record.audioEvidenceAt.map { now.timeIntervalSince($0) <= Self.confirmDeadlineSeconds } == true
         }
