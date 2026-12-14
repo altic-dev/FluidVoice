@@ -571,6 +571,106 @@ final class PasteDeliveryCoordinatorTests: XCTestCase {
         XCTAssertEqual(state.textDeliveryFailureTranscript, "exact failed output")
     }
 
+    func testBeforeCommandPostRunsBeforeTemporaryWriteAndCommandPost() async {
+        let pasteboard = FakePasteboardManager(text: "original")
+        let poster = FakePasteCommandPoster()
+        let coordinator = PasteDeliveryCoordinator(
+            pasteboard: pasteboard,
+            commandPoster: poster,
+            settlementDelayNanoseconds: .max
+        )
+        var events: [String] = []
+        pasteboard.onTemporaryWrite = { events.append("write_temp") }
+        poster.onPost = { events.append("post_cmd_v") }
+
+        var resumeBeforePost: CheckedContinuation<Void, Never>?
+        let delivery = Task { @MainActor in
+            await coordinator.deliver(
+                "dictated",
+                preserveTranscriptOnClipboard: false,
+                beforeCommandPost: {
+                    events.append("before_post_begin")
+                    await withCheckedContinuation { resumeBeforePost = $0 }
+                    events.append("before_post_end")
+                }
+            )
+        }
+        await self.waitUntil { resumeBeforePost != nil }
+        XCTAssertEqual(pasteboard.temporaryWriteCount, 0)
+        XCTAssertEqual(poster.postCount, 0)
+        resumeBeforePost?.resume()
+
+        let result = await delivery.value
+        XCTAssertEqual(result, .commandPosted)
+        XCTAssertEqual(events, ["before_post_begin", "before_post_end", "write_temp", "post_cmd_v"])
+        coordinator.runPendingSettlementForTesting()
+        XCTAssertEqual(pasteboard.text, "original")
+    }
+
+    func testCancelDuringBeforeCommandPostSkipsClipboardWriteAndPaste() async {
+        let pasteboard = FakePasteboardManager(text: "before")
+        let poster = FakePasteCommandPoster()
+        let coordinator = PasteDeliveryCoordinator(
+            pasteboard: pasteboard,
+            commandPoster: poster,
+            settlementDelayNanoseconds: .max
+        )
+        var valid = true
+        var resumeBeforePost: CheckedContinuation<Void, Never>?
+        let cancelled = Task { @MainActor in
+            await coordinator.deliver(
+                "cancelled",
+                preserveTranscriptOnClipboard: true,
+                isOutputValid: { valid },
+                beforeCommandPost: {
+                    await withCheckedContinuation { resumeBeforePost = $0 }
+                }
+            )
+        }
+        await self.waitUntil { resumeBeforePost != nil }
+        valid = false
+        resumeBeforePost?.resume()
+
+        let result = await cancelled.value
+        XCTAssertEqual(result, .cancelled)
+        XCTAssertEqual(pasteboard.temporaryWriteCount, 0)
+        XCTAssertEqual(pasteboard.intentionalWriteCount, 0)
+        XCTAssertEqual(poster.postCount, 0)
+        XCTAssertEqual(pasteboard.text, "before")
+    }
+
+    func testExternalCopyDuringBeforeCommandPostRefreshesBackupSnapshot() async {
+        let pasteboard = FakePasteboardManager(text: "stale")
+        let poster = FakePasteCommandPoster()
+        let coordinator = PasteDeliveryCoordinator(
+            pasteboard: pasteboard,
+            commandPoster: poster,
+            settlementDelayNanoseconds: .max
+        )
+        var pastedText = ""
+        poster.onPost = { pastedText = pasteboard.text }
+
+        var resumeBeforePost: CheckedContinuation<Void, Never>?
+        let delivery = Task { @MainActor in
+            await coordinator.deliver(
+                "dictation",
+                preserveTranscriptOnClipboard: false,
+                beforeCommandPost: {
+                    await withCheckedContinuation { resumeBeforePost = $0 }
+                }
+            )
+        }
+        await self.waitUntil { resumeBeforePost != nil }
+        pasteboard.simulateExternalCopy("newer user copy")
+        resumeBeforePost?.resume()
+
+        let result = await delivery.value
+        XCTAssertEqual(result, .commandPosted)
+        XCTAssertEqual(pastedText, "dictation")
+        coordinator.runPendingSettlementForTesting()
+        XCTAssertEqual(pasteboard.text, "newer user copy")
+    }
+
     private func waitUntil(_ condition: @MainActor () -> Bool) async {
         for _ in 0..<100 where !condition() {
             await Task.yield()

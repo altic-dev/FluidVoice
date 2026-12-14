@@ -40,8 +40,47 @@ enum PasteVerifier {
     /// Value reads are skipped above this size; count and caret still work.
     private nonisolated static let maxReadableCharacters = 60_000
 
-    nonisolated static func captureForDelivery() async -> Snapshot? {
-        await Task.detached(priority: .utility) { Self.capture() }.value
+    nonisolated static func captureForDelivery(
+        focusedElement: AXUIElement? = nil,
+        role: String? = nil,
+        pid: pid_t = 0
+    ) async -> Snapshot? {
+        let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        if let focusedElement, let role, pid > 0, pid == frontmostPID, self.isTextRole(role) {
+            let capturedElement = UncheckedSendableAX(focusedElement)
+            return await Task.detached(priority: .userInitiated) {
+                Self.snapshotKnownFocusedElement(capturedElement.element, role: role, pid: pid)
+            }.value
+        }
+        return await Task.detached(priority: .userInitiated) { Self.capture() }.value
+    }
+
+    private struct UncheckedSendableAX: @unchecked Sendable {
+        let element: AXUIElement
+        init(_ element: AXUIElement) { self.element = element }
+    }
+
+    private nonisolated static func snapshotKnownFocusedElement(
+        _ element: AXUIElement,
+        role: String,
+        pid: pid_t
+    ) -> Snapshot? {
+        AXUIElementSetMessagingTimeout(element, 0.25)
+        guard self.isTextRole(role),
+              self.string(element, kAXSubroleAttribute as CFString) != kAXSecureTextFieldSubrole as String
+        else { return nil }
+        let count = self.number(element, kAXNumberOfCharactersAttribute as CFString)
+        let value: String? = (count ?? 0) <= self.maxReadableCharacters
+            ? self.string(element, kAXValueAttribute as CFString)
+            : nil
+        return Snapshot(
+            element: element,
+            pid: pid,
+            role: role,
+            value: value,
+            characterCount: count,
+            caret: self.range(element, kAXSelectedTextRangeAttribute as CFString)
+        )
     }
 
     nonisolated static func capture() -> Snapshot? {

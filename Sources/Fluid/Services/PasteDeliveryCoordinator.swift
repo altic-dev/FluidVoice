@@ -722,6 +722,7 @@ final class PasteDeliveryCoordinator {
         _ text: String,
         preserveTranscriptOnClipboard: Bool,
         isOutputValid: @escaping @MainActor () -> Bool = { true },
+        beforeCommandPost: (() async -> Void)? = nil,
         onCommandPosted: ((TimeInterval) -> Void)? = nil,
         onReadTimeout: (() -> Void)? = nil
     ) async -> TextDeliveryResult {
@@ -740,14 +741,36 @@ final class PasteDeliveryCoordinator {
         self.generation &+= 1
         let generation = self.generation
         self.log("clipboard_slot_acquired generation=\(generation) waitMs=\((slotAcquiredAt - slotRequestedAt) * 1000)")
-        let originalChangeCount = self.pasteboard.changeCount
-        let originalSnapshot = self.pasteboard.captureSnapshot()
+        var originalChangeCount = self.pasteboard.changeCount
+        var originalSnapshot = self.pasteboard.captureSnapshot()
 
-        guard let originalSnapshot else {
+        guard originalSnapshot != nil else {
             if preserveTranscriptOnClipboard, self.pasteboard.changeCount == originalChangeCount {
                 self.writeBackup(text)
             }
             self.log("delivery_failed generation=\(generation) reason=clipboard_snapshot_failed")
+            return .recoverableFailure(.clipboardSnapshotFailed)
+        }
+
+        if let beforeCommandPost {
+            await beforeCommandPost()
+            guard isOutputValid() else { return .cancelled }
+            // Refresh the backup snapshot if the user copied something while
+            // beforeCommandPost was suspended so restoration preserves their newer copy.
+            if self.pasteboard.changeCount != originalChangeCount {
+                originalChangeCount = self.pasteboard.changeCount
+                originalSnapshot = self.pasteboard.captureSnapshot()
+                guard originalSnapshot != nil else {
+                    if preserveTranscriptOnClipboard, self.pasteboard.changeCount == originalChangeCount {
+                        self.writeBackup(text)
+                    }
+                    self.log("delivery_failed generation=\(generation) reason=clipboard_snapshot_failed")
+                    return .recoverableFailure(.clipboardSnapshotFailed)
+                }
+            }
+        }
+
+        guard let originalSnapshot else {
             return .recoverableFailure(.clipboardSnapshotFailed)
         }
 

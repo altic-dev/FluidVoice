@@ -410,7 +410,23 @@ actor PrivateAIIntegrationService {
 
     func prewarmDictation() async {
         guard !Task.isCancelled else { return }
-        _ = try? await Self.modelActivity { await Self.provider.prewarmDictation() }
+        _ = await DictationGPUCoordinator.shared.runSpeculativeIfGPUIdle {
+            _ = try? await Self.modelActivity { await Self.provider.prewarmDictation() }
+        }
+    }
+
+    func prepareDictationForStop() async {
+        guard !Task.isCancelled else { return }
+        _ = await DictationGPUCoordinator.shared.runSpeculativeIfGPUIdle {
+            _ = try? await Self.modelActivity { await Self.provider.prepareDictationForStop() }
+        }
+    }
+
+    func prewarmDictationPartial(_ partialText: String) async {
+        guard !Task.isCancelled else { return }
+        _ = await DictationGPUCoordinator.shared.runSpeculativeIfGPUIdle {
+            _ = try? await Self.modelActivity { await Self.provider.prewarmDictationPartial(partialText) }
+        }
     }
 
     func prewarmEdit() async {
@@ -442,13 +458,15 @@ actor PrivateAIIntegrationService {
         context: AppContext
     ) async throws -> EnhancementResult {
         let budget = try Self.validatedDictationBudget(inputText, contextTokenLimit: runtime.contextTokenLimit)
-        return try await Self.modelActivity {
-            try await self.dictationProvider.enhanceDictation(
-                inputText,
-                runtime: runtime,
-                context: context,
-                maxOutputTokens: budget.maxOutputTokens
-            )
+        return try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
+            try await Self.modelActivity {
+                try await self.dictationProvider.enhanceDictation(
+                    inputText,
+                    runtime: runtime,
+                    context: context,
+                    maxOutputTokens: budget.maxOutputTokens
+                )
+            }
         }
     }
 
@@ -459,14 +477,16 @@ actor PrivateAIIntegrationService {
         streamHandler: PrivateAIStreamHandler?
     ) async throws -> EnhancementResult {
         let budget = try Self.validatedDictationBudget(inputText, contextTokenLimit: runtime.contextTokenLimit)
-        return try await Self.modelActivity {
-            try await self.dictationProvider.enhanceDictation(
-                inputText,
-                runtime: runtime,
-                context: context,
-                maxOutputTokens: budget.maxOutputTokens,
-                streamHandler: streamHandler
-            )
+        return try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
+            try await Self.modelActivity {
+                try await self.dictationProvider.enhanceDictation(
+                    inputText,
+                    runtime: runtime,
+                    context: context,
+                    maxOutputTokens: budget.maxOutputTokens,
+                    streamHandler: streamHandler
+                )
+            }
         }
     }
 
