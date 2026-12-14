@@ -89,14 +89,14 @@ enum DictationLivePartialPrefillPolicy {
 actor DictationGPUCoordinator {
     static let shared = DictationGPUCoordinator()
 
-    enum Owner: Equatable, Sendable {
+    enum Owner: Equatable {
         case asrStreaming
         case asrFinal
         case llmSpeculative
         case llmFinal
     }
 
-    struct Metrics: Equatable, Sendable {
+    struct Metrics: Equatable {
         var asrStreamingRuns: Int = 0
         var asrFinalRuns: Int = 0
         var llmSpeculativeRuns: Int = 0
