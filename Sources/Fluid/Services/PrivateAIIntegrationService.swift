@@ -480,6 +480,52 @@ actor PrivateAIIntegrationService {
         }
     }
 
+    /// Main-actor entry point that acquires `MeetingModelResidencyCoordinator` admission
+    /// synchronously before leaving the main actor, avoiding a main-run-loop round-trip
+    /// behind pending UI updates before local inference can start.
+    @MainActor
+    func enhanceDictationFromMainActor(
+        _ inputText: String,
+        runtime: RuntimeConfiguration,
+        context: AppContext,
+        streamHandler: PrivateAIStreamHandler?
+    ) async throws -> EnhancementResult {
+        let budget = try Self.validatedDictationBudget(inputText, contextTokenLimit: runtime.contextTokenLimit)
+        let token = try MeetingModelResidencyCoordinator.shared.beginOperation(
+            owner: "fluid",
+            modelID: Self.configuredModelID
+        )
+        defer { MeetingModelResidencyCoordinator.shared.endOperation(token) }
+        return try await Self.runTrackedDictation(
+            provider: self.dictationProvider,
+            inputText: inputText,
+            runtime: runtime,
+            context: context,
+            maxOutputTokens: budget.maxOutputTokens,
+            streamHandler: streamHandler
+        )
+    }
+
+    @concurrent
+    private static func runTrackedDictation(
+        provider: any PrivateAIIntegrationProviding,
+        inputText: String,
+        runtime: RuntimeConfiguration,
+        context: AppContext,
+        maxOutputTokens: Int,
+        streamHandler: PrivateAIStreamHandler?
+    ) async throws -> EnhancementResult {
+        try await self.idleUnloader.tracking {
+            try await provider.enhanceDictation(
+                inputText,
+                runtime: runtime,
+                context: context,
+                maxOutputTokens: maxOutputTokens,
+                streamHandler: streamHandler
+            )
+        }
+    }
+
     private nonisolated static func validatedDictationBudget(
         _ inputText: String,
         contextTokenLimit: Int

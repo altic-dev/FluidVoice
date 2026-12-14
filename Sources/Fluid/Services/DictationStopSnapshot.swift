@@ -8,7 +8,7 @@ struct DictationStopSnapshot {
         capture()
     }
 
-    let target: TypingService.RecordingTargetContext?
+    private(set) var target: TypingService.RecordingTargetContext?
     private(set) var appInfo: (name: String, bundleId: String, windowTitle: String)
     let route: DictationProviderRoute
     let overlayLabel: String
@@ -37,12 +37,32 @@ struct DictationStopSnapshot {
         if let precedingText { self.precedingText = precedingText }
     }
 
+    /// Attaches the owning window resolved for the pinned stop-boundary element
+    /// alongside stop-time window title and preceding text. Never replaces the
+    /// stop-boundary element, PID, or bundle identifier.
+    mutating func completeWindowAndContext(
+        window: AXUIElement?,
+        windowTitle: String?,
+        precedingText: String?
+    ) {
+        if let window, let existing = self.target, existing.window == nil, existing.element != nil {
+            self.target = TypingService.RecordingTargetContext(
+                id: existing.id,
+                pid: existing.pid,
+                bundleIdentifier: existing.bundleIdentifier,
+                window: window,
+                element: existing.element
+            )
+        }
+        self.completeContext(windowTitle: windowTitle, precedingText: precedingText)
+    }
+
     var focusTarget: TypingService.CapturedFocusTarget? {
         guard let target, let element = target.element else { return nil }
         return .init(pid: target.pid, window: target.window, element: element)
     }
 
-    static func selectTarget(
+    nonisolated static func selectTarget(
         current: TypingService.RecordingTargetContext?,
         original: TypingService.RecordingTargetContext?,
         returnToStartingField: Bool,

@@ -32,6 +32,19 @@ private struct PrivateAITestIntegrationProvider: PrivateAIIntegrationProviding {
     let probe: PrivateAIEnhancementProbe
     let delayNanoseconds: UInt64
     let shouldFail: Bool
+    let onEnter: (@Sendable () -> Void)?
+
+    init(
+        probe: PrivateAIEnhancementProbe,
+        delayNanoseconds: UInt64,
+        shouldFail: Bool,
+        onEnter: (@Sendable () -> Void)? = nil
+    ) {
+        self.probe = probe
+        self.delayNanoseconds = delayNanoseconds
+        self.shouldFail = shouldFail
+        self.onEnter = onEnter
+    }
 
     var configuredModelID: String { "test-private-model" }
     var selectedModel: PrivateAIRegisteredModel { .unavailable }
@@ -73,6 +86,7 @@ private struct PrivateAITestIntegrationProvider: PrivateAIIntegrationProviding {
         context _: PrivateAIIntegrationService.AppContext,
         maxOutputTokens: Int
     ) async throws -> PrivateAIIntegrationService.EnhancementResult {
+        self.onEnter?()
         await self.probe.begin(inputText: inputText, maxOutputTokens: maxOutputTokens)
         do {
             if self.delayNanoseconds > 0 {
@@ -271,6 +285,210 @@ final class PrivateAIDictationTokenBudgetTests: XCTestCase {
         let snapshot = await probe.snapshot()
         XCTAssertEqual(snapshot.active, 0)
         XCTAssertEqual(snapshot.calls.count, 1)
+    }
+
+    @MainActor
+    func testEnhanceDictationFromMainActorAdmitsReleasesAndRespectsBusy() async throws {
+        // 1. Success path admits and releases cleanly so an exclusive meeting can acquire right after.
+        let successProbe = PrivateAIEnhancementProbe()
+        let successService = PrivateAIIntegrationService(testingProvider: PrivateAITestIntegrationProvider(
+            probe: successProbe,
+            delayNanoseconds: 0,
+            shouldFail: false
+        ))
+        let result = try await successService.enhanceDictationFromMainActor(
+            "main actor fast path",
+            runtime: self.runtimeConfiguration(),
+            context: self.appContext(),
+            streamHandler: nil
+        )
+        XCTAssertEqual(result.outputText, "enhanced:main actor fast path")
+        try await MeetingModelResidencyCoordinator.shared.withExclusive(
+            attemptID: UUID(),
+            participants: [],
+            work: {}
+        )
+
+        // 2. Failure path still releases the residency token cleanly.
+        let failProbe = PrivateAIEnhancementProbe()
+        let failService = PrivateAIIntegrationService(testingProvider: PrivateAITestIntegrationProvider(
+            probe: failProbe,
+            delayNanoseconds: 0,
+            shouldFail: true
+        ))
+        do {
+            _ = try await failService.enhanceDictationFromMainActor(
+                "fail on main actor",
+                runtime: self.runtimeConfiguration(),
+                context: self.appContext(),
+                streamHandler: nil
+            )
+            XCTFail("Expected provider failure")
+        } catch is PrivateAITestFailure {
+            // Expected.
+        }
+        try await MeetingModelResidencyCoordinator.shared.withExclusive(
+            attemptID: UUID(),
+            participants: [],
+            work: {}
+        )
+
+        // 3. Exclusive meeting residency rejects enhanceDictationFromMainActor before touching provider.
+        let busyProbe = PrivateAIEnhancementProbe()
+        let busyService = PrivateAIIntegrationService(testingProvider: PrivateAITestIntegrationProvider(
+            probe: busyProbe,
+            delayNanoseconds: 0,
+            shouldFail: false
+        ))
+        try await MeetingModelResidencyCoordinator.shared.withExclusive(
+            attemptID: UUID(),
+            participants: []
+        ) {
+            do {
+                _ = try await busyService.enhanceDictationFromMainActor(
+                    "blocked during meeting",
+                    runtime: self.runtimeConfiguration(),
+                    context: self.appContext(),
+                    streamHandler: nil
+                )
+                XCTFail("Expected busy error while exclusive meeting is active")
+            } catch let error as MeetingModelResidencyError {
+                XCTAssertEqual(error.localizedDescription, MeetingModelResidencyError.busy.localizedDescription)
+            }
+        }
+        let busySnapshot = await busyProbe.snapshot()
+        XCTAssertEqual(busySnapshot.calls.count, 0)
+    }
+
+    @MainActor
+    func testEnhanceDictationFromMainActorDoesNotWaitBehindQueuedMainActorWork() async throws {
+        let runtime = self.runtimeConfiguration()
+        let context = self.appContext()
+
+        final class AtomicFlag: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = false
+
+            func setTrue() {
+                self.lock.lock()
+                self.value = true
+                self.lock.unlock()
+            }
+
+            var isSet: Bool {
+                self.lock.lock()
+                defer { self.lock.unlock() }
+                return self.value
+            }
+        }
+
+        // Deterministic ordering proof: block the main queue right behind us with an explicit
+        // semaphore and prove `enhanceDictationFromMainActor` enters the provider off-main
+        // while the main thread is still blocked (no MainActor bounce behind pending UI work).
+        let mainBlockerEntered = DispatchSemaphore(value: 0)
+        let releaseMainBlocker = DispatchSemaphore(value: 0)
+        let providerEnteredWhileMainBlocked = AtomicFlag()
+        let providerRanOffMainThread = AtomicFlag()
+        let mainBlockerTimedOut = AtomicFlag()
+
+        let orderingService = PrivateAIIntegrationService(testingProvider: PrivateAITestIntegrationProvider(
+            probe: PrivateAIEnhancementProbe(),
+            delayNanoseconds: 0,
+            shouldFail: false,
+            onEnter: {
+                if !Thread.isMainThread {
+                    providerRanOffMainThread.setTrue()
+                }
+                if mainBlockerEntered.wait(timeout: .now() + 5.0) == .success {
+                    providerEnteredWhileMainBlocked.setTrue()
+                }
+                releaseMainBlocker.signal()
+            }
+        ))
+
+        DispatchQueue.main.async {
+            mainBlockerEntered.signal()
+            if releaseMainBlocker.wait(timeout: .now() + 2.0) == .timedOut {
+                mainBlockerTimedOut.setTrue()
+            }
+        }
+
+        _ = try await orderingService.enhanceDictationFromMainActor(
+            "ordering check",
+            runtime: runtime,
+            context: context,
+            streamHandler: nil
+        )
+        XCTAssertTrue(
+            providerRanOffMainThread.isSet,
+            "enhanceDictationFromMainActor must run the provider off the main thread"
+        )
+        XCTAssertTrue(
+            providerEnteredWhileMainBlocked.isSet && !mainBlockerTimedOut.isSet,
+            "enhanceDictationFromMainActor must enter the provider while queued MainActor work is still blocked"
+        )
+
+        // Informational benchmark comparing the legacy nonisolated path vs the MainActor fast path.
+        @MainActor
+        func measureProviderEntryDelayMs(useMainActorFastPath: Bool) async throws -> Double {
+            final class TimestampBox: @unchecked Sendable {
+                private let lock = NSLock()
+                private var value: TimeInterval?
+
+                func recordOnce(_ timestamp: TimeInterval) {
+                    self.lock.lock()
+                    if self.value == nil { self.value = timestamp }
+                    self.lock.unlock()
+                }
+
+                var recorded: TimeInterval? {
+                    self.lock.lock()
+                    defer { self.lock.unlock() }
+                    return self.value
+                }
+            }
+
+            let entered = TimestampBox()
+            let probe = PrivateAIEnhancementProbe()
+            let service = PrivateAIIntegrationService(testingProvider: PrivateAITestIntegrationProvider(
+                probe: probe,
+                delayNanoseconds: 0,
+                shouldFail: false,
+                onEnter: {
+                    entered.recordOnce(ProcessInfo.processInfo.systemUptime)
+                }
+            ))
+            let startedAt = ProcessInfo.processInfo.systemUptime
+            DispatchQueue.main.async {
+                Thread.sleep(forTimeInterval: 0.025)
+            }
+            if useMainActorFastPath {
+                _ = try await service.enhanceDictationFromMainActor(
+                    "timing check",
+                    runtime: runtime,
+                    context: context,
+                    streamHandler: nil
+                )
+            } else {
+                _ = try await service.enhanceDictation(
+                    "timing check",
+                    runtime: runtime,
+                    context: context,
+                    streamHandler: nil
+                )
+            }
+            let enteredAt = try XCTUnwrap(entered.recorded, "Provider entry timestamp must be recorded")
+            return (enteredAt - startedAt) * 1000.0
+        }
+
+        let oldDelayMs = try await measureProviderEntryDelayMs(useMainActorFastPath: false)
+        let newDelayMs = try await measureProviderEntryDelayMs(useMainActorFastPath: true)
+        print(String(
+            format: "BENCH MainActor-contended AI entry: old=%.2fms new=%.2fms saved=%.2fms",
+            oldDelayMs,
+            newDelayMs,
+            oldDelayMs - newDelayMs
+        ))
     }
 
     private func assertRejectedBeforeProvider(_ transcript: String, failureMessage: String) async {

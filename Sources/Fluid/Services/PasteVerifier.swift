@@ -62,16 +62,95 @@ enum PasteVerifier {
         }
     }
 
+    struct BatchedTextMetadata: Equatable {
+        let role: String?
+        let subrole: String?
+        let characterCount: Int?
+        let caret: CFRange?
+
+        nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.role == rhs.role
+                && lhs.subrole == rhs.subrole
+                && lhs.characterCount == rhs.characterCount
+                && lhs.caret?.location == rhs.caret?.location
+                && lhs.caret?.length == rhs.caret?.length
+        }
+    }
+
+    nonisolated static func extractCFRange(from raw: Any) -> CFRange? {
+        let cfValue = raw as CFTypeRef
+        guard CFGetTypeID(cfValue) == AXValueGetTypeID() else { return nil }
+        let axValue = unsafeBitCast(cfValue, to: AXValue.self)
+        guard AXValueGetType(axValue) == .cfRange else { return nil }
+        var range = CFRange()
+        guard AXValueGetValue(axValue, .cfRange, &range) else { return nil }
+        return range
+    }
+
+    nonisolated static func decodeBatchedMetadata(from rawValues: [Any], includesRole: Bool) -> BatchedTextMetadata? {
+        let expectedCount = includesRole ? 4 : 3
+        guard rawValues.count == expectedCount else { return nil }
+        let offset = includesRole ? 1 : 0
+        let role = includesRole ? (rawValues[0] as? String) : nil
+        let subrole = rawValues[offset] as? String
+        let characterCount = (rawValues[offset + 1] as? NSNumber)?.intValue
+        let caret = self.extractCFRange(from: rawValues[offset + 2])
+        return BatchedTextMetadata(
+            role: role,
+            subrole: subrole,
+            characterCount: characterCount,
+            caret: caret
+        )
+    }
+
+    private nonisolated static func readBatchedMetadata(
+        _ element: AXUIElement,
+        includesRole: Bool,
+        timeout: Float = 0.05
+    ) -> BatchedTextMetadata {
+        AXUIElementSetMessagingTimeout(element, timeout)
+        let attributes: [CFString] = includesRole
+            ? [
+                kAXRoleAttribute as CFString,
+                kAXSubroleAttribute as CFString,
+                kAXNumberOfCharactersAttribute as CFString,
+                kAXSelectedTextRangeAttribute as CFString,
+            ]
+            : [
+                kAXSubroleAttribute as CFString,
+                kAXNumberOfCharactersAttribute as CFString,
+                kAXSelectedTextRangeAttribute as CFString,
+            ]
+        var valuesRef: CFArray?
+        let status = AXUIElementCopyMultipleAttributeValues(
+            element,
+            attributes as CFArray,
+            AXCopyMultipleAttributeOptions(rawValue: 0),
+            &valuesRef
+        )
+        if status == .success,
+           let rawValues = valuesRef as? [Any],
+           let decoded = self.decodeBatchedMetadata(from: rawValues, includesRole: includesRole)
+        {
+            return decoded
+        }
+        return BatchedTextMetadata(
+            role: includesRole ? self.string(element, kAXRoleAttribute as CFString) : nil,
+            subrole: self.string(element, kAXSubroleAttribute as CFString),
+            characterCount: self.number(element, kAXNumberOfCharactersAttribute as CFString),
+            caret: self.range(element, kAXSelectedTextRangeAttribute as CFString)
+        )
+    }
+
     private nonisolated static func snapshotKnownFocusedElement(
         _ element: AXUIElement,
         role: String,
         pid: pid_t
     ) -> Snapshot? {
-        AXUIElementSetMessagingTimeout(element, 0.25)
-        guard self.isTextRole(role),
-              self.string(element, kAXSubroleAttribute as CFString) != kAXSecureTextFieldSubrole as String
-        else { return nil }
-        let count = self.number(element, kAXNumberOfCharactersAttribute as CFString)
+        guard self.isTextRole(role) else { return nil }
+        let metadata = self.readBatchedMetadata(element, includesRole: false)
+        guard metadata.subrole != kAXSecureTextFieldSubrole as String else { return nil }
+        let count = metadata.characterCount
         let value: String? = (count ?? 0) <= self.maxReadableCharacters
             ? self.string(element, kAXValueAttribute as CFString)
             : nil
@@ -81,7 +160,7 @@ enum PasteVerifier {
             role: role,
             value: value,
             characterCount: count,
-            caret: self.range(element, kAXSelectedTextRangeAttribute as CFString)
+            caret: metadata.caret
         )
     }
 
@@ -130,11 +209,14 @@ enum PasteVerifier {
     }
 
     private nonisolated static func snapshot(_ element: AXUIElement) -> Snapshot? {
-        guard self.eligibleTextElement(element) else { return nil }
+        let metadata = self.readBatchedMetadata(element, includesRole: true)
+        guard let role = metadata.role,
+              self.isTextRole(role),
+              metadata.subrole != kAXSecureTextFieldSubrole as String
+        else { return nil }
         var pid: pid_t = 0
         AXUIElementGetPid(element, &pid)
-        let role = self.string(element, kAXRoleAttribute as CFString) ?? "unknown"
-        let count = self.number(element, kAXNumberOfCharactersAttribute as CFString)
+        let count = metadata.characterCount
         let value: String? = (count ?? 0) <= self.maxReadableCharacters
             ? self.string(element, kAXValueAttribute as CFString)
             : nil
@@ -144,7 +226,7 @@ enum PasteVerifier {
             role: role,
             value: value,
             characterCount: count,
-            caret: self.range(element, kAXSelectedTextRangeAttribute as CFString)
+            caret: metadata.caret
         )
     }
 
