@@ -4343,6 +4343,8 @@ struct ContentView: View {
             Self.isPasteLastInProgress = true
             defer { Self.isPasteLastInProgress = false }
 
+            var pasteDiscardLifecycleID: UInt64?
+
             // Decide before the modifier wait below. Otherwise releasing a held hold-to-talk key
             // would end the recording normally and deliver its transcript as well as this paste.
             // The overlay appears before capture finishes starting, so a starting recording counts.
@@ -4362,6 +4364,7 @@ struct ContentView: View {
                 // overlay, so the guard below would drop the requested paste after the
                 // recording was already discarded.
                 let discardLifecycleID = self.overlayLifecycleID
+                pasteDiscardLifecycleID = discardLifecycleID
                 self.processingDictationLifecycleID = discardLifecycleID
                 // Same cleanup as discarding a recording with Escape.
                 DebugLogger.shared.info("Actions: stopping active recording before paste", source: "ContentView")
@@ -4379,6 +4382,13 @@ struct ContentView: View {
                 await self.asr.stopWithoutTranscription()
                 if self.processingDictationLifecycleID == discardLifecycleID {
                     self.processingDictationLifecycleID = nil
+                }
+                // Escape during the teardown above marks this reserved lifecycle
+                // cancelled in handleCancelShortcutResult(). Respect that instead
+                // of inserting after the user cancelled.
+                guard self.cancelledOutputLifecycleID != discardLifecycleID else {
+                    DebugLogger.shared.info("Actions: Paste skipped - recording cancelled while stopping", source: "ContentView")
+                    return
                 }
             case .skip:
                 DebugLogger.shared.info("Actions: Paste skipped - recording active or being processed", source: "ContentView")
@@ -4402,6 +4412,11 @@ struct ContentView: View {
                 return
             }
 
+            if let pasteDiscardLifecycleID, self.cancelledOutputLifecycleID == pasteDiscardLifecycleID {
+                DebugLogger.shared.info("Actions: Paste skipped - recording cancelled while stopping", source: "ContentView")
+                return
+            }
+
             // Paste Last is a new insertion at the current cursor, independent of
             // the previous recording's saved target. Never restore that older focus here.
             guard let targetPID = TypingService.currentFocusedPID(), targetPID != ProcessInfo.processInfo.processIdentifier else {
@@ -4415,12 +4430,19 @@ struct ContentView: View {
                 bundleID: appInfo.bundleId,
                 windowTitle: appInfo.windowTitle
             )
+            let discardLifecycleIDForDelivery = pasteDiscardLifecycleID
             let result = await self.asr.typeOutputPlanToActiveField(
                 outputPlan,
-                preferredTargetPID: targetPID
+                preferredTargetPID: targetPID,
+                isOutputValid: {
+                    guard let discardLifecycleIDForDelivery else { return true }
+                    return self.cancelledOutputLifecycleID != discardLifecycleIDForDelivery
+                }
             )
             if case let .recoverableFailure(failure) = result {
                 self.showTextDeliveryFailure(failure, transcript: text)
+            } else if result == .cancelled {
+                DebugLogger.shared.info("Actions: Paste skipped - recording cancelled while stopping", source: "ContentView")
             } else {
                 DebugLogger.shared.info("Actions: Pasted latest transcription into focused field", source: "ContentView")
             }

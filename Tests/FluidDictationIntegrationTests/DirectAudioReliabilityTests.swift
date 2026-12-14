@@ -1028,6 +1028,21 @@ final class DirectAudioReliabilityTests: XCTestCase {
         XCTAssertLessThan(discard.lowerBound, release.lowerBound, "Release the reserved lifecycle only after the discard finishes")
     }
 
+    func testPasteLastDiscardRespectsCancellationBeforeInserting() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/Fluid/ContentView.swift"), encoding: .utf8)
+        let paste = try XCTUnwrap(source.components(separatedBy: "private func pasteLastDictationFromHistory(trigger:").last?
+            .components(separatedBy: "private func retryTextDelivery(").first)
+        let discard = try XCTUnwrap(paste.range(of: "await self.asr.stopWithoutTranscription()"))
+        let cancelCheck = try XCTUnwrap(paste.range(of: "guard self.cancelledOutputLifecycleID != discardLifecycleID else"))
+        let delivery = try XCTUnwrap(paste.range(of: "isOutputValid:"))
+        XCTAssertLessThan(discard.lowerBound, cancelCheck.lowerBound, "Check cancellation after capture teardown finishes")
+        XCTAssertLessThan(cancelCheck.lowerBound, delivery.lowerBound, "Check cancellation before inserting the last transcription")
+        XCTAssertTrue(paste.contains("guard let discardLifecycleIDForDelivery else { return true }"))
+        XCTAssertTrue(paste.contains("return self.cancelledOutputLifecycleID != discardLifecycleIDForDelivery"))
+        XCTAssertTrue(paste.contains("} else if result == .cancelled {"))
+    }
+
     func testEscapeCancelsVoiceEditAndCommandWithoutAddingThemToDictationHistory() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let source = try String(contentsOf: root.appendingPathComponent("Sources/Fluid/ContentView.swift"), encoding: .utf8)
