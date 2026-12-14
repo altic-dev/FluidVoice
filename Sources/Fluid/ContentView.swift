@@ -4344,6 +4344,16 @@ struct ContentView: View {
             defer { Self.isPasteLastInProgress = false }
 
             var pasteDiscardLifecycleID: UInt64?
+            // Keep a discard reservation registered until delivery completes, not only
+            // during capture teardown. handleCancelShortcutResult() can only mark this
+            // paste cancelled while processingDictationLifecycleID still holds our ID;
+            // releasing it as soon as teardown returns would leave an Escape during the
+            // modifier wait or just before dispatch with nothing to mark.
+            defer {
+                if let pasteDiscardLifecycleID, self.processingDictationLifecycleID == pasteDiscardLifecycleID {
+                    self.processingDictationLifecycleID = nil
+                }
+            }
 
             // Decide before the modifier wait below. Otherwise releasing a held hold-to-talk key
             // would end the recording normally and deliver its transcript as well as this paste.
@@ -4362,7 +4372,9 @@ struct ContentView: View {
                 // its stop would own this lifecycle, return empty against the discard's
                 // buffer handoff gate, and still hold the lifecycle while hiding the
                 // overlay, so the guard below would drop the requested paste after the
-                // recording was already discarded.
+                // recording was already discarded. The defer above keeps this
+                // reservation held through the modifier wait and delivery, and releases
+                // it on every exit from this task.
                 let discardLifecycleID = self.overlayLifecycleID
                 pasteDiscardLifecycleID = discardLifecycleID
                 self.processingDictationLifecycleID = discardLifecycleID
@@ -4380,9 +4392,6 @@ struct ContentView: View {
                 self.spokenSendCountdownStartedAt = nil
                 self.hotkeyManager?.resetModifierOnlyShortcutTracking(reason: .cancel)
                 await self.asr.stopWithoutTranscription()
-                if self.processingDictationLifecycleID == discardLifecycleID {
-                    self.processingDictationLifecycleID = nil
-                }
                 // Escape during the teardown above marks this reserved lifecycle
                 // cancelled in handleCancelShortcutResult(). Respect that instead
                 // of inserting after the user cancelled.
@@ -4407,7 +4416,10 @@ struct ContentView: View {
             }
 
             // A recording, or its normal stop, may have started while the modifiers were held.
-            guard !self.asr.isRunningOrStarting, self.processingDictationLifecycleID == nil else {
+            // Our own discard reservation may still be held; it is not another stop.
+            guard !self.asr.isRunningOrStarting,
+                  self.processingDictationLifecycleID == nil || self.processingDictationLifecycleID == pasteDiscardLifecycleID
+            else {
                 DebugLogger.shared.info("Actions: Paste skipped - recording active or being processed", source: "ContentView")
                 return
             }
