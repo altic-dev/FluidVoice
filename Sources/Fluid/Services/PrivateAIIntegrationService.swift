@@ -418,6 +418,13 @@ actor PrivateAIIntegrationService {
         _ = try? await Self.modelActivity { await Self.provider.prepareDictationForStop() }
     }
 
+    /// Pins an already-loaded local model's Metal residency set without running GPU compute,
+    /// so it is safe to run concurrently while GPU-backed ASR (e.g. Cohere Metal) finishes.
+    func holdDictationResidency() async {
+        guard !Task.isCancelled else { return }
+        _ = try? await Self.modelActivity { await Self.provider.holdDictationResidency() }
+    }
+
     func prewarmDictationPartial(_ partialText: String) async {
         guard !Task.isCancelled else { return }
         _ = try? await Self.modelActivity { await Self.provider.prewarmDictationPartial(partialText) }

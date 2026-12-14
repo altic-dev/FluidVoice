@@ -38,7 +38,7 @@ enum NormalizationLoadingTests {
         precondition(DictationTextNormalizationService.immediateFormatterIfEligible(for: "fire EMOJI") == nil)
         precondition(DictationTextNormalizationService.immediateFormatterIfEligible(for: "Emoji check") == nil)
         let oversized = String(repeating: "fire emoji ", count: 7000)
-        precondition(DictationTextNormalizationService.immediateFormatterIfEligible(for: oversized) != nil)
+        precondition(DictationTextNormalizationService.immediateFormatterIfEligible(for: oversized) != nil, "Oversized text must hit synchronous fast path without loading catalog")
         _ = await service.formatter(for: oversized)
         precondition(source.loadCount == 0)
         await withTaskGroup(of: Void.self) { group in

@@ -51,9 +51,11 @@ enum DeliveryTargetAssessment: Equatable {
         role: String?
     ) {
         guard AXIsProcessTrusted() else { return (.unknown(reason: "accessibility_not_trusted"), nil, 0, nil) }
+        let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, 0.05)
         var focusedRef: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(
-            AXUIElementCreateSystemWide(),
+            systemWide,
             kAXFocusedUIElementAttribute as CFString,
             &focusedRef
         )
@@ -61,6 +63,7 @@ enum DeliveryTargetAssessment: Equatable {
             return (.unknown(reason: "focused_element_\(result.rawValue)"), nil, 0, nil)
         }
         let element = unsafeBitCast(focusedRef, to: AXUIElement.self)
+        AXUIElementSetMessagingTimeout(element, 0.05)
 
         var roleRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleRef) == .success,

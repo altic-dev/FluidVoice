@@ -46,6 +46,15 @@ nonisolated enum CohereV2SpeechModelCatalog {
         var engine: Engine = .coreML
         var metalArchive: MetalArchive?
 
+        static let metalStreamingPreviewIntervalSeconds: Double = 0.45
+        static let metalMinimumStreamingPreviewSeconds: Double = 0.55
+
+        /// Internal partial threshold passed to `CohereV2AsrManager.startStream`, kept slightly
+        /// below the outer streaming timer so 1-sample timer jitter never skips a preview decode.
+        var streamPartialIntervalSeconds: Double {
+            max(0.1, self.streamingPreviewIntervalSeconds * 0.75)
+        }
+
         /// This model's Fast mode folder, when it has one: the same descriptor pointing at the Metal export.
         var metal: Descriptor? {
             guard self.engine == .coreML, let archive = self.metalArchive else { return nil }
@@ -67,8 +76,8 @@ nonisolated enum CohereV2SpeechModelCatalog {
                 accuracyRating: self.accuracyRating,
                 speedPercent: self.speedPercent,
                 accuracyPercent: self.accuracyPercent,
-                streamingPreviewIntervalSeconds: self.streamingPreviewIntervalSeconds,
-                minimumStreamingPreviewSeconds: self.minimumStreamingPreviewSeconds,
+                streamingPreviewIntervalSeconds: Self.metalStreamingPreviewIntervalSeconds,
+                minimumStreamingPreviewSeconds: Self.metalMinimumStreamingPreviewSeconds,
                 engine: .metal,
                 metalArchive: nil
             )

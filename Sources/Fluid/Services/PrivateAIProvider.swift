@@ -282,6 +282,8 @@ protocol PrivateAIIntegrationProviding: Sendable {
     func prewarmDictation() async
     /// Wakes an already-loaded local model's GPU state asynchronously when dictation stops.
     func prepareDictationForStop() async
+    /// Pins an already-loaded local model's Metal residency set without running GPU compute.
+    func holdDictationResidency() async
     /// Feeds growing ASR partials so long dictations prefill incrementally while speaking.
     func prewarmDictationPartial(_ partialText: String) async
     func unloadCachedRuntime(reason: String) async
@@ -382,6 +384,8 @@ extension PrivateAIIntegrationProviding {
     func prewarmDictation() async {}
 
     func prepareDictationForStop() async {}
+
+    func holdDictationResidency() async {}
 
     func prewarmDictationPartial(_: String) async {}
 

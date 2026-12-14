@@ -27,12 +27,16 @@ actor DictationTextNormalizationService {
         return FluidTextNormalizer()
     }
 
-    func formatter(for text: String) -> FluidTextNormalizer {
+    nonisolated func formatter(for text: String) async -> FluidTextNormalizer {
         // A previous catalog load must not change the formatter selected
         // for later input.
         if let immediate = Self.immediateFormatterIfEligible(for: text) {
             return immediate
         }
+        return await self.loadEmojiFormatter()
+    }
+
+    private func loadEmojiFormatter() -> FluidTextNormalizer {
         if !self.didLoadEmoji {
             self.didLoadEmoji = true
             if let data = self.loadCatalog(), let emoji = SpokenEmojiRules(data: data) {

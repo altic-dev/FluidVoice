@@ -23,11 +23,14 @@ enum EndToEndPastePipelineTests {
         await self.testQueuedDeliveriesRespectBeforeCommandPostAndSettlementOrder()
         await self.testRealTextViewCaretPasteSelectionReplacementAndMarkers()
         await self.testRealTextViewPreserveTranscriptOnClipboardMode()
+        await self.testPreserveTranscriptOnClipboardRestoresPriorClipboardOnCancel()
+        await self.testEmptySnapshotCancelClearsTemporaryPromise()
         await self.testRealTextViewTenSequentialDictations()
         await self.testEndToEndPasteVerifierLandedAndBlockedWithBeforeCommandPost()
         self.testBatchedAXMetadataDecodingAndSentinelHardening()
+        await self.testPasteVerifierDeliveryCaptureStrategies()
         self.testDeliveryPipelineSourceContracts()
-        print("PASS: all 11 end-to-end paste pipeline suites passed (no system clipboard or real key events used)")
+        print("PASS: all 14 end-to-end paste pipeline suites passed (no system clipboard or real key events used)")
     }
 
     // MARK: - Helpers
@@ -206,7 +209,10 @@ enum EndToEndPastePipelineTests {
             let result = await delivery.value
             self.expect(result == .commandPosted, "Delivery must succeed after refreshing backup snapshot")
             self.expect(pastedPayload == "dictated sentence", "Target must receive dictated text, not newer user copy")
-            self.expect(manager.snapshotCount == 2, "Coordinator must refresh snapshot when changeCount changes during beforeCommandPost")
+            self.expect(
+                manager.snapshotCount == 2,
+                "Expected snapshotCount=2 for keepBackup=\(keepBackup), got \(manager.snapshotCount)"
+            )
             coordinator.runPendingSettlementForTesting()
 
             let expectedAfter = keepBackup ? "dictated sentence" : "newer user copy"
@@ -396,6 +402,80 @@ enum EndToEndPastePipelineTests {
         self.expect(!finalTypes.contains(self.transientType), "Permanent transcript backup must not remain marked Transient")
         self.expect(!finalTypes.contains(self.concealedType), "Permanent transcript backup must not remain marked Concealed")
         print("PASS: real NSTextView preserveTranscriptOnClipboard mode")
+    }
+
+    private static func testPreserveTranscriptOnClipboardRestoresPriorClipboardOnCancel() async {
+        let board = self.makePrivatePasteboard()
+        defer { board.releaseGlobally() }
+        let manager = TracingPasteboardManager(board: board)
+        self.expect(manager.base.writeIntentionalText("prior clipboard"), "seed clipboard")
+        var outputValid = true
+        let coordinator = PasteDeliveryCoordinator(
+            pasteboard: manager,
+            commandPoster: CallbackPasteCommandPoster { true },
+            settlementDelayNanoseconds: .max
+        )
+        let result = await coordinator.deliver(
+            "Cancelled transcript",
+            preserveTranscriptOnClipboard: true,
+            isOutputValid: { outputValid }
+        )
+        self.expect(result == .commandPosted, "Delivery must post before late cancel")
+        self.expect(manager.snapshotCount == 1, "preserveTranscriptOnClipboard must capture snapshot so cancel restores prior clipboard")
+        outputValid = false
+        coordinator.runPendingSettlementForTesting()
+        self.expect(board.string(forType: .string) == "prior clipboard", "Cancelled delivery must restore prior clipboard even when preserveTranscriptOnClipboard is true")
+        print("PASS: preserveTranscriptOnClipboard captures snapshot and restores prior clipboard on cancel")
+    }
+
+    private static func testEmptySnapshotCancelClearsTemporaryPromise() async {
+        // 1. Cancel after writeTemporaryText when the prior clipboard was empty (or all-oversized)
+        //    must clear the owned temporary promise and transient markers rather than dropping
+        //    temporaryTextProvider while leaving an orphaned promise on the pasteboard.
+        let board = self.makePrivatePasteboard()
+        defer { board.releaseGlobally() }
+        let manager = TracingPasteboardManager(board: board)
+        var outputValid = true
+        let poster = CallbackPasteCommandPoster { true }
+        let coordinator = PasteDeliveryCoordinator(
+            pasteboard: manager,
+            commandPoster: poster,
+            settlementDelayNanoseconds: .max
+        )
+        let result = await coordinator.deliver(
+            "Cancelled transcript",
+            preserveTranscriptOnClipboard: true,
+            isOutputValid: { outputValid }
+        )
+        self.expect(result == .commandPosted, "Delivery must post before late cancel")
+        outputValid = false
+        coordinator.runPendingSettlementForTesting()
+        let remainingTypes = Set((board.types ?? []).map(\.rawValue))
+        self.expect(!remainingTypes.contains("org.nspasteboard.TransientType"), "Cancelled temporary promise must be cleared")
+        self.expect(!remainingTypes.contains("org.nspasteboard.ConcealedType"), "Cancelled concealed marker must be cleared")
+        self.expect(board.string(forType: .string) == nil, "No orphaned promised string may remain after cancel")
+
+        // 2. If the user copied something newer before settlement ran on a cancelled delivery,
+        //    clearing must not clobber the newer external copy.
+        let board2 = self.makePrivatePasteboard()
+        defer { board2.releaseGlobally() }
+        let manager2 = TracingPasteboardManager(board: board2)
+        var outputValid2 = true
+        let coordinator2 = PasteDeliveryCoordinator(
+            pasteboard: manager2,
+            commandPoster: CallbackPasteCommandPoster { true },
+            settlementDelayNanoseconds: .max
+        )
+        _ = await coordinator2.deliver(
+            "Cancelled transcript 2",
+            preserveTranscriptOnClipboard: true,
+            isOutputValid: { outputValid2 }
+        )
+        self.expect(manager2.base.writeIntentionalText("newer user copy"), "simulate external copy")
+        outputValid2 = false
+        coordinator2.runPendingSettlementForTesting()
+        self.expect(board2.string(forType: .string) == "newer user copy", "Newer user copy must survive cancel")
+        print("PASS: empty-snapshot cancel clears owned temporary promise without clobbering newer copies")
     }
 
     // MARK: - 8. Ten Rapid Sequential Dictations
@@ -602,7 +682,142 @@ enum EndToEndPastePipelineTests {
         print("PASS: batched AX metadata decoding, axError sentinel hardening, and fallback guards")
     }
 
-    // MARK: - 11. Delivery-Line Source Contracts
+    // MARK: - 11. PasteVerifier Delivery Capture Strategies
+
+    private static func testPasteVerifierDeliveryCaptureStrategies() async {
+        let myPID = getpid()
+        let otherPID = myPID &+ 1
+
+        // 1. Leaf non-text roles on frontmost PID skip both shallow and BFS fallback search.
+        for leafNonTextRole in ["AXApplication", "AXStaticText", "AXCell", "AXTable"] {
+            let strategy = PasteVerifier.deliveryCaptureStrategy(
+                focusedElementPresent: true,
+                role: leafNonTextRole,
+                pid: myPID,
+                frontmostPID: myPID
+            )
+            self.expect(
+                strategy == .skipNonTextFocusedElement,
+                "Leaf non-text role \(leafNonTextRole) on frontmost PID must skip fallback BFS"
+            )
+            let shallowCalled = LockedFlag()
+            let fallbackCalled = LockedFlag()
+            let snapshot = await PasteVerifier.captureForDelivery(
+                focusedElement: self.testElement,
+                role: leafNonTextRole,
+                pid: myPID,
+                frontmostPID: myPID,
+                shallowCapture: { _, _ in
+                    shallowCalled.set()
+                    return nil
+                },
+                fallbackCapture: {
+                    fallbackCalled.set()
+                    return nil
+                }
+            )
+            self.expect(snapshot == nil, "Leaf non-text role \(leafNonTextRole) must return nil baseline")
+            self.expect(!shallowCalled.value, "Leaf non-text role \(leafNonTextRole) must not invoke shallow capture")
+            self.expect(!fallbackCalled.value, "Leaf non-text role \(leafNonTextRole) must not invoke fallback BFS search")
+        }
+
+        // 2. Container roles (browsers, Electron, WebKit, SwiftUI) use cheap 1-hop shallow focused
+        //    lookup instead of skipping verification or running 64-child BFS.
+        for containerRole in ["AXWebArea", "AXGroup", "AXScrollArea", "AXWindow"] {
+            let strategy = PasteVerifier.deliveryCaptureStrategy(
+                focusedElementPresent: true,
+                role: containerRole,
+                pid: myPID,
+                frontmostPID: myPID
+            )
+            self.expect(
+                strategy == .shallowFocusedCheck,
+                "Container role \(containerRole) on frontmost PID must use shallow 1-hop focused lookup"
+            )
+            let shallowCalled = LockedFlag()
+            let fallbackCalled = LockedFlag()
+            let expectedSnapshot = PasteVerifier.Snapshot(
+                element: self.testElement,
+                pid: myPID,
+                role: "AXTextArea",
+                value: "before",
+                characterCount: 6,
+                caret: CFRange(location: 6, length: 0)
+            )
+            let snapshot = await PasteVerifier.captureForDelivery(
+                focusedElement: self.testElement,
+                role: containerRole,
+                pid: myPID,
+                frontmostPID: myPID,
+                shallowCapture: { _, _ in
+                    shallowCalled.set()
+                    return expectedSnapshot
+                },
+                fallbackCapture: {
+                    fallbackCalled.set()
+                    return nil
+                }
+            )
+            self.expect(shallowCalled.value, "Container role \(containerRole) must run shallow focused capture")
+            self.expect(!fallbackCalled.value, "Container role \(containerRole) must not run 100ms BFS fallback")
+            self.expect(snapshot?.value == "before", "Container role \(containerRole) must propagate shallow snapshot")
+        }
+
+        // 3. Text roles (including AXSearchField) on frontmost PID use direct known-element snapshot.
+        for textRole in ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"] {
+            self.expect(
+                PasteVerifier.deliveryCaptureStrategy(
+                    focusedElementPresent: true,
+                    role: textRole,
+                    pid: myPID,
+                    frontmostPID: myPID
+                ) == .knownTextElement,
+                "Text role \(textRole) on frontmost PID must use fast known-element snapshot"
+            )
+        }
+
+        // 4. Mismatched PID (pid != frontmostPID) must ALWAYS fall back to frontmost search,
+        //    even for non-text/container roles (e.g., stale IME or overlay element).
+        for role in ["AXTextArea", "AXGroup", "AXStaticText"] {
+            self.expect(
+                PasteVerifier.deliveryCaptureStrategy(
+                    focusedElementPresent: true,
+                    role: role,
+                    pid: otherPID,
+                    frontmostPID: myPID
+                ) == .fallbackSearch,
+                "Mismatched PID for role \(role) must use fallbackSearch"
+            )
+            let fallbackCalled = LockedFlag()
+            _ = await PasteVerifier.captureForDelivery(
+                focusedElement: self.testElement,
+                role: role,
+                pid: otherPID,
+                frontmostPID: myPID,
+                fallbackCapture: {
+                    fallbackCalled.set()
+                    return nil
+                }
+            )
+            self.expect(fallbackCalled.value, "Mismatched PID for role \(role) must invoke fallbackCapture")
+        }
+
+        let fallbackInvokedForMissing = LockedFlag()
+        _ = await PasteVerifier.captureForDelivery(
+            focusedElement: nil,
+            role: nil,
+            pid: 0,
+            frontmostPID: myPID,
+            fallbackCapture: {
+                fallbackInvokedForMissing.set()
+                return nil
+            }
+        )
+        self.expect(fallbackInvokedForMissing.value, "Missing focused element must still run fallback capture")
+        print("PASS: PasteVerifier delivery capture strategies (known text, shallow container check, leaf skip, PID mismatch fallback)")
+    }
+
+    // MARK: - 12. Delivery-Line Source Contracts
 
     private static func testDeliveryPipelineSourceContracts() {
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
@@ -708,7 +923,41 @@ enum EndToEndPastePipelineTests {
             self.expect(false, "Missing setTextViaSelection anchors in TypingService.swift")
         }
 
-        print("PASS: delivery-line source contracts (Notes AppleScript removed, PasteVerifier gating/overlap, delivery-first history, AX cancel guards)")
+        // 5. Stop-to-paste overlay dismissal and CATransaction chaining contracts.
+        guard let bottomSource = try? String(contentsOf: root.appendingPathComponent("Sources/Fluid/Views/BottomOverlayView.swift"), encoding: .utf8),
+              let notchSource = try? String(contentsOf: root.appendingPathComponent("Sources/Fluid/Services/NotchOverlayManager.swift"), encoding: .utf8),
+              let menuSource = try? String(contentsOf: root.appendingPathComponent("Sources/Fluid/Services/MenuBarManager.swift"), encoding: .utf8)
+        else {
+            fatalError("Could not read overlay sources from \(root.path)")
+        }
+        self.expect(bottomSource.contains("CATransaction.appendCompletionBlock"), "BottomOverlayView must chain CATransaction completion blocks")
+        self.expect(notchSource.contains("CATransaction.appendCompletionBlock"), "NotchOverlayManager must chain CATransaction completion blocks")
+        self.expect(menuSource.contains("CATransaction.appendCompletionBlock"), "MenuBarManager must chain CATransaction completion blocks")
+        self.expect(typingSource.contains("onBeforeDispatch?()"), "TypingService must invoke onBeforeDispatch before posting paste")
+        self.expect(
+            contentSource.contains("if shouldHideBeforeDispatch") && contentSource.contains("onBeforeDispatch: onBeforeDispatch"),
+            "ContentView must hide overlay via onBeforeDispatch before Cmd+V"
+        )
+        self.expect(contentSource.contains("streamPreview.flushIfStreamed()"), "ContentView must skip stream preview flush when fast AI never streamed")
+
+        print("PASS: delivery-line source contracts (Notes AppleScript removed, PasteVerifier gating/overlap, delivery-first history, AX cancel guards, overlay/CATransaction contracts)")
+    }
+}
+
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+
+    func set() {
+        self.lock.lock()
+        self.flag = true
+        self.lock.unlock()
+    }
+
+    var value: Bool {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        return self.flag
     }
 }
 

@@ -76,74 +76,6 @@ nonisolated enum DictationStreamingFallbackPolicy {
     }
 }
 
-final nonisolated class DictationAIStreamPreviewBuffer: @unchecked Sendable {
-    typealias Publisher = @MainActor @Sendable (String) -> Void
-
-    private let lock = NSLock()
-    private let minimumUpdateInterval: TimeInterval
-    private let publisher: Publisher
-    private var bufferedText = ""
-    private var lastPublishedText = ""
-    private var nextEligibleUIUpdate: TimeInterval
-    private var isUIUpdateScheduled = false
-
-    init(
-        minimumUpdateInterval: TimeInterval = 0.033,
-        initialUpdateDelay: TimeInterval = 0.5,
-        publisher: @escaping Publisher = { text in
-            NotchOverlayManager.shared.updateTranscriptionText(text)
-        }
-    ) {
-        self.minimumUpdateInterval = minimumUpdateInterval
-        self.nextEligibleUIUpdate = ProcessInfo.processInfo.systemUptime + initialUpdateDelay
-        self.publisher = publisher
-    }
-
-    func append(_ chunk: String) {
-        guard !chunk.isEmpty else { return }
-        let shouldSchedule = self.lock.withLock {
-            self.bufferedText += chunk
-            guard !self.isUIUpdateScheduled,
-                  ProcessInfo.processInfo.systemUptime >= self.nextEligibleUIUpdate
-            else {
-                return false
-            }
-            self.isUIUpdateScheduled = true
-            return true
-        }
-        guard shouldSchedule else { return }
-
-        Task { @MainActor [weak self] in
-            self?.publishScheduledUpdate()
-        }
-    }
-
-    @MainActor
-    func flush() {
-        guard let text = self.takeTextForPublishing(requiresScheduledUpdate: false) else { return }
-        self.publisher(text)
-    }
-
-    @MainActor
-    private func publishScheduledUpdate() {
-        guard let text = self.takeTextForPublishing(requiresScheduledUpdate: true) else { return }
-        self.publisher(text)
-    }
-
-    private func takeTextForPublishing(requiresScheduledUpdate: Bool) -> String? {
-        self.lock.withLock {
-            if requiresScheduledUpdate, !self.isUIUpdateScheduled {
-                return nil
-            }
-            self.isUIUpdateScheduled = false
-            self.nextEligibleUIUpdate = ProcessInfo.processInfo.systemUptime + self.minimumUpdateInterval
-            guard self.bufferedText != self.lastPublishedText else { return nil }
-            self.lastPublishedText = self.bufferedText
-            return self.bufferedText
-        }
-    }
-}
-
 enum PrimaryDictationShortcutEdit: Hashable {
     case add
     case replace(Int)
@@ -2673,12 +2605,14 @@ struct ContentView: View {
             ownOverlayFocused: isOverlay
         )
         let app = target.flatMap { NSRunningApplication(processIdentifier: $0.pid) }
+        let originalPID = NotchContentState.shared.recordingTargetPID ?? originalTarget?.pid
+        let reusedWindowTitle = (useOriginal && target?.pid != nil && target?.pid == originalPID) ? (self.recordingAppInfo?.windowTitle ?? "") : ""
         // Owning window, window title, and preceding text need WindowServer and Accessibility
         // round-trips; completeWindowAndContext fills them concurrently while ASR stops.
         let info = (
             name: app?.localizedName ?? "Unknown",
             bundleId: target?.bundleIdentifier ?? "unknown",
-            windowTitle: ""
+            windowTitle: reusedWindowTitle
         )
         if !useOriginal { DictationAppSession.shared.activate(target?.bundleIdentifier) }
         let snapshot = DictationStopSnapshot.capture(
@@ -3226,9 +3160,45 @@ struct ContentView: View {
         let shouldUseAIOnStop = stopSnapshot?.usesAI ?? activeDictationSlot.map {
             DictationAIPostProcessingGate.isConfigured(for: $0, appBundleID: self.recordingAppInfo?.bundleId)
         } ?? DictationAIPostProcessingGate.isConfigured(for: .primary, appBundleID: self.recordingAppInfo?.bundleId)
-        if shouldUseAIOnStop, !wasRewriteMode, !wasCommandMode, stopSnapshot?.route.usesPrivateAI ?? true {
+        let asrUsesGPU = self.asr.usesGPUDuringTranscription
+        let gpuStopToken: UUID? = asrUsesGPU ? await DictationGPUCoordinator.shared.beginStopFinalization() : nil
+        var releasedGPUStopToken = false
+        defer {
+            if let gpuStopToken, !releasedGPUStopToken {
+                Task { await DictationGPUCoordinator.shared.endStopFinalization(gpuStopToken) }
+            }
+        }
+        let usesPrivateAIRoute: Bool = {
+            if let stopSnapshot {
+                return stopSnapshot.route.usesPrivateAI
+            }
+            guard PrivateAIProviderFeature.shared.isAvailable else { return false }
+            let slot = activeDictationSlot ?? .primary
+            guard self.settings.dictationPromptSelection(for: slot, privateAIAvailable: true) == .privateAI else {
+                return false
+            }
+            return self.settings.resolvedDictationPromptSelection(
+                for: slot,
+                appBundleID: self.recordingAppInfo?.bundleId,
+                privateAIAvailable: PrivateAIProviderPromptFormat.isAvailable(settings: self.settings)
+            ) == .privateAI
+        }()
+        let usesPrivateAIOnStop = shouldUseAIOnStop && !wasRewriteMode && !wasCommandMode
+            && usesPrivateAIRoute
+        let shouldWakePrivateAIDictation = DictationGPUCoordinationPolicy.shouldWakePrivateAIOnStop(
+            shouldUseAIOnStop: shouldUseAIOnStop,
+            wasRewriteMode: wasRewriteMode,
+            wasCommandMode: wasCommandMode,
+            usesPrivateAI: usesPrivateAIRoute,
+            asrUsesGPU: asrUsesGPU
+        )
+        if shouldWakePrivateAIDictation {
             Task {
                 await PrivateAIIntegrationService.shared.prepareDictationForStop()
+            }
+        } else if usesPrivateAIOnStop {
+            Task {
+                await PrivateAIIntegrationService.shared.holdDictationResidency()
             }
         }
         let shouldHideOverlayOnStop = route == .historyOnly || self.cancelledOutputLifecycleID == expectedOverlayLifecycleID || (
@@ -3317,7 +3287,9 @@ struct ContentView: View {
             return
         }
 
-        if NotchOverlayManager.shared.isBottomOverlayVisible {
+        if SettingsStore.shared.overlayClosingAnimationEnabled,
+           NotchOverlayManager.shared.isBottomOverlayVisible
+        {
             BottomOverlayWindowController.shared.beginReleaseTransition()
         }
 
@@ -3432,7 +3404,7 @@ struct ContentView: View {
                 finalText = result.text
                 self.appBench("ai_process_return id=\(pipelineID)")
                 aiTokensPerSecond = result.tokensPerSecond
-                streamPreview.flush()
+                streamPreview.flushIfStreamed()
                 self.appBench("ai_preview_flushed id=\(pipelineID)")
             } catch {
                 refiningStatusTask.cancel()
@@ -3545,12 +3517,10 @@ struct ContentView: View {
         let isFluidFrontmost = stopSnapshot
             .map { $0.target?.pid == ProcessInfo.processInfo.processIdentifier } ?? (NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Bundle.main.bundleIdentifier)
 
-        // Persist analytics & history after Cmd+V delivery dispatches so UI/disk
-        // work never delays pasted text reaching the destination field.
+        // Persist analytics & history on the next run-loop turn after Cmd+V and overlay
+        // dismissal so UI/disk work never delays the alpha-0 transaction commit or paste.
         var didPersistDictationSideEffects = false
-        let persistCompletedDictationSideEffects = {
-            guard !didPersistDictationSideEffects else { return }
-            didPersistDictationSideEffects = true
+        let runCompletedDictationSideEffects = {
             _ = self.recordDictationUsage(
                 shouldUseAI: shouldUseAI,
                 dictationSlot: activeDictationSlot,
@@ -3592,6 +3562,11 @@ struct ContentView: View {
                     model: transcriptionModelInfo.model
                 )
             }
+        }
+        let persistCompletedDictationSideEffects = {
+            guard !didPersistDictationSideEffects else { return }
+            didPersistDictationSideEffects = true
+            DispatchQueue.main.async(execute: runCompletedDictationSideEffects)
         }
         defer { persistCompletedDictationSideEffects() }
         // When FluidVoice itself is frontmost, the bound editor already receives `finalText`.
@@ -3673,6 +3648,7 @@ struct ContentView: View {
             }
 
             let deliveryResult: TextDeliveryResult
+            var didHideOverlayForDelivery = false
             if !focusReady {
                 deliveryResult = .recoverableFailure(.targetRestoreFailed)
             } else if spokenSendAllowed {
@@ -3701,6 +3677,16 @@ struct ContentView: View {
                     ? .commandPosted
                     : .recoverableFailure(.pasteCommandFailed)
             } else {
+                let shouldHideBeforeDispatch = !shouldShowAIProcessingFailure && !stopOverlay.didRequestHide && !spokenSendRequested
+                var onBeforeDispatch: (@MainActor () -> Void)?
+                if shouldHideBeforeDispatch {
+                    onBeforeDispatch = {
+                        guard self.overlayLifecycleID == expectedOverlayLifecycleID else { return }
+                        didHideOverlayForDelivery = true
+                        self.appBench("overlay_hide_request reason=before_paste_dispatch")
+                        self.menuBarManager.beginProcessingCompletionAndHideOverlay()
+                    }
+                }
                 self.appBench(
                     "text_ready_to_type_request elapsedMs=\(Int(((ProcessInfo.processInfo.systemUptime - finalTextReadyAt) * 1000).rounded()))"
                 )
@@ -3711,6 +3697,7 @@ struct ContentView: View {
                     toggleStopRequestedAt: toggleStopRequestedAt,
                     tracksDictionaryCorrections: true,
                     preserveTranscriptOnClipboard: shouldCopyToClipboard,
+                    onBeforeDispatch: onBeforeDispatch,
                     isOutputValid: { self.cancelledOutputLifecycleID != expectedOverlayLifecycleID }
                 )
                 didTypeExternally = deliveryResult.wasDispatched
@@ -3719,7 +3706,7 @@ struct ContentView: View {
                     pipelineID: pipelineID,
                     pipelineStartedAt: pipelineStartedAt,
                     textReadyAt: finalTextReadyAt,
-                    shouldHideOverlay: deliveryResult.wasDispatched && !shouldShowAIProcessingFailure && !stopOverlay.didRequestHide && !spokenSendRequested,
+                    shouldHideOverlay: !didHideOverlayForDelivery && deliveryResult.wasDispatched && shouldHideBeforeDispatch,
                     expectedOverlayLifecycleID: expectedOverlayLifecycleID
                 )
             }
@@ -3746,7 +3733,7 @@ struct ContentView: View {
             if case let .recoverableFailure(failure) = deliveryResult {
                 didFailTextDelivery = true
                 self.showStoppedDictationDeliveryFailure(failure, transcript: finalText, snapshot: stopSnapshot)
-            } else if !shouldShowAIProcessingFailure, !stopOverlay.didRequestHide {
+            } else if !didHideOverlayForDelivery, !shouldShowAIProcessingFailure, !stopOverlay.didRequestHide {
                 self.hideOverlayAfterOutput()
             }
             // Delivery UI must complete before correction tracking queries Accessibility.
@@ -3921,12 +3908,6 @@ struct ContentView: View {
     private func releaseStopUIInvalidation(_ generation: UInt64?) {
         guard let generation else { return }
         self.asr.releaseStopUIInvalidationForOutputPipeline(generation)
-    }
-
-    private func hideOverlayForDispatchedPaste(shouldHide: Bool, lifecycleID: UInt64) {
-        guard shouldHide, self.overlayLifecycleID == lifecycleID else { return }
-        self.appBench("overlay_hide_request reason=paste_dispatched")
-        self.menuBarManager.beginProcessingCompletionAndHideOverlay()
     }
 
     private func handleTypingDelivery(

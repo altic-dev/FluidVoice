@@ -56,7 +56,7 @@ final class NotchOverlayManager {
     @Published private(set) var currentAudioPublisher: AnyPublisher<CGFloat, Never>?
 
     /// State machine to prevent race conditions
-    private enum State {
+    enum State {
         case idle
         case showing
         case visible
@@ -74,8 +74,12 @@ final class NotchOverlayManager {
 
     /// Track if bottom overlay is visible
     private(set) var isBottomOverlayVisible: Bool = false
+    nonisolated static func isOverlayVisible(state: State, isHideInProgress: Bool) -> Bool {
+        state == .visible && !isHideInProgress
+    }
+
     var isOverlayVisible: Bool {
-        self.state == .visible
+        Self.isOverlayVisible(state: self.state, isHideInProgress: self.isHideInProgress)
     }
 
     // Callbacks for command output interaction
@@ -98,6 +102,8 @@ final class NotchOverlayManager {
     private var notchAnimationTask: Task<Void, Never>?
     private var notchPresentationTask: Task<Void, Never>?
     private var commandOutputPresentationTask: Task<Void, Never>?
+    private var notchAudioSubscription: AnyCancellable?
+    private var notchAudioSubject: PassthroughSubject<CGFloat, Never>?
 
     // Cancel shortcut monitors for dismissing notch / overlay
     private var globalEscapeMonitor: Any?
@@ -244,16 +250,26 @@ final class NotchOverlayManager {
         self.syncPromptPickerMode(for: self.currentMode)
         NotchContentState.shared.updateTranscription("")
 
+        // Gate notch waveform updates through a cancellable relay so `freezeForStop()`
+        // stops ~94 Hz SwiftUI audio invalidations immediately on stop.
+        self.notchAudioSubscription?.cancel()
+        let audioSubject = PassthroughSubject<CGFloat, Never>()
+        self.notchAudioSubject = audioSubject
+        self.notchAudioSubscription = audioLevelPublisher.sink { [weak audioSubject] level in
+            audioSubject?.send(level)
+        }
+        let gatedAudioPublisher = audioSubject.eraseToAnyPublisher()
+
         // Create notch with SwiftUI views
         let newNotch = DynamicNotch(
             hoverBehavior: [], // Recording overlays should dismiss even if hover state gets stale.
             style: .auto
         ) {
-            NotchExpandedView(audioPublisher: audioLevelPublisher)
+            NotchExpandedView(audioPublisher: gatedAudioPublisher)
         } compactLeading: {
             NotchCompactLeadingView()
         } compactTrailing: {
-            NotchCompactTrailingView(audioPublisher: audioLevelPublisher)
+            NotchCompactTrailingView(audioPublisher: gatedAudioPublisher)
         } compactBottom: {
             NotchCompactBottomView()
         }
@@ -340,8 +356,11 @@ final class NotchOverlayManager {
 
     /// Freezes overlay animation for the latency-critical stop path.
     func freezeForStop() {
-        guard self.isBottomOverlayVisible else { return }
-        BottomOverlayWindowController.shared.freezeForStop()
+        self.notchAudioSubscription?.cancel()
+        self.notchAudioSubscription = nil
+        if self.isBottomOverlayVisible {
+            BottomOverlayWindowController.shared.freezeForStop()
+        }
     }
 
     /// Removes a successfully completed recording overlay synchronously so it
@@ -373,7 +392,7 @@ final class NotchOverlayManager {
 
         // Runs after the hide transaction is committed so state churn cannot
         // delay the panel leaving the screen.
-        CATransaction.setCompletionBlock { [weak self] in
+        CATransaction.appendCompletionBlock { [weak self] in
             MainActor.assumeIsolated {
                 var cleanupTrace = OverlayCloseTrace("manager.postCommitCleanup")
                 cleanupTrace.mark("commitDelay", since: startedAt)
@@ -486,6 +505,9 @@ final class NotchOverlayManager {
     }
 
     private func retireCurrentNotchImmediately(reason: String) {
+        self.notchAudioSubscription?.cancel()
+        self.notchAudioSubscription = nil
+        self.notchAudioSubject = nil
         guard let existingNotch = self.notch else {
             self.state = .idle
             return

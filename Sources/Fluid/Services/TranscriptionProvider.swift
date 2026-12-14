@@ -193,6 +193,17 @@ protocol TranscriptionProvider {
 
     /// Whether cancellation should discard an incomplete app-managed model cache.
     var shouldClearCacheAfterCancellation: Bool { get }
+
+    /// Whether live and final transcription execute heavy GPU/Metal compute that would contend
+    /// with concurrent local LLM Metal work (prewarm, live partial prefill, stop wake).
+    var usesGPUDuringTranscription: Bool { get }
+}
+
+/// Optional capability for providers that maintain an incremental streaming session
+/// and can accept newly captured PCM deltas instead of full recording prefixes.
+protocol IncrementalStreamingPreviewProvider: TranscriptionProvider {
+    func incrementalPreviewDeltaStart(totalSampleCount: Int) -> Int?
+    func transcribeStreamingDelta(_ newSamples: [Float], totalSampleCount: Int) async throws -> ASRTranscriptionResult
 }
 
 /// Default implementation for optional methods
@@ -204,6 +215,10 @@ extension TranscriptionProvider {
     func clearCache() async throws {}
     var shouldClearCacheAfterCancellation: Bool {
         true
+    }
+
+    var usesGPUDuringTranscription: Bool {
+        false
     }
 
     var prefersNativeFileTranscription: Bool {

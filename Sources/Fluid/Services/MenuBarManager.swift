@@ -729,7 +729,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         let windowHideReturnedAt = ProcessInfo.processInfo.systemUptime
         // The status item refresh is a WindowServer fence; keep it out of the
         // transaction that removes the overlay.
-        CATransaction.setCompletionBlock { [weak self] in
+        CATransaction.appendCompletionBlock { [weak self] in
             MainActor.assumeIsolated {
                 let refreshStartedAt = ProcessInfo.processInfo.systemUptime
                 self?.flushDeferredStoppedRecordingState()
