@@ -415,6 +415,39 @@ final class MeetingAutoDetectorTests: XCTestCase {
         XCTAssertEqual(h.browserReader.readPIDs, [8], "a Teams window on its own is not a call")
     }
 
+    /// Dictating into Teams marks its window live; collection then pauses. Returns the harness at a
+    /// fresh mic edge with Teams in front, its window either still open or closed while unwatched.
+    private func teamsMicEdgeAfterPausedCollection(windowStillOpen: Bool) async -> DetectorHarness {
+        let h = DetectorHarness()
+        h.detector.start()
+        h.windowProvider.windows = [.init(processID: 300, windowID: 950, title: nil, layer: 0)]
+        h.gate.isIdle = false
+        h.confirmTeams()
+        await h.detector.pollTick()
+        h.detector.handleMicEdge(.init(isActive: false), at: h.clock.now()) // dictation ends
+        h.advance(2)
+        await h.detector.pollTick()
+        if !windowStillOpen {
+            h.windowProvider.windows = []
+        }
+        h.gate.isIdle = true
+        h.detector.handleWorkspaceEvent(.init(kind: .activated, bundleIdentifier: "com.microsoft.teams2", processID: 300), at: h.clock.now())
+        h.detector.handleMicEdge(.init(isActive: true), at: h.clock.now())
+        await h.detector.pollTick()
+        h.detector.stop()
+        return h
+    }
+
+    func testPausedTeamsWindowEvidenceIsNotReusedAfterTheWindowCloses() async {
+        let h = await self.teamsMicEdgeAfterPausedCollection(windowStillOpen: false)
+        XCTAssertTrue(h.prompts.isEmpty, "a Teams window closed while unwatched is not meeting evidence")
+    }
+
+    func testTeamsCallAfterPausedCollectionStillPrompts() async {
+        let h = await self.teamsMicEdgeAfterPausedCollection(windowStillOpen: true)
+        XCTAssertEqual(h.prompts.count, 1, "a fresh window snapshot confirms the call")
+    }
+
     func testSnapshotCannotApplyToReusedPIDAfterTermination() async {
         let h = DetectorHarness()
         h.detector.handleWorkspaceEvent(.init(kind: .launched, bundleIdentifier: "com.microsoft.teams2", processID: 5), at: h.clock.now())

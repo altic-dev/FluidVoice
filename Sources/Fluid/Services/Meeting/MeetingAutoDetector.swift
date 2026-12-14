@@ -255,6 +255,15 @@ final class MeetingAutoDetector {
                 await self.pollBrowserTabsIfDue(at: now, runGeneration: runGeneration)
                 guard self.isCurrentRun(runGeneration) else { return }
             }
+        } else {
+            // Unwatched, a Teams or Webex window can close unseen. Forget it so the next mic edge
+            // waits for a fresh snapshot instead of confirming on a window that may be gone.
+            for (pid, record) in self.records where record.hasLiveWindow && !Self.liveWindowIsCallEvidence(record) {
+                self.records[pid]?.hasLiveWindow = false
+                self.records[pid]?.windowEvidenceAt = nil
+                self.records[pid]?.windowEvidenceKey = nil
+                self.records[pid]?.windowEvidenceWindowID = nil
+            }
         }
         guard self.isCurrentRun(runGeneration) else { return }
         self.tick(at: self.clock.now())
@@ -278,14 +287,19 @@ final class MeetingAutoDetector {
         return watched.pid == record.pid && watched.bundleIdentifier == record.bundleIdentifier && watched.incarnation == record.incarnation
     }
 
+    /// Zoom's meeting-titled window and an in-call tab mean a call. Teams and Webex count any
+    /// window as live (see `matchingNativeWindow`) and keep one open all day.
+    private static func liveWindowIsCallEvidence(_ record: CandidateRecord) -> Bool {
+        record.tier == .browserTier2 || record.bundleIdentifier == "us.zoom.xos"
+    }
+
     private func shouldCollectEvidence(at now: Date) -> Bool {
         if self.watchedRecording != nil || self.recordingAwaitingCall != nil { return true }
         if !self.episodesByKey.isEmpty { return true }
         return self.records.values.contains { record in
             // windowLostAt is never cleared, so an old loss would keep window and tab reads
             // running until the app quits. Past the episode-end window it says nothing new.
-            // Teams and Webex count any window as live, and keep one open all day: not a call.
-            (record.hasLiveWindow && (record.tier == .browserTier2 || record.bundleIdentifier == "us.zoom.xos"))
+            (record.hasLiveWindow && Self.liveWindowIsCallEvidence(record))
                 || record.windowLostAt.map { now.timeIntervalSince($0) <= Self.micReleaseEpisodeEndSeconds } == true
                 || record.audioEvidenceAt.map { now.timeIntervalSince($0) <= Self.confirmDeadlineSeconds } == true
         }
