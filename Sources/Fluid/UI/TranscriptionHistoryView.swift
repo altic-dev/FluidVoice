@@ -608,7 +608,7 @@ struct TranscriptionHistoryView: View {
                     .id(entry.id)
                 FluidSettingsGroup(title: "Processing") {
                     FluidSettingsBlock {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: spacing.lg, alignment: .topLeading)], alignment: .leading, spacing: spacing.lg) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: spacing.lg, alignment: .topLeading)], alignment: .leading, spacing: spacing.lg) {
                             if self.settings.showHistoryPerformanceMetrics {
                                 if let duration = entry.parakeetProcessingDurationMilliseconds ?? entry.transcriptionDurationMilliseconds {
                                     self.metadataItem(label: "Transcription", value: TranscriptionHistoryEntry.formattedDuration(milliseconds: duration))
