@@ -643,11 +643,21 @@ enum EndToEndPastePipelineTests {
             self.expect(false, "Missing fetchStopWindowAndContextOffMain anchors in TypingService.swift")
         }
         self.expect(
-            contentSource.contains("TypingService.captureFocusedElementForStop()")
+            contentSource.contains("TypingService.captureFocusedElementForStop(")
                 && contentSource.contains("TypingService.fetchStopWindowAndContextOffMain(")
                 && contentSource.contains("completeWindowAndContext("),
             "ContentView must pin stop-boundary element synchronously and resolve window/context off-main"
         )
+        if let completeWindowRange = contentSource.range(of: "stopSnapshot?.completeWindowAndContext("),
+           let attachContextRange = contentSource.range(of: "await self.attachDictationContext(contextCapture, to: &stopSnapshot)")
+        {
+            self.expect(
+                completeWindowRange.lowerBound < attachContextRange.lowerBound,
+                "ContentView must complete stop target window before attachDictationContext matches against it"
+            )
+        } else {
+            self.expect(false, "Missing completeWindowAndContext / attachDictationContext ordering anchors in ContentView.swift")
+        }
         self.expect(
             contentSource.contains("PrivateAIIntegrationService.shared.enhanceDictationFromMainActor("),
             "ContentView must use enhanceDictationFromMainActor to avoid a MainActor round-trip behind UI updates"

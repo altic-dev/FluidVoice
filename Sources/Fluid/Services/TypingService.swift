@@ -327,10 +327,27 @@ final class TypingService {
         TypingService().captureTextBeforeCursorInFocusedField()
     }
 
+    /// Reuses the recording-start window when the stop-boundary element is the exact
+    /// same Accessibility element in the same process, avoiding a redundant window lookup.
+    nonisolated static func reuseMatchingWindow(
+        pid: pid_t,
+        element: AXUIElement,
+        from original: RecordingTargetContext?
+    ) -> AXUIElement? {
+        guard let original,
+              original.pid == pid,
+              let originalElement = original.element,
+              CFEqual(originalElement, element)
+        else { return nil }
+        return original.window
+    }
+
     /// Captures the immutable stop-boundary focused element and PID with a single
     /// Accessibility IPC read so later focus changes cannot hijack delivery, while
     /// leaving window resolution, window title, and preceding-text reads off-main.
-    static func captureFocusedElementForStop() -> RecordingTargetContext? {
+    static func captureFocusedElementForStop(
+        reusingWindowFrom originalTarget: RecordingTargetContext? = nil
+    ) -> RecordingTargetContext? {
         guard AXIsProcessTrusted() else {
             return self.fallbackRecordingTargetContext()
         }
@@ -354,11 +371,12 @@ final class TypingService {
         let frontmost = NSWorkspace.shared.frontmostApplication
         let bundleID = (frontmost?.processIdentifier == pid ? frontmost?.bundleIdentifier : nil)
             ?? NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        let reusedWindow = Self.reuseMatchingWindow(pid: pid, element: element, from: originalTarget)
         return RecordingTargetContext(
             id: UUID(),
             pid: pid,
             bundleIdentifier: bundleID,
-            window: nil,
+            window: reusedWindow,
             element: element
         )
     }

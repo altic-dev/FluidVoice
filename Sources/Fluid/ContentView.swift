@@ -2661,13 +2661,14 @@ struct ContentView: View {
 
     private func captureDictationStopSnapshot(slot: SettingsStore.DictationShortcutSlot) -> DictationStopSnapshot {
         let returnToStartingField = self.settings.returnDictationToStartingField
-        let current = returnToStartingField ? nil : TypingService.captureFocusedElementForStop()
+        let originalTarget = NotchContentState.shared.recordingTargetContext
+        let current = returnToStartingField ? nil : TypingService.captureFocusedElementForStop(reusingWindowFrom: originalTarget)
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let isOverlay = current?.pid == ownPID && (NSApp.keyWindow == nil || NSApp.keyWindow is NSPanel)
         let useOriginal = returnToStartingField || isOverlay
         let target = DictationStopSnapshot.selectTarget(
             current: current,
-            original: NotchContentState.shared.recordingTargetContext,
+            original: originalTarget,
             returnToStartingField: returnToStartingField,
             ownOverlayFocused: isOverlay
         )
@@ -3261,6 +3262,13 @@ struct ContentView: View {
             onInitialDictionaryReplacement: { initialDictionaryRule = $0 }
         )
         self.appBench("asr_stop_return elapsedMs=\(Int(((ProcessInfo.processInfo.systemUptime - asrStopStartedAt) * 1000).rounded()))")
+        if let stopContext = await stopContextTask?.value {
+            stopSnapshot?.completeWindowAndContext(
+                window: stopContext.window,
+                windowTitle: stopContext.windowTitle,
+                precedingText: stopContext.precedingText
+            )
+        }
         if let contextCapture, self.overlayLifecycleID == expectedOverlayLifecycleID,
            self.cancelledOutputLifecycleID != expectedOverlayLifecycleID, !Task.isCancelled
         {
@@ -3349,13 +3357,6 @@ struct ContentView: View {
         var aiProcessingDurationMilliseconds: Int?
         var aiTokensPerSecond: Double?
         var aiFallbackNotificationError: String?
-        if let stopContext = await stopContextTask?.value {
-            stopSnapshot?.completeWindowAndContext(
-                window: stopContext.window,
-                windowTitle: stopContext.windowTitle,
-                precedingText: stopContext.precedingText
-            )
-        }
         let appInfo = stopSnapshot?.appInfo ?? self.recordingAppInfo ?? self.getCurrentAppInfo()
         let punctuationFormattedText = ASRService.applySpokenPunctuationFormatting(
             transcribedText,

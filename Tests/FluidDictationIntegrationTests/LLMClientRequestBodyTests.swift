@@ -581,6 +581,50 @@ final class LLMClientRequestBodyTests: XCTestCase {
         XCTAssertEqual(fallbackCalls, 1)
     }
 
+    @MainActor
+    func testStopWindowCompletionRestoresDictationContextCaptureMatchAndReusesSameFieldWindow() {
+        let fieldElement = AXUIElementCreateApplication(getpid())
+        let otherElement = AXUIElementCreateApplication(1)
+        let windowElement = AXUIElementCreateSystemWide()
+        let startTarget = TypingService.RecordingTargetContext(
+            id: UUID(),
+            pid: 42,
+            bundleIdentifier: "com.example.editor",
+            window: windowElement,
+            element: fieldElement
+        )
+
+        // Same PID + same element reuses the recording-start window directly; different PID or element does not.
+        let reusedSame = TypingService.reuseMatchingWindow(pid: 42, element: fieldElement, from: startTarget)
+        XCTAssertTrue(reusedSame.map { CFEqual($0, windowElement) } ?? false)
+        XCTAssertNil(TypingService.reuseMatchingWindow(pid: 99, element: fieldElement, from: startTarget))
+        XCTAssertNil(TypingService.reuseMatchingWindow(pid: 42, element: otherElement, from: startTarget))
+
+        // When stop target starts with nil window, DictationContextCapture rejects it until completeWindowAndContext runs.
+        let stopTargetWithoutWindow = TypingService.RecordingTargetContext(
+            id: UUID(),
+            pid: 42,
+            bundleIdentifier: "com.example.editor",
+            window: nil,
+            element: fieldElement
+        )
+        let capture = DictationContextCapture(
+            target: startTarget,
+            task: Task { nil }
+        )
+        let info = (name: "Editor", bundleId: "com.example.editor", windowTitle: "")
+        var snapshot = DictationStopSnapshot.capture(
+            target: stopTargetWithoutWindow,
+            appInfo: info,
+            slot: .primary,
+            precedingText: "",
+            readsContextFromFocusedField: true
+        )
+        XCTAssertFalse(capture.matches(stopTargetWithoutWindow))
+        snapshot.completeWindowAndContext(window: windowElement, windowTitle: "Notes.md", precedingText: nil)
+        XCTAssertTrue(snapshot.target.map { capture.matches($0) } ?? false)
+    }
+
     private func withPromptSettingsRestored(run: () -> Void) {
         let settings = SettingsStore.shared
         let profiles = settings.dictationPromptProfiles
