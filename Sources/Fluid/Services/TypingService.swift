@@ -380,6 +380,13 @@ final class TypingService {
                 return (windowTitle, Self.prefix(in: value, before: range.location))
             }
         }
+        let bundleIdentifier = NSRunningApplication(processIdentifier: focusedPID)?.bundleIdentifier
+        if let scriptSnapshot = Self.captureAppScriptTextSnapshot(forBundleIdentifier: bundleIdentifier),
+           let scriptValue = scriptSnapshot.value,
+           let scriptRange = scriptSnapshot.selectedRange
+        {
+            return (windowTitle, Self.prefix(in: scriptValue, before: scriptRange.location))
+        }
         return (windowTitle, "")
     }
 
@@ -1451,7 +1458,7 @@ final class TypingService {
         let bundleIdentifier = NSRunningApplication(processIdentifier: focusInfo.pid)?.bundleIdentifier
         // Only query app scripting if Accessibility did not already provide both value and selection.
         let appScriptSnapshot = (value == nil || selectedRange == nil)
-            ? self.captureAppScriptTextSnapshot(forBundleIdentifier: bundleIdentifier)
+            ? Self.captureAppScriptTextSnapshot(forBundleIdentifier: bundleIdentifier)
             : nil
         return FocusedTextSnapshot(
             pid: focusInfo.pid,
@@ -1493,7 +1500,7 @@ final class TypingService {
         let selectedRange: CFRange?
     }
 
-    private func captureAppScriptTextSnapshot(forBundleIdentifier bundleIdentifier: String?) -> AppScriptTextSnapshot? {
+    private nonisolated static func captureAppScriptTextSnapshot(forBundleIdentifier bundleIdentifier: String?) -> AppScriptTextSnapshot? {
         switch bundleIdentifier {
         case "com.apple.dt.Xcode":
             return self.captureXcodeScriptSnapshot()
@@ -1502,8 +1509,8 @@ final class TypingService {
         }
     }
 
-    private func captureXcodeScriptSnapshot() -> AppScriptTextSnapshot? {
-        guard let value = self.runAppleScript("""
+    private nonisolated static func captureXcodeScriptSnapshot() -> AppScriptTextSnapshot? {
+        guard let value = runAppleScript("""
         tell application "Xcode"
             if (count of source documents) is 0 then return ""
             return text of source document 1
@@ -1512,28 +1519,30 @@ final class TypingService {
             return nil
         }
 
-        let selectedRange = self.runAppleScript("""
+        let selectedRange = Self.runAppleScript("""
         tell application "Xcode"
             if (count of source documents) is 0 then return ""
             return selected character range of source document 1
         end tell
-        """).flatMap(self.parseAppleScriptRange)
+        """).flatMap(Self.parseAppleScriptRange)
 
         return AppScriptTextSnapshot(value: value, selectedRange: selectedRange)
     }
 
-    private func runAppleScript(_ source: String) -> String? {
+    private nonisolated static func runAppleScript(_ source: String) -> String? {
         guard let script = NSAppleScript(source: source) else { return nil }
         var error: NSDictionary?
         let result = script.executeAndReturnError(&error)
         if let error {
-            self.log("[TypingService] AppleScript verification failed: \(error)")
+            if Self.isLoggingEnabled {
+                Self.emitDebugLog("[TypingService] AppleScript verification failed: \(error)")
+            }
             return nil
         }
         return result.stringValue
     }
 
-    private func parseAppleScriptRange(_ rawValue: String) -> CFRange? {
+    private nonisolated static func parseAppleScriptRange(_ rawValue: String) -> CFRange? {
         let components = rawValue
             .split(separator: ",")
             .compactMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }

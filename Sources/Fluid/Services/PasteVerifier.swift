@@ -57,7 +57,9 @@ enum PasteVerifier {
 
     private struct UncheckedSendableAX: @unchecked Sendable {
         let element: AXUIElement
-        init(_ element: AXUIElement) { self.element = element }
+        init(_ element: AXUIElement) {
+            self.element = element
+        }
     }
 
     private nonisolated static func snapshotKnownFocusedElement(

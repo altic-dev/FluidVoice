@@ -547,9 +547,20 @@ enum EndToEndPastePipelineTests {
             fatalError("Could not read TypingService.swift or ContentView.swift from \(root.path)")
         }
 
-        // 1. Dead Notes AppleScript must stay removed.
+        // 1. Dead Notes AppleScript must stay removed, while Xcode stop-context fallback stays preserved.
         self.expect(!typingSource.contains("captureNotesScriptSnapshot"), "Dead Notes AppleScript helper must stay removed")
         self.expect(!typingSource.contains("case \"com.apple.Notes\""), "com.apple.Notes AppleScript branch must stay removed")
+        if let stopCtxStart = typingSource.range(of: "nonisolated static func fetchStopContextOffMain("),
+           let stopCtxEnd = typingSource.range(of: "static func prepareTargetForDelivery(", range: stopCtxStart.upperBound..<typingSource.endIndex)
+        {
+            let stopCtxBody = String(typingSource[stopCtxStart.lowerBound..<stopCtxEnd.lowerBound])
+            self.expect(
+                stopCtxBody.contains("Self.captureAppScriptTextSnapshot(forBundleIdentifier:"),
+                "fetchStopContextOffMain must preserve Xcode scripting fallback when AX cannot read value/range"
+            )
+        } else {
+            self.expect(false, "Missing fetchStopContextOffMain anchors in TypingService.swift")
+        }
 
         // 2. PasteVerifier must be gated on verifiesLanding + showPasteCheckAlerts and overlapped via beforeCommandPost.
         self.expect(
