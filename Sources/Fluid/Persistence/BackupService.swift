@@ -17,6 +17,8 @@ struct SettingsBackupPayload: Codable, Equatable {
     let privateAIBackendPreference: SettingsStore.PrivateAIBackendPreference?
     let privateAIContextTokenLimit: Int?
     let selectedSpeechModel: SettingsStore.SpeechModel
+    /// Which custom model `.customGGUF` means; absent in older backups.
+    var selectedCustomSpeechModelID: UUID? = nil
     let selectedWhisperLanguageCode: String?
     let selectedCohereLanguage: SettingsStore.CohereLanguage
     var selectedCohereV2Language: SettingsStore.CohereV2Language? = nil

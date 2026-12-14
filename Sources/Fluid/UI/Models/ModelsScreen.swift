@@ -205,7 +205,9 @@ struct ModelsScreen: View {
         ModelsCard(
             symbol: .logo(.speech(self.settings.selectedSpeechModel)),
             title: "Speech model",
-            detail: self.settings.selectedSpeechModel.humanReadableName,
+            detail: self.settings.selectedSpeechModel == .customGGUF
+                ? self.settings.selectedCustomSpeechModel?.displayName ?? self.settings.selectedSpeechModel.humanReadableName
+                : self.settings.selectedSpeechModel.humanReadableName,
             placement: self.usesAppleServers ? .mayUseAppleServers : .onDevice,
             status: self.speechStatus,
             actionTitle: "Change",

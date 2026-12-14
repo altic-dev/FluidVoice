@@ -27,6 +27,7 @@ enum SettingsStore {
     enum SpeechModel: String, Sendable {
         case parakeetTDT = "parakeet-tdt", parakeetTDTv2 = "parakeet-tdt-v2"
         case fluidParakeetPro = "fluid-parakeet-pro", whisperTiny = "whisper-tiny"
+        case customGGUF = "custom-gguf"
     }
 }
 enum VoiceEngineLanguageCatalog { static let parakeetV3LanguageIDs: Set<String> = LANGUAGES }
@@ -57,6 +58,9 @@ enum MeetingProcessingCheckpoint { static let currentDiarizationFingerprint = "f
 '''.replace("LANGUAGES", languages)
     settings = (ROOT / "Sources/Fluid/Persistence/SettingsStore.swift").read_text()
     swift = swift.replace("enum SettingsStore {", "enum SettingsStore {\n" + declaration(settings, "nonisolated struct CustomDictionaryEntry:"), 1)
+    custom = (ROOT / "Sources/Fluid/Persistence/CustomSpeechModel.swift").read_text()
+    for marker in ["nonisolated enum CustomSpeechModelTimestampGranularity", "nonisolated struct CustomSpeechModel:"]:
+        swift += declaration(custom, marker) + "\n"
     for marker in ["nonisolated enum MeetingProviderOptionsError", "nonisolated struct MeetingProviderOptions"]:
         swift += declaration(provider, marker) + "\n"
     for marker in ["nonisolated enum MeetingConfigFingerprintEncoding", "nonisolated struct MeetingFinalProcessingConfiguration", "nonisolated struct MeetingLiveCaptionsConfiguration"]:
@@ -125,6 +129,20 @@ enum MeetingProcessingCheckpoint { static let currentDiarizationFingerprint = "f
         }
         do { _ = try await cancelled.value; preconditionFailure("Cancellation must propagate") }
         catch is CancellationError { checks += 1 }
+        let turkish = CustomSpeechModel(
+            id: UUID(), displayName: "Turkish", fileName: "tr.gguf", sourceURL: nil, license: nil, architecture: "parakeet",
+            languageCodes: ["tr"], supportsLanguageDetection: false, timestampGranularity: .token, byteCount: 1
+        )
+        let customConfig = MeetingFinalProcessingConfiguration(preferredASRModel: .fluidParakeetPro, customSpeechModel: turkish, languageCode: "tr")
+        let customOptions = try MeetingProviderOptions.resolve(customConfig)
+        check(customOptions.model == .customGGUF && customOptions.customModel == turkish, "A capable custom engine handles its language")
+        check(!customOptions.vocabularyBoostingEnabled && !customOptions.customDictionaryRewritingEnabled, "Custom engines get no dictation enhancements")
+        let untimed = CustomSpeechModel(
+            id: UUID(), displayName: "Whisper", fileName: "w.gguf", sourceURL: nil, license: nil, architecture: "whisper",
+            languageCodes: ["de"], supportsLanguageDetection: true, timestampGranularity: .segment, byteCount: 1
+        )
+        check(try MeetingProviderOptions.resolve(MeetingFinalProcessingConfiguration(customSpeechModel: untimed, languageCode: "de")).model == .fluidParakeetPro, "Engines without word timings fall back to Parakeet")
+        check(MeetingFinalProcessingConfiguration(languageCode: "de").identityFingerprint == MeetingFinalProcessingConfiguration(customSpeechModel: untimed, languageCode: "de").identityFingerprint, "Built-in fingerprints are unchanged by an ignored custom model")
         check(MeetingLiveCaptionsConfiguration().modelRepositoryID == "FluidInference/parakeet-realtime-eou-120m-coreml", "Streaming captions remain separate")
         print("PASS: \\(checks) meeting model policy checks")
     }

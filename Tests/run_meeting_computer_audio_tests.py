@@ -20,6 +20,7 @@ def main():
     swift = '''import Foundation
 import CoreMedia
 enum VoiceEngineLanguageCatalog { static let parakeetV3LanguageIDs: Set<String> = ["en", "de"] }
+enum MeetingLanguageSupport { static let persistableLanguageIDs: Set<String> = VoiceEngineLanguageCatalog.parakeetV3LanguageIDs }
 enum MeetingAutoDetector { struct ResolvedTarget { var bundleIdentifier: String; var pid: Int32; var windowID: UInt32? } }
 enum MeetingCaptureError: Error { case applicationNotSelected, applicationUnavailable(String), applicationAmbiguous(String), noCaptureDisplay, screenCapturePermissionDenied(String) }
 struct SCRunningApplication { let bundleIdentifier: String; let processID: Int32; let applicationName: String }

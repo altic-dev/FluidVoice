@@ -28,6 +28,9 @@ nonisolated struct MeetingFinalProcessingConfiguration: Equatable {
     static let defaultPipelineVersion = MeetingProcessingPipeline.pipelineVersion
 
     let asrModel: String
+    /// Frozen custom entry when the attempt runs on a custom GGUF model, so resolving and building
+    /// the provider never read live settings.
+    let customSpeechModel: CustomSpeechModel?
     let languageCode: String
     let vocabularyBoostingEnabled: Bool
     let pronunciationMatchingEnabled: Bool
@@ -41,6 +44,7 @@ nonisolated struct MeetingFinalProcessingConfiguration: Equatable {
     init(
         asrModel: String? = nil,
         preferredASRModel: SettingsStore.SpeechModel? = nil,
+        customSpeechModel: CustomSpeechModel? = nil,
         languageCode: String = Self.defaultLanguageCode,
         vocabularyBoostingEnabled: Bool = false,
         pronunciationMatchingEnabled: Bool = false,
@@ -50,7 +54,16 @@ nonisolated struct MeetingFinalProcessingConfiguration: Equatable {
         diarizationFingerprint: String = MeetingProcessingCheckpoint.currentDiarizationFingerprint,
         pipelineVersion: Int = Self.defaultPipelineVersion
     ) {
-        self.asrModel = asrModel ?? MeetingProviderOptions.preferredModel(for: languageCode, selected: preferredASRModel).rawValue
+        if let asrModel {
+            self.asrModel = asrModel
+            self.customSpeechModel = customSpeechModel
+        } else if let customSpeechModel, MeetingProviderOptions.isMeetingCapable(customSpeechModel, languageCode: languageCode) {
+            self.asrModel = MeetingProviderOptions.customASRModelPrefix + customSpeechModel.id.uuidString
+            self.customSpeechModel = customSpeechModel
+        } else {
+            self.asrModel = MeetingProviderOptions.preferredModel(for: languageCode, selected: preferredASRModel).rawValue
+            self.customSpeechModel = nil
+        }
         self.languageCode = languageCode
         self.vocabularyBoostingEnabled = vocabularyBoostingEnabled
         self.pronunciationMatchingEnabled = pronunciationMatchingEnabled
@@ -72,7 +85,9 @@ nonisolated struct MeetingFinalProcessingConfiguration: Equatable {
     /// enforced these options; resumability may rely on it only once processing fully applies them.
     var identityFingerprint: String {
         MeetingConfigFingerprintEncoding.encode([
-            ("asr", self.asrModel),
+            // A file restored into the same custom entry may hold different weights. Built-in
+            // models keep their exact previous fingerprint so saved checkpoints still resume.
+            ("asr", self.customSpeechModel.map { "\(self.asrModel)@\($0.byteCount)" } ?? self.asrModel),
             ("lang", self.languageCode),
             ("vocabBoost", String(self.vocabularyBoostingEnabled)),
             ("pronunciationMatch", String(self.pronunciationMatchingEnabled)),
@@ -85,22 +100,24 @@ nonisolated struct MeetingFinalProcessingConfiguration: Equatable {
     }
 }
 
-/// Languages a finished meeting can be transcribed in again. Final meeting transcription uses
-/// Pro or its multilingual Parakeet fallback, so the choice is their language set, not the dictation model
-/// currently selected for live typing.
+/// Languages a finished meeting can be transcribed in again: Parakeet's set plus those of
+/// installed custom models that return word timings. Which engine runs is decided per attempt.
 enum MeetingRetranscriptionLanguage {
     static func canonicalCode(_ raw: String) -> String? {
         let code = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard VoiceEngineLanguageCatalog.parakeetV3LanguageIDs.contains(code) else { return nil }
+        guard MeetingLanguageSupport.selectableLanguageIDs(customModels: MeetingLanguageSupport.availableCustomModels)
+            .contains(code)
+        else { return nil }
         return code
     }
 
     static var choices: [VoiceEngineLanguage] {
-        VoiceEngineLanguageCatalog.allLanguages(availableModels: [.parakeetTDT])
+        MeetingLanguageSupport.selectableLanguages(customModels: MeetingLanguageSupport.availableCustomModels)
     }
 
+    /// Works for any saved language, including one whose custom model was removed.
     static func displayName(for languageCode: String) -> String {
-        self.choices.first { $0.id == languageCode }?.displayName ?? languageCode
+        VoiceEngineLanguageCatalog.displayName(forLanguageID: languageCode)
     }
 
     /// Explicit redo can refresh saved replacements in the same language. Recovery suggestions

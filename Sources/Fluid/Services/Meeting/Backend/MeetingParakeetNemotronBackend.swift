@@ -18,7 +18,8 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
         id: .parakeetNemotron,
         version: "12",
         execution: .local,
-        supportedLanguageCodes: VoiceEngineLanguageCatalog.parakeetV3LanguageIDs,
+        // Engine-specific language support is enforced by MeetingProviderOptions.resolve in plan().
+        supportedLanguageCodes: MeetingLanguageSupport.persistableLanguageIDs,
         supportedTrackKinds: Set(MeetingAudioTrackKind.allCases),
         supportedFinalPrecisions: [.word, .utterance],
         resultContract: .canonicalEvidence,
@@ -26,6 +27,7 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
             "Nemotron-3 has 8 speaker slots per analysis epoch; a ninth voice is not reliably announced or separated.",
             "Speaker slots are epoch-scoped; conservative local voice matching can reconnect identities across epochs of the same track.",
             "Fluid Speech Pro and Parakeet v3 handle the supported European languages with automatic language recognition.",
+            "A selected custom GGUF voice engine with word timings handles its declared languages.",
             "When ASR returns text without usable word timings, one utterance covering the epoch is emitted instead of fabricated words.",
             "Local Nemotron model must be installed before planning. Voice matching downloads its local embedding model on first use.",
         ],
@@ -52,7 +54,14 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
     }
 
     func plan(_ request: MeetingBackendRequest) throws -> MeetingBackendPlan {
-        guard self.descriptor.supportedLanguageCodes.contains(request.session.languageCode) else {
+        // The descriptor lists every language a meeting may be saved in; whether an engine can
+        // transcribe this one depends on the frozen custom model, if any.
+        guard self.descriptor.supportedLanguageCodes.contains(request.session.languageCode),
+              MeetingProviderOptions.canTranscribe(
+                  languageCode: request.session.languageCode,
+                  customModel: request.configuration.customSpeechModel
+              )
+        else {
             throw MeetingBackendError.unsupportedLanguage(
                 backend: self.descriptor.id,
                 languageCode: request.session.languageCode

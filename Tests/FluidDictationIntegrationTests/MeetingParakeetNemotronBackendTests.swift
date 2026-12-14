@@ -297,7 +297,7 @@ final class MeetingParakeetNemotronBackendTests: XCTestCase {
         XCTAssertEqual(backend.descriptor.resultContract, .canonicalEvidence)
         XCTAssertEqual(backend.descriptor.supportedFinalPrecisions, [.word, .utterance])
         XCTAssertEqual(backend.descriptor.supportedTrackKinds, Set(MeetingAudioTrackKind.allCases))
-        XCTAssertEqual(backend.descriptor.supportedLanguageCodes, VoiceEngineLanguageCatalog.parakeetV3LanguageIDs)
+        XCTAssertEqual(backend.descriptor.supportedLanguageCodes, MeetingLanguageSupport.persistableLanguageIDs)
         XCTAssertEqual(backend.descriptor.execution, .local)
         XCTAssertEqual(backend.descriptor.analysisSampleRate, 16_000)
 
