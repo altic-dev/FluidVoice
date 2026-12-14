@@ -38,7 +38,9 @@ enum PasteReadReceiptReproductionTests {
         FileHandle.standardOutput.write(Data("RUN: testReadReceiptKeepsItsOriginalPipeline\n".utf8))
         await self.testReadReceiptKeepsItsOriginalPipeline()
         await self.testRecoveryTimeoutEvidence()
-        print("PASS: 13 paste receipt cases; no real keys or system clipboard used")
+        FileHandle.standardOutput.write(Data("RUN: testSpokenSendWaitsForReadReceipt\n".utf8))
+        await self.testSpokenSendWaitsForReadReceipt()
+        print("PASS: 14 paste receipt cases; no real keys or system clipboard used")
     }
 
     static func testRecoveryTimeoutEvidence() async {
@@ -278,6 +280,27 @@ enum PasteReadReceiptReproductionTests {
         let restored = board.string(forType: .string)
         self.expect(restored == "original", "Current receipt should restore its captured clipboard; got \(String(describing: restored))")
         print("PASS: a late receipt from the previous generation cannot settle the current paste")
+    }
+
+    static func testSpokenSendWaitsForReadReceipt() async {
+        let board = self.board()
+        defer { board.releaseGlobally() }
+        let manager = SystemPasteboardManager(pasteboard: board)
+        self.expect(manager.writeIntentionalText("original"))
+        let coordinator = PasteDeliveryCoordinator(pasteboard: manager, commandPoster: ReceiptTestPoster(), readTimeoutNanoseconds: .max)
+        let baseline = coordinator.readReceiptCount
+        _ = await coordinator.deliver("send me", preserveTranscriptOnClipboard: false)
+        let unread = await coordinator.waitForReadReceipt(after: baseline, timeout: 0.1)
+        self.expect(!unread, "An unread paste must not count as landed")
+        _ = board.string(forType: .string)
+        let read = await coordinator.waitForReadReceipt(after: baseline, timeout: 1)
+        self.expect(read, "A read of the current paste must satisfy the wait")
+        self.expect(coordinator.readReceiptCount == baseline + 1)
+        _ = board.string(forType: .string)
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        self.expect(coordinator.readReceiptCount == baseline + 1, "Repeated reads of one paste count once")
+        coordinator.runPendingSettlementForTesting()
+        print("PASS: spoken send waits for the current paste's read receipt")
     }
 
     static func testReadReceiptKeepsItsOriginalPipeline() async {

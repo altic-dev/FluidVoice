@@ -718,6 +718,9 @@ final class PasteDeliveryCoordinator {
     private var isDelivering = false
     private var deliveryWaiters: [CheckedContinuation<Void, Never>] = []
     private var lastWrittenChangeCount: Int?
+    /// Monotonic count of read receipts for current deliveries. Spoken Send uses it as
+    /// landing evidence when Accessibility cannot identify the focused element.
+    private(set) var readReceiptCount: UInt64 = 0
 
     init(
         pasteboard: PasteboardManaging? = nil,
@@ -906,6 +909,16 @@ final class PasteDeliveryCoordinator {
         self.deliveryWaiters.removeFirst().resume()
     }
 
+    /// Waits until a paste delivered after `baseline` was read by its target.
+    func waitForReadReceipt(after baseline: UInt64, timeout: TimeInterval) async -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        while self.readReceiptCount == baseline {
+            guard ProcessInfo.processInfo.systemUptime < deadline, !Task.isCancelled else { return false }
+            try? await Task.sleep(nanoseconds: 15_000_000)
+        }
+        return true
+    }
+
     func runPendingSettlementForTesting() {
         guard let lease = self.lease else { return }
         lease.settlementTask?.cancel()
@@ -917,6 +930,7 @@ final class PasteDeliveryCoordinator {
               lease.generation == generation, lease.readAt == nil
         else { return }
         self.lease?.readAt = readAt
+        self.readReceiptCount &+= 1
         self.lease?.settlementTask?.cancel()
         DebugLogger.$pipelineID.withValue(lease.pipelineID) {
             DebugLogger.shared.info(

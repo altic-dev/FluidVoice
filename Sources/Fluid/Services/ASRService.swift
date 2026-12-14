@@ -7526,6 +7526,7 @@ final class ASRService: ObservableObject {
         postInsertionKey: SettingsStore.SpokenSendKey? = nil,
         beforePostInsertionAction: (@MainActor () async -> Void)? = nil,
         requiredFocusTarget: TypingService.CapturedFocusTarget? = nil,
+        focusPolicy: TypingService.PostInsertionFocusPolicy = .exactElement,
         preserveTranscriptOnClipboard: Bool = false,
         isOutputValid: @escaping @MainActor () -> Bool = { true }
     ) async -> TypingService.DeliveryOutcome {
@@ -7547,6 +7548,7 @@ final class ASRService: ObservableObject {
                 postInsertionKey: postInsertionKey,
                 beforePostInsertionAction: beforePostInsertionAction,
                 requiredFocusTarget: requiredFocusTarget,
+                focusPolicy: focusPolicy,
                 preserveTranscriptOnClipboard: preserveTranscriptOnClipboard,
                 isOutputValid: isOutputValid
             ) { outcome in

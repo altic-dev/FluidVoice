@@ -513,6 +513,32 @@ final class SpokenSendTests: XCTestCase {
         XCTAssertFalse(GlobalHotkeyManager.isSynthesizedTypingEvent(physicalEvent))
     }
 
+    func testPasteReceiptSendOnlyAppliesWhenNoFocusTargetWasCaptured() {
+        func bundle(
+            captured: Bool = false,
+            existingDraft: Bool = false,
+            recording: String? = "com.hnc.Discord",
+            frontmost: String? = "com.hnc.Discord",
+            own: String? = "com.FluidApp.app"
+        ) -> String? {
+            TypingService.pasteReceiptSendBundleIdentifier(
+                focusTargetCaptured: captured,
+                sendsExistingDraft: existingDraft,
+                recordingBundleIdentifier: recording,
+                frontmostBundleIdentifier: frontmost,
+                ownBundleIdentifier: own
+            )
+        }
+        XCTAssertEqual(bundle(), "com.hnc.Discord")
+        XCTAssertNil(bundle(captured: true), "Apps with working Accessibility keep the exact-element check")
+        XCTAssertNil(bundle(existingDraft: true), "Send-only has no paste to confirm")
+        XCTAssertNil(bundle(frontmost: "com.apple.Notes"), "The dictated app must still be frontmost")
+        XCTAssertNil(bundle(frontmost: nil))
+        XCTAssertNil(bundle(recording: nil))
+        XCTAssertNil(bundle(recording: ""))
+        XCTAssertNil(bundle(recording: "com.FluidApp.app", frontmost: "com.FluidApp.app"), "Never for FluidVoice itself")
+    }
+
     func testPostInsertionActionRequiresExactNonSecureFocus() {
         XCTAssertTrue(
             TypingService.canDispatchPostInsertionAction(

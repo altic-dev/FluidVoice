@@ -2433,6 +2433,7 @@ struct ContentView: View {
         stopSnapshot: DictationStopSnapshot? = nil,
         sendKey: SettingsStore.SpokenSendKey? = nil,
         waitsBeforeAutoSend: Bool = false,
+        focusPolicy: TypingService.PostInsertionFocusPolicy = .exactElement,
         isOutputValid: @escaping @MainActor () -> Bool = { true }
     ) async -> TypingService.DeliveryOutcome {
         let sendsExistingDraft = outputPlan.plainText.isEmpty
@@ -2458,6 +2459,7 @@ struct ContentView: View {
             postInsertionKey: sendKey ?? self.settings.spokenSendKey,
             beforePostInsertionAction: beforeSend,
             requiredFocusTarget: stopSnapshot == nil ? self.recordingFocusTarget : stopSnapshot?.focusTarget,
+            focusPolicy: focusPolicy,
             preserveTranscriptOnClipboard: preserveTranscriptOnClipboard,
             isOutputValid: isOutputValid
         )
@@ -3625,12 +3627,30 @@ struct ContentView: View {
             let sendFocus = stopSnapshot == nil ? self.recordingFocusTarget : stopSnapshot?.focusTarget
             let targetMatchesRecordingFocus = typingTarget.pid != nil
                 && typingTarget.pid == sendFocus?.pid
+            // No Accessibility focus target (Electron apps such as Discord): fall back to
+            // "same app frontmost + transcript read from the clipboard" instead of never sending.
+            let pasteReceiptBundleID = spokenSendRequested
+                ? TypingService.pasteReceiptSendBundleIdentifier(
+                    focusTargetCaptured: sendFocus != nil,
+                    sendsExistingDraft: sendsExistingDraft,
+                    recordingBundleIdentifier: appInfo.bundleId,
+                    frontmostBundleIdentifier: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+                    ownBundleIdentifier: Bundle.main.bundleIdentifier
+                )
+                : nil
+            let exactFocusAllowsSend = targetMatchesRecordingFocus
+                && (typingTarget.shouldRestoreOriginalFocus || sendFocus.map { TypingService.isExactFocusTargetActive($0) } == true)
+            let spokenSendFocusPolicy: TypingService.PostInsertionFocusPolicy = !exactFocusAllowsSend
+                ? pasteReceiptBundleID.map { .pasteReceipt(bundleIdentifier: $0) } ?? .exactElement
+                : .exactElement
             let spokenSendAllowed = spokenSendRequested
                 && aiFallbackReason == nil
                 && (sendsExistingDraft || !finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                && targetMatchesRecordingFocus
-                && (typingTarget.shouldRestoreOriginalFocus || sendFocus.map { TypingService.isExactFocusTargetActive($0) } == true)
+                && (exactFocusAllowsSend || pasteReceiptBundleID != nil)
                 && !self.isSpokenSendBlockedApp(appInfo)
+            if spokenSendRequested, case .pasteReceipt = spokenSendFocusPolicy {
+                DebugLogger.shared.info("SPOKEN_SEND focus_unknown using paste_receipt app=\(appInfo.bundleId)", source: "ContentView")
+            }
             // Dispatch insertion as soon as the destination app is ready; the
             // overlay hides asynchronously after output so it cannot delay paste.
             let focusReady = await self.prepareStoppedDictationDelivery(
@@ -3668,6 +3688,7 @@ struct ContentView: View {
                     stopSnapshot: stopSnapshot,
                     sendKey: autoSendRequested ? self.settings.spokenSendKey : nil,
                     waitsBeforeAutoSend: autoSendRequested,
+                    focusPolicy: spokenSendFocusPolicy,
                     isOutputValid: { self.cancelledOutputLifecycleID != expectedOverlayLifecycleID }
                 )
                 self.logPipelineCompletion(

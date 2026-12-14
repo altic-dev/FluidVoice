@@ -86,6 +86,37 @@ final class TypingService {
         return !isSecureTextField && exactFocusIsActive
     }
 
+    /// How the send key decides the transcript landed where the user dictated.
+    enum PostInsertionFocusPolicy: Equatable {
+        /// The Accessibility element focused at recording start must still be focused.
+        case exactElement
+        /// Accessibility exposed no focused element (common in Electron apps). The same
+        /// app must stay frontmost and must read the pasted transcript before Return.
+        case pasteReceipt(bundleIdentifier: String)
+    }
+
+    /// Returns the app to require for a paste-receipt send, or nil when that fallback does not apply.
+    /// Applies only when no focus target was captured, so apps with working Accessibility keep the
+    /// exact-element check.
+    nonisolated static func pasteReceiptSendBundleIdentifier(
+        focusTargetCaptured: Bool,
+        sendsExistingDraft: Bool,
+        recordingBundleIdentifier: String?,
+        frontmostBundleIdentifier: String?,
+        ownBundleIdentifier: String?
+    ) -> String? {
+        guard !focusTargetCaptured, !sendsExistingDraft,
+              let recordingBundleIdentifier, !recordingBundleIdentifier.isEmpty,
+              recordingBundleIdentifier == frontmostBundleIdentifier,
+              recordingBundleIdentifier != ownBundleIdentifier
+        else { return nil }
+        return recordingBundleIdentifier
+    }
+
+    private static func frontmostBundleMatches(_ bundleIdentifier: String) -> Bool {
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleIdentifier
+    }
+
     /// Logging toggle (off by default). Enable by setting env FLUID_TYPING_LOGS=1
     /// or UserDefaults bool for key "enableTypingLogs".
     private nonisolated static var isLoggingEnabled: Bool {
@@ -983,6 +1014,7 @@ final class TypingService {
         postInsertionKey: SettingsStore.SpokenSendKey? = nil,
         beforePostInsertionAction: (@MainActor () async -> Void)? = nil,
         requiredFocusTarget: CapturedFocusTarget? = nil,
+        focusPolicy: PostInsertionFocusPolicy = .exactElement,
         preserveTranscriptOnClipboard: Bool = false,
         isOutputValid: @escaping @MainActor () -> Bool = { true },
         completion: (@MainActor (DeliveryOutcome) -> Void)? = nil
@@ -995,7 +1027,13 @@ final class TypingService {
                 return
             }
 
-            if postInsertionKey != nil {
+            if postInsertionKey != nil, case let .pasteReceipt(bundleIdentifier) = focusPolicy {
+                guard hasTextToInsert, Self.frontmostBundleMatches(bundleIdentifier) else {
+                    await PasteDeliveryCoordinator.shared.copyBackup(plan.plainText, enabled: preserveTranscriptOnClipboard, isOutputValid: isOutputValid)
+                    completion?(.actionSuppressed)
+                    return
+                }
+            } else if postInsertionKey != nil {
                 guard let preferredTargetPID, let requiredFocusTarget,
                       Self.canInsertBeforePostInsertionAction(
                           preferredTargetPID: preferredTargetPID,
@@ -1010,6 +1048,7 @@ final class TypingService {
                 }
             }
 
+            let readReceiptBaseline = PasteDeliveryCoordinator.shared.readReceiptCount
             var outcome: DeliveryOutcome = .actionSuppressed
             if hasTextToInsert {
                 let result = await self.typeOutputPlanInstantly(
@@ -1040,6 +1079,17 @@ final class TypingService {
                     )
                     self.bench("dictionary_tracking_scheduled afterDeliveryCallback=true")
                 }
+                return
+            }
+            if case let .pasteReceipt(bundleIdentifier) = focusPolicy {
+                let dispatched = await self.dispatchPostInsertionActionAfterPasteReceipt(
+                    postInsertionKey,
+                    bundleIdentifier: bundleIdentifier,
+                    readReceiptBaseline: readReceiptBaseline,
+                    beforePostInsertionAction: beforePostInsertionAction,
+                    isOutputValid: isOutputValid
+                )
+                completion?(dispatched ? .insertedAndActionDispatched : .insertedActionSuppressed)
                 return
             }
             guard let preferredTargetPID, let requiredFocusTarget else {
@@ -1073,6 +1123,52 @@ final class TypingService {
             }
             completion?(hasTextToInsert ? .insertedAndActionDispatched : .actionDispatched)
         }
+    }
+
+    /// Sends the key once the target has read the pasted transcript and is still frontmost.
+    private func dispatchPostInsertionActionAfterPasteReceipt(
+        _ key: SettingsStore.SpokenSendKey,
+        bundleIdentifier: String,
+        readReceiptBaseline: UInt64,
+        beforePostInsertionAction: (@MainActor () async -> Void)?,
+        isOutputValid: @escaping @MainActor () -> Bool
+    ) async -> Bool {
+        func suppress(_ reason: String) -> Bool {
+            DebugLogger.shared.info("SPOKEN_SEND paste_receipt suppressed reason=\(reason) app=\(bundleIdentifier)", source: "TypingService")
+            return false
+        }
+        guard await PasteDeliveryCoordinator.shared.waitForReadReceipt(
+            after: readReceiptBaseline,
+            timeout: Self.pasteReceiptSendTimeout
+        ) else { return suppress("no_read_receipt") }
+        guard await Self.preparePostInsertionAction(wait: beforePostInsertionAction, isOutputValid: isOutputValid) else {
+            return suppress("cancelled")
+        }
+        guard await self.waitForPhysicalModifiersToRelease(timeout: 2) else { return suppress("modifiers_held") }
+        guard isOutputValid(), Self.frontmostBundleMatches(bundleIdentifier) else { return suppress("app_changed") }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        guard isOutputValid(), Self.frontmostBundleMatches(bundleIdentifier) else { return suppress("app_changed") }
+        guard self.postReturnKeyToSession(key) else { return suppress("event_failed") }
+        DebugLogger.shared.info("SPOKEN_SEND paste_receipt dispatched app=\(bundleIdentifier)", source: "TypingService")
+        return true
+    }
+
+    private nonisolated static let pasteReceiptSendTimeout: TimeInterval = 1.0
+
+    /// Posts like the paste command: to the frontmost app through the session tap,
+    /// because the target PID can be unknown when Accessibility exposes no focus.
+    private func postReturnKeyToSession(_ key: SettingsStore.SpokenSendKey) -> Bool {
+        let returnKeyCode = CGKeyCode(kVK_Return)
+        guard let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: returnKeyCode, keyDown: true),
+              let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: returnKeyCode, keyDown: false)
+        else { return false }
+        keyDown.flags = key.eventFlags
+        keyUp.flags = key.eventFlags
+        keyDown.setIntegerValueField(.eventSourceUserData, value: Self.synthesizedEventUserData)
+        keyUp.setIntegerValueField(.eventSourceUserData, value: Self.synthesizedEventUserData)
+        keyDown.post(tap: .cgSessionEventTap)
+        keyUp.post(tap: .cgSessionEventTap)
+        return true
     }
 
     /// Called after insertion, before rechecking focus and dispatching the send key.
