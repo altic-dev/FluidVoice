@@ -413,6 +413,16 @@ actor PrivateAIIntegrationService {
         _ = try? await Self.modelActivity { await Self.provider.prewarmDictation() }
     }
 
+    func prepareDictationForStop() async {
+        guard !Task.isCancelled else { return }
+        _ = try? await Self.modelActivity { await Self.provider.prepareDictationForStop() }
+    }
+
+    func prewarmDictationPartial(_ partialText: String) async {
+        guard !Task.isCancelled else { return }
+        _ = try? await Self.modelActivity { await Self.provider.prewarmDictationPartial(partialText) }
+    }
+
     func prewarmEdit() async {
         guard !Task.isCancelled, let model = Self.editModel else { return }
         _ = try? await Self.modelActivity(modelID: model.id) { await Self.provider.prewarmEdit() }

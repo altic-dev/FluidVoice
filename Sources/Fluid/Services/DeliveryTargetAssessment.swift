@@ -41,7 +41,16 @@ enum DeliveryTargetAssessment: Equatable {
     ]
 
     nonisolated static func assessFocusedElement() -> DeliveryTargetAssessment {
-        guard AXIsProcessTrusted() else { return .unknown(reason: "accessibility_not_trusted") }
+        self.assessFocusedElementWithTarget().assessment
+    }
+
+    nonisolated static func assessFocusedElementWithTarget() -> (
+        assessment: DeliveryTargetAssessment,
+        element: AXUIElement?,
+        pid: pid_t,
+        role: String?
+    ) {
+        guard AXIsProcessTrusted() else { return (.unknown(reason: "accessibility_not_trusted"), nil, 0, nil) }
         var focusedRef: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(
             AXUIElementCreateSystemWide(),
@@ -49,20 +58,22 @@ enum DeliveryTargetAssessment: Equatable {
             &focusedRef
         )
         guard result == .success, let focusedRef, CFGetTypeID(focusedRef) == AXUIElementGetTypeID() else {
-            return .unknown(reason: "focused_element_\(result.rawValue)")
+            return (.unknown(reason: "focused_element_\(result.rawValue)"), nil, 0, nil)
         }
         let element = unsafeBitCast(focusedRef, to: AXUIElement.self)
 
         var roleRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleRef) == .success,
               let role = roleRef as? String
-        else { return .unknown(reason: "role_unreadable") }
+        else { return (.unknown(reason: "role_unreadable"), element, 0, nil) }
+
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
 
         var valueSettable = DarwinBoolean(false)
         let settableResult = AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &valueSettable)
         if role == "AXButton", settableResult != .success || !valueSettable.boolValue {
-            var pid: pid_t = 0
-            if AXUIElementGetPid(element, &pid) == .success,
+            if pid > 0,
                NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.meta.endo"
             {
                 var titleRef: CFTypeRef?
@@ -70,11 +81,11 @@ enum DeliveryTargetAssessment: Equatable {
                 AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &titleRef)
                 AXUIElementCopyAttributeValue(element, kAXDescriptionAttribute as CFString, &descriptionRef)
                 if self.isMuseComposer(bundleID: "com.meta.endo", role: role, title: titleRef as? String, description: descriptionRef as? String) {
-                    return .unknown(reason: "muse_composer")
+                    return (.unknown(reason: "muse_composer"), element, pid, role)
                 }
             }
         }
-        return self.classify(role: role, valueSettable: settableResult == .success && valueSettable.boolValue)
+        return (self.classify(role: role, valueSettable: settableResult == .success && valueSettable.boolValue), element, pid, role)
     }
 
     nonisolated static func isMuseComposer(bundleID: String?, role: String, title: String?, description: String?) -> Bool {
