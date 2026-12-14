@@ -8,7 +8,7 @@ struct DictationStopSnapshot {
         capture()
     }
 
-    let target: TypingService.RecordingTargetContext?
+    private(set) var target: TypingService.RecordingTargetContext?
     private(set) var appInfo: (name: String, bundleId: String, windowTitle: String)
     let route: DictationProviderRoute
     let overlayLabel: String
@@ -37,12 +37,38 @@ struct DictationStopSnapshot {
         if let precedingText { self.precedingText = precedingText }
     }
 
+    /// Attaches the resolved Accessibility target alongside stop-time window title
+    /// and preceding text when the resolved target matches the provisional app.
+    mutating func completeTargetAndContext(
+        target: TypingService.RecordingTargetContext?,
+        windowTitle: String?,
+        precedingText: String?
+    ) {
+        self.target = target
+        self.completeContext(windowTitle: windowTitle, precedingText: precedingText)
+    }
+
+    /// True when the Accessibility target resolved off-main differs from the
+    /// provisional frontmost-app target captured at key-up and app-scoped route/style
+    /// decisions must be reconciled.
+    nonisolated static func needsTargetReconciliation(
+        provisionalTarget: TypingService.RecordingTargetContext?,
+        resolvedTarget: TypingService.RecordingTargetContext?,
+        provisionalReadsFocusedContext: Bool,
+        resolvedReadsFocusedContext: Bool
+    ) -> Bool {
+        provisionalReadsFocusedContext != resolvedReadsFocusedContext
+            || (provisionalTarget == nil) != (resolvedTarget == nil)
+            || provisionalTarget?.pid != resolvedTarget?.pid
+            || provisionalTarget?.bundleIdentifier != resolvedTarget?.bundleIdentifier
+    }
+
     var focusTarget: TypingService.CapturedFocusTarget? {
         guard let target, let element = target.element else { return nil }
         return .init(pid: target.pid, window: target.window, element: element)
     }
 
-    static func selectTarget(
+    nonisolated static func selectTarget(
         current: TypingService.RecordingTargetContext?,
         original: TypingService.RecordingTargetContext?,
         returnToStartingField: Bool,

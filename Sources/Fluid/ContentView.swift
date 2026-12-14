@@ -2659,20 +2659,14 @@ struct ContentView: View {
         )
     }
 
-    private func captureDictationStopSnapshot(slot: SettingsStore.DictationShortcutSlot) -> DictationStopSnapshot {
-        let current = TypingService.captureRecordingTargetContext()
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        let isOverlay = current?.pid == ownPID && (NSApp.keyWindow == nil || NSApp.keyWindow is NSPanel)
-        let useOriginal = self.settings.returnDictationToStartingField || isOverlay
-        let target = DictationStopSnapshot.selectTarget(
-            current: current,
-            original: NotchContentState.shared.recordingTargetContext,
-            returnToStartingField: self.settings.returnDictationToStartingField,
-            ownOverlayFocused: isOverlay
-        )
+    private func makeDictationStopSnapshot(
+        target: TypingService.RecordingTargetContext?,
+        useOriginal: Bool,
+        slot: SettingsStore.DictationShortcutSlot
+    ) -> DictationStopSnapshot {
         let app = target.flatMap { NSRunningApplication(processIdentifier: $0.pid) }
         // Window title and preceding text need WindowServer and Accessibility
-        // round-trips; completeContext fills them concurrently while ASR stops.
+        // round-trips; completeTargetAndContext fills them concurrently while ASR stops.
         let info = (
             name: app?.localizedName ?? "Unknown",
             bundleId: target?.bundleIdentifier ?? "unknown",
@@ -2945,7 +2939,7 @@ struct ContentView: View {
 
             self.appBench("ai_private_call")
             let fluidIntelligenceStartedAt = ProcessInfo.processInfo.systemUptime
-            let response = try await PrivateAIIntegrationService.shared.enhanceDictation(
+            let response = try await PrivateAIIntegrationService.shared.enhanceDictationFromMainActor(
                 inputText,
                 runtime: PrivateAIIntegrationService.RuntimeConfiguration(
                     selectedProviderID: currentSelectedProviderID,
@@ -3205,22 +3199,53 @@ struct ContentView: View {
         let promptOverride = self.promptModeOverrideText
         let promptTest = DictationPromptTestCoordinator.shared
         let promptTestSessionID = promptTest.isActive ? promptTest.sessionID : nil
-        var stopSnapshot = route.savesHistory && !wasRewriteMode && !wasCommandMode && !promptTest.isActive
-            ? self.captureDictationStopSnapshot(slot: activeDictationSlot ?? .primary) : nil
-        self.cancelPartialPrefillIfNeeded()
-        let stopContextTask: Task<(windowTitle: String?, precedingText: String?), Never>?
-        if let snapshot = stopSnapshot, let targetPID = snapshot.target?.pid {
-            let capturePrecedingText = snapshot.readsContextFromFocusedField && self.settings.needsDictationFormattingContext
-            stopContextTask = Task.detached(priority: .userInitiated) {
-                TypingService.fetchStopContextOffMain(
-                    targetPID: targetPID,
-                    capturePrecedingText: capturePrecedingText
+        let shouldCaptureStopSnapshot = route.savesHistory && !wasRewriteMode && !wasCommandMode && !promptTest.isActive
+        var stopSnapshot: DictationStopSnapshot?
+        let stopTargetAndContextTask: Task<TypingService.StopTargetAndContext, Never>?
+        if shouldCaptureStopSnapshot {
+            let returnToStartingField = self.settings.returnDictationToStartingField
+            let originalTarget = NotchContentState.shared.recordingTargetContext
+            let ownPID = ProcessInfo.processInfo.processIdentifier
+            let ownWindowIsNilOrPanel = NSApp.keyWindow == nil || NSApp.keyWindow is NSPanel
+            let frontmostApp = NSWorkspace.shared.frontmostApplication
+            let fallbackFrontmostPID = frontmostApp?.processIdentifier
+            let fallbackFrontmostBundleID = frontmostApp?.bundleIdentifier
+            let provisionalIsOverlay = fallbackFrontmostPID == ownPID && ownWindowIsNilOrPanel
+            let provisionalUseOriginal = returnToStartingField || provisionalIsOverlay
+            let provisionalTarget: TypingService.RecordingTargetContext? = provisionalUseOriginal
+                ? originalTarget
+                : frontmostApp.map {
+                    TypingService.RecordingTargetContext(
+                        id: UUID(),
+                        pid: $0.processIdentifier,
+                        bundleIdentifier: $0.bundleIdentifier,
+                        window: nil,
+                        element: nil
+                    )
+                }
+            stopSnapshot = self.makeDictationStopSnapshot(
+                target: provisionalTarget,
+                useOriginal: provisionalUseOriginal,
+                slot: activeDictationSlot ?? .primary
+            )
+            let capturePrecedingTextWhenFocused = self.settings.needsDictationFormattingContext
+            stopTargetAndContextTask = Task.detached(priority: .userInitiated) {
+                TypingService.captureStopTargetAndContextOffMain(
+                    originalTarget: originalTarget,
+                    fallbackFrontmostPID: fallbackFrontmostPID,
+                    fallbackFrontmostBundleID: fallbackFrontmostBundleID,
+                    returnToStartingField: returnToStartingField,
+                    ownPID: ownPID,
+                    ownWindowIsNilOrPanel: ownWindowIsNilOrPanel,
+                    capturePrecedingTextWhenFocused: capturePrecedingTextWhenFocused
                 )
             }
         } else {
-            stopContextTask = nil
+            stopSnapshot = nil
+            stopTargetAndContextTask = nil
         }
-        defer { stopContextTask?.cancel() }
+        self.cancelPartialPrefillIfNeeded()
+        defer { stopTargetAndContextTask?.cancel() }
         let shouldUseAIOnStop = stopSnapshot?.usesAI ?? activeDictationSlot.map {
             DictationAIPostProcessingGate.isConfigured(for: $0, appBundleID: self.recordingAppInfo?.bundleId)
         } ?? DictationAIPostProcessingGate.isConfigured(for: .primary, appBundleID: self.recordingAppInfo?.bundleId)
@@ -3260,6 +3285,31 @@ struct ContentView: View {
             onInitialDictionaryReplacement: { initialDictionaryRule = $0 }
         )
         self.appBench("asr_stop_return elapsedMs=\(Int(((ProcessInfo.processInfo.systemUptime - asrStopStartedAt) * 1000).rounded()))")
+        if let resolvedStop = await stopTargetAndContextTask?.value, var snapshot = stopSnapshot {
+            if DictationStopSnapshot.needsTargetReconciliation(
+                provisionalTarget: snapshot.target,
+                resolvedTarget: resolvedStop.target,
+                provisionalReadsFocusedContext: snapshot.readsContextFromFocusedField,
+                resolvedReadsFocusedContext: resolvedStop.readsContextFromFocusedField
+            ) {
+                snapshot = self.makeDictationStopSnapshot(
+                    target: resolvedStop.target,
+                    useOriginal: !resolvedStop.readsContextFromFocusedField,
+                    slot: activeDictationSlot ?? .primary
+                )
+                snapshot.completeContext(
+                    windowTitle: resolvedStop.windowTitle,
+                    precedingText: resolvedStop.precedingText
+                )
+            } else {
+                snapshot.completeTargetAndContext(
+                    target: resolvedStop.target,
+                    windowTitle: resolvedStop.windowTitle,
+                    precedingText: resolvedStop.precedingText
+                )
+            }
+            stopSnapshot = snapshot
+        }
         if let contextCapture, self.overlayLifecycleID == expectedOverlayLifecycleID,
            self.cancelledOutputLifecycleID != expectedOverlayLifecycleID, !Task.isCancelled
         {
@@ -3348,9 +3398,6 @@ struct ContentView: View {
         var aiProcessingDurationMilliseconds: Int?
         var aiTokensPerSecond: Double?
         var aiFallbackNotificationError: String?
-        if let stopContext = await stopContextTask?.value {
-            stopSnapshot?.completeContext(windowTitle: stopContext.windowTitle, precedingText: stopContext.precedingText)
-        }
         let appInfo = stopSnapshot?.appInfo ?? self.recordingAppInfo ?? self.getCurrentAppInfo()
         let punctuationFormattedText = ASRService.applySpokenPunctuationFormatting(
             transcribedText,
@@ -3366,7 +3413,12 @@ struct ContentView: View {
         )
         self.updateSpokenSendIndicatorForFinalParse(shouldSend: spokenSendParse.shouldSend)
         let finalDictionaryRules = ASRService.caseSensitiveDictionaryRules()
-        let textNormalizer = await DictationTextNormalizationService.shared.formatter(for: spokenSendParse.text)
+        let textNormalizer: FluidTextNormalizer
+        if let fastNormalizer = DictationTextNormalizationService.immediateFormatterIfEligible(for: spokenSendParse.text) {
+            textNormalizer = fastNormalizer
+        } else {
+            textNormalizer = await DictationTextNormalizationService.shared.formatter(for: spokenSendParse.text)
+        }
         let normalizedTranscribedText = textNormalizer.normalize(spokenSendParse.text, phase: .beforeCleanup)
         let autoSendRequested = DictationAutoSendPolicy.shouldSend(
             enabled: autoSendAtStop && !promptTest.isActive,

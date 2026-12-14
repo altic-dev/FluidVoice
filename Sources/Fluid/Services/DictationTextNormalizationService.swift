@@ -16,11 +16,23 @@ actor DictationTextNormalizationService {
         return try? Data(contentsOf: url)
     }
 
+    /// Synchronous fast path for inputs that cannot trigger spoken-emoji expansion,
+    /// avoiding an unnecessary actor hop and MainActor resume on the hot dictation path.
+    nonisolated static func immediateFormatterIfEligible(for text: String) -> FluidTextNormalizer? {
+        guard text.utf8.count > FluidTextNormalizer.maximumUTF8Length
+            || text.range(of: "emoji", options: .caseInsensitive) == nil
+        else {
+            return nil
+        }
+        return FluidTextNormalizer()
+    }
+
     func formatter(for text: String) -> FluidTextNormalizer {
         // A previous catalog load must not change the formatter selected
         // for later input.
-        guard text.utf8.count <= FluidTextNormalizer.maximumUTF8Length,
-              text.range(of: "emoji", options: .caseInsensitive) != nil else { return FluidTextNormalizer() }
+        if let immediate = Self.immediateFormatterIfEligible(for: text) {
+            return immediate
+        }
         if !self.didLoadEmoji {
             self.didLoadEmoji = true
             if let data = self.loadCatalog(), let emoji = SpokenEmojiRules(data: data) {

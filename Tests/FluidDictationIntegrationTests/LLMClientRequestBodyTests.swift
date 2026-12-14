@@ -478,6 +478,66 @@ final class LLMClientRequestBodyTests: XCTestCase {
         XCTAssertNil(DictationStopSnapshot.selectTarget(current: nil, original: start, returnToStartingField: false, ownOverlayFocused: false))
     }
 
+    func testStopSnapshotReconciliationAndCompleteTargetAndContext() {
+        let provisional = TypingService.RecordingTargetContext(id: UUID(), pid: 42, bundleIdentifier: "com.example.editor", window: nil, element: nil)
+        let resolvedSameApp = TypingService.RecordingTargetContext(
+            id: UUID(),
+            pid: 42,
+            bundleIdentifier: "com.example.editor",
+            window: nil,
+            element: AXUIElementCreateApplication(getpid())
+        )
+        let resolvedOtherPID = TypingService.RecordingTargetContext(id: UUID(), pid: 99, bundleIdentifier: "com.example.editor", window: nil, element: nil)
+        let resolvedOtherBundle = TypingService.RecordingTargetContext(id: UUID(), pid: 42, bundleIdentifier: "com.example.panel", window: nil, element: nil)
+
+        XCTAssertFalse(DictationStopSnapshot.needsTargetReconciliation(
+            provisionalTarget: provisional,
+            resolvedTarget: resolvedSameApp,
+            provisionalReadsFocusedContext: true,
+            resolvedReadsFocusedContext: true
+        ))
+        XCTAssertTrue(DictationStopSnapshot.needsTargetReconciliation(
+            provisionalTarget: provisional,
+            resolvedTarget: resolvedOtherPID,
+            provisionalReadsFocusedContext: true,
+            resolvedReadsFocusedContext: true
+        ))
+        XCTAssertTrue(DictationStopSnapshot.needsTargetReconciliation(
+            provisionalTarget: provisional,
+            resolvedTarget: resolvedOtherBundle,
+            provisionalReadsFocusedContext: true,
+            resolvedReadsFocusedContext: true
+        ))
+        XCTAssertTrue(DictationStopSnapshot.needsTargetReconciliation(
+            provisionalTarget: provisional,
+            resolvedTarget: resolvedSameApp,
+            provisionalReadsFocusedContext: true,
+            resolvedReadsFocusedContext: false
+        ))
+        XCTAssertTrue(DictationStopSnapshot.needsTargetReconciliation(
+            provisionalTarget: provisional,
+            resolvedTarget: nil,
+            provisionalReadsFocusedContext: true,
+            resolvedReadsFocusedContext: true
+        ))
+
+        let info = (name: "Editor", bundleId: "com.example.editor", windowTitle: "")
+        var snapshot = DictationStopSnapshot.capture(
+            target: provisional,
+            appInfo: info,
+            slot: .primary,
+            precedingText: "Existing ",
+            readsContextFromFocusedField: false
+        )
+        XCTAssertNil(snapshot.target?.element)
+        snapshot.completeTargetAndContext(target: resolvedSameApp, windowTitle: "Notes.md", precedingText: nil)
+        XCTAssertNotNil(snapshot.target?.element)
+        XCTAssertEqual(snapshot.target?.id, resolvedSameApp.id)
+        XCTAssertEqual(snapshot.appInfo.windowTitle, "Notes.md")
+        // Nil precedingText keeps the recording-start preceding text intact.
+        XCTAssertEqual(snapshot.precedingText, "Existing ")
+    }
+
     private func withPromptSettingsRestored(run: () -> Void) {
         let settings = SettingsStore.shared
         let profiles = settings.dictationPromptProfiles

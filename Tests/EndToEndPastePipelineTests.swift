@@ -25,8 +25,9 @@ enum EndToEndPastePipelineTests {
         await self.testRealTextViewPreserveTranscriptOnClipboardMode()
         await self.testRealTextViewTenSequentialDictations()
         await self.testEndToEndPasteVerifierLandedAndBlockedWithBeforeCommandPost()
+        self.testBatchedAXMetadataDecodingAndSentinelHardening()
         self.testDeliveryPipelineSourceContracts()
-        print("PASS: all 10 end-to-end paste pipeline suites passed (no system clipboard or real key events used)")
+        print("PASS: all 11 end-to-end paste pipeline suites passed (no system clipboard or real key events used)")
     }
 
     // MARK: - Helpers
@@ -537,7 +538,71 @@ enum EndToEndPastePipelineTests {
         print("PASS: end-to-end PasteVerifier landed, blocked, and external-copy race checks")
     }
 
-    // MARK: - 10. Delivery-Line Source Contracts
+    // MARK: - 10. Batched AX Metadata & Sentinel Hardening
+
+    private static func testBatchedAXMetadataDecodingAndSentinelHardening() {
+        var validRange = CFRange(location: 12, length: 4)
+        guard let validRangeValue = AXValueCreate(.cfRange, &validRange) else {
+            fatalError("Could not create CFRange AXValue")
+        }
+        var axErr = AXError.attributeUnsupported
+        guard let errorSentinel = AXValueCreate(.axError, &axErr) else {
+            fatalError("Could not create axError AXValue sentinel")
+        }
+        var point = CGPoint(x: 3, y: 7)
+        guard let wrongTypeValue = AXValueCreate(.cgPoint, &point) else {
+            fatalError("Could not create cgPoint AXValue")
+        }
+
+        // 1. Valid 3-attribute batch (includesRole: false)
+        let threeMeta = PasteVerifier.decodeBatchedMetadata(
+            from: ["AXStandardTextField", NSNumber(value: 42), validRangeValue],
+            includesRole: false
+        )
+        self.expect(threeMeta?.role == nil, "3-element batch must leave role nil")
+        self.expect(threeMeta?.subrole == "AXStandardTextField", "3-element batch must decode subrole")
+        self.expect(threeMeta?.characterCount == 42, "3-element batch must decode character count")
+        self.expect(threeMeta?.caret?.location == 12 && threeMeta?.caret?.length == 4, "3-element batch must decode CFRange")
+
+        // 2. Valid 4-attribute batch (includesRole: true)
+        let fourMeta = PasteVerifier.decodeBatchedMetadata(
+            from: ["AXTextArea", "AXSecureTextField", NSNumber(value: 0), validRangeValue],
+            includesRole: true
+        )
+        self.expect(fourMeta?.role == "AXTextArea", "4-element batch must decode role")
+        self.expect(fourMeta?.subrole == "AXSecureTextField", "4-element batch must decode secure subrole")
+        self.expect(fourMeta?.characterCount == 0, "4-element batch must decode zero character count")
+        self.expect(fourMeta?.caret?.location == 12 && fourMeta?.caret?.length == 4, "4-element batch must decode CFRange")
+
+        // 3. Per-attribute AXError sentinels must decode safely as nil without crashing or bogus ranges
+        let errorMeta = PasteVerifier.decodeBatchedMetadata(
+            from: [errorSentinel, errorSentinel, errorSentinel, errorSentinel],
+            includesRole: true
+        )
+        self.expect(errorMeta != nil, "All-error sentinel array must still decode to a nil-field metadata struct")
+        self.expect(errorMeta?.role == nil, "Error sentinel in role slot must decode to nil")
+        self.expect(errorMeta?.subrole == nil, "Error sentinel in subrole slot must decode to nil")
+        self.expect(errorMeta?.characterCount == nil, "Error sentinel in count slot must decode to nil")
+        self.expect(errorMeta?.caret == nil, "Error sentinel in caret slot must NEVER be mistaken for a CFRange")
+
+        // 4. Non-CFRange AXValue must be rejected by extractCFRange
+        self.expect(PasteVerifier.extractCFRange(from: errorSentinel) == nil, "extractCFRange must reject axError sentinel")
+        self.expect(PasteVerifier.extractCFRange(from: wrongTypeValue) == nil, "extractCFRange must reject CGPoint AXValue")
+        self.expect(PasteVerifier.extractCFRange(from: "not-a-range") == nil, "extractCFRange must reject String")
+
+        // 5. Wrong array length must return nil so caller falls back to single-attribute reads
+        self.expect(
+            PasteVerifier.decodeBatchedMetadata(from: ["AXTextArea", NSNumber(value: 5)], includesRole: false) == nil,
+            "Short batch array must return nil to trigger fallback"
+        )
+        self.expect(
+            PasteVerifier.decodeBatchedMetadata(from: ["AXTextArea", "sub", NSNumber(value: 5)], includesRole: true) == nil,
+            "Mismatched 4-element batch array must return nil to trigger fallback"
+        )
+        print("PASS: batched AX metadata decoding, axError sentinel hardening, and fallback guards")
+    }
+
+    // MARK: - 11. Delivery-Line Source Contracts
 
     private static func testDeliveryPipelineSourceContracts() {
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
@@ -547,20 +612,48 @@ enum EndToEndPastePipelineTests {
             fatalError("Could not read TypingService.swift or ContentView.swift from \(root.path)")
         }
 
-        // 1. Dead Notes AppleScript must stay removed, while Xcode stop-context fallback stays preserved.
+        // 1. Dead Notes AppleScript must stay removed, while Xcode stop-context fallback & batched AX stay preserved.
         self.expect(!typingSource.contains("captureNotesScriptSnapshot"), "Dead Notes AppleScript helper must stay removed")
         self.expect(!typingSource.contains("case \"com.apple.Notes\""), "com.apple.Notes AppleScript branch must stay removed")
-        if let stopCtxStart = typingSource.range(of: "nonisolated static func fetchStopContextOffMain("),
+        if let readStart = typingSource.range(of: "private nonisolated static func readPrecedingTextOffMain("),
+           let readEnd = typingSource.range(of: "nonisolated static func fetchStopContextOffMain(", range: readStart.upperBound..<typingSource.endIndex)
+        {
+            let readBody = String(typingSource[readStart.lowerBound..<readEnd.lowerBound])
+            self.expect(
+                readBody.contains("AXUIElementCopyMultipleAttributeValues("),
+                "readPrecedingTextOffMain must use batched AXUIElementCopyMultipleAttributeValues"
+            )
+            self.expect(
+                readBody.contains("Self.captureAppScriptTextSnapshot(forBundleIdentifier:"),
+                "readPrecedingTextOffMain must preserve Xcode scripting fallback when AX cannot read value/range"
+            )
+        } else {
+            self.expect(false, "Missing readPrecedingTextOffMain anchors in TypingService.swift")
+        }
+        if let stopCtxStart = typingSource.range(of: "nonisolated static func captureStopTargetAndContextOffMain("),
            let stopCtxEnd = typingSource.range(of: "static func prepareTargetForDelivery(", range: stopCtxStart.upperBound..<typingSource.endIndex)
         {
             let stopCtxBody = String(typingSource[stopCtxStart.lowerBound..<stopCtxEnd.lowerBound])
             self.expect(
-                stopCtxBody.contains("Self.captureAppScriptTextSnapshot(forBundleIdentifier:"),
-                "fetchStopContextOffMain must preserve Xcode scripting fallback when AX cannot read value/range"
+                stopCtxBody.contains("self.readPrecedingTextOffMain("),
+                "Stop target/context capture must delegate preceding-text reads to readPrecedingTextOffMain"
             )
         } else {
-            self.expect(false, "Missing fetchStopContextOffMain anchors in TypingService.swift")
+            self.expect(false, "Missing captureStopTargetAndContextOffMain anchors in TypingService.swift")
         }
+        self.expect(
+            contentSource.contains("TypingService.captureStopTargetAndContextOffMain(")
+                && !contentSource.contains("self.captureDictationStopSnapshot("),
+            "ContentView must capture stop-time AX target off-main instead of blocking asr.stop()"
+        )
+        self.expect(
+            contentSource.contains("PrivateAIIntegrationService.shared.enhanceDictationFromMainActor("),
+            "ContentView must use enhanceDictationFromMainActor to avoid a MainActor round-trip behind UI updates"
+        )
+        self.expect(
+            contentSource.contains("DictationTextNormalizationService.immediateFormatterIfEligible(for:"),
+            "ContentView must use synchronous no-emoji normalization fast path"
+        )
 
         // 2. PasteVerifier must be gated on verifiesLanding + showPasteCheckAlerts and overlapped via beforeCommandPost.
         self.expect(

@@ -99,12 +99,19 @@ final class TypingService {
         Self.emitDebugLog(message())
     }
 
-    struct RecordingTargetContext {
+    struct RecordingTargetContext: @unchecked Sendable {
         let id: UUID
         let pid: pid_t
         let bundleIdentifier: String?
         let window: AXUIElement?
         let element: AXUIElement?
+    }
+
+    struct StopTargetAndContext: @unchecked Sendable {
+        let target: RecordingTargetContext?
+        let readsContextFromFocusedField: Bool
+        let windowTitle: String?
+        let precedingText: String?
     }
 
     enum FocusPreparationResult: String {
@@ -321,22 +328,209 @@ final class TypingService {
         TypingService().captureTextBeforeCursorInFocusedField()
     }
 
+    /// Captures the stop-time target element, window title, and (optionally) text before the cursor
+    /// in a single off-main Accessibility pass so `asr.stop()` is never delayed by AX IPC.
+    nonisolated static func captureStopTargetAndContextOffMain(
+        originalTarget: RecordingTargetContext?,
+        fallbackFrontmostPID: pid_t?,
+        fallbackFrontmostBundleID: String?,
+        returnToStartingField: Bool,
+        ownPID: pid_t,
+        ownWindowIsNilOrPanel: Bool,
+        capturePrecedingTextWhenFocused: Bool
+    ) -> StopTargetAndContext {
+        let current: RecordingTargetContext?
+        if returnToStartingField {
+            current = nil
+        } else {
+            current = self.captureRecordingTargetContextOffMain(
+                fallbackFrontmostPID: fallbackFrontmostPID,
+                fallbackFrontmostBundleID: fallbackFrontmostBundleID
+            )
+        }
+        let isOverlay = current?.pid == ownPID && ownWindowIsNilOrPanel
+        let selectedTarget = DictationStopSnapshot.selectTarget(
+            current: current,
+            original: originalTarget,
+            returnToStartingField: returnToStartingField,
+            ownOverlayFocused: isOverlay
+        )
+        let readsContextFromFocusedField = !(returnToStartingField || isOverlay)
+        guard let targetPID = selectedTarget?.pid else {
+            return StopTargetAndContext(
+                target: selectedTarget,
+                readsContextFromFocusedField: readsContextFromFocusedField,
+                windowTitle: nil,
+                precedingText: nil
+            )
+        }
+        let windowTitle = self.frontmostWindowTitleOffMain(ownerPID: targetPID)
+        guard readsContextFromFocusedField, capturePrecedingTextWhenFocused, AXIsProcessTrusted() else {
+            return StopTargetAndContext(
+                target: selectedTarget,
+                readsContextFromFocusedField: readsContextFromFocusedField,
+                windowTitle: windowTitle,
+                precedingText: nil
+            )
+        }
+        let precedingText: String?
+        if let focusedElement = selectedTarget?.element {
+            precedingText = self.readPrecedingTextOffMain(
+                element: focusedElement,
+                focusedPID: targetPID,
+                bundleIdentifier: selectedTarget?.bundleIdentifier
+            )
+        } else {
+            precedingText = self.fetchStopContextOffMain(
+                targetPID: targetPID,
+                capturePrecedingText: true
+            ).precedingText
+        }
+        return StopTargetAndContext(
+            target: selectedTarget,
+            readsContextFromFocusedField: readsContextFromFocusedField,
+            windowTitle: windowTitle,
+            precedingText: precedingText
+        )
+    }
+
+    private nonisolated static func captureRecordingTargetContextOffMain(
+        fallbackFrontmostPID: pid_t?,
+        fallbackFrontmostBundleID: String?
+    ) -> RecordingTargetContext? {
+        func fallback() -> RecordingTargetContext? {
+            guard let fallbackFrontmostPID, fallbackFrontmostPID > 0 else { return nil }
+            return RecordingTargetContext(
+                id: UUID(),
+                pid: fallbackFrontmostPID,
+                bundleIdentifier: fallbackFrontmostBundleID,
+                window: nil,
+                element: nil
+            )
+        }
+        guard AXIsProcessTrusted() else { return fallback() }
+        let systemWideElement = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWideElement, 0.25)
+        var focusedElementRef: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(
+            systemWideElement,
+            kAXFocusedUIElementAttribute as CFString,
+            &focusedElementRef
+        )
+        guard result == .success, let focusedElementRef,
+              CFGetTypeID(focusedElementRef) == AXUIElementGetTypeID()
+        else { return fallback() }
+
+        let element = unsafeBitCast(focusedElementRef, to: AXUIElement.self)
+        AXUIElementSetMessagingTimeout(element, 0.25)
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
+        guard pid > 0 else { return fallback() }
+        let appElement = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appElement, 0.25)
+        let window = Self.copyAXElementAttribute(from: appElement, attribute: kAXFocusedWindowAttribute as CFString)
+            ?? Self.copyAXElementAttribute(from: appElement, attribute: kAXMainWindowAttribute as CFString)
+        let bundleID = (pid == fallbackFrontmostPID ? fallbackFrontmostBundleID : nil)
+            ?? NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        return RecordingTargetContext(
+            id: UUID(),
+            pid: pid,
+            bundleIdentifier: bundleID,
+            window: window,
+            element: element
+        )
+    }
+
+    private nonisolated static func frontmostWindowTitleOffMain(ownerPID: pid_t) -> String? {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let windowInfo = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+            return nil
+        }
+        for info in windowInfo {
+            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid == ownerPID else { continue }
+            if let name = info[kCGWindowName as String] as? String, !name.isEmpty {
+                return name
+            }
+        }
+        return nil
+    }
+
+    private nonisolated static func readPrecedingTextOffMain(
+        element: AXUIElement,
+        focusedPID: pid_t,
+        bundleIdentifier: String?
+    ) -> String {
+        AXUIElementSetMessagingTimeout(element, 0.25)
+        let attributes: [CFString] = [
+            kAXSubroleAttribute as CFString,
+            kAXNumberOfCharactersAttribute as CFString,
+            kAXSelectedTextRangeAttribute as CFString,
+        ]
+        var valuesRef: CFArray?
+        let status = AXUIElementCopyMultipleAttributeValues(
+            element,
+            attributes as CFArray,
+            AXCopyMultipleAttributeOptions(rawValue: 0),
+            &valuesRef
+        )
+        let subrole: String?
+        let charCount: Int?
+        let selectedRange: CFRange?
+        if status == .success,
+           let rawValues = valuesRef as? [Any],
+           let decoded = PasteVerifier.decodeBatchedMetadata(from: rawValues, includesRole: false)
+        {
+            subrole = decoded.subrole
+            charCount = decoded.characterCount
+            selectedRange = decoded.caret
+        } else {
+            var subroleRef: CFTypeRef?
+            subrole = AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subroleRef) == .success
+                ? (subroleRef as? String)
+                : nil
+            var countRef: CFTypeRef?
+            charCount = AXUIElementCopyAttributeValue(element, kAXNumberOfCharactersAttribute as CFString, &countRef) == .success
+                ? (countRef as? NSNumber)?.intValue
+                : nil
+            var rangeRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
+               let rangeRef
+            {
+                selectedRange = PasteVerifier.extractCFRange(from: rangeRef)
+            } else {
+                selectedRange = nil
+            }
+        }
+        if subrole == (kAXSecureTextFieldSubrole as String) {
+            return ""
+        }
+        if let charCount, charCount > 60_000 {
+            return ""
+        }
+        if let selectedRange {
+            var valueRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valueRef) == .success,
+               let value = valueRef as? String
+            {
+                return Self.prefix(in: value, before: selectedRange.location)
+            }
+        }
+        let resolvedBundleID = bundleIdentifier ?? NSRunningApplication(processIdentifier: focusedPID)?.bundleIdentifier
+        if let scriptSnapshot = Self.captureAppScriptTextSnapshot(forBundleIdentifier: resolvedBundleID),
+           let scriptValue = scriptSnapshot.value,
+           let scriptRange = scriptSnapshot.selectedRange
+        {
+            return Self.prefix(in: scriptValue, before: scriptRange.location)
+        }
+        return ""
+    }
+
     /// Best-effort: resolves frontmost window title and (optionally) text before the cursor off the main actor.
     nonisolated static func fetchStopContextOffMain(
         targetPID: pid_t,
         capturePrecedingText: Bool
     ) -> (windowTitle: String?, precedingText: String?) {
-        var windowTitle: String?
-        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        if let windowInfo = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] {
-            for info in windowInfo {
-                guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid == targetPID else { continue }
-                if let name = info[kCGWindowName as String] as? String, !name.isEmpty {
-                    windowTitle = name
-                    break
-                }
-            }
-        }
+        let windowTitle = self.frontmostWindowTitleOffMain(ownerPID: targetPID)
         guard capturePrecedingText, AXIsProcessTrusted() else {
             return (windowTitle, nil)
         }
@@ -350,44 +544,17 @@ final class TypingService {
             return (windowTitle, "")
         }
         let element = unsafeBitCast(focusedElementRef, to: AXUIElement.self)
-        AXUIElementSetMessagingTimeout(element, 0.25)
         var focusedPID: pid_t = 0
         AXUIElementGetPid(element, &focusedPID)
         guard focusedPID == targetPID else {
             return (windowTitle, nil)
         }
-        var subroleRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subroleRef) == .success,
-           (subroleRef as? String) == (kAXSecureTextFieldSubrole as String)
-        {
-            return (windowTitle, "")
-        }
-        var countRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, kAXNumberOfCharactersAttribute as CFString, &countRef) == .success,
-           let count = countRef as? NSNumber, count.intValue > 60_000
-        {
-            return (windowTitle, "")
-        }
-        var valueRef: CFTypeRef?
-        var rangeRef: CFTypeRef?
-        let hasValue = AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valueRef) == .success
-        let hasRange = AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success
-        if hasValue, let value = valueRef as? String,
-           hasRange, let axValue = rangeRef, CFGetTypeID(axValue) == AXValueGetTypeID()
-        {
-            var range = CFRange()
-            if AXValueGetValue(unsafeBitCast(axValue, to: AXValue.self), .cfRange, &range) {
-                return (windowTitle, Self.prefix(in: value, before: range.location))
-            }
-        }
-        let bundleIdentifier = NSRunningApplication(processIdentifier: focusedPID)?.bundleIdentifier
-        if let scriptSnapshot = Self.captureAppScriptTextSnapshot(forBundleIdentifier: bundleIdentifier),
-           let scriptValue = scriptSnapshot.value,
-           let scriptRange = scriptSnapshot.selectedRange
-        {
-            return (windowTitle, Self.prefix(in: scriptValue, before: scriptRange.location))
-        }
-        return (windowTitle, "")
+        let preceding = self.readPrecedingTextOffMain(
+            element: element,
+            focusedPID: focusedPID,
+            bundleIdentifier: nil
+        )
+        return (windowTitle, preceding)
     }
 
     static func prepareTargetForDelivery(_ context: RecordingTargetContext, isOutputValid: @escaping @MainActor () -> Bool = { true }) async -> FocusPreparationResult {
