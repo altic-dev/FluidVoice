@@ -58,7 +58,8 @@ struct DictationGPUCoordinatorTests {
             try await Self.testThrownErrorsReleaseLockAndStopToken()
             try await Self.testCancelledSpeculativeTaskDoesNotRunOrLeak()
             try await Self.testHighConcurrencyZeroOverlapStress()
-            print("PASS: all 10 DictationGPUCoordinator tests passed")
+            try Self.testProductionGPUCoordinatorWiring()
+            print("PASS: all 11 DictationGPUCoordinator tests passed")
         } catch {
             fputs("FAIL: \(error)\n", stderr)
             exit(1)
@@ -423,6 +424,45 @@ struct DictationGPUCoordinatorTests {
         try expect(
             metrics.llmSpeculativeRuns + metrics.llmSpeculativeSkips == 40,
             "Expected 40 total speculative attempts, got \(metrics.llmSpeculativeRuns + metrics.llmSpeculativeSkips)"
+        )
+    }
+
+    private static func testProductionGPUCoordinatorWiring() throws {
+        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        let privateAISource = try String(
+            contentsOf: root.appendingPathComponent("Sources/Fluid/Services/PrivateAIIntegrationService.swift"),
+            encoding: .utf8
+        )
+        let contentSource = try String(
+            contentsOf: root.appendingPathComponent("Sources/Fluid/ContentView.swift"),
+            encoding: .utf8
+        )
+        let cohereSource = try String(
+            contentsOf: root.appendingPathComponent("Sources/Fluid/Services/CohereV2Provider.swift"),
+            encoding: .utf8
+        )
+
+        let speculativeCalls = privateAISource.components(separatedBy: "DictationGPUCoordinator.shared.runSpeculativeIfGPUIdle").count - 1
+        let finalLLMCalls = privateAISource.components(separatedBy: "DictationGPUCoordinator.shared.withExclusiveFinalLLM").count - 1
+        try expect(
+            speculativeCalls >= 3,
+            "PrivateAIIntegrationService must guard prewarmDictation, prepareDictationForStop, and prewarmDictationPartial with runSpeculativeIfGPUIdle (found \(speculativeCalls))"
+        )
+        try expect(
+            finalLLMCalls >= 3,
+            "PrivateAIIntegrationService must guard all dictation enhancement entry points with withExclusiveFinalLLM (found \(finalLLMCalls))"
+        )
+        try expect(
+            cohereSource.contains("DictationGPUCoordinator.shared.withExclusiveASR(isFinal: false)")
+                && cohereSource.contains("DictationGPUCoordinator.shared.withExclusiveASR(isFinal: true)"),
+            "CohereV2Provider must guard streaming and final Metal ASR passes with withExclusiveASR"
+        )
+        try expect(
+            contentSource.contains("DictationGPUCoordinator.shared.beginStopFinalization()")
+                && contentSource.contains("await DictationGPUCoordinator.shared.endStopFinalization(gpuStopToken)")
+                && contentSource.contains("DictationLivePartialPrefillPolicy.canPrefillLivePartial(")
+                && contentSource.contains("DictationGPUCoordinationPolicy.livePartialPrefillDebounceMilliseconds("),
+            "ContentView must wire stop-finalization release and live partial prefill policy into DictationGPUCoordinator"
         )
     }
 }

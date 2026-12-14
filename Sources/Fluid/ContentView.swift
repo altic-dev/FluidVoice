@@ -3231,6 +3231,10 @@ struct ContentView: View {
             onFinalTranscriptionStarted: stopOverlay.onFinalTranscriptionStarted,
             onInitialDictionaryReplacement: { initialDictionaryRule = $0 }
         )
+        if let gpuStopToken {
+            releasedGPUStopToken = true
+            await DictationGPUCoordinator.shared.endStopFinalization(gpuStopToken)
+        }
         self.appBench("asr_stop_return elapsedMs=\(Int(((ProcessInfo.processInfo.systemUptime - asrStopStartedAt) * 1000).rounded()))")
         if let stopContext = await stopContextTask?.value {
             stopSnapshot?.completeWindowAndContext(
@@ -4814,27 +4818,30 @@ struct ContentView: View {
             disallowsCleanupStyle = cleanupMode.writesEmail || cleanupMode.fluidIntelligenceStyle != nil
             hasStylePrefix = cleanupMode.fluidIntelligenceStyle != nil
         }
-        guard route.usesPrivateAI,
-              !readsContext || !self.settings.dictationScreenContextEnabled,
-              !hasStylePrefix,
-              SettingsStore.shared.privateAIPrefixKVCacheEnabled,
-              customPrompt == nil,
-              !disallowsCleanupStyle
-        else { return }
+        guard DictationLivePartialPrefillPolicy.canPrefillLivePartial(
+            usesPrivateAI: route.usesPrivateAI,
+            readsDictationContext: readsContext,
+            dictationScreenContextEnabled: self.settings.dictationScreenContextEnabled,
+            hasStylePrefix: hasStylePrefix,
+            prefixKVCacheEnabled: SettingsStore.shared.privateAIPrefixKVCacheEnabled,
+            hasCustomPrompt: customPrompt != nil,
+            disallowsCleanupStyle: disallowsCleanupStyle
+        ) else { return }
 
-        let words = text.split(whereSeparator: \.isWhitespace)
-        guard words.count >= 10 else { return }
-        let stabilized = words.dropLast().joined(separator: " ")
-        guard stabilized != self.lastPartialPrefillText else { return }
-        let advancedEnough = self.lastPartialPrefillText.isEmpty
-            || stabilized.count >= self.lastPartialPrefillText.count + 32
-            || !stabilized.hasPrefix(self.lastPartialPrefillText)
-        guard advancedEnough else { return }
+        guard let stabilized = DictationLivePartialPrefillPolicy.stabilizedPrefixToPrefill(
+            partialText: text,
+            lastPrefilledText: self.lastPartialPrefillText
+        ) else { return }
         self.lastPartialPrefillText = stabilized
         self.partialPrefillTask?.cancel()
         let lifecycleID = self.overlayLifecycleID
+        let debounceMs = DictationGPUCoordinationPolicy.livePartialPrefillDebounceMilliseconds(
+            asrUsesGPU: self.asr.usesGPUDuringTranscription
+        )
         self.partialPrefillTask = Task {
-            try? await Task.sleep(for: .milliseconds(120))
+            if debounceMs > 0 {
+                try? await Task.sleep(for: .milliseconds(debounceMs))
+            }
             guard !Task.isCancelled, self.overlayLifecycleID == lifecycleID else { return }
             await PrivateAIIntegrationService.shared.prewarmDictationPartial(stabilized)
         }
