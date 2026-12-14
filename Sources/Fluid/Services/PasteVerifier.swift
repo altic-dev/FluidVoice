@@ -40,19 +40,98 @@ enum PasteVerifier {
     /// Value reads are skipped above this size; count and caret still work.
     private nonisolated static let maxReadableCharacters = 60_000
 
+    enum DeliveryCaptureStrategy: Equatable {
+        case knownTextElement
+        case shallowFocusedCheck
+        case skipNonTextFocusedElement
+        case fallbackSearch
+    }
+
+    /// Container roles (browsers, Electron, WebKit, SwiftUI scroll views) that may wrap a
+    /// real focused text element reachable via a single `kAXFocusedUIElement` hop.
+    nonisolated static func isContainerRole(_ role: String) -> Bool {
+        ["AXWebArea", "AXGroup", "AXScrollArea", "AXWindow"].contains(role)
+    }
+
+    nonisolated static func deliveryCaptureStrategy(
+        focusedElementPresent: Bool,
+        role: String?,
+        pid: pid_t,
+        frontmostPID: pid_t?
+    ) -> DeliveryCaptureStrategy {
+        guard focusedElementPresent, let role, pid > 0, pid == frontmostPID else {
+            return .fallbackSearch
+        }
+        if self.isTextRole(role) {
+            return .knownTextElement
+        }
+        if self.isContainerRole(role) {
+            return .shallowFocusedCheck
+        }
+        return .skipNonTextFocusedElement
+    }
+
     nonisolated static func captureForDelivery(
         focusedElement: AXUIElement? = nil,
         role: String? = nil,
-        pid: pid_t = 0
+        pid: pid_t = 0,
+        frontmostPID: pid_t? = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+        shallowCapture: (@Sendable (AXUIElement, pid_t) -> Snapshot?)? = nil,
+        fallbackCapture: @escaping @Sendable () -> Snapshot? = { Self.capture() }
     ) async -> Snapshot? {
-        let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        if let focusedElement, let role, pid > 0, pid == frontmostPID, self.isTextRole(role) {
+        switch self.deliveryCaptureStrategy(
+            focusedElementPresent: focusedElement != nil,
+            role: role,
+            pid: pid,
+            frontmostPID: frontmostPID
+        ) {
+        case .knownTextElement:
+            guard let focusedElement, let role else { return nil }
             let capturedElement = UncheckedSendableAX(focusedElement)
             return await Task.detached(priority: .userInitiated) {
                 Self.snapshotKnownFocusedElement(capturedElement.element, role: role, pid: pid)
             }.value
+        case .shallowFocusedCheck:
+            guard let focusedElement else { return nil }
+            let capturedElement = UncheckedSendableAX(focusedElement)
+            return await Task.detached(priority: .userInitiated) {
+                if let shallowCapture {
+                    return shallowCapture(capturedElement.element, pid)
+                }
+                return Self.captureShallowFocusedElement(focusedElement: capturedElement.element, pid: pid)
+            }.value
+        case .skipNonTextFocusedElement:
+            // DeliveryTargetAssessment already resolved a leaf non-text role belonging
+            // to the frontmost app. Skip the 100 ms BFS tree walk before Cmd+V.
+            return nil
+        case .fallbackSearch:
+            return await Task.detached(priority: .userInitiated) { fallbackCapture() }.value
         }
-        return await Task.detached(priority: .userInitiated) { Self.capture() }.value
+    }
+
+    /// Cheap 1-hop focused-element lookup for container roles (`AXWebArea`, `AXGroup`,
+    /// `AXScrollArea`, `AXWindow`) without running the 64-child BFS tree walk.
+    private nonisolated static func captureShallowFocusedElement(
+        focusedElement: AXUIElement,
+        pid: pid_t
+    ) -> Snapshot? {
+        guard AXIsProcessTrusted() else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        let window = self.element(app, kAXFocusedWindowAttribute as CFString)
+        let candidates = [
+            self.element(focusedElement, kAXFocusedUIElementAttribute as CFString),
+            self.element(app, kAXFocusedUIElementAttribute as CFString),
+            window.flatMap { self.element($0, kAXFocusedUIElementAttribute as CFString) },
+        ].compactMap { $0 }
+        for candidate in candidates where !CFEqual(candidate, focusedElement) {
+            var candidatePID: pid_t = 0
+            guard AXUIElementGetPid(candidate, &candidatePID) == .success,
+                  candidatePID == pid,
+                  self.eligibleTextElement(candidate)
+            else { continue }
+            return self.snapshot(candidate)
+        }
+        return nil
     }
 
     private struct UncheckedSendableAX: @unchecked Sendable {
@@ -233,7 +312,7 @@ enum PasteVerifier {
     nonisolated static func isTextRole(_ role: String) -> Bool {
         // Generic containers can expose dummy zero counts/ranges. They do not
         // establish what happened inside their web editor. Never read passwords.
-        ["AXTextField", "AXTextArea", "AXComboBox"].contains(role)
+        ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"].contains(role)
     }
 
     private nonisolated static func element(_ parent: AXUIElement, _ attribute: CFString) -> AXUIElement? {

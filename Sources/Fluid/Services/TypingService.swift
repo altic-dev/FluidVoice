@@ -592,9 +592,7 @@ final class TypingService {
 
     static func prepareTargetForDelivery(_ context: RecordingTargetContext, isOutputValid: @escaping @MainActor () -> Bool = { true }) async -> FocusPreparationResult {
         guard isOutputValid() else { return .failed }
-        if context.pid == self.currentFocusedPID(),
-           context.element == nil || self.isCapturedFocusStillActive(context)
-        {
+        if self.isTargetAlreadyFocused(context) {
             return .alreadyFocused
         }
 
@@ -610,6 +608,44 @@ final class TypingService {
 
         try? await Task.sleep(nanoseconds: 25_000_000)
         return await self.restoreExactTarget(context, isOutputValid: isOutputValid) ? .activatedForRecovery : .failed
+    }
+
+    /// Single-query check for whether `context` is already focused, avoiding two back-to-back
+    /// `kAXFocusedUIElementAttribute` IPC round-trips on the paste critical path.
+    private static func isTargetAlreadyFocused(_ context: RecordingTargetContext) -> Bool {
+        guard AXIsProcessTrusted() else {
+            return context.element == nil && context.pid == NSWorkspace.shared.frontmostApplication?.processIdentifier
+        }
+        let systemWideElement = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWideElement, 0.05)
+        var focusedElementRef: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(
+            systemWideElement,
+            kAXFocusedUIElementAttribute as CFString,
+            &focusedElementRef
+        )
+        guard result == .success, let focusedElementRef,
+              CFGetTypeID(focusedElementRef) == AXUIElementGetTypeID()
+        else {
+            return context.element == nil && context.pid == NSWorkspace.shared.frontmostApplication?.processIdentifier
+        }
+
+        let currentElement = unsafeBitCast(focusedElementRef, to: AXUIElement.self)
+        var currentPID: pid_t = 0
+        AXUIElementGetPid(currentElement, &currentPID)
+        guard currentPID == context.pid else { return false }
+        guard let expectedElement = context.element else { return true }
+        if CFEqual(currentElement, expectedElement) { return true }
+
+        AXUIElementSetMessagingTimeout(currentElement, 0.05)
+        var currentRoleRef: CFTypeRef?
+        let roleResult = AXUIElementCopyAttributeValue(
+            currentElement,
+            kAXRoleAttribute as CFString,
+            &currentRoleRef
+        )
+        guard roleResult == .success, let currentRole = currentRoleRef as? String else { return false }
+        return ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXWebArea", "AXGroup"].contains(currentRole)
     }
 
     private static func restoreExactTarget(_ context: RecordingTargetContext, isOutputValid: @escaping @MainActor () -> Bool) async -> Bool {
@@ -749,6 +785,7 @@ final class TypingService {
         tracksDictionaryCorrections: Bool = false,
         preserveTranscriptOnClipboard: Bool = false,
         verifiesLanding: Bool = true,
+        onBeforeDispatch: (@MainActor () -> Void)? = nil,
         isOutputValid: @escaping @MainActor () -> Bool = { true }
     ) async -> TextDeliveryResult {
         guard isOutputValid() else { return .cancelled }
@@ -823,6 +860,13 @@ final class TypingService {
         let usesClipboard = mode == .reliablePaste ||
             self.ghosttyTargetPID(preferredTargetPID: preferredTargetPID) != nil
         let shouldCaptureVerificationBaseline = verifiesLanding && SettingsStore.shared.showPasteCheckAlerts
+        let baselineStrategy = PasteVerifier.deliveryCaptureStrategy(
+            focusedElementPresent: targetInfo.element != nil,
+            role: targetInfo.role,
+            pid: targetInfo.pid,
+            frontmostPID: frontmost?.processIdentifier
+        )
+        let shouldLaunchBaselineCapture = shouldCaptureVerificationBaseline && baselineStrategy != .skipNonTextFocusedElement
         // The read-back baseline costs an AX value read; only the clipboard
         // paths verify, so the direct path skips it.
         let evidence = PasteRecoveryEvidence { recovery in
@@ -838,12 +882,13 @@ final class TypingService {
                 "unverified": recovery == .unverified,
             ])
         }
-        let baselineCaptureTask: Task<PasteVerifier.Snapshot?, Never>? = usesClipboard && shouldCaptureVerificationBaseline
+        let baselineCaptureTask: Task<PasteVerifier.Snapshot?, Never>? = usesClipboard && shouldLaunchBaselineCapture
             ? Task {
                 await PasteVerifier.captureForDelivery(
                     focusedElement: targetInfo.element,
                     role: targetInfo.role,
-                    pid: targetInfo.pid
+                    pid: targetInfo.pid,
+                    frontmostPID: frontmost?.processIdentifier
                 )
             }
             : nil
@@ -852,6 +897,7 @@ final class TypingService {
         guard isOutputValid() else {
             return .cancelled
         }
+        onBeforeDispatch?()
         let result: TextDeliveryResult
         let deliveryPath: AnalyticsInsertionPath
         var dispatchedAt: TimeInterval?
@@ -875,12 +921,13 @@ final class TypingService {
             result = .commandPosted
         } else {
             deliveryPath = .clipboardFallback
-            let fallbackBaselineTask = shouldCaptureVerificationBaseline
+            let fallbackBaselineTask = shouldLaunchBaselineCapture
                 ? Task {
                     await PasteVerifier.captureForDelivery(
                         focusedElement: targetInfo.element,
                         role: targetInfo.role,
-                        pid: targetInfo.pid
+                        pid: targetInfo.pid,
+                        frontmostPID: frontmost?.processIdentifier
                     )
                 }
                 : nil

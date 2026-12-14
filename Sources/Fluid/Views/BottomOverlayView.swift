@@ -185,7 +185,7 @@ final class BottomOverlayWindowController {
             self.window?.ignoresMouseEvents = false
         }
         self.window?.alphaValue = 1
-        CATransaction.setCompletionBlock {
+        CATransaction.appendCompletionBlock {
             DebugLogger.shared.debug(
                 "SHOW_COMMIT elapsedMs=\(Int(((ProcessInfo.processInfo.systemUptime - startedAt) * 1000).rounded()))",
                 source: "StopTiming"
@@ -311,7 +311,7 @@ final class BottomOverlayWindowController {
         // Everything below runs after the transaction carrying alpha 0 has been
         // committed to WindowServer, so SwiftUI state churn and the
         // ignoresMouseEvents fence can never delay the visual removal.
-        CATransaction.setCompletionBlock { [weak self] in
+        CATransaction.appendCompletionBlock { [weak self] in
             MainActor.assumeIsolated {
                 DebugLogger.shared.debug(
                     "HIDE_COMMIT elapsedMs=\(Int(((ProcessInfo.processInfo.systemUptime - startedAt) * 1000).rounded()))",

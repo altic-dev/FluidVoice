@@ -92,6 +92,38 @@ final class DirectAudioReliabilityTests: XCTestCase {
     }
 
     @MainActor
+    func testAIStreamPreviewFlushIfStreamedSkipsFastPathAndFlushesStreamedRemainder() async {
+        var fastPublished: [String] = []
+        let fastPreview = DictationAIStreamPreviewBuffer(minimumUpdateInterval: 60, initialUpdateDelay: 60) { text in
+            fastPublished.append(text)
+        }
+        fastPreview.append("Fast local output")
+        fastPreview.flushIfStreamed()
+        await Task.yield()
+        XCTAssertTrue(fastPublished.isEmpty, "Fast AI run that never streamed must not flash text on flushIfStreamed()")
+
+        var armedPublished: [String] = []
+        let armedPreview = DictationAIStreamPreviewBuffer(minimumUpdateInterval: 60, initialUpdateDelay: 0) { text in
+            armedPublished.append(text)
+        }
+        armedPreview.append("Armed chunk")
+        armedPreview.flushIfStreamed()
+        await Task.yield()
+        await Task.yield()
+        XCTAssertTrue(armedPublished.isEmpty, "flushIfStreamed() must disarm a queued publish when nothing has published yet")
+
+        var slowPublished: [String] = []
+        let slowPreview = DictationAIStreamPreviewBuffer(minimumUpdateInterval: 60, initialUpdateDelay: 0) { text in
+            slowPublished.append(text)
+        }
+        slowPreview.append("First")
+        await Task.yield()
+        slowPreview.append(" second")
+        slowPreview.flushIfStreamed()
+        XCTAssertEqual(slowPublished, ["First", "First second"])
+    }
+
+    @MainActor
     func testCaptureSettledEventDoesNotInvalidateWholeASRService() {
         let service = ASRService()
         var settledEventCount = 0
@@ -673,7 +705,9 @@ final class DirectAudioReliabilityTests: XCTestCase {
         )
         XCTAssertTrue(deliveryHandlerSection.contains("self.overlayLifecycleID == expectedOverlayLifecycleID"))
         XCTAssertTrue(normalOutputSection
-            .contains("shouldHideOverlay: deliveryResult.wasDispatched && !shouldShowAIProcessingFailure && !stopOverlay.didRequestHide && !spokenSendRequested"))
+            .contains("let shouldHideBeforeDispatch = !shouldShowAIProcessingFailure && !stopOverlay.didRequestHide && !spokenSendRequested"))
+        XCTAssertTrue(normalOutputSection
+            .contains("shouldHideOverlay: !didHideOverlayForDelivery && deliveryResult.wasDispatched && shouldHideBeforeDispatch"))
         XCTAssertTrue(deliveryHandlerSection.contains("guard shouldHideOverlay else { return }"))
         XCTAssertFalse(deliveryHandlerSection.contains("await self.menuBarManager.beginProcessingCompletionAndHideOverlay"))
 

@@ -410,17 +410,30 @@ actor PrivateAIIntegrationService {
 
     func prewarmDictation() async {
         guard !Task.isCancelled else { return }
-        _ = try? await Self.modelActivity { await Self.provider.prewarmDictation() }
+        _ = await DictationGPUCoordinator.shared.runSpeculativeIfGPUIdle {
+            _ = try? await Self.modelActivity { await Self.provider.prewarmDictation() }
+        }
     }
 
     func prepareDictationForStop() async {
         guard !Task.isCancelled else { return }
-        _ = try? await Self.modelActivity { await Self.provider.prepareDictationForStop() }
+        _ = await DictationGPUCoordinator.shared.runSpeculativeIfGPUIdle {
+            _ = try? await Self.modelActivity { await Self.provider.prepareDictationForStop() }
+        }
+    }
+
+    /// Pins an already-loaded local model's Metal residency set without running GPU compute,
+    /// so it is safe to run concurrently while GPU-backed ASR (e.g. Cohere Metal) finishes.
+    func holdDictationResidency() async {
+        guard !Task.isCancelled else { return }
+        _ = try? await Self.modelActivity { await Self.provider.holdDictationResidency() }
     }
 
     func prewarmDictationPartial(_ partialText: String) async {
         guard !Task.isCancelled else { return }
-        _ = try? await Self.modelActivity { await Self.provider.prewarmDictationPartial(partialText) }
+        _ = await DictationGPUCoordinator.shared.runSpeculativeIfGPUIdle {
+            _ = try? await Self.modelActivity { await Self.provider.prewarmDictationPartial(partialText) }
+        }
     }
 
     func prewarmEdit() async {
@@ -452,13 +465,15 @@ actor PrivateAIIntegrationService {
         context: AppContext
     ) async throws -> EnhancementResult {
         let budget = try Self.validatedDictationBudget(inputText, contextTokenLimit: runtime.contextTokenLimit)
-        return try await Self.modelActivity {
-            try await self.dictationProvider.enhanceDictation(
-                inputText,
-                runtime: runtime,
-                context: context,
-                maxOutputTokens: budget.maxOutputTokens
-            )
+        return try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
+            try await Self.modelActivity {
+                try await self.dictationProvider.enhanceDictation(
+                    inputText,
+                    runtime: runtime,
+                    context: context,
+                    maxOutputTokens: budget.maxOutputTokens
+                )
+            }
         }
     }
 
@@ -469,14 +484,16 @@ actor PrivateAIIntegrationService {
         streamHandler: PrivateAIStreamHandler?
     ) async throws -> EnhancementResult {
         let budget = try Self.validatedDictationBudget(inputText, contextTokenLimit: runtime.contextTokenLimit)
-        return try await Self.modelActivity {
-            try await self.dictationProvider.enhanceDictation(
-                inputText,
-                runtime: runtime,
-                context: context,
-                maxOutputTokens: budget.maxOutputTokens,
-                streamHandler: streamHandler
-            )
+        return try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
+            try await Self.modelActivity {
+                try await self.dictationProvider.enhanceDictation(
+                    inputText,
+                    runtime: runtime,
+                    context: context,
+                    maxOutputTokens: budget.maxOutputTokens,
+                    streamHandler: streamHandler
+                )
+            }
         }
     }
 
@@ -515,14 +532,16 @@ actor PrivateAIIntegrationService {
         maxOutputTokens: Int,
         streamHandler: PrivateAIStreamHandler?
     ) async throws -> EnhancementResult {
-        try await self.idleUnloader.tracking {
-            try await provider.enhanceDictation(
-                inputText,
-                runtime: runtime,
-                context: context,
-                maxOutputTokens: maxOutputTokens,
-                streamHandler: streamHandler
-            )
+        try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
+            try await self.idleUnloader.tracking {
+                try await provider.enhanceDictation(
+                    inputText,
+                    runtime: runtime,
+                    context: context,
+                    maxOutputTokens: maxOutputTokens,
+                    streamHandler: streamHandler
+                )
+            }
         }
     }
 

@@ -201,11 +201,11 @@ final class PrivateAIDictationTokenBudgetTests: XCTestCase {
         )])
     }
 
-    func testConcurrentEnhancementsRemainIndependentAndCanOverlap() async throws {
+    func testConcurrentEnhancementsRemainIndependentAndSerializedOnGPU() async throws {
         let probe = PrivateAIEnhancementProbe()
         let service = PrivateAIIntegrationService(testingProvider: PrivateAITestIntegrationProvider(
             probe: probe,
-            delayNanoseconds: 20_000_000,
+            delayNanoseconds: 5_000_000,
             shouldFail: false
         ))
         let runtime = self.runtimeConfiguration()
@@ -228,7 +228,45 @@ final class PrivateAIDictationTokenBudgetTests: XCTestCase {
         XCTAssertEqual(Set(outputs), Set((0..<20).map { "enhanced:request-\($0)" }))
         XCTAssertEqual(snapshot.calls.count, 20)
         XCTAssertEqual(snapshot.active, 0)
-        XCTAssertGreaterThan(snapshot.maximumActive, 1)
+        XCTAssertEqual(snapshot.maximumActive, 1)
+    }
+
+    func testEnhanceDictationWaitsForExclusiveASRSlotBeforeRunningProvider() async throws {
+        let probe = PrivateAIEnhancementProbe()
+        let service = PrivateAIIntegrationService(testingProvider: PrivateAITestIntegrationProvider(
+            probe: probe,
+            delayNanoseconds: 10_000_000,
+            shouldFail: false
+        ))
+        let runtime = self.runtimeConfiguration()
+        let context = self.appContext()
+
+        let asrEntered = AsyncStream<Void>.makeStream()
+        let releaseASR = AsyncStream<Void>.makeStream()
+        let asrTask = Task {
+            await DictationGPUCoordinator.shared.withExclusiveASR(isFinal: true) {
+                asrEntered.continuation.yield()
+                for await _ in releaseASR.stream { break }
+            }
+        }
+        for await _ in asrEntered.stream { break }
+
+        let enhanceTask = Task {
+            try await service.enhanceDictation("hello after asr", runtime: runtime, context: context).outputText
+        }
+        try await Task.sleep(for: .milliseconds(40))
+        let whileASRHeld = await probe.snapshot()
+        XCTAssertEqual(whileASRHeld.calls.count, 0, "Final LLM cleanup must wait while final ASR owns the GPU slot")
+
+        releaseASR.continuation.yield()
+        releaseASR.continuation.finish()
+        await asrTask.value
+
+        let output = try await enhanceTask.value
+        XCTAssertEqual(output, "enhanced:hello after asr")
+        let afterRelease = await probe.snapshot()
+        XCTAssertEqual(afterRelease.calls.count, 1)
+        XCTAssertEqual(afterRelease.active, 0)
     }
 
     func testCancellationPropagatesAndLeavesNoActiveProviderCall() async {

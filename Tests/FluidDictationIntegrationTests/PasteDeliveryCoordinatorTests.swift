@@ -532,6 +532,21 @@ final class PasteDeliveryCoordinatorTests: XCTestCase {
         XCTAssertFalse(MenuBarManager.usesTransientFailureCard(kind: .deliveryFailed, overlayVisible: true))
     }
 
+    func testNotchClosingAnimationHideReportsNotVisibleForTransientFailureCard() {
+        XCTAssertTrue(NotchOverlayManager.isOverlayVisible(state: .visible, isHideInProgress: false))
+        let visibleDuringHide = NotchOverlayManager.isOverlayVisible(state: .visible, isHideInProgress: true)
+        XCTAssertFalse(
+            visibleDuringHide,
+            "An in-flight animated hide must not report visible to failure-card routing"
+        )
+        XCTAssertTrue(
+            MenuBarManager.usesTransientFailureCard(
+                kind: .deliveryFailed,
+                overlayVisible: visibleDuringHide
+            )
+        )
+    }
+
     func testLaterFailureReplacesPriorErrorAndRetainsTranscript() {
         let state = NotchContentState.shared
         defer { state.clearTextDeliveryFailure() }

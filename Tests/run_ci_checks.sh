@@ -91,6 +91,8 @@ run_check paste-events sh Tests/run_paste_command_event_tests.sh
 run_check keyboard-layouts sh Tests/run_paste_key_cache_tests.sh
 run_check paste-recovery sh Tests/run_paste_recovery_policy_tests.sh
 run_check e2e-paste sh Tests/run_e2e_paste_tests.sh
+run_check stop-to-paste-latency sh Tests/run_stop_to_paste_latency_tests.sh
+run_check gpu-coordinator sh Tests/run_gpu_coordinator_tests.sh
 run_check dictation-shortcut-routing sh Tests/run_dictation_shortcut_routing_tests.sh
 run_check shortcut-keycaps sh Tests/run_shortcut_keycaps_tests.sh
 run_check accessibility-preparation sh Tests/run_dictation_accessibility_preparation_tests.sh
