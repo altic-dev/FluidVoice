@@ -107,9 +107,8 @@ final class TypingService {
         let element: AXUIElement?
     }
 
-    struct StopTargetAndContext: @unchecked Sendable {
-        let target: RecordingTargetContext?
-        let readsContextFromFocusedField: Bool
+    struct StopWindowAndContext: @unchecked Sendable {
+        let window: AXUIElement?
         let windowTitle: String?
         let precedingText: String?
     }
@@ -328,87 +327,14 @@ final class TypingService {
         TypingService().captureTextBeforeCursorInFocusedField()
     }
 
-    /// Captures the stop-time target element, window title, and (optionally) text before the cursor
-    /// in a single off-main Accessibility pass so `asr.stop()` is never delayed by AX IPC.
-    nonisolated static func captureStopTargetAndContextOffMain(
-        originalTarget: RecordingTargetContext?,
-        fallbackFrontmostPID: pid_t?,
-        fallbackFrontmostBundleID: String?,
-        returnToStartingField: Bool,
-        ownPID: pid_t,
-        ownWindowIsNilOrPanel: Bool,
-        capturePrecedingTextWhenFocused: Bool
-    ) -> StopTargetAndContext {
-        let current: RecordingTargetContext?
-        if returnToStartingField {
-            current = nil
-        } else {
-            current = self.captureRecordingTargetContextOffMain(
-                fallbackFrontmostPID: fallbackFrontmostPID,
-                fallbackFrontmostBundleID: fallbackFrontmostBundleID
-            )
+    /// Captures the immutable stop-boundary focused element and PID with a single
+    /// Accessibility IPC read so later focus changes cannot hijack delivery, while
+    /// leaving window resolution, window title, and preceding-text reads off-main.
+    static func captureFocusedElementForStop() -> RecordingTargetContext? {
+        guard AXIsProcessTrusted() else {
+            return self.fallbackRecordingTargetContext()
         }
-        let isOverlay = current?.pid == ownPID && ownWindowIsNilOrPanel
-        let selectedTarget = DictationStopSnapshot.selectTarget(
-            current: current,
-            original: originalTarget,
-            returnToStartingField: returnToStartingField,
-            ownOverlayFocused: isOverlay
-        )
-        let readsContextFromFocusedField = !(returnToStartingField || isOverlay)
-        guard let targetPID = selectedTarget?.pid else {
-            return StopTargetAndContext(
-                target: selectedTarget,
-                readsContextFromFocusedField: readsContextFromFocusedField,
-                windowTitle: nil,
-                precedingText: nil
-            )
-        }
-        let windowTitle = self.frontmostWindowTitleOffMain(ownerPID: targetPID)
-        guard readsContextFromFocusedField, capturePrecedingTextWhenFocused, AXIsProcessTrusted() else {
-            return StopTargetAndContext(
-                target: selectedTarget,
-                readsContextFromFocusedField: readsContextFromFocusedField,
-                windowTitle: windowTitle,
-                precedingText: nil
-            )
-        }
-        let precedingText: String?
-        if let focusedElement = selectedTarget?.element {
-            precedingText = self.readPrecedingTextOffMain(
-                element: focusedElement,
-                focusedPID: targetPID,
-                bundleIdentifier: selectedTarget?.bundleIdentifier
-            )
-        } else {
-            precedingText = self.fetchStopContextOffMain(
-                targetPID: targetPID,
-                capturePrecedingText: true
-            ).precedingText
-        }
-        return StopTargetAndContext(
-            target: selectedTarget,
-            readsContextFromFocusedField: readsContextFromFocusedField,
-            windowTitle: windowTitle,
-            precedingText: precedingText
-        )
-    }
 
-    private nonisolated static func captureRecordingTargetContextOffMain(
-        fallbackFrontmostPID: pid_t?,
-        fallbackFrontmostBundleID: String?
-    ) -> RecordingTargetContext? {
-        func fallback() -> RecordingTargetContext? {
-            guard let fallbackFrontmostPID, fallbackFrontmostPID > 0 else { return nil }
-            return RecordingTargetContext(
-                id: UUID(),
-                pid: fallbackFrontmostPID,
-                bundleIdentifier: fallbackFrontmostBundleID,
-                window: nil,
-                element: nil
-            )
-        }
-        guard AXIsProcessTrusted() else { return fallback() }
         let systemWideElement = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(systemWideElement, 0.25)
         var focusedElementRef: CFTypeRef?
@@ -419,26 +345,115 @@ final class TypingService {
         )
         guard result == .success, let focusedElementRef,
               CFGetTypeID(focusedElementRef) == AXUIElementGetTypeID()
-        else { return fallback() }
+        else { return self.fallbackRecordingTargetContext() }
 
         let element = unsafeBitCast(focusedElementRef, to: AXUIElement.self)
-        AXUIElementSetMessagingTimeout(element, 0.25)
         var pid: pid_t = 0
         AXUIElementGetPid(element, &pid)
-        guard pid > 0 else { return fallback() }
-        let appElement = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(appElement, 0.25)
-        let window = Self.copyAXElementAttribute(from: appElement, attribute: kAXFocusedWindowAttribute as CFString)
-            ?? Self.copyAXElementAttribute(from: appElement, attribute: kAXMainWindowAttribute as CFString)
-        let bundleID = (pid == fallbackFrontmostPID ? fallbackFrontmostBundleID : nil)
+        guard pid > 0 else { return self.fallbackRecordingTargetContext() }
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        let bundleID = (frontmost?.processIdentifier == pid ? frontmost?.bundleIdentifier : nil)
             ?? NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
         return RecordingTargetContext(
             id: UUID(),
             pid: pid,
             bundleIdentifier: bundleID,
-            window: window,
+            window: nil,
             element: element
         )
+    }
+
+    /// Resolves the enclosing window for a pinned stop-boundary element without ever
+    /// adopting a window from a focus change that happened after recording stopped.
+    nonisolated static func resolveStopWindow(
+        elementWindow: () -> AXUIElement?,
+        isElementStillFocused: () -> Bool,
+        appWindowFallback: () -> AXUIElement?
+    ) -> AXUIElement? {
+        if let owningWindow = elementWindow() {
+            return owningWindow
+        }
+        guard isElementStillFocused() else {
+            return nil
+        }
+        return appWindowFallback()
+    }
+
+    /// Resolves the pinned stop-boundary element's owning window, window title, and
+    /// (optionally) text before the cursor off the main actor so `asr.stop()` never waits on them.
+    nonisolated static func fetchStopWindowAndContextOffMain(
+        target: RecordingTargetContext,
+        capturePrecedingText: Bool
+    ) -> StopWindowAndContext {
+        let targetPID = target.pid
+        let windowTitle = self.frontmostWindowTitleOffMain(ownerPID: targetPID)
+        let trusted = AXIsProcessTrusted()
+
+        let resolvedWindow: AXUIElement?
+        if target.window != nil || !trusted {
+            resolvedWindow = target.window
+        } else if let pinnedElement = target.element {
+            AXUIElementSetMessagingTimeout(pinnedElement, 0.25)
+            resolvedWindow = self.resolveStopWindow(
+                elementWindow: {
+                    Self.copyAXElementAttribute(from: pinnedElement, attribute: kAXWindowAttribute as CFString)
+                },
+                isElementStillFocused: {
+                    Self.isExactFocusedElement(pinnedElement)
+                },
+                appWindowFallback: {
+                    let appElement = AXUIElementCreateApplication(targetPID)
+                    AXUIElementSetMessagingTimeout(appElement, 0.25)
+                    return Self.copyAXElementAttribute(from: appElement, attribute: kAXFocusedWindowAttribute as CFString)
+                        ?? Self.copyAXElementAttribute(from: appElement, attribute: kAXMainWindowAttribute as CFString)
+                }
+            )
+        } else {
+            resolvedWindow = nil
+        }
+
+        guard capturePrecedingText, trusted else {
+            return StopWindowAndContext(
+                window: resolvedWindow,
+                windowTitle: windowTitle,
+                precedingText: nil
+            )
+        }
+
+        let precedingText: String?
+        if let pinnedElement = target.element {
+            precedingText = self.readPrecedingTextOffMain(
+                element: pinnedElement,
+                focusedPID: targetPID,
+                bundleIdentifier: target.bundleIdentifier
+            )
+        } else {
+            precedingText = self.fetchStopContextOffMain(
+                targetPID: targetPID,
+                capturePrecedingText: true
+            ).precedingText
+        }
+        return StopWindowAndContext(
+            window: resolvedWindow,
+            windowTitle: windowTitle,
+            precedingText: precedingText
+        )
+    }
+
+    private nonisolated static func isExactFocusedElement(_ expectedElement: AXUIElement) -> Bool {
+        let systemWideElement = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWideElement, 0.25)
+        var focusedElementRef: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(
+            systemWideElement,
+            kAXFocusedUIElementAttribute as CFString,
+            &focusedElementRef
+        )
+        guard result == .success, let focusedElementRef,
+              CFGetTypeID(focusedElementRef) == AXUIElementGetTypeID()
+        else { return false }
+        let currentElement = unsafeBitCast(focusedElementRef, to: AXUIElement.self)
+        return CFEqual(currentElement, expectedElement)
     }
 
     private nonisolated static func frontmostWindowTitleOffMain(ownerPID: pid_t) -> String? {

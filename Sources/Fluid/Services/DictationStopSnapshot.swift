@@ -37,30 +37,24 @@ struct DictationStopSnapshot {
         if let precedingText { self.precedingText = precedingText }
     }
 
-    /// Attaches the resolved Accessibility target alongside stop-time window title
-    /// and preceding text when the resolved target matches the provisional app.
-    mutating func completeTargetAndContext(
-        target: TypingService.RecordingTargetContext?,
+    /// Attaches the owning window resolved for the pinned stop-boundary element
+    /// alongside stop-time window title and preceding text. Never replaces the
+    /// stop-boundary element, PID, or bundle identifier.
+    mutating func completeWindowAndContext(
+        window: AXUIElement?,
         windowTitle: String?,
         precedingText: String?
     ) {
-        self.target = target
+        if let window, let existing = self.target, existing.window == nil, existing.element != nil {
+            self.target = TypingService.RecordingTargetContext(
+                id: existing.id,
+                pid: existing.pid,
+                bundleIdentifier: existing.bundleIdentifier,
+                window: window,
+                element: existing.element
+            )
+        }
         self.completeContext(windowTitle: windowTitle, precedingText: precedingText)
-    }
-
-    /// True when the Accessibility target resolved off-main differs from the
-    /// provisional frontmost-app target captured at key-up and app-scoped route/style
-    /// decisions must be reconciled.
-    nonisolated static func needsTargetReconciliation(
-        provisionalTarget: TypingService.RecordingTargetContext?,
-        resolvedTarget: TypingService.RecordingTargetContext?,
-        provisionalReadsFocusedContext: Bool,
-        resolvedReadsFocusedContext: Bool
-    ) -> Bool {
-        provisionalReadsFocusedContext != resolvedReadsFocusedContext
-            || (provisionalTarget == nil) != (resolvedTarget == nil)
-            || provisionalTarget?.pid != resolvedTarget?.pid
-            || provisionalTarget?.bundleIdentifier != resolvedTarget?.bundleIdentifier
     }
 
     var focusTarget: TypingService.CapturedFocusTarget? {

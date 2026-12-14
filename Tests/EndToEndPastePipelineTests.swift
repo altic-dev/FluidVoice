@@ -630,21 +630,23 @@ enum EndToEndPastePipelineTests {
         } else {
             self.expect(false, "Missing readPrecedingTextOffMain anchors in TypingService.swift")
         }
-        if let stopCtxStart = typingSource.range(of: "nonisolated static func captureStopTargetAndContextOffMain("),
+        if let stopCtxStart = typingSource.range(of: "nonisolated static func fetchStopWindowAndContextOffMain("),
            let stopCtxEnd = typingSource.range(of: "static func prepareTargetForDelivery(", range: stopCtxStart.upperBound..<typingSource.endIndex)
         {
             let stopCtxBody = String(typingSource[stopCtxStart.lowerBound..<stopCtxEnd.lowerBound])
             self.expect(
-                stopCtxBody.contains("self.readPrecedingTextOffMain("),
-                "Stop target/context capture must delegate preceding-text reads to readPrecedingTextOffMain"
+                stopCtxBody.contains("self.readPrecedingTextOffMain(")
+                    && stopCtxBody.contains("self.resolveStopWindow("),
+                "Stop window/context fetch must resolve owning window safely and delegate preceding-text reads to readPrecedingTextOffMain"
             )
         } else {
-            self.expect(false, "Missing captureStopTargetAndContextOffMain anchors in TypingService.swift")
+            self.expect(false, "Missing fetchStopWindowAndContextOffMain anchors in TypingService.swift")
         }
         self.expect(
-            contentSource.contains("TypingService.captureStopTargetAndContextOffMain(")
-                && !contentSource.contains("self.captureDictationStopSnapshot("),
-            "ContentView must capture stop-time AX target off-main instead of blocking asr.stop()"
+            contentSource.contains("TypingService.captureFocusedElementForStop()")
+                && contentSource.contains("TypingService.fetchStopWindowAndContextOffMain(")
+                && contentSource.contains("completeWindowAndContext("),
+            "ContentView must pin stop-boundary element synchronously and resolve window/context off-main"
         )
         self.expect(
             contentSource.contains("PrivateAIIntegrationService.shared.enhanceDictationFromMainActor("),

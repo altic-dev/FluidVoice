@@ -365,9 +365,70 @@ final class PrivateAIDictationTokenBudgetTests: XCTestCase {
         let runtime = self.runtimeConfiguration()
         let context = self.appContext()
 
-        // Measure old path (nonisolated enhanceDictation -> MainActor bounce via SE-0461) vs
-        // new path (synchronous MainActor residency admission + @concurrent off-main handoff)
-        // while a 25 ms synchronous UI-frame block is queued on the main run loop right behind us.
+        final class AtomicFlag: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = false
+
+            func setTrue() {
+                self.lock.lock()
+                self.value = true
+                self.lock.unlock()
+            }
+
+            var isSet: Bool {
+                self.lock.lock()
+                defer { self.lock.unlock() }
+                return self.value
+            }
+        }
+
+        // Deterministic ordering proof: block the main queue right behind us with an explicit
+        // semaphore and prove `enhanceDictationFromMainActor` enters the provider off-main
+        // while the main thread is still blocked (no MainActor bounce behind pending UI work).
+        let mainBlockerEntered = DispatchSemaphore(value: 0)
+        let releaseMainBlocker = DispatchSemaphore(value: 0)
+        let providerEnteredWhileMainBlocked = AtomicFlag()
+        let providerRanOffMainThread = AtomicFlag()
+        let mainBlockerTimedOut = AtomicFlag()
+
+        let orderingService = PrivateAIIntegrationService(testingProvider: PrivateAITestIntegrationProvider(
+            probe: PrivateAIEnhancementProbe(),
+            delayNanoseconds: 0,
+            shouldFail: false,
+            onEnter: {
+                if !Thread.isMainThread {
+                    providerRanOffMainThread.setTrue()
+                }
+                if mainBlockerEntered.wait(timeout: .now() + 5.0) == .success {
+                    providerEnteredWhileMainBlocked.setTrue()
+                }
+                releaseMainBlocker.signal()
+            }
+        ))
+
+        DispatchQueue.main.async {
+            mainBlockerEntered.signal()
+            if releaseMainBlocker.wait(timeout: .now() + 2.0) == .timedOut {
+                mainBlockerTimedOut.setTrue()
+            }
+        }
+
+        _ = try await orderingService.enhanceDictationFromMainActor(
+            "ordering check",
+            runtime: runtime,
+            context: context,
+            streamHandler: nil
+        )
+        XCTAssertTrue(
+            providerRanOffMainThread.isSet,
+            "enhanceDictationFromMainActor must run the provider off the main thread"
+        )
+        XCTAssertTrue(
+            providerEnteredWhileMainBlocked.isSet && !mainBlockerTimedOut.isSet,
+            "enhanceDictationFromMainActor must enter the provider while queued MainActor work is still blocked"
+        )
+
+        // Informational benchmark comparing the legacy nonisolated path vs the MainActor fast path.
         @MainActor
         func measureProviderEntryDelayMs(useMainActorFastPath: Bool) async throws -> Double {
             final class TimestampBox: @unchecked Sendable {
@@ -398,7 +459,6 @@ final class PrivateAIDictationTokenBudgetTests: XCTestCase {
                 }
             ))
             let startedAt = ProcessInfo.processInfo.systemUptime
-            // Queue a 25 ms main-thread block simulating a SwiftUI redraw triggered before AI starts.
             DispatchQueue.main.async {
                 Thread.sleep(forTimeInterval: 0.025)
             }
@@ -429,12 +489,6 @@ final class PrivateAIDictationTokenBudgetTests: XCTestCase {
             newDelayMs,
             oldDelayMs - newDelayMs
         ))
-        XCTAssertGreaterThanOrEqual(oldDelayMs, 20.0, "Old path should stall behind queued MainActor frame")
-        XCTAssertLessThan(
-            newDelayMs,
-            10.0,
-            "enhanceDictationFromMainActor (\(String(format: "%.1f", newDelayMs))ms) must enter background provider immediately without waiting behind MainActor frame (old=\(String(format: "%.1f", oldDelayMs))ms)"
-        )
     }
 
     private func assertRejectedBeforeProvider(_ transcript: String, failureMessage: String) async {
