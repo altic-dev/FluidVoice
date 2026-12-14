@@ -1010,6 +1010,24 @@ final class DirectAudioReliabilityTests: XCTestCase {
         XCTAssertTrue(cancel.contains("self.stopSpokenSendVoiceActivityMonitoring()"))
     }
 
+    func testPasteLastDiscardReservesLifecycleBeforeAwaitingCaptureTeardown() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/Fluid/ContentView.swift"), encoding: .utf8)
+        let paste = try XCTUnwrap(source.components(separatedBy: "private func pasteLastDictationFromHistory(trigger:").last?
+            .components(separatedBy: "private func retryTextDelivery(").first)
+        let reserve = try XCTUnwrap(paste.range(of: "self.processingDictationLifecycleID = discardLifecycleID"))
+        let clearMode = try XCTUnwrap(paste.range(of: "self.clearActiveRecordingMode()"))
+        let cancelSpokenSend = try XCTUnwrap(paste.range(of: "self.spokenSendAutoStopTask?.cancel()"))
+        let resetTracking = try XCTUnwrap(paste.range(of: "resetModifierOnlyShortcutTracking(reason: .cancel)"))
+        let discard = try XCTUnwrap(paste.range(of: "await self.asr.stopWithoutTranscription()"))
+        let release = try XCTUnwrap(paste.range(of: "if self.processingDictationLifecycleID == discardLifecycleID"))
+        XCTAssertLessThan(reserve.lowerBound, discard.lowerBound, "Reserve the discard lifecycle before awaiting capture teardown")
+        XCTAssertLessThan(clearMode.lowerBound, discard.lowerBound, "Clear the recording mode before awaiting capture teardown")
+        XCTAssertLessThan(cancelSpokenSend.lowerBound, discard.lowerBound, "Cancel spoken-send auto-stop before awaiting capture teardown")
+        XCTAssertLessThan(resetTracking.lowerBound, discard.lowerBound, "Cancel shortcut tracking before awaiting capture teardown")
+        XCTAssertLessThan(discard.lowerBound, release.lowerBound, "Release the reserved lifecycle only after the discard finishes")
+    }
+
     func testEscapeCancelsVoiceEditAndCommandWithoutAddingThemToDictationHistory() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let source = try String(contentsOf: root.appendingPathComponent("Sources/Fluid/ContentView.swift"), encoding: .utf8)

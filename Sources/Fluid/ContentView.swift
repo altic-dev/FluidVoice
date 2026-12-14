@@ -4354,9 +4354,17 @@ struct ContentView: View {
             case .insert:
                 break
             case .stopRecordingThenInsert:
+                // Reserve the stop lifecycle and run the Escape cleanup before awaiting
+                // capture teardown. A hold-to-talk key-up, spoken-send countdown, or tap
+                // landing during the await must not enter stopAndProcessTranscription:
+                // its stop would own this lifecycle, return empty against the discard's
+                // buffer handoff gate, and still hold the lifecycle while hiding the
+                // overlay, so the guard below would drop the requested paste after the
+                // recording was already discarded.
+                let discardLifecycleID = self.overlayLifecycleID
+                self.processingDictationLifecycleID = discardLifecycleID
                 // Same cleanup as discarding a recording with Escape.
                 DebugLogger.shared.info("Actions: stopping active recording before paste", source: "ContentView")
-                await self.asr.stopWithoutTranscription()
                 if self.activeRecordingMode == .edit || self.isRecordingForRewrite {
                     self.rewriteModeService.clearState()
                 }
@@ -4368,6 +4376,10 @@ struct ContentView: View {
                 self.stopSpokenSendVoiceActivityMonitoring()
                 self.spokenSendCountdownStartedAt = nil
                 self.hotkeyManager?.resetModifierOnlyShortcutTracking(reason: .cancel)
+                await self.asr.stopWithoutTranscription()
+                if self.processingDictationLifecycleID == discardLifecycleID {
+                    self.processingDictationLifecycleID = nil
+                }
             case .skip:
                 DebugLogger.shared.info("Actions: Paste skipped - recording active or being processed", source: "ContentView")
                 return
