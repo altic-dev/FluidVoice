@@ -1084,13 +1084,26 @@ struct SettingsView: View {
         if !packages.isEmpty { self.shortcutsRowDivider }
         if self.isRecording(addTarget) {
             VStack(alignment: .leading, spacing: 6) {
-                ShortcutKeyField(
-                    shortcut: nil,
-                    title: "New dictation",
-                    isRecording: true,
-                    isLocked: false,
-                    onToggleRecording: { self.toggleRecording(addTarget) }
-                )
+                HStack(spacing: 14) {
+                    // The new row exists only while it listens, so a click on its field must not
+                    // stop listening: that removed the row and sent people back to Add shortcut.
+                    ShortcutKeyField(
+                        shortcut: nil,
+                        title: "New dictation",
+                        isRecording: true,
+                        isLocked: false,
+                        clickStopsRecording: false,
+                        onToggleRecording: {}
+                    )
+                    Text("Press the keys or mouse button to use")
+                        .fluidText(.body)
+                        .foregroundStyle(self.theme.look.secondaryText)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Button("Cancel") { self.toggleRecording(addTarget) }
+                        .fluidButton(.compact, size: .compact)
+                        .help("Stop without adding a shortcut (Esc)")
+                }
                 self.shortcutRecordingWarning(isRecording: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

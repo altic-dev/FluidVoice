@@ -12,6 +12,8 @@ struct ShortcutKeyField: View {
     let title: String
     let isRecording: Bool
     let isLocked: Bool
+    /// False for a field that exists only while it listens: clicking it keeps listening.
+    var clickStopsRecording = true
     let onToggleRecording: () -> Void
     var onClear: (() -> Void)?
 
@@ -25,7 +27,10 @@ struct ShortcutKeyField: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        Button(action: self.onToggleRecording) {
+        Button {
+            guard !self.isRecording || self.clickStopsRecording else { return }
+            self.onToggleRecording()
+        } label: {
             HStack(spacing: 3) {
                 if self.isRecording {
                     Text("Press keys…")
@@ -74,7 +79,7 @@ struct ShortcutKeyField: View {
         }
         .onHover { self.isHovered = $0 }
         .animation(self.reduceMotion ? nil : .easeOut(duration: 0.12), value: self.isHovered)
-        .help(self.isRecording ? "Press the new shortcut, or click to stop" : "Click to change")
+        .help(self.isRecording ? (self.clickStopsRecording ? "Press the new shortcut, or click to stop" : "Press the new shortcut") : "Click to change")
         .accessibilityLabel(self.isRecording ? "Recording \(self.title) shortcut" : "\(self.title) shortcut")
         .accessibilityValue(self.shortcut?.displayString ?? "Not set")
         .accessibilityHint(self.isRecording ? "Press the new shortcut" : "Press to record a new shortcut")
