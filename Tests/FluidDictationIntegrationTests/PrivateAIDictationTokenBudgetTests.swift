@@ -706,3 +706,26 @@ final class PrivateAIRuntimeDrainTests: XCTestCase {
     }
 }
 #endif
+
+final class PrivateAIRepetitionGuardTests: XCTestCase {
+    func testRejectsLoopedPhraseInOutput() {
+        let output = "Cleaned start. " + String(repeating: "TL;DR, ", count: 167)
+        XCTAssertThrowsError(try PrivateAIIntegrationService.rejectRepetitionLoop(input: "some long dictation here", output: output)) { error in
+            guard case AIProcessingError.degenerateAIOutput = error else { return XCTFail("Unexpected error: \(error)") }
+        }
+    }
+
+    func testRejectsLoopedMultiWordPhrase() {
+        let output = String(repeating: "and then we ", count: 12)
+        XCTAssertThrowsError(try PrivateAIIntegrationService.rejectRepetitionLoop(input: "x", output: output))
+    }
+
+    func testAcceptsNormalCleanupAndShortRepeats() throws {
+        try PrivateAIIntegrationService.rejectRepetitionLoop(input: "no no no it is fine", output: "No, no, no, it is fine.")
+    }
+
+    func testAcceptsRunThatTheInputAlsoHas() throws {
+        let spoken = String(repeating: "ha ", count: 12)
+        try PrivateAIIntegrationService.rejectRepetitionLoop(input: spoken, output: spoken)
+    }
+}

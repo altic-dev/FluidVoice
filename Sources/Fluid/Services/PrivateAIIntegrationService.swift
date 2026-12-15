@@ -465,7 +465,7 @@ actor PrivateAIIntegrationService {
         context: AppContext
     ) async throws -> EnhancementResult {
         let budget = try Self.validatedDictationBudget(inputText, contextTokenLimit: runtime.contextTokenLimit)
-        return try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
+        let result = try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
             try await Self.modelActivity {
                 try await self.dictationProvider.enhanceDictation(
                     inputText,
@@ -475,6 +475,8 @@ actor PrivateAIIntegrationService {
                 )
             }
         }
+        try Self.rejectRepetitionLoop(input: inputText, output: result.outputText)
+        return result
     }
 
     nonisolated func enhanceDictation(
@@ -484,7 +486,7 @@ actor PrivateAIIntegrationService {
         streamHandler: PrivateAIStreamHandler?
     ) async throws -> EnhancementResult {
         let budget = try Self.validatedDictationBudget(inputText, contextTokenLimit: runtime.contextTokenLimit)
-        return try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
+        let result = try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
             try await Self.modelActivity {
                 try await self.dictationProvider.enhanceDictation(
                     inputText,
@@ -495,6 +497,8 @@ actor PrivateAIIntegrationService {
                 )
             }
         }
+        try Self.rejectRepetitionLoop(input: inputText, output: result.outputText)
+        return result
     }
 
     /// Main-actor entry point that acquires `MeetingModelResidencyCoordinator` admission
@@ -532,7 +536,7 @@ actor PrivateAIIntegrationService {
         maxOutputTokens: Int,
         streamHandler: PrivateAIStreamHandler?
     ) async throws -> EnhancementResult {
-        try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
+        let result = try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
             try await self.idleUnloader.tracking {
                 try await provider.enhanceDictation(
                     inputText,
@@ -543,6 +547,32 @@ actor PrivateAIIntegrationService {
                 )
             }
         }
+        try Self.rejectRepetitionLoop(input: inputText, output: result.outputText)
+        return result
+    }
+
+    static let repetitionLoopMinimumRuns = 10
+
+    /// The model can loop on one phrase until it hits the output cap, and the rest of the dictation is lost.
+    /// Throwing makes the caller type the raw transcript. A run that the input also has is legitimate speech.
+    nonisolated static func rejectRepetitionLoop(input: String, output: String) throws {
+        let limit = Self.repetitionLoopMinimumRuns
+        guard Self.longestRepeatedRun(in: output) >= limit, Self.longestRepeatedRun(in: input) < limit else { return }
+        throw AIProcessingError.degenerateAIOutput
+    }
+
+    /// The most times one phrase of 1 to 4 words repeats back to back.
+    nonisolated static func longestRepeatedRun(in text: String) -> Int {
+        let words = text.split { $0.isWhitespace }.map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters) }
+        var longest = 1
+        for size in 1 ... 4 where words.count > size {
+            var streak = 0
+            for index in size ..< words.count {
+                streak = words[index] == words[index - size] ? streak + 1 : 0
+                longest = max(longest, streak / size + 1)
+            }
+        }
+        return longest
     }
 
     private nonisolated static func validatedDictationBudget(
