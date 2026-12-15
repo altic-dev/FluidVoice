@@ -1,9 +1,33 @@
+import CoreML
 @testable import FluidVoice_Debug
 import Foundation
 import XCTest
 
+#if arch(arm64)
+import FluidAudio
+#endif
+
 @MainActor
 final class CohereV2SpeechModelTests: XCTestCase {
+    #if arch(arm64)
+    func testCoreMLDecoderWorkaroundIsLimitedToStandardCohereOnMacOS2721() throws {
+        let version = OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 1)
+        let standard = CohereV2SpeechModelCatalog.standard
+        let units = try XCTUnwrap(standard.coreMLComputeUnits(on: version))
+        XCTAssertEqual(units.decoder, .cpuOnly)
+        XCTAssertEqual(units.encoder, .cpuAndGPU)
+        XCTAssertEqual(units.timingHeads, .cpuAndGPU)
+
+        XCTAssertNil(CohereV2SpeechModelCatalog.nano.coreMLComputeUnits(on: version))
+        let metal = try XCTUnwrap(standard.metal)
+        XCTAssertNil(metal.coreMLComputeUnits(on: version))
+        XCTAssertNil(standard.coreMLComputeUnits(on: .init(majorVersion: 27, minorVersion: 2, patchVersion: 0)))
+        XCTAssertNil(standard.coreMLComputeUnits(on: .init(majorVersion: 27, minorVersion: 2, patchVersion: 2)))
+        XCTAssertNil(standard.coreMLComputeUnits(on: .init(majorVersion: 27, minorVersion: 3, patchVersion: 1)))
+        XCTAssertNil(standard.coreMLComputeUnits(on: .init(majorVersion: 26, minorVersion: 2, patchVersion: 1)))
+    }
+    #endif
+
     func testPublicArchivesMatchTheirVariantAndFitTheDownloader() throws {
         for model in CohereV2SpeechModelCatalog.descriptors {
             let url = try XCTUnwrap(model.archiveURL)
