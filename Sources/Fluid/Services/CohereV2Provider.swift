@@ -1,6 +1,7 @@
 import Foundation
 
 #if arch(arm64)
+import CoreML
 import FluidAudio
 
 extension CohereV2SpeechModelCatalog {
