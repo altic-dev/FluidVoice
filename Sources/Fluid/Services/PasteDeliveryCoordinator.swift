@@ -930,7 +930,9 @@ final class PasteDeliveryCoordinator {
               lease.generation == generation, lease.readAt == nil
         else { return }
         self.lease?.readAt = readAt
-        self.readReceiptCount &+= 1
+        // A clipboard manager can read the promise as soon as it is written; only a read
+        // after Cmd+V was posted is evidence for Spoken Send.
+        if readAt >= lease.commandPostedAt { self.readReceiptCount &+= 1 }
         self.lease?.settlementTask?.cancel()
         DebugLogger.$pipelineID.withValue(lease.pipelineID) {
             DebugLogger.shared.info(

@@ -40,7 +40,9 @@ enum PasteReadReceiptReproductionTests {
         await self.testRecoveryTimeoutEvidence()
         FileHandle.standardOutput.write(Data("RUN: testSpokenSendWaitsForReadReceipt\n".utf8))
         await self.testSpokenSendWaitsForReadReceipt()
-        print("PASS: 14 paste receipt cases; no real keys or system clipboard used")
+        FileHandle.standardOutput.write(Data("RUN: testReadBeforePasteCommandIsNotSpokenSendEvidence\n".utf8))
+        await self.testReadBeforePasteCommandIsNotSpokenSendEvidence()
+        print("PASS: 15 paste receipt cases; no real keys or system clipboard used")
     }
 
     static func testRecoveryTimeoutEvidence() async {
@@ -303,6 +305,23 @@ enum PasteReadReceiptReproductionTests {
         print("PASS: spoken send waits for the current paste's read receipt")
     }
 
+    static func testReadBeforePasteCommandIsNotSpokenSendEvidence() async {
+        let board = self.board()
+        defer { board.releaseGlobally() }
+        let manager = SystemPasteboardManager(pasteboard: board)
+        self.expect(manager.writeIntentionalText("original"))
+        // A clipboard manager reads the promise before Cmd+V reaches the target.
+        let poster = ReadingBeforeCommandPoster(board: board)
+        let coordinator = PasteDeliveryCoordinator(pasteboard: manager, commandPoster: poster, readTimeoutNanoseconds: .max)
+        let baseline = coordinator.readReceiptCount
+        _ = await coordinator.deliver("early reader", preserveTranscriptOnClipboard: false)
+        self.expect(poster.readText == "early reader")
+        let counted = await coordinator.waitForReadReceipt(after: baseline, timeout: 0.15)
+        self.expect(!counted, "A read before the paste command must not count as the target reading it")
+        coordinator.runPendingSettlementForTesting()
+        print("PASS: a clipboard read before Cmd+V is not Spoken Send evidence")
+    }
+
     static func testReadReceiptKeepsItsOriginalPipeline() async {
         let board = self.board()
         defer { board.releaseGlobally() }
@@ -349,6 +368,18 @@ private final class ReceiptObservingPasteboard: PasteboardManaging {
     func observeTemporaryTextRead(sessionID: String, onRead: @escaping @MainActor @Sendable (TimeInterval) -> Void) -> Bool {
         self.handlers.append(onRead)
         return self.base.observeTemporaryTextRead(sessionID: sessionID, onRead: onRead)
+    }
+}
+
+@MainActor
+private final class ReadingBeforeCommandPoster: PasteCommandPosting {
+    nonisolated deinit {}
+    let board: NSPasteboard
+    var readText: String?
+    init(board: NSPasteboard) { self.board = board }
+    func postGlobalPasteCommand() async -> Bool {
+        self.readText = self.board.string(forType: .string)
+        return true
     }
 }
 

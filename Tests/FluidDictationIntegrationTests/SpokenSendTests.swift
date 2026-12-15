@@ -537,6 +537,35 @@ final class SpokenSendTests: XCTestCase {
         XCTAssertNil(bundle(recording: nil))
         XCTAssertNil(bundle(recording: ""))
         XCTAssertNil(bundle(recording: "com.FluidApp.app", frontmost: "com.FluidApp.app"), "Never for FluidVoice itself")
+        XCTAssertNil(bundle(recording: "com.microsoft.VSCode", frontmost: "com.microsoft.VSCode"), "Editors with terminals are excluded")
+    }
+
+    func testPasteReceiptSendExcludesTerminalsAndEditors() {
+        for id in [
+            "com.apple.Terminal", "com.googlecode.iterm2", "co.zeit.hyper", "com.microsoft.VSCode",
+            "com.microsoft.VSCodeInsiders", "com.vscodium", "com.todesktop.230313mzl4w4u92",
+            "com.exafunction.windsurf", "dev.zed.Zed", "com.jetbrains.intellij", "com.apple.dt.Xcode",
+            "com.example.SomeTerminalApp",
+        ] {
+            XCTAssertTrue(TypingService.isPasteReceiptSendExcludedApp(id), id)
+        }
+        for id in ["com.hnc.Discord", "com.tinyspeck.slackmacgap", "net.whatsapp.WhatsApp", "com.microsoft.teams2"] {
+            XCTAssertFalse(TypingService.isPasteReceiptSendExcludedApp(id), id)
+        }
+    }
+
+    func testPasteReceiptSendRequiresNoUserInputSinceRecordingStarted() {
+        func allowed(keys: [TimeInterval] = [], clicks: [TimeInterval] = [], stop: TimeInterval? = 20) -> Bool {
+            TypingService.userInputAllowsPasteReceiptSend(keyDownTimes: keys, mouseDownTimes: clicks, stopRequestedAt: stop)
+        }
+        XCTAssertTrue(allowed(), "Nothing since recording started")
+        XCTAssertFalse(allowed(clicks: [12]), "A click may have moved focus to another chat or field")
+        XCTAssertFalse(allowed(keys: [12]), "A key press may have moved focus")
+        XCTAssertTrue(allowed(keys: [19.95]), "The stop hotkey is ignored")
+        XCTAssertFalse(allowed(keys: [12, 19.95]), "A later stop hotkey must not hide an earlier key press")
+        XCTAssertFalse(allowed(keys: [19.5]), "Only the stop hotkey instant is ignored")
+        XCTAssertFalse(allowed(keys: [20.5]), "A key press after stop counts")
+        XCTAssertFalse(allowed(keys: [19.95], stop: nil), "Without a stop hotkey no key press is ignored")
     }
 
     func testPostInsertionActionRequiresExactNonSecureFocus() {
