@@ -896,6 +896,8 @@ final class TypingService {
         tracksDictionaryCorrections: Bool = false,
         preserveTranscriptOnClipboard: Bool = false,
         verifiesLanding: Bool = true,
+        forcesClipboard: Bool = false,
+        onClipboardGenerationPosted: ((UInt64) -> Void)? = nil,
         onBeforeDispatch: (@MainActor () -> Void)? = nil,
         isOutputValid: @escaping @MainActor () -> Bool = { true }
     ) async -> TextDeliveryResult {
@@ -968,7 +970,7 @@ final class TypingService {
             return result
         }
 
-        let usesClipboard = mode == .reliablePaste ||
+        let usesClipboard = forcesClipboard || mode == .reliablePaste ||
             self.ghosttyTargetPID(preferredTargetPID: preferredTargetPID) != nil
         let shouldCaptureVerificationBaseline = verifiesLanding && SettingsStore.shared.showPasteCheckAlerts
         let baselineStrategy = PasteVerifier.deliveryCaptureStrategy(
@@ -1024,7 +1026,8 @@ final class TypingService {
                     }
                 },
                 onCommandPosted: { dispatchedAt = $0 },
-                onReadTimeout: { evidence.clipboardTimedOut() }
+                onReadTimeout: { evidence.clipboardTimedOut() },
+                onGenerationPosted: onClipboardGenerationPosted
             )
         } else if await self.insertTextDirectlyOffMain(text, preferredTargetPID: preferredTargetPID, isOutputValid: isOutputValid) {
             deliveryPath = .direct
@@ -1054,7 +1057,8 @@ final class TypingService {
                     }
                 },
                 onCommandPosted: { dispatchedAt = $0 },
-                onReadTimeout: { evidence.clipboardTimedOut() }
+                onReadTimeout: { evidence.clipboardTimedOut() },
+                onGenerationPosted: onClipboardGenerationPosted
             )
         }
 
@@ -1136,7 +1140,10 @@ final class TypingService {
                 }
             }
 
-            let readReceiptBaseline = PasteDeliveryCoordinator.shared.readReceiptCount
+            // The paste-receipt send needs a clipboard delivery whose own read it can wait for.
+            var usesPasteReceipt = false
+            if postInsertionKey != nil, case .pasteReceipt = focusPolicy { usesPasteReceipt = !sendSuppressedBeforeInsertion }
+            var postedClipboardGeneration: UInt64?
             var outcome: DeliveryOutcome = .actionSuppressed
             if hasTextToInsert {
                 let result = await self.typeOutputPlanInstantly(
@@ -1148,6 +1155,8 @@ final class TypingService {
                     preserveTranscriptOnClipboard: preserveTranscriptOnClipboard,
                     // A send key empties the field right after the paste, so the read-back would report a false miss.
                     verifiesLanding: postInsertionKey == nil,
+                    forcesClipboard: usesPasteReceipt,
+                    onClipboardGenerationPosted: { postedClipboardGeneration = $0 },
                     isOutputValid: isOutputValid
                 )
                 guard result.wasDispatched else {
@@ -1177,7 +1186,7 @@ final class TypingService {
                 let dispatched = await self.dispatchPostInsertionActionAfterPasteReceipt(
                     postInsertionKey,
                     anchor: anchor,
-                    readReceiptBaseline: readReceiptBaseline,
+                    clipboardGeneration: postedClipboardGeneration,
                     beforePostInsertionAction: beforePostInsertionAction,
                     isOutputValid: isOutputValid
                 )
@@ -1222,7 +1231,7 @@ final class TypingService {
     private func dispatchPostInsertionActionAfterPasteReceipt(
         _ key: SettingsStore.SpokenSendKey,
         anchor: PasteReceiptAnchor,
-        readReceiptBaseline: UInt64,
+        clipboardGeneration: UInt64?,
         beforePostInsertionAction: (@MainActor () async -> Void)?,
         isOutputValid: @escaping @MainActor () -> Bool
     ) async -> Bool {
@@ -1231,8 +1240,9 @@ final class TypingService {
             DebugLogger.shared.info("SPOKEN_SEND paste_receipt suppressed reason=\(reason) app=\(bundleIdentifier)", source: "TypingService")
             return false
         }
+        guard let clipboardGeneration else { return suppress("no_clipboard_delivery") }
         guard await PasteDeliveryCoordinator.shared.waitForReadReceipt(
-            after: readReceiptBaseline,
+            generation: clipboardGeneration,
             timeout: Self.pasteReceiptSendTimeout
         ) else { return suppress("no_read_receipt") }
         guard await Self.preparePostInsertionAction(wait: beforePostInsertionAction, isOutputValid: isOutputValid) else {
