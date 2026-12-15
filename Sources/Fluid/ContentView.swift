@@ -4868,6 +4868,7 @@ struct ContentView: View {
             DebugLogger.shared.debug("ContentView: start ignored because capture is already active", source: "ContentView")
             return nil
         }
+        IdleModelUnloader.shared.cancel()
         self.activeDictationAutoSend = autoSend
         NotchContentState.shared.isAutoSendArmed = autoSend
         self.advanceOverlayLifecycle()
@@ -4956,6 +4957,7 @@ struct ContentView: View {
         self.cancelDictationContextCapture()
         self.clearActiveRecordingMode()
         self.menuBarManager.hideRecordingOverlayImmediately(reason: "capture_start_cancelled")
+        IdleModelUnloader.shared.recordActivity()
     }
 
     private func presentExclusiveActivityBlockIfNeeded() -> Bool {
@@ -5122,6 +5124,7 @@ struct ContentView: View {
         self.menuBarManager.setOverlayMode(.command)
 
         guard !self.asr.isRunningOrStarting else { return }
+        IdleModelUnloader.shared.cancel()
 
         self.advanceOverlayLifecycle()
 
@@ -5155,16 +5158,21 @@ struct ContentView: View {
 
     private func beginRewriteRecording() async {
         guard self.canBeginDictationRecording() else { return }
+        IdleModelUnloader.shared.cancel()
 
         let editProviderID = SettingsStore.shared.effectiveRewriteModeProviderID
         let editRoute = await Task.detached(priority: .userInitiated) {
             EditModeRoute.current(providerID: editProviderID)
         }.value
         // The check above left the main thread, so what it allowed may have changed.
-        guard self.canBeginDictationRecording() else { return }
+        guard self.canBeginDictationRecording() else {
+            if !self.asr.isRunningOrStarting { IdleModelUnloader.shared.recordActivity() }
+            return
+        }
         if let message = editRoute.failureMessage {
             // A dictation in progress keeps going; only a fresh press has an overlay to use.
             if !self.canSwitchActiveDictationCaptureMode { self.showEditModeFailure(message) }
+            if !self.asr.isRunningOrStarting { IdleModelUnloader.shared.recordActivity() }
             return
         }
         if case .local = editRoute {
@@ -5678,6 +5686,7 @@ extension ContentView {
             self.appBench("asr_start_skipped reason=already_running_or_starting")
             return nil
         }
+        IdleModelUnloader.shared.cancel()
         let isOnboardingTryout = self.isOnboardingVoicePlaygroundStepActive && mode == .dictate
         if isOnboardingTryout {
             AnalyticsService.shared.recordOnboardingTryoutAttemptStarted(startMethod: startMethod)

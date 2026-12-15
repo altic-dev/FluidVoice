@@ -43,9 +43,18 @@ final class IdleModelUnloader {
     private func fire() async {
         let asr = AppServices.shared.asr
         let overlay = NotchContentState.shared
-        if asr.isRunningOrStarting || overlay.isProcessing || overlay.isCommandProcessing {
+        guard asr.isAsrReady else {
+            self.countdown?.cancel()
+            self.countdown = nil
+            return
+        }
+        if !asr.canUnloadForIdle || overlay.isProcessing || overlay.isCommandProcessing {
             DebugLogger.shared.debug("Idle unload deferred: session active", source: "IdleModelUnloader")
-            self.schedule(after: .seconds(60))
+            if SettingsStore.shared.modelIdleUnloadMinutes > 0 {
+                self.schedule(after: .seconds(60))
+            } else {
+                self.cancel()
+            }
             return
         }
         DebugLogger.shared.info("Idle unload: releasing speech model", source: "IdleModelUnloader")
