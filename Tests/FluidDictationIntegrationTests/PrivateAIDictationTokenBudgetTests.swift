@@ -776,6 +776,18 @@ final class PrivateAIRepetitionGuardTests: XCTestCase {
         try PrivateAIIntegrationService.rejectRepetitionLoop(input: "no no no it is fine", output: "No, no, no, it is fine.")
     }
 
+    func testRejectsLoopOnAPhraseTheInputDoesNotRepeat() {
+        let input = String(repeating: "ha ", count: 12) + "please send the update"
+        let output = String(repeating: "TL;DR, ", count: 167)
+        XCTAssertThrowsError(try PrivateAIIntegrationService.rejectRepetitionLoop(input: input, output: output))
+    }
+
+    func testAcceptsMultiWordRunThatTheInputAlsoHasInAnotherRotation() throws {
+        let input = "so " + String(repeating: "and then we ", count: 11)
+        let output = "So, " + String(repeating: "then we and ", count: 11)
+        try PrivateAIIntegrationService.rejectRepetitionLoop(input: input, output: output)
+    }
+
     func testAcceptsRunThatTheInputAlsoHas() throws {
         let spoken = String(repeating: "ha ", count: 12)
         try PrivateAIIntegrationService.rejectRepetitionLoop(input: spoken, output: spoken)

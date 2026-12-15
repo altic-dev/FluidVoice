@@ -557,22 +557,53 @@ actor PrivateAIIntegrationService {
     /// Throwing makes the caller type the raw transcript. A run that the input also has is legitimate speech.
     nonisolated static func rejectRepetitionLoop(input: String, output: String) throws {
         let limit = Self.repetitionLoopMinimumRuns
-        guard Self.longestRepeatedRun(in: output) >= limit, Self.longestRepeatedRun(in: input) < limit else { return }
+        guard let loop = Self.longestRepeatedPhrase(in: output), loop.runs >= limit, Self.longestRun(of: loop.phrase, in: input) < limit else { return }
         throw AIProcessingError.degenerateAIOutput
     }
 
-    /// The most times one phrase of 1 to 4 words repeats back to back.
-    nonisolated static func longestRepeatedRun(in text: String) -> Int {
-        let words = text.split { $0.isWhitespace }.map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters) }
-        var longest = 1
+    /// The phrase of 1 to 4 words that repeats back to back the most times, and how many times it repeats.
+    nonisolated static func longestRepeatedPhrase(in text: String) -> (phrase: [String], runs: Int)? {
+        let words = Self.loopWords(in: text)
+        var best: (phrase: [String], runs: Int)?
         for size in 1...4 where words.count > size {
             var streak = 0
             for index in size..<words.count {
                 streak = words[index] == words[index - size] ? streak + 1 : 0
-                longest = max(longest, streak / size + 1)
+                let runs = streak / size + 1
+                if runs > (best?.runs ?? 1) {
+                    best = (Array(words[(index - size + 1)...index]), runs)
+                }
+            }
+        }
+        return best
+    }
+
+    /// The most times `phrase`, in any rotation, repeats back to back in `text`.
+    nonisolated static func longestRun(of phrase: [String], in text: String) -> Int {
+        let words = Self.loopWords(in: text)
+        let size = phrase.count
+        guard size > 0, words.count >= size else { return 0 }
+        var longest = 0
+        for shift in 0..<size {
+            let rotation = Array(phrase[shift...] + phrase[..<shift])
+            var runs = 0
+            var index = 0
+            while index + size <= words.count {
+                if Array(words[index..<index + size]) == rotation {
+                    runs += 1
+                    longest = max(longest, runs)
+                    index += size
+                } else {
+                    runs = 0
+                    index += 1
+                }
             }
         }
         return longest
+    }
+
+    private nonisolated static func loopWords(in text: String) -> [String] {
+        text.split { $0.isWhitespace }.map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters) }
     }
 
     private nonisolated static func validatedDictationBudget(
