@@ -42,7 +42,9 @@ enum PasteReadReceiptReproductionTests {
         await self.testSpokenSendWaitsForReadReceipt()
         FileHandle.standardOutput.write(Data("RUN: testReadBeforePasteCommandIsNotSpokenSendEvidence\n".utf8))
         await self.testReadBeforePasteCommandIsNotSpokenSendEvidence()
-        print("PASS: 15 paste receipt cases; no real keys or system clipboard used")
+        FileHandle.standardOutput.write(Data("RUN: testReadDuringPasteCommandCountsForSpokenSend\n".utf8))
+        await self.testReadDuringPasteCommandCountsForSpokenSend()
+        print("PASS: 16 paste receipt cases; no real keys or system clipboard used")
     }
 
     static func testRecoveryTimeoutEvidence() async {
@@ -308,18 +310,34 @@ enum PasteReadReceiptReproductionTests {
     static func testReadBeforePasteCommandIsNotSpokenSendEvidence() async {
         let board = self.board()
         defer { board.releaseGlobally() }
-        let manager = SystemPasteboardManager(pasteboard: board)
-        self.expect(manager.writeIntentionalText("original"))
-        // A clipboard manager reads the promise before Cmd+V reaches the target.
-        let poster = ReadingBeforeCommandPoster(board: board)
-        let coordinator = PasteDeliveryCoordinator(pasteboard: manager, commandPoster: poster, readTimeoutNanoseconds: .max)
+        // A clipboard manager reads the promise as soon as it is written, before Cmd+V is posted.
+        let manager = ReadingOnWritePasteboard(board: board)
+        self.expect(manager.base.writeIntentionalText("original"))
+        let coordinator = PasteDeliveryCoordinator(pasteboard: manager, commandPoster: ReceiptTestPoster(), readTimeoutNanoseconds: .max)
         let baseline = coordinator.readReceiptCount
         _ = await coordinator.deliver("early reader", preserveTranscriptOnClipboard: false)
-        self.expect(poster.readText == "early reader")
+        self.expect(manager.readText == "early reader")
         let counted = await coordinator.waitForReadReceipt(after: baseline, timeout: 0.15)
         self.expect(!counted, "A read before the paste command must not count as the target reading it")
         coordinator.runPendingSettlementForTesting()
         print("PASS: a clipboard read before Cmd+V is not Spoken Send evidence")
+    }
+
+    static func testReadDuringPasteCommandCountsForSpokenSend() async {
+        let board = self.board()
+        defer { board.releaseGlobally() }
+        let manager = SystemPasteboardManager(pasteboard: board)
+        self.expect(manager.writeIntentionalText("original"))
+        // The target reads as soon as Cmd+V is posted, before postGlobalPasteCommand returns.
+        let poster = ReadingAfterPostPoster(board: board)
+        let coordinator = PasteDeliveryCoordinator(pasteboard: manager, commandPoster: poster, readTimeoutNanoseconds: .max)
+        let baseline = coordinator.readReceiptCount
+        _ = await coordinator.deliver("fast reader", preserveTranscriptOnClipboard: false)
+        self.expect(poster.readText == "fast reader")
+        let counted = await coordinator.waitForReadReceipt(after: baseline, timeout: 1)
+        self.expect(counted, "A read while the paste command is being posted must count")
+        coordinator.runPendingSettlementForTesting()
+        print("PASS: a read during the paste command counts as Spoken Send evidence")
     }
 
     static func testReadReceiptKeepsItsOriginalPipeline() async {
@@ -371,14 +389,49 @@ private final class ReceiptObservingPasteboard: PasteboardManaging {
     }
 }
 
+/// Simulates a clipboard manager that snapshots the clipboard right after each write.
 @MainActor
-private final class ReadingBeforeCommandPoster: PasteCommandPosting {
+private final class ReadingOnWritePasteboard: PasteboardManaging {
+    nonisolated deinit {}
+    let base: SystemPasteboardManager
+    let board: NSPasteboard
+    var readText: String?
+    init(board: NSPasteboard) {
+        self.board = board
+        self.base = SystemPasteboardManager(pasteboard: board)
+    }
+
+    var changeCount: Int { self.base.changeCount }
+    func captureSnapshot() -> PasteboardSnapshot? { self.base.captureSnapshot() }
+    func writeTemporaryText(_ text: String, sessionID: String) -> Bool {
+        let written = self.base.writeTemporaryText(text, sessionID: sessionID)
+        self.readText = self.board.string(forType: .string)
+        return written
+    }
+
+    func writeIntentionalText(_ text: String) -> Bool { self.base.writeIntentionalText(text) }
+    func isOwned(sessionID: String, expectedText: String) -> Bool { self.base.isOwned(sessionID: sessionID, expectedText: expectedText) }
+    func restore(_ snapshot: PasteboardSnapshot) -> Bool { self.base.restore(snapshot) }
+    func restoreTemporarySnapshot(_ snapshot: PasteboardSnapshot, sessionID: String, expectedText: String) -> Bool {
+        self.base.restoreTemporarySnapshot(snapshot, sessionID: sessionID, expectedText: expectedText)
+    }
+
+    func observeTemporaryTextRead(sessionID: String, onRead: @escaping @MainActor @Sendable (TimeInterval) -> Void) -> Bool {
+        self.base.observeTemporaryTextRead(sessionID: sessionID, onRead: onRead)
+    }
+}
+
+/// Simulates a target that reads right after the events are posted, before the poster returns.
+@MainActor
+private final class ReadingAfterPostPoster: PasteCommandPosting {
     nonisolated deinit {}
     let board: NSPasteboard
     var readText: String?
     init(board: NSPasteboard) { self.board = board }
     func postGlobalPasteCommand() async -> Bool {
+        try? await Task.sleep(nanoseconds: 1_000_000)
         self.readText = self.board.string(forType: .string)
+        try? await Task.sleep(nanoseconds: 5_000_000)
         return true
     }
 }

@@ -142,19 +142,19 @@ final class TypingService {
         return recordingBundleIdentifier
     }
 
-    /// True when the user did not click since recording started and pressed no key other than
-    /// the stop hotkey. `keyDownTimes` and `mouseDownTimes` hold every physical event seen since
-    /// recording started (FluidVoice's own synthesized events are excluded where they are
-    /// recorded). Times are `systemUptime` seconds.
+    /// True when the user pressed no key and clicked no button since recording started, other
+    /// than the stop shortcut (keyboard or mouse). `keyDownTimes` and `mouseDownTimes` hold every
+    /// physical event seen since recording started (FluidVoice's own synthesized events are
+    /// excluded where they are recorded). Times are `systemUptime` seconds.
     nonisolated static func userInputAllowsPasteReceiptSend(
         keyDownTimes: [TimeInterval],
         mouseDownTimes: [TimeInterval],
         stopRequestedAt: TimeInterval?
     ) -> Bool {
-        guard mouseDownTimes.isEmpty else { return false }
-        guard let stopRequestedAt else { return keyDownTimes.isEmpty }
-        let stopHotkey = (stopRequestedAt - 0.15)...(stopRequestedAt + 0.1)
-        return keyDownTimes.allSatisfy { stopHotkey.contains($0) }
+        let events = keyDownTimes + mouseDownTimes
+        guard let stopRequestedAt else { return events.isEmpty }
+        let stopShortcut = (stopRequestedAt - 0.15)...(stopRequestedAt + 0.1)
+        return events.allSatisfy { stopShortcut.contains($0) }
     }
 
     static func capturePasteReceiptAnchor(bundleIdentifier: String) -> PasteReceiptAnchor? {
@@ -1107,14 +1107,19 @@ final class TypingService {
                 return
             }
 
+            // The fallback only decides whether Return is sent; when it does not apply, the text
+            // is still inserted exactly as it was before this fallback existed.
+            var sendSuppressedBeforeInsertion = false
             if postInsertionKey != nil, case let .pasteReceipt(anchor) = focusPolicy {
-                let change = hasTextToInsert ? Self.pasteReceiptDestinationChange(anchor) : "no_text"
-                if let change {
+                guard hasTextToInsert else {
                     PasteReceiptInputMonitor.shared.stop()
-                    DebugLogger.shared.info("SPOKEN_SEND paste_receipt suppressed reason=\(change) app=\(anchor.bundleIdentifier)", source: "TypingService")
-                    await PasteDeliveryCoordinator.shared.copyBackup(plan.plainText, enabled: preserveTranscriptOnClipboard, isOutputValid: isOutputValid)
                     completion?(.actionSuppressed)
                     return
+                }
+                if let change = Self.pasteReceiptDestinationChange(anchor) {
+                    PasteReceiptInputMonitor.shared.stop()
+                    DebugLogger.shared.info("SPOKEN_SEND paste_receipt suppressed reason=\(change) app=\(anchor.bundleIdentifier)", source: "TypingService")
+                    sendSuppressedBeforeInsertion = true
                 }
             } else if postInsertionKey != nil {
                 guard let preferredTargetPID, let requiredFocusTarget,
@@ -1162,6 +1167,10 @@ final class TypingService {
                     )
                     self.bench("dictionary_tracking_scheduled afterDeliveryCallback=true")
                 }
+                return
+            }
+            if sendSuppressedBeforeInsertion {
+                completion?(.insertedActionSuppressed)
                 return
             }
             if case let .pasteReceipt(anchor) = focusPolicy {

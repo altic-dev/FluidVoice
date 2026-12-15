@@ -703,6 +703,8 @@ final class PasteDeliveryCoordinator {
         let shouldKeepTranscript: Bool
         let isOutputValid: @MainActor () -> Bool
         let commandPostedAt: TimeInterval
+        /// Sampled just before Cmd+V is posted; reads at or after it count for Spoken Send.
+        let commandPostStartedAt: TimeInterval
         let onReadTimeout: (() -> Void)?
         let pipelineID: String?
         var readAt: TimeInterval?
@@ -801,6 +803,7 @@ final class PasteDeliveryCoordinator {
             self.finishFailedDelivery(originalSnapshot, sessionID: sessionID, text: text, originalChangeCount: originalChangeCount, keepBackup: false)
             return .cancelled
         }
+        let commandPostStartedAt = ProcessInfo.processInfo.systemUptime
         let commandPosted = await self.commandPoster.postGlobalPasteCommand()
         let commandPostedAt = ProcessInfo.processInfo.systemUptime
         self.pasteboard.recordAudit("command_after", detail: "session=\(sessionID) success=\(commandPosted)")
@@ -824,6 +827,7 @@ final class PasteDeliveryCoordinator {
             shouldKeepTranscript: preserveTranscriptOnClipboard,
             isOutputValid: isOutputValid,
             commandPostedAt: commandPostedAt,
+            commandPostStartedAt: commandPostStartedAt,
             onReadTimeout: onReadTimeout,
             pipelineID: DebugLogger.pipelineID,
             readAt: nil,
@@ -932,7 +936,7 @@ final class PasteDeliveryCoordinator {
         self.lease?.readAt = readAt
         // A clipboard manager can read the promise as soon as it is written; only a read
         // after Cmd+V was posted is evidence for Spoken Send.
-        if readAt >= lease.commandPostedAt { self.readReceiptCount &+= 1 }
+        if readAt >= lease.commandPostStartedAt { self.readReceiptCount &+= 1 }
         self.lease?.settlementTask?.cancel()
         DebugLogger.$pipelineID.withValue(lease.pipelineID) {
             DebugLogger.shared.info(

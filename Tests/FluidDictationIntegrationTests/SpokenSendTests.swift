@@ -566,6 +566,9 @@ final class SpokenSendTests: XCTestCase {
         XCTAssertFalse(allowed(keys: [19.5]), "Only the stop hotkey instant is ignored")
         XCTAssertFalse(allowed(keys: [20.5]), "A key press after stop counts")
         XCTAssertFalse(allowed(keys: [19.95], stop: nil), "Without a stop hotkey no key press is ignored")
+        XCTAssertTrue(allowed(clicks: [19.98]), "A mouse stop shortcut is ignored")
+        XCTAssertFalse(allowed(clicks: [12, 19.98]), "A later mouse stop must not hide an earlier click")
+        XCTAssertFalse(allowed(clicks: [19.98], stop: nil))
     }
 
     func testPostInsertionActionRequiresExactNonSecureFocus() {
