@@ -33,17 +33,20 @@ private struct PrivateAITestIntegrationProvider: PrivateAIIntegrationProviding {
     let delayNanoseconds: UInt64
     let shouldFail: Bool
     let onEnter: (@Sendable () -> Void)?
+    let loopsOutput: Bool
 
     init(
         probe: PrivateAIEnhancementProbe,
         delayNanoseconds: UInt64,
         shouldFail: Bool,
-        onEnter: (@Sendable () -> Void)? = nil
+        onEnter: (@Sendable () -> Void)? = nil,
+        loopsOutput: Bool = false
     ) {
         self.probe = probe
         self.delayNanoseconds = delayNanoseconds
         self.shouldFail = shouldFail
         self.onEnter = onEnter
+        self.loopsOutput = loopsOutput
     }
 
     var configuredModelID: String { "test-private-model" }
@@ -95,7 +98,9 @@ private struct PrivateAITestIntegrationProvider: PrivateAIIntegrationProviding {
             if self.shouldFail { throw PrivateAITestFailure() }
             await self.probe.end()
             return PrivateAIIntegrationService.EnhancementResult(
-                outputText: "enhanced:\(inputText)",
+                outputText: self.loopsOutput
+                    ? "Cleaned start. " + String(repeating: "TL;DR, ", count: 167)
+                    : "enhanced:\(inputText)",
                 backendKind: "test",
                 latencyMilliseconds: 1
             )
@@ -199,6 +204,53 @@ final class PrivateAIDictationTokenBudgetTests: XCTestCase {
                 contextTokenLimit: runtime.contextTokenLimit
             ).maxOutputTokens
         )])
+    }
+
+    func testRepeatedPhraseOutputThrowsFromEveryEnhanceEntryPoint() async {
+        let service = PrivateAIIntegrationService(testingProvider: PrivateAITestIntegrationProvider(
+            probe: PrivateAIEnhancementProbe(),
+            delayNanoseconds: 0,
+            shouldFail: false,
+            loopsOutput: true
+        ))
+        let inputText = "a normal dictation without any repeated phrase"
+
+        do {
+            _ = try await service.enhanceDictation(inputText, runtime: self.runtimeConfiguration(), context: self.appContext())
+            XCTFail("Expected a looped output to throw so the raw transcript is typed")
+        } catch AIProcessingError.degenerateAIOutput {
+            // Expected: ContentView catches this and types the raw transcript.
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        do {
+            _ = try await service.enhanceDictation(
+                inputText,
+                runtime: self.runtimeConfiguration(),
+                context: self.appContext(),
+                streamHandler: { _ in }
+            )
+            XCTFail("Expected a looped output to throw from the streaming overload")
+        } catch AIProcessingError.degenerateAIOutput {
+            // Expected.
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        do {
+            _ = try await service.enhanceDictationFromMainActor(
+                inputText,
+                runtime: self.runtimeConfiguration(),
+                context: self.appContext(),
+                streamHandler: nil
+            )
+            XCTFail("Expected a looped output to throw from the main-actor entry point")
+        } catch AIProcessingError.degenerateAIOutput {
+            // Expected: this is the path ContentView uses for dictation.
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
     }
 
     func testConcurrentEnhancementsRemainIndependentAndSerializedOnGPU() async throws {

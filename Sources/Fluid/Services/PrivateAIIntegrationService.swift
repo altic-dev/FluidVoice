@@ -565,9 +565,9 @@ actor PrivateAIIntegrationService {
     nonisolated static func longestRepeatedRun(in text: String) -> Int {
         let words = text.split { $0.isWhitespace }.map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters) }
         var longest = 1
-        for size in 1 ... 4 where words.count > size {
+        for size in 1...4 where words.count > size {
             var streak = 0
-            for index in size ..< words.count {
+            for index in size..<words.count {
                 streak = words[index] == words[index - size] ? streak + 1 : 0
                 longest = max(longest, streak / size + 1)
             }
