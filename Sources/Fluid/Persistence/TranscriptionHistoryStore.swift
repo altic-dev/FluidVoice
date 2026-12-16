@@ -163,6 +163,13 @@ struct TranscriptionHistoryEntry: Codable, Identifiable, Equatable {
         case aiProcessingError, audio, searchRevision, isStarred
     }
 
+    /// Speech model that transcribed this entry; legacy entries fall back to their audio metadata.
+    var recordedSpeechModelID: String? {
+        let raw = (self.speechModel ?? self.audio?.model)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let raw, !raw.isEmpty else { return nil }
+        return raw
+    }
+
     /// Preview text for list display (first 80 chars)
     var previewText: String {
         let text = self.processedText.trimmingCharacters(in: .whitespacesAndNewlines)

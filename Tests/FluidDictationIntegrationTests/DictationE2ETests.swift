@@ -121,6 +121,37 @@ final class DictationE2ETests: XCTestCase {
         XCTAssertNil(entry.clipboardText)
     }
 
+    func testHistorySpeechModelIDsResolveToSpeechModelDisplayNames() throws {
+        // History stores `SettingsStore.SpeechModel.rawValue` (see `currentTranscriptionModelInfo()`).
+        XCTAssertEqual(SettingsStore.SpeechModel(rawValue: "whisper-base")?.displayName, "Whisper Base")
+        XCTAssertEqual(SettingsStore.SpeechModel(rawValue: "whisper-large-turbo")?.displayName, "Whisper Large Turbo")
+        XCTAssertEqual(SettingsStore.SpeechModel(rawValue: "apple-speech-analyzer")?.displayName, "Apple Speech - macOS 26+")
+        XCTAssertNil(SettingsStore.SpeechModel(rawValue: "custom/unknown-model"))
+        for model in SettingsStore.SpeechModel.allCases {
+            XCTAssertEqual(SettingsStore.SpeechModel(rawValue: model.rawValue), model)
+        }
+
+        // A legacy entry has no `speechModel`; its model is only known from the audio metadata.
+        let legacy = TranscriptionHistoryEntry(
+            rawText: "raw",
+            processedText: "final",
+            appName: "Notes",
+            windowTitle: "Draft",
+            wasAIProcessed: false,
+            audio: DictationAudioMetadata(
+                fileName: "legacy.wav",
+                durationMilliseconds: 1000,
+                byteCount: 32000,
+                sampleRate: 16000,
+                channels: 1,
+                model: "whisper-base"
+            )
+        )
+        XCTAssertNil(legacy.speechModel)
+        let recordedID = try XCTUnwrap(legacy.recordedSpeechModelID)
+        XCTAssertEqual(SettingsStore.SpeechModel(rawValue: recordedID)?.displayName, "Whisper Base")
+    }
+
     func testTranscriptionHistoryEntryRoundTripPreservesProcessingTimes() throws {
         let entry = TranscriptionHistoryEntry(
             rawText: "raw",
