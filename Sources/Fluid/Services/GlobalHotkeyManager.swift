@@ -3112,11 +3112,13 @@ extension GlobalHotkeyManager {
         if let assignment {
             self.queueRecordingAction(for: .promptAssignment, shortcut: shortcut, selection: assignment.selection, stopsActiveToggle: false) { [weak self] in
                 await heldStart?.value
+                guard !Task.isCancelled else { return }
                 await self?.promptSelectionCallback?(assignment.selection)
             }
         } else {
             self.queueRecordingAction(for: .transcription, shortcut: shortcut, stopsActiveToggle: false) { [weak self] in
                 await heldStart?.value
+                guard !Task.isCancelled else { return }
                 guard let self else { return }
                 await (self.dictationModeCallback ?? self.startRecordingCallback)?()
             }
