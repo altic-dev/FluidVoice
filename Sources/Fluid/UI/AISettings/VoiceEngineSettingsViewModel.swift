@@ -470,10 +470,17 @@ struct CohereFastModeOffer: Equatable, Identifiable {
     let saved: Bool?
     let bytes: Int64?
 
-    var id: String { self.model.id }
-    var action: String { self.bytes == nil ? "Activate" : "Download & Activate" }
+    var id: String {
+        self.model.id
+    }
 
-    var benefit: String { "\(self.model.humanReadableName) can transcribe up to \(CohereFastModeCopy.speedup) faster." }
+    var action: String {
+        self.bytes == nil ? "Activate" : "Download & Activate"
+    }
+
+    var benefit: String {
+        "\(self.model.humanReadableName) can transcribe up to \(CohereFastModeCopy.speedup) faster."
+    }
 
     var downloadSize: String {
         self.bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "Already on this Mac"
