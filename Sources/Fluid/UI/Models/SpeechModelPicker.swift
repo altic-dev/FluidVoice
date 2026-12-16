@@ -181,10 +181,10 @@ struct SpeechModelPicker: View {
                 ))
                 .fluidSettingsSwitch()
                 .disabled(self.viewModel.areSpeechModelActionsBlocked)
-                .accessibilityHint(Self.fastModeNote(for: model))
+                .accessibilityHint(Self.fastModeNote)
             }
             .help(downloaded ? "Uses the files on this Mac." : "Downloads \(download) the first time.")
-            Text(Self.fastModeNote(for: model))
+            Text(Self.fastModeNote)
                 .fluidText(.label)
                 .foregroundStyle(self.theme.look.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -216,9 +216,7 @@ struct SpeechModelPicker: View {
         }
     }
 
-    private static func fastModeNote(for model: SettingsStore.SpeechModel) -> String {
-        model == .cohereV2Nano ? "Up to 4× faster. Uses more battery." : "Faster transcription. Uses more battery."
-    }
+    private static let fastModeNote = "Up to \(CohereFastModeOffer.speedup) faster. Uses more battery."
 
     /// The header already shows this Mac's memory, so the reason does not repeat it.
     private var recommendationReason: String {

@@ -472,9 +472,9 @@ struct CohereFastModeOffer: Equatable, Identifiable {
 
     var id: String { self.model.id }
     var action: String { self.bytes == nil ? "Activate" : "Download & Activate" }
-    var benefit: String {
-        self.model == .cohereV2Nano ? "Cohere v2 Nano can transcribe up to 4× faster." : "Cohere v2 can transcribe faster on this Mac."
-    }
+
+    static let speedup = "5×"
+    var benefit: String { "\(self.model.humanReadableName) can transcribe up to \(Self.speedup) faster." }
 
     var downloadSize: String {
         self.bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "Already on this Mac"
