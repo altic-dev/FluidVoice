@@ -809,6 +809,19 @@ final class PrivateAIRepetitionGuardTests: XCTestCase {
         try PrivateAIIntegrationService.rejectRepetitionLoop(input: spoken, output: spoken)
     }
 
+    func testRejectsLoopOfALongPhrase() {
+        let output = String(repeating: "Please reconsider internationalization requirements. ", count: 10)
+        XCTAssertThrowsError(try PrivateAIIntegrationService.rejectRepetitionLoop(input: "x", output: output))
+    }
+
+    func testRejectsLoopOfAShortWord() {
+        XCTAssertThrowsError(try PrivateAIIntegrationService.rejectRepetitionLoop(input: "x", output: String(repeating: "no ", count: 10)))
+    }
+
+    func testAcceptsNumberWithRepeatedDigits() throws {
+        try PrivateAIIntegrationService.rejectRepetitionLoop(input: "one trillion dollars", output: "1,000,000,000,000 dollars")
+    }
+
     func testAcceptsRunThatTheInputAlsoHas() throws {
         let spoken = String(repeating: "ha ", count: 12)
         try PrivateAIIntegrationService.rejectRepetitionLoop(input: spoken, output: spoken)

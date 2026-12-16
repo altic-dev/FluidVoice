@@ -552,22 +552,21 @@ actor PrivateAIIntegrationService {
     }
 
     static let repetitionLoopMinimumRuns = 10
-    static let repetitionLoopMinimumCharacters = 30
-    static let repetitionLoopMaximumUnit = 40
+    static let repetitionLoopMaximumUnit = 120
 
     /// The model can loop on one phrase until it hits the output cap, and the rest of the dictation is lost.
     /// Throwing makes the caller type the raw transcript. A loop that the input also has is legitimate speech.
     nonisolated static func rejectRepetitionLoop(input: String, output: String) throws {
-        let spoken = Self.repeatedUnits(in: input, minimumCharacters: 0)
-        let loops = Self.repeatedUnits(in: output, minimumCharacters: Self.repetitionLoopMinimumCharacters)
+        let spoken = Self.repeatedUnits(in: input)
+        let loops = Self.repeatedUnits(in: output)
         for unit in loops.keys where (spoken[unit] ?? 0) < Self.repetitionLoopMinimumRuns {
             throw AIProcessingError.degenerateAIOutput
         }
     }
 
-    /// Each unit of up to 40 letters and digits that repeats back to back at least 10 times, keyed by its
-    /// smallest rotation, with its longest run. Spaces and punctuation are ignored, so they cannot hide a loop.
-    nonisolated static func repeatedUnits(in text: String, minimumCharacters: Int) -> [String: Int] {
+    /// Each unit of up to 120 letters and digits, with at least one letter, that repeats back to back at least
+    /// 10 times, keyed by its smallest rotation, with its longest run. Spaces and punctuation cannot hide a loop.
+    nonisolated static func repeatedUnits(in text: String) -> [String: Int] {
         let characters = Array(text.lowercased().filter { $0.isLetter || $0.isNumber })
         var units: [String: Int] = [:]
         for size in 1...Self.repetitionLoopMaximumUnit where characters.count >= 2 * size {
@@ -579,7 +578,7 @@ actor PrivateAIIntegrationService {
                 }
                 let length = streak + size
                 let runs = length / size
-                if runs >= Self.repetitionLoopMinimumRuns, length >= minimumCharacters {
+                if runs >= Self.repetitionLoopMinimumRuns, characters[(index - size)..<index].contains(where: \.isLetter) {
                     let unit = Self.smallestRotation(of: Array(characters[(index - size)..<index]))
                     units[unit] = max(units[unit] ?? 0, runs)
                 }
