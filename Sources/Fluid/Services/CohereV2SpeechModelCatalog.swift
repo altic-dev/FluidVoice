@@ -276,12 +276,11 @@ nonisolated enum CohereV2SpeechModelCatalog {
         accuracyPercent: 1.00,
         streamingPreviewIntervalSeconds: 1.0,
         minimumStreamingPreviewSeconds: 1.0,
-        // Available only with a complete local export until a verified download is published.
         metalArchive: MetalArchive(
             folderName: "cohere-asr-v2-2b-metal-q4b16",
-            expectedDownloadBytes: 1_385_123_840,
-            archiveURL: nil,
-            archiveSHA256: "49b7071129e004bb9350f614f31c7183b05b535d97362db48a95646f3c8d3eb1"
+            expectedDownloadBytes: 1_385_134_080,
+            archiveURL: URL(string: "https://models.fluidvoice.com/cohere/v2/cohere-asr-v2-2b-metal-q4b16.tar"),
+            archiveSHA256: "88de6eb5c6004f30535e8c1b4d3e5c5f58e3b90d15d8a68c55a05f2e628580a6"
         )
     )
 

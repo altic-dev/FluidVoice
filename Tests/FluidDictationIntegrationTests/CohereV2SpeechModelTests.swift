@@ -165,12 +165,15 @@ final class CohereV2SpeechModelTests: XCTestCase {
         XCTAssertNil(metal.metal, "a Fast mode folder has no Fast mode of its own")
     }
 
-    func testStandardFastModeRequiresLocalFilesAndKeepsTheBaseInstallSeparate() async throws {
+    func testStandardFastModeHasAPinnedDownloadAndKeepsTheBaseInstallSeparate() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let standard = CohereV2SpeechModelCatalog.standard
         let metal = try XCTUnwrap(standard.metal)
-        XCTAssertFalse(metal.hasPinnedArchive)
+        XCTAssertTrue(metal.hasPinnedArchive)
+        XCTAssertEqual(metal.archiveURL?.absoluteString, "https://models.fluidvoice.com/cohere/v2/cohere-asr-v2-2b-metal-q4b16.tar")
+        XCTAssertEqual(metal.archiveSHA256, "88de6eb5c6004f30535e8c1b4d3e5c5f58e3b90d15d8a68c55a05f2e628580a6")
+        XCTAssertEqual(metal.expectedDownloadBytes, 1_385_134_080)
         XCTAssertEqual(metal.modelID, standard.modelID)
         XCTAssertLessThanOrEqual(metal.expectedDownloadBytes, CohereV2SpeechModelCatalog.maximumArchiveBytes)
         let probe = SpeechModelInstallationSnapshot.Probe(modelID: standard.modelID, kind: .cohereV2(standard))
@@ -254,8 +257,14 @@ final class CohereV2SpeechModelTests: XCTestCase {
         XCTAssertNil(offer(nano, core: false))
         XCTAssertNil(offer(nano, selection: .parakeetTDT))
         XCTAssertNil(offer(.cohereTranscribeSixBit))
-        XCTAssertNil(offer(standard))
-        XCTAssertNil(offer(standard, launch: false))
+        let download = try XCTUnwrap(offer(standard))
+        XCTAssertEqual(download, offer(standard, launch: false))
+        XCTAssertEqual(download.bytes, 1_385_134_080)
+        XCTAssertEqual(download.action, "Download & Activate")
+        XCTAssertFalse(download.benefit.contains("4×"))
+        XCTAssertNil(offer(standard, saved: false))
+        XCTAssertNil(offer(standard, supported: false))
+        XCTAssertNil(offer(standard, core: false))
         let ready = try XCTUnwrap(offer(standard, local: true))
         XCTAssertNil(ready.bytes)
         XCTAssertFalse(ready.benefit.contains("4×"))
@@ -291,28 +300,31 @@ final class CohereV2SpeechModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
 
         XCTAssertFalse(nano.prefersFastMode(saved: true, supported: false, metalInstalled: true, coreMLInstalled: false))
-        let freshNano = await nano.prefersFastMode(in: root, saved: nil)
-        let freshStandard = await standard.prefersFastMode(in: root, saved: nil)
-        XCTAssertTrue(freshNano)
-        XCTAssertFalse(freshStandard)
-        try self.installCohereV2Fixture(size: "nano", at: nano.cacheDirectory(in: root))
-        let upgrade = await nano.prefersFastMode(in: root, saved: nil)
-        let optedIn = await nano.prefersFastMode(in: root, saved: true)
-        XCTAssertFalse(upgrade, "Do not silently download another copy")
-        XCTAssertTrue(optedIn)
         for model in [nano, standard] {
             let metal = try XCTUnwrap(model.metal)
             let folder = metal.cacheDirectory(in: root)
+            let fresh = await model.prefersFastMode(in: root, saved: nil)
+            XCTAssertTrue(fresh)
             try self.installCohereV2Fixture(size: model.variant.rawValue, at: folder, metal: true)
-            let automatic = await model.prefersFastMode(in: root, saved: nil)
+            let fastOnly = await model.prefersFastMode(in: root, saved: nil)
             let optedOut = await model.prefersFastMode(in: root, saved: false)
-            XCTAssertEqual(automatic, model.variant == .standard, "Keep an existing Core ML installation until the user opts in")
-            let enabled = await model.prefersFastMode(in: root, saved: true)
-            XCTAssertTrue(enabled)
+            XCTAssertTrue(fastOnly)
             XCTAssertFalse(optedOut)
+
+            try self.installCohereV2Fixture(size: model.variant.rawValue, at: model.cacheDirectory(in: root))
+            let both = await model.prefersFastMode(in: root, saved: nil)
+            let enabled = await model.prefersFastMode(in: root, saved: true)
+            XCTAssertFalse(both, "Keep an existing Core ML installation until the user opts in")
+            XCTAssertTrue(enabled)
+
             try FileManager.default.removeItem(at: folder.appendingPathComponent("weights.bin"))
             let incomplete = await model.prefersFastMode(in: root, saved: nil)
             XCTAssertFalse(incomplete)
+            try FileManager.default.removeItem(at: folder)
+            let upgrade = await model.prefersFastMode(in: root, saved: nil)
+            let optedIn = await model.prefersFastMode(in: root, saved: true)
+            XCTAssertFalse(upgrade, "Do not silently download another copy")
+            XCTAssertTrue(optedIn)
         }
     }
 
