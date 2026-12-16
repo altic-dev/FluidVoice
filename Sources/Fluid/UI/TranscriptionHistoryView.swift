@@ -669,8 +669,7 @@ struct TranscriptionHistoryView: View {
     }
 
     private func recordedSpeechModel(_ entry: TranscriptionHistoryEntry) -> String? {
-        let raw = (entry.speechModel ?? entry.audio?.model)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let raw, !raw.isEmpty else { return nil }
+        guard let raw = entry.recordedSpeechModelID else { return nil }
         if let builtIn = SettingsStore.SpeechModel(rawValue: raw) {
             return builtIn.displayName
         }
