@@ -206,11 +206,13 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
     /// Fast mode for a Cohere v2 model. For the model in use the change takes effect right away (after any recording in
     /// progress); for another model, when it is next used.
     func setCohereV2FastMode(_ isOn: Bool, for model: SettingsStore.SpeechModel) {
-        guard !self.areSpeechModelActionsBlocked, self.settings.isCohereV2FastModeOn(for: model) != isOn,
+        guard !self.areSpeechModelActionsBlocked, self.installations.usesFastMode(for: model) != isOn,
               !isOn || self.availableFastMode(for: model) != nil
         else { return }
         let wasInstalled = self.isSpeechModelInstalled(model)
-        self.settings.setCohereV2FastMode(isOn, for: model)
+        self.settings.setCohereV2FastMode(isOn, for: model, defaultIDs: Set(
+            SettingsStore.SpeechModel.allCases.filter { self.installations.usesFastMode(for: $0) }.map(\.id)
+        ))
         self.installations.refresh()
         if model == self.settings.selectedSpeechModel, wasInstalled || (isOn && self.installations.value.result.fastModeInstalledIDs.contains(model.id)) {
             self.prepareSelectedSpeechModel()
@@ -333,10 +335,7 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
     }
 
     func speechModelDownloadSize(_ model: SettingsStore.SpeechModel) -> String {
-        if self.settings.isCohereV2FastModeOn(for: model), let metal = self.availableFastMode(for: model) {
-            return ByteCountFormatter.string(fromByteCount: metal.expectedDownloadBytes, countStyle: .file)
-        }
-        return self.installations.latestDescriptors[model.id]?.downloadSize ?? model.downloadSize
+        self.installations.downloadSize(for: model)
     }
 
     var modelDescriptionText: String {

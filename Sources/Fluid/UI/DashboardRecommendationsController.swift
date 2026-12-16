@@ -75,7 +75,7 @@ final class DashboardRecommendationsController: ObservableObject {
                 modelID: model.id,
                 name: model.humanReadableName,
                 detail: Self.speechDetail(for: model, languageID: selection.language),
-                downloadSize: model.downloadSize,
+                downloadSize: SpeechModelInstallationSnapshot.shared.downloadSize(for: model),
                 installed: false,
                 languageID: selection.language
             ))

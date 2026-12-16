@@ -126,6 +126,23 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
         return !Task.isCancelled && self.canUseModelActions && self.isInstalled(modelID: modelID)
     }
 
+    func usesFastMode(for model: SettingsStore.SpeechModel) -> Bool {
+        guard let descriptor = model.cohereV2Descriptor else { return false }
+        return descriptor.prefersFastMode(
+            saved: SettingsStore.shared.cohereV2FastModePreference(for: model),
+            supported: CohereV2SpeechModelCatalog.fastModeIsSupported,
+            metalInstalled: self.value.result.fastModeInstalledIDs.contains(model.id),
+            coreMLInstalled: self.installedIDs.contains(model.id)
+        )
+    }
+
+    func downloadSize(for model: SettingsStore.SpeechModel) -> String {
+        if self.usesFastMode(for: model), let metal = model.cohereV2Descriptor?.metal {
+            return ByteCountFormatter.string(fromByteCount: metal.expectedDownloadBytes, countStyle: .file)
+        }
+        return self.latestDescriptors[model.id]?.downloadSize ?? model.downloadSize
+    }
+
     func isUpdateAvailable(modelID: String) -> Bool {
         self.updateAvailableIDs.contains(modelID)
     }
@@ -204,7 +221,7 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
             if let descriptor = CompactSpeechModelReleaseCatalog.shared.descriptor(for: model) ?? model.parakeetDescriptor {
                 kind = .parakeet(descriptor)
             } else if let descriptor = model.cohereV2Descriptor {
-                kind = .cohereV2(descriptor, fastMode: SettingsStore.shared.isCohereV2FastModeOn(for: model) && CohereV2SpeechModelCatalog.fastModeIsSupported)
+                kind = .cohereV2(descriptor, fastMode: SettingsStore.shared.cohereV2FastModePreference(for: model) != false && CohereV2SpeechModelCatalog.fastModeIsSupported)
             } else if let spec = model.externalCoreMLSpec {
                 kind = .cohere(spec, storedPath: SettingsStore.shared.storedExternalCoreMLArtifactsPath(for: model))
             } else if let file = model.whisperModelFile {

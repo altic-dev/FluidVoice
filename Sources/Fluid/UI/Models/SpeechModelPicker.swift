@@ -165,7 +165,7 @@ struct SpeechModelPicker: View {
             let download = ByteCountFormatter.string(fromByteCount: metal.expectedDownloadBytes, countStyle: .file)
             FluidFactRow(label: "Fast mode") {
                 Toggle("Fast mode", isOn: Binding(
-                    get: { self.settings.isCohereV2FastModeOn(for: model) },
+                    get: { self.viewModel.installations.usesFastMode(for: model) },
                     set: { self.viewModel.setCohereV2FastMode($0, for: model) }
                 ))
                 .fluidSettingsSwitch()

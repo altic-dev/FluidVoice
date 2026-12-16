@@ -7,7 +7,7 @@ nonisolated enum CohereV2SpeechModelCatalog {
         case nano
     }
 
-    /// Where a model folder runs: Core ML (the default) or the Metal kernels (Fast mode).
+    /// Where a model folder runs: Core ML or the Metal kernels (Fast mode).
     enum Engine: Equatable {
         case coreML
         case metal
@@ -89,6 +89,24 @@ nonisolated enum CohereV2SpeechModelCatalog {
 
         func cacheDirectory(in modelsDirectory: URL) -> URL {
             modelsDirectory.appendingPathComponent(self.folderName, isDirectory: true)
+        }
+
+        /// A fresh download prefers Metal. Never download a second copy on upgrade
+        /// without a user choice, or attempt a local-only export that is missing.
+        func prefersFastMode(saved: Bool?, supported: Bool, metalInstalled: Bool, coreMLInstalled: Bool) -> Bool {
+            guard supported, let metal, metalInstalled || metal.hasPinnedArchive else { return false }
+            return saved ?? (metalInstalled || !coreMLInstalled)
+        }
+
+        @concurrent func prefersFastMode(in root: URL, saved: Bool?) async -> Bool {
+            guard saved != false, let metal else { return false }
+            let installed = metal.artifactsAreComplete(at: metal.cacheDirectory(in: root))
+            return self.prefersFastMode(
+                saved: saved,
+                supported: true,
+                metalInstalled: installed,
+                coreMLInstalled: saved == nil && !installed && self.artifactsAreComplete(at: self.cacheDirectory(in: root))
+            )
         }
 
         /// A working Fast mode install can stand alone. A Core ML copy is always usable as a fallback.
