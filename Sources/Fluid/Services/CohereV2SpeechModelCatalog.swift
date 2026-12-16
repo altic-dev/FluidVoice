@@ -13,7 +13,11 @@ nonisolated enum CohereV2SpeechModelCatalog {
         case metal
     }
 
-    /// The Fast mode files of a model: the same model exported for the Metal kernels.
+    enum FastModeSetup {
+        case useInstalled
+        case download
+    }
+
     struct MetalArchive: Equatable {
         let folderName: String
         let expectedDownloadBytes: Int64
@@ -95,7 +99,7 @@ nonisolated enum CohereV2SpeechModelCatalog {
         /// without a user choice, or attempt a local-only export that is missing.
         func prefersFastMode(saved: Bool?, supported: Bool, metalInstalled: Bool, coreMLInstalled: Bool) -> Bool {
             guard supported, let metal, metalInstalled || metal.hasPinnedArchive else { return false }
-            return saved ?? (metalInstalled || !coreMLInstalled)
+            return saved ?? !coreMLInstalled
         }
 
         @concurrent func prefersFastMode(in root: URL, saved: Bool?) async -> Bool {
@@ -105,7 +109,7 @@ nonisolated enum CohereV2SpeechModelCatalog {
                 saved: saved,
                 supported: true,
                 metalInstalled: installed,
-                coreMLInstalled: saved == nil && !installed && self.artifactsAreComplete(at: self.cacheDirectory(in: root))
+                coreMLInstalled: saved == nil && self.artifactsAreComplete(at: self.cacheDirectory(in: root))
             )
         }
 

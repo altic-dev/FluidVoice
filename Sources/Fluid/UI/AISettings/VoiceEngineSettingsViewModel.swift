@@ -14,15 +14,19 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
     }
 
     var areSpeechModelActionsBlocked: Bool {
-        !self.installations.canUseModelActions
-            || self.asr.isRunning
-            || self.asr.deletingModelID != nil
-            || self.asr.activeExclusiveActivity != nil
-            || self.downloadingModel != nil
-            || self.asr.hasActiveModelDownload
-            || self.asr.hasActiveModelPreparation
-            || self.asr.isCancellingModelPreparation
-            || (!self.asr.isAsrReady && (self.asr.isDownloadingModel || self.asr.isLoadingModel))
+        Self.actionsBlocked(asr: self.asr, installations: self.installations)
+    }
+
+    static func actionsBlocked(asr: ASRService, installations: SpeechModelInstallationSnapshot, allowPreparation: Bool = false) -> Bool {
+        !installations.canUseModelActions
+            || asr.isRunningOrStarting
+            || asr.deletingModelID != nil
+            || asr.activeExclusiveActivity != nil
+            || asr.downloadingModelId != nil
+            || asr.hasActiveModelDownload
+            || (!allowPreparation && asr.hasActiveModelPreparation)
+            || asr.isCancellingModelPreparation
+            || (!asr.isAsrReady && (asr.isDownloadingModel || (!allowPreparation && asr.isLoadingModel)))
     }
 
     private var lastInstallationRefresh: Date?
@@ -175,6 +179,10 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
 
     func activateSpeechModel(_ model: SettingsStore.SpeechModel) {
         guard !self.areSpeechModelActionsBlocked else { return }
+        self.selectAndPrepare(model)
+    }
+
+    private func selectAndPrepare(_ model: SettingsStore.SpeechModel) {
         withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
             self.settings.selectedSpeechModel = model
             self.previewSpeechModel = model
@@ -203,20 +211,68 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
         return metal
     }
 
-    /// Fast mode for a Cohere v2 model. For the model in use the change takes effect right away (after any recording in
-    /// progress); for another model, when it is next used.
-    func setCohereV2FastMode(_ isOn: Bool, for model: SettingsStore.SpeechModel) {
-        guard !self.areSpeechModelActionsBlocked, self.installations.usesFastMode(for: model) != isOn,
-              !isOn || self.availableFastMode(for: model) != nil
-        else { return }
-        let wasInstalled = self.isSpeechModelInstalled(model)
-        self.settings.setCohereV2FastMode(isOn, for: model, defaultIDs: Set(
+    func fastModeOffer(for model: SettingsStore.SpeechModel, onLaunch: Bool = false) -> CohereFastModeOffer? {
+        guard !Self.actionsBlocked(asr: self.asr, installations: self.installations, allowPreparation: onLaunch) else { return nil }
+        return .make(
+            model: model,
+            selection: self.settings.selectedSpeechModel,
+            saved: self.settings.cohereV2FastModePreference(for: model),
+            supported: CohereV2SpeechModelCatalog.fastModeIsSupported,
+            installed: self.installations.value.result,
+            onLaunch: onLaunch
+        )
+    }
+
+    func activateFastMode(_ offer: CohereFastModeOffer, language: VoiceEngineLanguageRoute.LanguageBinding? = nil, fromLaunch: Bool = false) {
+        Task {
+            let model = offer.model
+            do {
+                if fromLaunch {
+                    guard self.fastModeOffer(for: model, onLaunch: true) == offer else { return }
+                    AppNavigationRouter.shared.request(.speechModel)
+                    try await self.asr.waitForCurrentModelPreparation()
+                    _ = await self.installations.waitForInstalledModel(model.id)
+                }
+                guard self.fastModeOffer(for: model) == offer else { return }
+                try await self.asr.downloadModel(model, fastModeSetup: offer.bytes == nil ? .useInstalled : .download, progressHandler: nil)
+            } catch is CancellationError {
+                return
+            } catch {
+                self.asr.errorTitle = "Couldn’t activate Fast mode"
+                self.asr.errorMessage = error.localizedDescription
+                self.asr.showError = true
+                return
+            }
+            // The ordinary "installed" flag can still be false for a saved opt-out.
+            // Wait for the post-download scan and check the actual Metal files.
+            _ = await self.installations.waitForInstalledModel(model.id)
+            guard !Task.isCancelled, self.settings.selectedSpeechModel == offer.selection,
+                  self.settings.cohereV2FastModePreference(for: model) == offer.saved,
+                  !self.areSpeechModelActionsBlocked,
+                  self.installations.value.result.fastModeInstalledIDs.contains(model.id)
+            else { return }
+            self.saveFastMode(true, for: model)
+            if let language { VoiceEngineLanguageCatalog.apply(language, to: self.settings) }
+            if model == offer.selection {
+                self.prepareSelectedSpeechModel()
+            } else {
+                self.selectAndPrepare(model)
+            }
+        }
+    }
+
+    func turnOffFastMode(for model: SettingsStore.SpeechModel) {
+        guard !self.areSpeechModelActionsBlocked, self.installations.usesFastMode(for: model) else { return }
+        let reload = model == self.settings.selectedSpeechModel && self.isSpeechModelInstalled(model)
+        self.saveFastMode(false, for: model)
+        if reload { self.prepareSelectedSpeechModel() }
+    }
+
+    private func saveFastMode(_ enabled: Bool, for model: SettingsStore.SpeechModel) {
+        self.settings.setCohereV2FastMode(enabled, for: model, defaultIDs: Set(
             SettingsStore.SpeechModel.allCases.filter { self.installations.usesFastMode(for: $0) }.map(\.id)
         ))
         self.installations.refresh()
-        if model == self.settings.selectedSpeechModel, wasInstalled || (isOn && self.installations.value.result.fastModeInstalledIDs.contains(model.id)) {
-            self.prepareSelectedSpeechModel()
-        }
     }
 
     /// Downloads first so dictation never points at missing files, then switches only if
@@ -404,5 +460,40 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
     func openExternalModelSource(for model: SettingsStore.SpeechModel) {
         guard let url = model.externalCoreMLSpec?.sourceURL else { return }
         NSWorkspace.shared.open(url)
+    }
+}
+
+/// Capture what the user will approve, including the active model and the download size.
+struct CohereFastModeOffer: Equatable, Identifiable {
+    let model: SettingsStore.SpeechModel
+    let selection: SettingsStore.SpeechModel
+    let saved: Bool?
+    let bytes: Int64?
+
+    var id: String { self.model.id }
+    var action: String { self.bytes == nil ? "Activate" : "Download & Activate" }
+    var benefit: String {
+        self.model == .cohereV2Nano ? "Cohere v2 Nano can transcribe up to 4× faster." : "Cohere v2 can transcribe faster on this Mac."
+    }
+
+    var downloadSize: String {
+        self.bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "Already on this Mac"
+    }
+
+    static func make(
+        model: SettingsStore.SpeechModel,
+        selection: SettingsStore.SpeechModel,
+        saved: Bool?,
+        supported: Bool,
+        installed: SpeechModelInstallationSnapshot.ScanResult,
+        onLaunch: Bool
+    ) -> Self? {
+        guard supported, let metal = model.cohereV2Descriptor?.metal else { return nil }
+        let local = installed.fastModeInstalledIDs.contains(model.id)
+        guard local || metal.hasPinnedArchive else { return nil }
+        if onLaunch {
+            guard selection == model, saved == nil, installed.cohereCoreMLInstalledIDs.contains(model.id) else { return nil }
+        }
+        return Self(model: model, selection: selection, saved: saved, bytes: local ? nil : metal.expectedDownloadBytes)
     }
 }

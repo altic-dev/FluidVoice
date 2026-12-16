@@ -33,13 +33,22 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
     nonisolated struct ScanResult: Equatable {
         let installedIDs: Set<String>
         let fastModeInstalledIDs: Set<String>
+        let cohereCoreMLInstalledIDs: Set<String>
         let updateAvailableIDs: Set<String>
         let installedArchiveHashes: [String: String]
         let installedManifestHashes: [String: String]
 
-        init(installedIDs: Set<String>, fastModeInstalledIDs: Set<String> = [], updateAvailableIDs: Set<String> = [], installedArchiveHashes: [String: String] = [:], installedManifestHashes: [String: String] = [:]) {
+        init(
+            installedIDs: Set<String>,
+            fastModeInstalledIDs: Set<String> = [],
+            cohereCoreMLInstalledIDs: Set<String> = [],
+            updateAvailableIDs: Set<String> = [],
+            installedArchiveHashes: [String: String] = [:],
+            installedManifestHashes: [String: String] = [:]
+        ) {
             self.installedIDs = installedIDs
             self.fastModeInstalledIDs = fastModeInstalledIDs
+            self.cohereCoreMLInstalledIDs = cohereCoreMLInstalledIDs
             self.updateAvailableIDs = updateAvailableIDs
             self.installedArchiveHashes = installedArchiveHashes
             self.installedManifestHashes = installedManifestHashes
@@ -132,7 +141,7 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
             saved: SettingsStore.shared.cohereV2FastModePreference(for: model),
             supported: CohereV2SpeechModelCatalog.fastModeIsSupported,
             metalInstalled: self.value.result.fastModeInstalledIDs.contains(model.id),
-            coreMLInstalled: self.installedIDs.contains(model.id)
+            coreMLInstalled: self.value.result.cohereCoreMLInstalledIDs.contains(model.id)
         )
     }
 
@@ -255,6 +264,7 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
     @concurrent static func scanResult(_ probes: [Probe], cachesDirectory: URL? = nil, modelsDirectory: URL? = nil) async throws -> ScanResult {
         var installed: Set<String> = []
         var fastModeInstalled: Set<String> = []
+        var cohereCoreMLInstalled: Set<String> = []
         var updates: Set<String> = []
         var hashes: [String: String] = [:]
         var manifests: [String: String] = [:]
@@ -304,8 +314,10 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
                 if let models, let metal = descriptor.metal, metal.artifactsAreComplete(at: metal.cacheDirectory(in: models)) {
                     fastModeInstalled.insert(probe.modelID)
                 }
-                exists = (fastMode && fastModeInstalled.contains(probe.modelID))
-                    || (models.map { descriptor.artifactsAreComplete(at: descriptor.cacheDirectory(in: $0)) } ?? false)
+                if let models, descriptor.artifactsAreComplete(at: descriptor.cacheDirectory(in: models)) {
+                    cohereCoreMLInstalled.insert(probe.modelID)
+                }
+                exists = (fastMode && fastModeInstalled.contains(probe.modelID)) || cohereCoreMLInstalled.contains(probe.modelID)
             case let .nemotron(folder):
                 #if arch(arm64)
                 exists = caches.map { NemotronProvider.artifactsAreComplete(at: $0.appendingPathComponent(folder, isDirectory: true)) } ?? false
@@ -322,6 +334,6 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
             if exists { installed.insert(probe.modelID) }
         }
         try Task.checkCancellation()
-        return ScanResult(installedIDs: installed, fastModeInstalledIDs: fastModeInstalled, updateAvailableIDs: updates, installedArchiveHashes: hashes, installedManifestHashes: manifests)
+        return ScanResult(installedIDs: installed, fastModeInstalledIDs: fastModeInstalled, cohereCoreMLInstalledIDs: cohereCoreMLInstalled, updateAvailableIDs: updates, installedArchiveHashes: hashes, installedManifestHashes: manifests)
     }
 }

@@ -1137,6 +1137,12 @@ final class ASRService: ObservableObject {
         self.modelDownloadTask != nil
     }
 
+    /// A launch-time engine switch must not compete with the current provider's initial load.
+    func waitForCurrentModelPreparation() async throws {
+        try await self.ensureReadyTask?.value
+        try Task.checkCancellation()
+    }
+
     func cancelModelPreparation() {
         guard let task = self.ensureReadyTask else { return }
 
@@ -1410,6 +1416,7 @@ final class ASRService: ObservableObject {
         _ model: SettingsStore.SpeechModel,
         source: AnalyticsModelDownloadSource = .settings,
         updateWeights: Bool = false,
+        fastModeSetup: CohereV2SpeechModelCatalog.FastModeSetup? = nil,
         progressHandler: ((Double) -> Void)?
     ) async throws {
         try Task.checkCancellation()
@@ -1448,7 +1455,15 @@ final class ASRService: ObservableObject {
         }
 
         let operationID = UUID()
-        let provider = self.getProvider(for: model, updateWeights: updateWeights)
+        let provider: TranscriptionProvider
+        if let fastModeSetup {
+            guard model.isCohereV2Model, !self.isRunningOrStarting, self.activeExclusiveActivity == nil else {
+                throw ASRActivityError.activityInProgress(self.activeExclusiveActivity ?? .modelMaintenance)
+            }
+            provider = CohereV2Provider(model: model, fastModeSetup: fastModeSetup)
+        } else {
+            provider = self.getProvider(for: model, updateWeights: updateWeights)
+        }
         self.modelDownloadOperationID = operationID
         self.downloadingModelId = model.id
         self.downloadProgress = nil

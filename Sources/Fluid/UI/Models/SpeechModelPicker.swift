@@ -27,6 +27,7 @@ struct SpeechModelPicker: View {
     @State private var selectedModel: SettingsStore.SpeechModel
     @State private var drafts: [SettingsStore.SpeechModel: VoiceEngineLanguageRoute.LanguageBinding] = [:]
     @State private var choices: [SettingsStore.SpeechModel: [VoiceEngineLanguageRoute.LanguageBinding]] = [:]
+    @State private var fastModeOffer: CohereFastModeOffer?
     @State private var removalTarget: SettingsStore.SpeechModel?
     @State private var sort = ModelPickerSort.suggested
 
@@ -99,6 +100,10 @@ struct SpeechModelPicker: View {
                 self.selectedModel = model
             }
         }
+        .cohereFastModeConfirmation(self.$fastModeOffer) { offer in
+            guard offer.model == self.selectedModel else { return }
+            self.viewModel.activateFastMode(offer, language: self.language)
+        }
         .alert("Remove downloaded model?", isPresented: Binding(get: { self.removalTarget != nil }, set: { if !$0 { self.removalTarget = nil } }), presenting: self.removalTarget) { model in
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) { self.viewModel.deleteSpeechModel(model) }
@@ -166,14 +171,20 @@ struct SpeechModelPicker: View {
             FluidFactRow(label: "Fast mode") {
                 Toggle("Fast mode", isOn: Binding(
                     get: { self.viewModel.installations.usesFastMode(for: model) },
-                    set: { self.viewModel.setCohereV2FastMode($0, for: model) }
+                    set: { enabled in
+                        if enabled {
+                            self.fastModeOffer = self.viewModel.fastModeOffer(for: model)
+                        } else {
+                            self.viewModel.turnOffFastMode(for: model)
+                        }
+                    }
                 ))
                 .fluidSettingsSwitch()
                 .disabled(self.viewModel.areSpeechModelActionsBlocked)
-                .accessibilityHint(Self.fastModeNote)
+                .accessibilityHint(Self.fastModeNote(for: model))
             }
             .help(downloaded ? "Uses the files on this Mac." : "Downloads \(download) the first time.")
-            Text(Self.fastModeNote)
+            Text(Self.fastModeNote(for: model))
                 .fluidText(.label)
                 .foregroundStyle(self.theme.look.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -205,7 +216,9 @@ struct SpeechModelPicker: View {
         }
     }
 
-    private static let fastModeNote = "Up to 4× faster. Uses more battery."
+    private static func fastModeNote(for model: SettingsStore.SpeechModel) -> String {
+        model == .cohereV2Nano ? "Up to 4× faster. Uses more battery." : "Faster transcription. Uses more battery."
+    }
 
     /// The header already shows this Mac's memory, so the reason does not repeat it.
     private var recommendationReason: String {
@@ -284,6 +297,8 @@ struct SpeechModelPicker: View {
                 if installed {
                     self.viewModel.activateSpeechModel(model, language: self.language)
                     self.close()
+                } else if self.viewModel.installations.usesFastMode(for: model) {
+                    self.fastModeOffer = self.viewModel.fastModeOffer(for: model)
                 } else {
                     self.viewModel.downloadAndActivateSpeechModel(model, language: self.language)
                 }
@@ -292,5 +307,81 @@ struct SpeechModelPicker: View {
             .keyboardShortcut(.defaultAction)
             .disabled(self.viewModel.areSpeechModelActionsBlocked)
         }
+    }
+}
+
+extension View {
+    func cohereFastModeConfirmation(
+        _ offer: Binding<CohereFastModeOffer?>,
+        cancel: @escaping () -> Void = {},
+        activate: @escaping (CohereFastModeOffer) -> Void
+    ) -> some View {
+        self.modifier(CohereFastModePresenter(offer: offer, cancel: cancel, activate: activate))
+    }
+}
+
+private struct CohereFastModePresenter: ViewModifier {
+    @Binding var offer: CohereFastModeOffer?
+    let cancel: () -> Void
+    let activate: (CohereFastModeOffer) -> Void
+    @State private var accepted: CohereFastModeOffer?
+
+    func body(content: Content) -> some View {
+        content.sheet(item: self.$offer, onDismiss: {
+            guard let accepted = self.accepted else { return }
+            self.accepted = nil
+            self.activate(accepted)
+        }) { current in
+            CohereFastModeConfirmation(offer: current) {
+                self.offer = nil
+                self.cancel()
+            } activate: {
+                self.accepted = current
+                self.offer = nil
+            }
+            .interactiveDismissDisabled()
+        }
+    }
+}
+
+private struct CohereFastModeConfirmation: View {
+    @Environment(\.theme) private var theme
+    let offer: CohereFastModeOffer
+    let cancel: () -> Void
+    let activate: () -> Void
+
+    var body: some View {
+        let spacing = self.theme.metrics.spacing
+        VStack(alignment: .leading, spacing: spacing.xl) {
+            VStack(alignment: .leading, spacing: 0) {
+                ModelPickerDetailHeader(
+                    title: "Turn on Fast mode?",
+                    logo: .speech(self.offer.model),
+                    summary: self.offer.benefit
+                )
+                FluidFactRow(label: "Battery use", value: "Higher · Best when plugged in")
+                FluidFactRow(label: self.offer.bytes == nil ? "Model files" : "Extra download", value: self.offer.downloadSize)
+                FluidHairline()
+            }
+
+            Text("To turn it off, open **Speech & AI**, click **Change** under **Speech model**, then select **\(self.offer.model.humanReadableName)**.")
+                .fluidText(.body)
+                .foregroundStyle(self.theme.look.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: spacing.sm) {
+                Spacer(minLength: 0)
+                Button("Cancel", action: self.cancel)
+                    .fluidAction(size: .large)
+                    .keyboardShortcut(.cancelAction)
+                Button(self.offer.action, action: self.activate)
+                    .fluidAction(.primary, size: .large)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(spacing.xxl)
+        .frame(width: AppTheme.Look.confirmationWidth)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(self.theme.look.sheet)
     }
 }
