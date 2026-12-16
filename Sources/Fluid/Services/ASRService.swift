@@ -674,6 +674,7 @@ final class ASRService: ObservableObject {
     private(set) var lastStopOutcome: ASRStopOutcome = .empty
     private var lastFinalTranscriptionDurationMs: Int?
     private var lastFinalParakeetProcessingMs: Int?
+    private var lastFinalTranscriptionSpeechModel: SettingsStore.SpeechModel?
     private(set) var dictionaryTrainingAudioGeneration = 0
 
     @Published private(set) var isStarting: Bool = false { // Guard against re-entrant start() calls
@@ -2292,6 +2293,13 @@ final class ASRService: ObservableObject {
         return duration
     }
 
+    /// Speech model that actually produced the last completed final transcription.
+    func consumeLastFinalTranscriptionSpeechModel() -> SettingsStore.SpeechModel? {
+        let model = self.lastFinalTranscriptionSpeechModel
+        self.lastFinalTranscriptionSpeechModel = nil
+        return model
+    }
+
     func dictionaryTrainingAudioChunk(at offset: Int, count: Int) -> [Float] {
         self.audioBuffer.getRange(startingAt: offset, count: count)
     }
@@ -3580,6 +3588,7 @@ final class ASRService: ObservableObject {
         self.lastStopOutcome = .empty
         self.lastFinalTranscriptionDurationMs = nil
         self.lastFinalParakeetProcessingMs = nil
+        self.lastFinalTranscriptionSpeechModel = nil
         if forDictionaryTraining || self.isDictionaryTrainingCaptureActive {
             self.lastDictionaryTrainingResult = nil
         }
@@ -3821,6 +3830,7 @@ final class ASRService: ObservableObject {
                 self.benchmarkLog("stop_end result=empty totalMs=\(self.elapsedMilliseconds(since: stopStartedAt)) reason=provider_not_ready")
                 return ""
             }
+            let speechModelUsed = SettingsStore.shared.selectedSpeechModel
 
             DebugLogger.shared.debug("Starting transcription with \(pcm.count) samples (\(Float(pcm.count) / 16_000.0) seconds)", source: "ASRService")
             let finalStartedAt = Date().timeIntervalSince1970
@@ -3891,6 +3901,7 @@ final class ASRService: ObservableObject {
             if !useDictionaryTrainingPath {
                 self.lastFinalTranscriptionDurationMs = finalElapsedMs
                 self.lastFinalParakeetProcessingMs = result.parakeetProcessingDurationMilliseconds
+                self.lastFinalTranscriptionSpeechModel = speechModelUsed
             }
             let finalAudioSeconds = Double(pcm.count) / 16_000.0
             let finalRTF = finalAudioSeconds > 0 ? (Double(finalElapsedMs) / 1000.0) / finalAudioSeconds : 0

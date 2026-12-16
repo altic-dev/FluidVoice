@@ -163,6 +163,52 @@ struct HistoryPresentationTests {
         precondition(ModelDisplayName.forID("") == "")
         precondition(decoded.processingModel == "historical-model", "Display lookup cannot rewrite stored model IDs")
         print("PASS: final/raw/empty copy, immutable entry, audio and timing round-trip, metric labels")
+        let recordedAudio = DictationAudioMetadata(
+            fileName: "saved.wav",
+            durationMilliseconds: 10_300,
+            byteCount: 331_000,
+            sampleRate: 16_000,
+            channels: 1,
+            model: "whisper-base"
+        )
+        let recorded = TranscriptionHistoryEntry(
+            rawText: "raw",
+            processedText: "final",
+            appName: "Notes",
+            windowTitle: "",
+            wasAIProcessed: false,
+            speechModel: "whisper-small",
+            audio: recordedAudio
+        )
+        let recordedRoundTrip = try JSONDecoder().decode(TranscriptionHistoryEntry.self, from: JSONEncoder().encode(recorded))
+        precondition(recordedRoundTrip.speechModel == "whisper-small", "speechModel must survive a round-trip")
+        precondition(recorded.recordedSpeechModelID == "whisper-small", "A stored speech model wins over audio metadata")
+        // A legacy entry is the same JSON without the `speechModel` key.
+        var legacyJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(recorded)) as? [String: Any] ?? [:]
+        precondition(legacyJSON.removeValue(forKey: "speechModel") != nil)
+        let legacy = try JSONDecoder().decode(TranscriptionHistoryEntry.self, from: JSONSerialization.data(withJSONObject: legacyJSON))
+        precondition(legacy.speechModel == nil && legacy.rawText == "raw", "Legacy entries without speechModel must still decode")
+        precondition(legacy.recordedSpeechModelID == "whisper-base", "Legacy entries fall back to audio.model")
+        precondition(enhanced.recordedSpeechModelID == nil, "No speech model and no audio model must stay unrecorded")
+        let blank = TranscriptionHistoryEntry(
+            rawText: "raw",
+            processedText: "final",
+            appName: "Notes",
+            windowTitle: "",
+            wasAIProcessed: false,
+            speechModel: "  "
+        )
+        precondition(blank.recordedSpeechModelID == nil, "Blank speech model must read as not recorded")
+        let paddedModel = TranscriptionHistoryEntry(
+            rawText: "raw",
+            processedText: "final",
+            appName: "Notes",
+            windowTitle: "",
+            wasAIProcessed: false,
+            speechModel: " whisper-small\n"
+        )
+        precondition(paddedModel.recordedSpeechModelID == "whisper-small")
+        print("PASS: speechModel decode compatibility for legacy entries, audio.model fallback, and trimming")
         print("PASS: unchanged/replaced/added/deleted text, punctuation, whitespace, Unicode, repeated words and bounded diff")
         print("PASS: display names, aliases, unknown-provider fallback and original stored model ID")
     }
