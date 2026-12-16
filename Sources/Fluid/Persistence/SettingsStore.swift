@@ -3980,6 +3980,7 @@ final class SettingsStore: ObservableObject {
             fileTranscriptionExpectedSpeakerCount: self.fileTranscriptionExpectedSpeakerCount,
             meetingRecordingDefaults: self.meetingRecordingDefaults,
             privateAIIdleUnload: self.privateAIIdleUnload,
+            modelIdleUnloadMinutes: self.modelIdleUnloadMinutes,
             dictationPromptConfigurations: self.dictationPromptConfigurations,
             automaticDictionaryPromptDelay: self.automaticDictionaryPromptDelay,
             autoSendDictationShortcuts: self.autoSendDictationShortcuts
@@ -4013,6 +4014,9 @@ final class SettingsStore: ObservableObject {
         }
         if let privateAIIdleUnload = payload.privateAIIdleUnload {
             self.privateAIIdleUnload = privateAIIdleUnload
+        }
+        if let modelIdleUnloadMinutes = payload.modelIdleUnloadMinutes {
+            self.modelIdleUnloadMinutes = modelIdleUnloadMinutes
         }
         self.selectedSpeechModel = payload.selectedSpeechModel
         if let selectedWhisperLanguageCode = payload.selectedWhisperLanguageCode {

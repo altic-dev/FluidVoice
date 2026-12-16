@@ -1561,6 +1561,9 @@ final class ASRService: ObservableObject {
         self.meetingModelResidency.vetoRestoration(owner: "speech")
         self.streamingWorkState.invalidateProvider()
         self.isAsrReady = false
+        // Preparation keeps isLoadingModel true until the first transcription; no load is running now, so clear it.
+        self.isLoadingModel = false
+        self.modelPreparationPhase = nil
         self.hasCompletedFirstTranscription = false
         self.ensureReadyProviderKey = nil
         self.ensureReadyOperationID = nil

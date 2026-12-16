@@ -148,6 +148,8 @@ struct SettingsBackupPayload: Codable, Equatable {
     // Additive fields: absence in an older backup preserves current preferences.
     var meetingRecordingDefaults: MeetingRecordingDefaults? = nil
     var privateAIIdleUnload: SettingsStore.PrivateAIIdleUnload? = nil
+    /// Minutes before idle speech model unload; 0 means never. Absent in older backups.
+    var modelIdleUnloadMinutes: Int? = nil
     // A present empty map clears prompt overrides; an absent map preserves them.
     // swiftlint:disable:next discouraged_optional_collection
     var dictationPromptConfigurations: [String: SettingsStore.DictationPromptConfiguration]? = nil
@@ -268,6 +270,7 @@ final class BackupService {
         // the matching settings/History commit even if cancellation arrives during
         // its actor hop; stopping here would leave a partially restored document.
         let previousIdleUnload = SettingsStore.shared.privateAIIdleUnload
+        let previousModelIdleUnloadMinutes = SettingsStore.shared.modelIdleUnloadMinutes
         SettingsStore.shared.restore(
             from: document.settings,
             promptProfiles: document.promptProfiles,
@@ -289,6 +292,10 @@ final class BackupService {
             // Match the preference UI's targeted rescheduling; do not use the
             // general restore notification to change model timers.
             await PrivateAIIntegrationService.idleUnloader.settingsChanged()
+        }
+        if let modelIdleUnloadMinutes = document.settings.modelIdleUnloadMinutes, modelIdleUnloadMinutes != previousModelIdleUnloadMinutes {
+            // Re-arm the speech countdown so a restored "Never" cancels a pending timer at once.
+            IdleModelUnloader.shared.recordActivity()
         }
     }
 

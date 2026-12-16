@@ -35,7 +35,8 @@ final class IdleModelUnloader {
     private func schedule(after delay: Duration) {
         self.countdown?.cancel()
         self.countdown = Task { [weak self] in
-            guard (try? await Task.sleep(for: delay)) != nil else { return }
+            // The sleep can finish just before cancel() or a newer schedule runs on the main actor; drop that stale wake-up.
+            guard (try? await Task.sleep(for: delay)) != nil, !Task.isCancelled else { return }
             await self?.fire()
         }
     }
