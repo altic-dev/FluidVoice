@@ -96,6 +96,27 @@ final class SettingsBackupRoundTripTests: XCTestCase {
         XCTAssertEqual(FileTranscriptionHistoryStore(defaults: defaults).entries.map(\.id), [entry.id], "restore persists")
     }
 
+    func testPerShortcutPressStylesRoundTripAndOlderBackupsKeepThem() throws {
+        try self.withSavedDefaults {
+            let settings = SettingsStore.shared
+            let hold = HotkeyShortcut(keyCode: 2, modifierFlags: [.control, .command])
+            let both = HotkeyShortcut(keyCode: 3, modifierFlags: [.control, .command])
+            settings.primaryDictationShortcuts = [hold, both]
+            let styles: [ShortcutActivationModePreferences.Entry] = [.init(shortcut: hold, mode: .hold), .init(shortcut: both, mode: .automatic)]
+            settings.shortcutActivationModes = styles
+            let encoded = try JSONEncoder().encode(settings.makeBackupPayload())
+
+            settings.shortcutActivationModes = []
+            try settings.restore(from: JSONDecoder().decode(SettingsBackupPayload.self, from: encoded), promptProfiles: [], appPromptBindings: [])
+            XCTAssertEqual(settings.shortcutActivationModes, styles)
+
+            // A backup made before per-shortcut styles leaves the current ones alone.
+            let legacy = try self.payload(removing: ["shortcutActivationModes"])
+            settings.restore(from: legacy, promptProfiles: [], appPromptBindings: [])
+            XCTAssertEqual(settings.shortcutActivationModes, styles)
+        }
+    }
+
     func testLegacyAbsentFieldsPreserveCurrentPreferences() throws {
         try self.withSavedDefaults {
             let settings = SettingsStore.shared

@@ -312,7 +312,6 @@ struct ContentView: View {
     @State private var openAIBaseURL: String = ""
 
     @State private var enableDebugLogs: Bool = SettingsStore.shared.enableDebugLogs
-    @State private var hotkeyMode: HotkeyActivationMode = SettingsStore.shared.hotkeyMode
     @State private var enableStreamingPreview: Bool = SettingsStore.shared.enableStreamingPreview
     @State private var copyToClipboard: Bool = SettingsStore.shared.copyTranscriptionToClipboard
 
@@ -1373,10 +1372,12 @@ struct ContentView: View {
             SettingsStore.shared.promptModeHotkeyShortcut = shortcut
             self.hotkeyManager?.updatePromptModeShortcut(shortcut)
         case .command:
+            self.carryActivationMode(from: self.commandModeHotkeyShortcut, to: shortcut)
             self.commandModeHotkeyShortcut = shortcut
             SettingsStore.shared.commandModeHotkeyShortcut = shortcut
             self.hotkeyManager?.updateCommandModeShortcut(shortcut)
         case .edit:
+            self.carryActivationMode(from: self.rewriteModeHotkeyShortcut, to: shortcut)
             self.rewriteModeHotkeyShortcut = shortcut
             SettingsStore.shared.rewriteModeHotkeyShortcut = shortcut
             self.hotkeyManager?.updateRewriteModeShortcut(shortcut)
@@ -1392,6 +1393,7 @@ struct ContentView: View {
         case let .dictationPrompt(key):
             guard let selection = SettingsStore.shared.dictationPromptSelection(forConfigurationKey: key) else { return }
             var configuration = SettingsStore.shared.dictationPromptConfiguration(for: selection)
+            self.carryActivationMode(from: configuration.shortcut, to: shortcut)
             configuration.shortcut = shortcut
             SettingsStore.shared.setDictationPromptConfiguration(configuration, for: selection)
             self.hotkeyManager?.updatePromptShortcutAssignments(SettingsStore.shared.dictationPromptShortcutAssignments())
@@ -1404,6 +1406,13 @@ struct ContentView: View {
         }
     }
 
+    /// A re-recorded shortcut keeps the press style its old key had.
+    private func carryActivationMode(from oldShortcut: HotkeyShortcut?, to newShortcut: HotkeyShortcut) {
+        guard let oldShortcut, oldShortcut != newShortcut else { return }
+        SettingsStore.shared.moveActivationMode(from: oldShortcut, to: newShortcut)
+        self.hotkeyManager?.setShortcutActivationModes(SettingsStore.shared.shortcutActivationModes)
+    }
+
     private func applyPrimaryDictationShortcut(_ shortcut: HotkeyShortcut, edit: PrimaryDictationShortcutEdit) {
         var shortcuts = self.primaryDictationShortcuts
         switch edit {
@@ -1411,6 +1420,7 @@ struct ContentView: View {
             shortcuts.append(shortcut)
         case let .replace(index):
             if shortcuts.indices.contains(index) {
+                self.carryActivationMode(from: shortcuts[index], to: shortcut)
                 shortcuts[index] = shortcut
             } else {
                 shortcuts.append(shortcut)
@@ -2234,7 +2244,6 @@ struct ContentView: View {
                 commandModeShortcutEnabled: self.$isCommandModeShortcutEnabled,
                 rewriteShortcutEnabled: self.$isRewriteModeShortcutEnabled,
                 pasteLastTranscriptionShortcutEnabled: self.$isPasteLastTranscriptionShortcutEnabled,
-                hotkeyMode: self.$hotkeyMode,
                 enableStreamingPreview: self.$enableStreamingPreview,
                 copyToClipboard: self.$copyToClipboard,
                 hotkeyManager: self.hotkeyManager,
@@ -5498,6 +5507,14 @@ struct ContentView: View {
         self.hotkeyManager?.setCancelCallback {
             self.handleCancelShortcutResult()
         }
+        // A chord that takes over a held modifier's recording brings its own auto-send choice. A recording
+        // that has not started yet picks it up from the hotkey manager instead.
+        self.hotkeyManager?.setDictationShortcutHandOffCallback { shortcut in
+            guard self.activeRecordingMode == .dictate || self.activeRecordingMode == .promptMode else { return }
+            let autoSend = self.settings.autoSendEnabled(for: shortcut)
+            self.activeDictationAutoSend = autoSend
+            NotchContentState.shared.isAutoSendArmed = autoSend
+        }
 
         self.hotkeyManager?.setMeetingRecordingCallback {
             Task { @MainActor in
@@ -6544,7 +6561,8 @@ private extension ContentView {
         self.visualizerNoiseThreshold = SettingsStore.shared.visualizerNoiseThreshold
         self.selectedOutputUID = SettingsStore.shared.preferredOutputDeviceUID ?? ""
         self.enableDebugLogs = SettingsStore.shared.enableDebugLogs
-        self.hotkeyMode = SettingsStore.shared.hotkeyMode
+        self.hotkeyManager?.setHotkeyMode(SettingsStore.shared.hotkeyMode)
+        self.hotkeyManager?.setShortcutActivationModes(SettingsStore.shared.shortcutActivationModes)
         self.enableStreamingPreview = SettingsStore.shared.enableStreamingPreview
         self.copyToClipboard = SettingsStore.shared.copyTranscriptionToClipboard
         self.launchAtStartup = SettingsStore.shared.launchAtStartup

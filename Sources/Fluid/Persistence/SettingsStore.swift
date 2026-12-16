@@ -1931,6 +1931,7 @@ final class SettingsStore: ObservableObject {
     private func pruneAutoSendDictationShortcuts() {
         let configured = self.primaryDictationShortcuts + self.dictationPromptShortcutAssignments().map(\.shortcut) + [self.promptModeHotkeyShortcut]
         DictationAutoSendPreferences(defaults: self.defaults).retain(configured)
+        self.pruneShortcutActivationModes()
     }
 
     private static var defaultPrimaryDictationShortcut: HotkeyShortcut {
@@ -1976,6 +1977,40 @@ final class SettingsStore: ObservableObject {
     var hotkeyMode: HotkeyActivationMode {
         get { self.defaults.string(forKey: Keys.hotkeyMode).flatMap(HotkeyActivationMode.init(rawValue:)) ?? (self.defaults.bool(forKey: Keys.pressAndHoldMode) ? .hold : .toggle) }
         set { objectWillChange.send(); self.defaults.set(newValue.rawValue, forKey: Keys.hotkeyMode); self.defaults.set(newValue == .hold, forKey: Keys.pressAndHoldMode) }
+    }
+
+    /// Explicit press styles chosen per shortcut. Shortcuts without one use `hotkeyMode`.
+    var shortcutActivationModes: [ShortcutActivationModePreferences.Entry] {
+        get { ShortcutActivationModePreferences(defaults: self.defaults).entries }
+        set {
+            self.objectWillChange.send()
+            // Not pruned here: a re-recorded shortcut takes its style before it is saved as configured.
+            ShortcutActivationModePreferences(defaults: self.defaults).entries = newValue
+        }
+    }
+
+    func activationMode(for shortcut: HotkeyShortcut?) -> HotkeyActivationMode {
+        ShortcutActivationModePreferences(defaults: self.defaults).mode(for: shortcut) ?? self.hotkeyMode
+    }
+
+    func setActivationMode(_ mode: HotkeyActivationMode, for shortcut: HotkeyShortcut) {
+        self.shortcutActivationModes += [.init(shortcut: shortcut, mode: mode)]
+    }
+
+    /// Keeps a shortcut's press style when the shortcut itself is re-recorded.
+    func moveActivationMode(from oldShortcut: HotkeyShortcut, to newShortcut: HotkeyShortcut) {
+        guard oldShortcut != newShortcut,
+              let mode = ShortcutActivationModePreferences(defaults: self.defaults).mode(for: oldShortcut)
+        else { return }
+        self.setActivationMode(mode, for: newShortcut)
+    }
+
+    private func pruneShortcutActivationModes() {
+        var configured = self.primaryDictationShortcuts + self.dictationPromptShortcutAssignments().map(\.shortcut)
+        configured += [self.promptModeHotkeyShortcut, self.rewriteModeHotkeyShortcut]
+        if let command = self.commandModeHotkeyShortcut { configured.append(command) }
+        guard ShortcutActivationModePreferences(defaults: self.defaults).retain(configured) else { return }
+        NotificationCenter.default.post(name: .shortcutActivationModesChanged, object: self)
     }
 
     var holdSpaceToMute: Bool {
@@ -3361,6 +3396,7 @@ final class SettingsStore: ObservableObject {
         }
         set {
             objectWillChange.send()
+            defer { self.pruneShortcutActivationModes() }
             guard let newValue else {
                 self.defaults.removeObject(forKey: Keys.commandModeHotkeyShortcut)
                 return
@@ -3483,6 +3519,7 @@ final class SettingsStore: ObservableObject {
             if let data = try? JSONEncoder().encode(newValue) {
                 self.defaults.set(data, forKey: Keys.rewriteModeHotkeyShortcut)
             }
+            self.pruneShortcutActivationModes()
         }
     }
 
@@ -3977,7 +4014,8 @@ final class SettingsStore: ObservableObject {
             privateAIIdleUnload: self.privateAIIdleUnload,
             dictationPromptConfigurations: self.dictationPromptConfigurations,
             automaticDictionaryPromptDelay: self.automaticDictionaryPromptDelay,
-            autoSendDictationShortcuts: self.autoSendDictationShortcuts
+            autoSendDictationShortcuts: self.autoSendDictationShortcuts,
+            shortcutActivationModes: self.shortcutActivationModes
         )
     }
 
@@ -4237,6 +4275,7 @@ final class SettingsStore: ObservableObject {
         self.purgeRetiredAppleIntelligenceState()
         self.makeEditModeIndependentIfNeeded()
         if let shortcuts = payload.autoSendDictationShortcuts { self.autoSendDictationShortcuts = shortcuts }
+        if let modes = payload.shortcutActivationModes { self.shortcutActivationModes = modes }
     }
 
     // MARK: - Private Methods
