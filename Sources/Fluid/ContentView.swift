@@ -21,6 +21,7 @@ nonisolated enum AIProcessingError: LocalizedError {
     case missingModel(provider: String)
     case emptyResponse
     case dictationExceedsAIContextWindow
+    case degenerateAIOutput
 
     var errorDescription: String? {
         switch self {
@@ -34,6 +35,8 @@ nonisolated enum AIProcessingError: LocalizedError {
             return "AI returned an empty response"
         case .dictationExceedsAIContextWindow:
             return "Dictation exceeded the AI context window"
+        case .degenerateAIOutput:
+            return "AI output repeated itself, so the raw transcript was used"
         }
     }
 
@@ -42,7 +45,7 @@ nonisolated enum AIProcessingError: LocalizedError {
         switch self {
         case .noVerifiedProvider, .missingAPIKey, .missingModel:
             return true
-        case .emptyResponse, .dictationExceedsAIContextWindow:
+        case .emptyResponse, .dictationExceedsAIContextWindow, .degenerateAIOutput:
             return false
         }
     }

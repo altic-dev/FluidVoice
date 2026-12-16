@@ -33,17 +33,20 @@ private struct PrivateAITestIntegrationProvider: PrivateAIIntegrationProviding {
     let delayNanoseconds: UInt64
     let shouldFail: Bool
     let onEnter: (@Sendable () -> Void)?
+    let loopsOutput: Bool
 
     init(
         probe: PrivateAIEnhancementProbe,
         delayNanoseconds: UInt64,
         shouldFail: Bool,
-        onEnter: (@Sendable () -> Void)? = nil
+        onEnter: (@Sendable () -> Void)? = nil,
+        loopsOutput: Bool = false
     ) {
         self.probe = probe
         self.delayNanoseconds = delayNanoseconds
         self.shouldFail = shouldFail
         self.onEnter = onEnter
+        self.loopsOutput = loopsOutput
     }
 
     var configuredModelID: String { "test-private-model" }
@@ -95,7 +98,9 @@ private struct PrivateAITestIntegrationProvider: PrivateAIIntegrationProviding {
             if self.shouldFail { throw PrivateAITestFailure() }
             await self.probe.end()
             return PrivateAIIntegrationService.EnhancementResult(
-                outputText: "enhanced:\(inputText)",
+                outputText: self.loopsOutput
+                    ? "Cleaned start. " + String(repeating: "TL;DR, ", count: 167)
+                    : "enhanced:\(inputText)",
                 backendKind: "test",
                 latencyMilliseconds: 1
             )
@@ -199,6 +204,53 @@ final class PrivateAIDictationTokenBudgetTests: XCTestCase {
                 contextTokenLimit: runtime.contextTokenLimit
             ).maxOutputTokens
         )])
+    }
+
+    func testRepeatedPhraseOutputThrowsFromEveryEnhanceEntryPoint() async {
+        let service = PrivateAIIntegrationService(testingProvider: PrivateAITestIntegrationProvider(
+            probe: PrivateAIEnhancementProbe(),
+            delayNanoseconds: 0,
+            shouldFail: false,
+            loopsOutput: true
+        ))
+        let inputText = "a normal dictation without any repeated phrase"
+
+        do {
+            _ = try await service.enhanceDictation(inputText, runtime: self.runtimeConfiguration(), context: self.appContext())
+            XCTFail("Expected a looped output to throw so the raw transcript is typed")
+        } catch AIProcessingError.degenerateAIOutput {
+            // Expected: ContentView catches this and types the raw transcript.
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        do {
+            _ = try await service.enhanceDictation(
+                inputText,
+                runtime: self.runtimeConfiguration(),
+                context: self.appContext(),
+                streamHandler: { _ in }
+            )
+            XCTFail("Expected a looped output to throw from the streaming overload")
+        } catch AIProcessingError.degenerateAIOutput {
+            // Expected.
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        do {
+            _ = try await service.enhanceDictationFromMainActor(
+                inputText,
+                runtime: self.runtimeConfiguration(),
+                context: self.appContext(),
+                streamHandler: nil
+            )
+            XCTFail("Expected a looped output to throw from the main-actor entry point")
+        } catch AIProcessingError.degenerateAIOutput {
+            // Expected: this is the path ContentView uses for dictation.
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
     }
 
     func testConcurrentEnhancementsRemainIndependentAndSerializedOnGPU() async throws {
@@ -706,3 +758,72 @@ final class PrivateAIRuntimeDrainTests: XCTestCase {
     }
 }
 #endif
+
+final class PrivateAIRepetitionGuardTests: XCTestCase {
+    func testRejectsLoopedPhraseInOutput() {
+        let output = "Cleaned start. " + String(repeating: "TL;DR, ", count: 167)
+        XCTAssertThrowsError(try PrivateAIIntegrationService.rejectRepetitionLoop(input: "some long dictation here", output: output)) { error in
+            guard case AIProcessingError.degenerateAIOutput = error else { return XCTFail("Unexpected error: \(error)") }
+        }
+    }
+
+    func testRejectsLoopedMultiWordPhrase() {
+        let output = String(repeating: "and then we ", count: 12)
+        XCTAssertThrowsError(try PrivateAIIntegrationService.rejectRepetitionLoop(input: "x", output: output))
+    }
+
+    func testAcceptsNormalCleanupAndShortRepeats() throws {
+        try PrivateAIIntegrationService.rejectRepetitionLoop(input: "no no no it is fine", output: "No, no, no, it is fine.")
+    }
+
+    func testRejectsLoopOnAPhraseTheInputDoesNotRepeat() {
+        let input = String(repeating: "ha ", count: 12) + "please send the update"
+        let output = String(repeating: "TL;DR, ", count: 167)
+        XCTAssertThrowsError(try PrivateAIIntegrationService.rejectRepetitionLoop(input: input, output: output))
+    }
+
+    func testAcceptsMultiWordRunThatTheInputAlsoHasInAnotherRotation() throws {
+        let input = "so " + String(repeating: "and then we ", count: 11)
+        let output = "So, " + String(repeating: "then we and ", count: 11)
+        try PrivateAIIntegrationService.rejectRepetitionLoop(input: input, output: output)
+    }
+
+    func testRejectsNewLoopNextToALoopTheInputHas() {
+        let input = String(repeating: "ha ", count: 12) + "please send the update"
+        let output = input + ". " + String(repeating: "TL;DR, ", count: 11)
+        XCTAssertThrowsError(try PrivateAIIntegrationService.rejectRepetitionLoop(input: input, output: output))
+    }
+
+    func testRejectsLoopSeparatedByStandalonePunctuation() {
+        let output = String(repeating: "and then we go \u{2014} ", count: 12)
+        XCTAssertThrowsError(try PrivateAIIntegrationService.rejectRepetitionLoop(input: "x", output: output))
+    }
+
+    func testRejectsLoopWithoutSpacesBetweenRepeats() {
+        let output = String(repeating: "TL;DR,", count: 167)
+        XCTAssertThrowsError(try PrivateAIIntegrationService.rejectRepetitionLoop(input: "a normal dictation", output: output))
+    }
+
+    func testAcceptsOutputThatKeepsAnOverlappingRunFromTheInput() throws {
+        let spoken = "one two " + String(repeating: "one two one ", count: 10)
+        try PrivateAIIntegrationService.rejectRepetitionLoop(input: spoken, output: spoken)
+    }
+
+    func testRejectsLoopOfALongPhrase() {
+        let output = String(repeating: "Please reconsider internationalization requirements. ", count: 10)
+        XCTAssertThrowsError(try PrivateAIIntegrationService.rejectRepetitionLoop(input: "x", output: output))
+    }
+
+    func testRejectsLoopOfAShortWord() {
+        XCTAssertThrowsError(try PrivateAIIntegrationService.rejectRepetitionLoop(input: "x", output: String(repeating: "no ", count: 10)))
+    }
+
+    func testAcceptsNumberWithRepeatedDigits() throws {
+        try PrivateAIIntegrationService.rejectRepetitionLoop(input: "one trillion dollars", output: "1,000,000,000,000 dollars")
+    }
+
+    func testAcceptsRunThatTheInputAlsoHas() throws {
+        let spoken = String(repeating: "ha ", count: 12)
+        try PrivateAIIntegrationService.rejectRepetitionLoop(input: spoken, output: spoken)
+    }
+}
