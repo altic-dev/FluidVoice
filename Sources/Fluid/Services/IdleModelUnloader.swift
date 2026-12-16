@@ -13,12 +13,17 @@ final class IdleModelUnloader {
 
     /// Restart the idle countdown after a dictation completes.
     func recordActivity() {
-        let minutes = SettingsStore.shared.modelIdleUnloadMinutes
+        let minutes = SettingsStore.normalizedModelIdleUnloadMinutes(SettingsStore.shared.modelIdleUnloadMinutes)
         guard minutes > 0 else {
             self.cancel()
             return
         }
-        self.schedule(after: .seconds(minutes * 60))
+        let (seconds, overflow) = minutes.multipliedReportingOverflow(by: 60)
+        guard !overflow else {
+            self.cancel()
+            return
+        }
+        self.schedule(after: .seconds(seconds))
     }
 
     /// Release models immediately (manual button in settings).

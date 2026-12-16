@@ -34,6 +34,10 @@ final class SettingsStore: ObservableObject {
     /// Minutes of inactivity before on-device speech models are released. 0 = never.
     static let modelIdleUnloadMinuteOptions = [0, 2, 5, 10, 30]
     static let defaultModelIdleUnloadMinutes = 5
+
+    static func normalizedModelIdleUnloadMinutes(_ minutes: Int) -> Int {
+        self.modelIdleUnloadMinuteOptions.contains(minutes) ? minutes : self.defaultModelIdleUnloadMinutes
+    }
     static let defaultPrivateAIContextTokenLimit = 4096
     static let privateAIDictationSystemOverheadTokens = 1280
     static let privateAIDictationMinimumOutputTokens = 256
@@ -1803,11 +1807,11 @@ final class SettingsStore: ObservableObject {
             guard self.defaults.object(forKey: Keys.modelIdleUnloadMinutes) != nil else {
                 return Self.defaultModelIdleUnloadMinutes
             }
-            return max(0, self.defaults.integer(forKey: Keys.modelIdleUnloadMinutes))
+            return Self.normalizedModelIdleUnloadMinutes(self.defaults.integer(forKey: Keys.modelIdleUnloadMinutes))
         }
         set {
             objectWillChange.send()
-            self.defaults.set(max(0, newValue), forKey: Keys.modelIdleUnloadMinutes)
+            self.defaults.set(Self.normalizedModelIdleUnloadMinutes(newValue), forKey: Keys.modelIdleUnloadMinutes)
         }
     }
 

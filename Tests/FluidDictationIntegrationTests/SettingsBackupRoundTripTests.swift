@@ -136,6 +136,25 @@ final class SettingsBackupRoundTripTests: XCTestCase {
         }
     }
 
+    func testModelIdleUnloadRejectsOverflowingAndUnsupportedBackupValues() throws {
+        try self.withSavedDefaults {
+            let settings = SettingsStore.shared
+            for rawValue in [Int.max, -5, 999] {
+                settings.modelIdleUnloadMinutes = 10
+                var payload = settings.makeBackupPayload()
+                payload.modelIdleUnloadMinutes = rawValue
+                settings.restore(from: payload)
+                XCTAssertEqual(
+                    settings.modelIdleUnloadMinutes,
+                    SettingsStore.defaultModelIdleUnloadMinutes,
+                    "unsupported backup value \(rawValue) must normalize to the default interval"
+                )
+                IdleModelUnloader.shared.recordActivity()
+                IdleModelUnloader.shared.cancel()
+            }
+        }
+    }
+
     func testRestoredMeetingSourceSupersedesPreviousAppChoice() throws {
         try self.withSavedDefaults {
             let settings = SettingsStore.shared
