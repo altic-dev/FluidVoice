@@ -51,28 +51,54 @@ nonisolated enum MeetingCalendarSpeakerNamer {
     /// (someone sharing the microphone) leave the choice to the user.
     static func localVoiceSpeakerID(in session: MeetingSession) -> SessionSpeakerID? {
         let trackKinds = Dictionary(uniqueKeysWithValues: session.activeSpeakers.map { ($0.id, $0.trackKind) })
-        let turns = session.transcriptSegments.compactMap { segment -> (speakerID: SessionSpeakerID, start: Double, end: Double)? in
-            guard !segment.isEcho, let speakerID = segment.speakerID, trackKinds[speakerID] != nil,
-                  segment.end.seconds > segment.start.seconds
-            else { return nil }
-            return (speakerID, segment.start.seconds, segment.end.seconds)
-        }
-        let remoteTurns = turns.filter { trackKinds[$0.speakerID] == .applicationAudio }
+        let callSpeech = self.callSpeech(in: session)
         var speech: [SessionSpeakerID: (total: Double, overlap: Double)] = [:]
-        for turn in turns where trackKinds[turn.speakerID] == .microphone {
-            let duration = turn.end - turn.start
-            let overlap = remoteTurns.reduce(0.0) { sum, remote in
-                sum + max(0, min(turn.end, remote.end) - max(turn.start, remote.start))
-            }
-            speech[turn.speakerID, default: (0, 0)].total += duration
-            speech[turn.speakerID, default: (0, 0)].overlap += min(overlap, duration)
+        for segment in self.timedSpeech(in: session) {
+            guard let speakerID = segment.speakerID, trackKinds[speakerID] == .microphone else { continue }
+            let (start, end) = (segment.start.seconds, segment.end.seconds)
+            speech[speakerID, default: (0, 0)].total += end - start
+            speech[speakerID, default: (0, 0)].overlap += self.overlap(start, end, with: callSpeech)
         }
         let voices = speech
             .filter { $0.value.overlap / $0.value.total <= self.localVoiceMaximumRemoteOverlap }
             .sorted { $0.value.total > $1.value.total }
         guard let first = voices.first else { return nil }
-        if voices.count > 1, voices[1].value.total * 2 > first.value.total { return nil }
+        if voices.count > 1, voices[1].value.total * 2 >= first.value.total { return nil }
         return first.key
+    }
+
+    /// Non-echo segments with real turn times. Whole-chunk fallback transcripts span a full
+    /// chunk, so their times say nothing about who spoke when.
+    static func timedSpeech(in session: MeetingSession) -> [MeetingTranscriptSegment] {
+        session.transcriptSegments.filter { segment in
+            !segment.isEcho && segment.end.seconds > segment.start.seconds
+                && segment.speakerID.map { MeetingProcessingPipeline.wholeChunkFallbackSpeakerIDs.contains($0) } != true
+        }
+    }
+
+    /// When anyone on the call was speaking, as disjoint time ranges. Counts call speech
+    /// whose speaker was never resolved, and counts simultaneous speakers once.
+    static func callSpeech(in session: MeetingSession) -> [(start: Double, end: Double)] {
+        let trackKinds = Dictionary(session.audioTracks.map { ($0.id, $0.kind) }, uniquingKeysWith: { first, _ in first })
+        let speakerKinds = Dictionary(uniqueKeysWithValues: session.speakers.map { ($0.id, $0.trackKind) })
+        let ranges = self.timedSpeech(in: session)
+            .filter { (trackKinds[$0.sourceTrackID] ?? $0.speakerID.flatMap { speakerKinds[$0] }) == .applicationAudio }
+            .map { (start: $0.start.seconds, end: $0.end.seconds) }
+            .sorted { $0.start < $1.start }
+        var merged: [(start: Double, end: Double)] = []
+        for range in ranges {
+            if let last = merged.last, range.start <= last.end {
+                merged[merged.count - 1].end = max(last.end, range.end)
+            } else {
+                merged.append(range)
+            }
+        }
+        return merged
+    }
+
+    /// Seconds of `start...end` covered by `ranges`, which must be disjoint.
+    static func overlap(_ start: Double, _ end: Double, with ranges: [(start: Double, end: Double)]) -> Double {
+        ranges.reduce(0) { $0 + max(0, min(end, $1.end) - max(start, $1.start)) }
     }
 
     private static func assign(

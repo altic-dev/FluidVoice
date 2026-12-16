@@ -3230,6 +3230,15 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         MeetingMediaTime(value: Int64((max(0, seconds) * 1000).rounded()), timescale: 1000)
     }
 
+    /// Speakers that hold whole-chunk fallback transcripts (keys "meeting-audio" and
+    /// "microphone-unknown"). Their segments span a full chunk, not a turn.
+    nonisolated static let wholeChunkFallbackSpeakerIDs: Set<SessionSpeakerID> = [
+        remoteFallbackSpeakerID,
+        microphoneFallbackSpeakerID,
+    ]
+    nonisolated static let remoteFallbackSpeakerID = stableUUID("speaker:meeting-audio")
+    nonisolated static let microphoneFallbackSpeakerID = stableUUID("speaker:microphone-unknown")
+
     private nonisolated static func stableUUID(_ key: String) -> UUID {
         var bytes = Array(SHA256.hash(data: Data(key.utf8)).prefix(16))
         bytes[6] = (bytes[6] & 0x0f) | 0x50
