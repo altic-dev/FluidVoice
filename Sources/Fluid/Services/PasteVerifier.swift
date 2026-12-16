@@ -40,8 +40,207 @@ enum PasteVerifier {
     /// Value reads are skipped above this size; count and caret still work.
     private nonisolated static let maxReadableCharacters = 60_000
 
-    nonisolated static func captureForDelivery() async -> Snapshot? {
-        await Task.detached(priority: .utility) { Self.capture() }.value
+    enum DeliveryCaptureStrategy: Equatable {
+        case knownTextElement
+        case shallowFocusedCheck
+        case skipNonTextFocusedElement
+        case fallbackSearch
+    }
+
+    /// Container roles (browsers, Electron, WebKit, SwiftUI scroll views) that may wrap a
+    /// real focused text element reachable via a single `kAXFocusedUIElement` hop.
+    nonisolated static func isContainerRole(_ role: String) -> Bool {
+        ["AXWebArea", "AXGroup", "AXScrollArea", "AXWindow"].contains(role)
+    }
+
+    nonisolated static func deliveryCaptureStrategy(
+        focusedElementPresent: Bool,
+        role: String?,
+        pid: pid_t,
+        frontmostPID: pid_t?
+    ) -> DeliveryCaptureStrategy {
+        guard focusedElementPresent, let role, pid > 0, pid == frontmostPID else {
+            return .fallbackSearch
+        }
+        if self.isTextRole(role) {
+            return .knownTextElement
+        }
+        if self.isContainerRole(role) {
+            return .shallowFocusedCheck
+        }
+        return .skipNonTextFocusedElement
+    }
+
+    nonisolated static func captureForDelivery(
+        focusedElement: AXUIElement? = nil,
+        role: String? = nil,
+        pid: pid_t = 0,
+        frontmostPID: pid_t? = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+        shallowCapture: (@Sendable (AXUIElement, pid_t) -> Snapshot?)? = nil,
+        fallbackCapture: @escaping @Sendable () -> Snapshot? = { Self.capture() }
+    ) async -> Snapshot? {
+        switch self.deliveryCaptureStrategy(
+            focusedElementPresent: focusedElement != nil,
+            role: role,
+            pid: pid,
+            frontmostPID: frontmostPID
+        ) {
+        case .knownTextElement:
+            guard let focusedElement, let role else { return nil }
+            let capturedElement = UncheckedSendableAX(focusedElement)
+            return await Task.detached(priority: .userInitiated) {
+                Self.snapshotKnownFocusedElement(capturedElement.element, role: role, pid: pid)
+            }.value
+        case .shallowFocusedCheck:
+            guard let focusedElement else { return nil }
+            let capturedElement = UncheckedSendableAX(focusedElement)
+            return await Task.detached(priority: .userInitiated) {
+                if let shallowCapture {
+                    return shallowCapture(capturedElement.element, pid)
+                }
+                return Self.captureShallowFocusedElement(focusedElement: capturedElement.element, pid: pid)
+            }.value
+        case .skipNonTextFocusedElement:
+            // DeliveryTargetAssessment already resolved a leaf non-text role belonging
+            // to the frontmost app. Skip the 100 ms BFS tree walk before Cmd+V.
+            return nil
+        case .fallbackSearch:
+            return await Task.detached(priority: .userInitiated) { fallbackCapture() }.value
+        }
+    }
+
+    /// Cheap 1-hop focused-element lookup for container roles (`AXWebArea`, `AXGroup`,
+    /// `AXScrollArea`, `AXWindow`) without running the 64-child BFS tree walk.
+    private nonisolated static func captureShallowFocusedElement(
+        focusedElement: AXUIElement,
+        pid: pid_t
+    ) -> Snapshot? {
+        guard AXIsProcessTrusted() else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        let window = self.element(app, kAXFocusedWindowAttribute as CFString)
+        let candidates = [
+            self.element(focusedElement, kAXFocusedUIElementAttribute as CFString),
+            self.element(app, kAXFocusedUIElementAttribute as CFString),
+            window.flatMap { self.element($0, kAXFocusedUIElementAttribute as CFString) },
+        ].compactMap { $0 }
+        for candidate in candidates where !CFEqual(candidate, focusedElement) {
+            var candidatePID: pid_t = 0
+            guard AXUIElementGetPid(candidate, &candidatePID) == .success,
+                  candidatePID == pid,
+                  self.eligibleTextElement(candidate)
+            else { continue }
+            return self.snapshot(candidate)
+        }
+        return nil
+    }
+
+    private struct UncheckedSendableAX: @unchecked Sendable {
+        let element: AXUIElement
+        init(_ element: AXUIElement) {
+            self.element = element
+        }
+    }
+
+    struct BatchedTextMetadata: Equatable {
+        let role: String?
+        let subrole: String?
+        let characterCount: Int?
+        let caret: CFRange?
+
+        nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.role == rhs.role
+                && lhs.subrole == rhs.subrole
+                && lhs.characterCount == rhs.characterCount
+                && lhs.caret?.location == rhs.caret?.location
+                && lhs.caret?.length == rhs.caret?.length
+        }
+    }
+
+    nonisolated static func extractCFRange(from raw: Any) -> CFRange? {
+        let cfValue = raw as CFTypeRef
+        guard CFGetTypeID(cfValue) == AXValueGetTypeID() else { return nil }
+        let axValue = unsafeBitCast(cfValue, to: AXValue.self)
+        guard AXValueGetType(axValue) == .cfRange else { return nil }
+        var range = CFRange()
+        guard AXValueGetValue(axValue, .cfRange, &range) else { return nil }
+        return range
+    }
+
+    nonisolated static func decodeBatchedMetadata(from rawValues: [Any], includesRole: Bool) -> BatchedTextMetadata? {
+        let expectedCount = includesRole ? 4 : 3
+        guard rawValues.count == expectedCount else { return nil }
+        let offset = includesRole ? 1 : 0
+        let role = includesRole ? (rawValues[0] as? String) : nil
+        let subrole = rawValues[offset] as? String
+        let characterCount = (rawValues[offset + 1] as? NSNumber)?.intValue
+        let caret = self.extractCFRange(from: rawValues[offset + 2])
+        return BatchedTextMetadata(
+            role: role,
+            subrole: subrole,
+            characterCount: characterCount,
+            caret: caret
+        )
+    }
+
+    private nonisolated static func readBatchedMetadata(
+        _ element: AXUIElement,
+        includesRole: Bool,
+        timeout: Float = 0.05
+    ) -> BatchedTextMetadata {
+        AXUIElementSetMessagingTimeout(element, timeout)
+        let attributes: [CFString] = includesRole
+            ? [
+                kAXRoleAttribute as CFString,
+                kAXSubroleAttribute as CFString,
+                kAXNumberOfCharactersAttribute as CFString,
+                kAXSelectedTextRangeAttribute as CFString,
+            ]
+            : [
+                kAXSubroleAttribute as CFString,
+                kAXNumberOfCharactersAttribute as CFString,
+                kAXSelectedTextRangeAttribute as CFString,
+            ]
+        var valuesRef: CFArray?
+        let status = AXUIElementCopyMultipleAttributeValues(
+            element,
+            attributes as CFArray,
+            AXCopyMultipleAttributeOptions(rawValue: 0),
+            &valuesRef
+        )
+        if status == .success,
+           let rawValues = valuesRef as? [Any],
+           let decoded = self.decodeBatchedMetadata(from: rawValues, includesRole: includesRole)
+        {
+            return decoded
+        }
+        return BatchedTextMetadata(
+            role: includesRole ? self.string(element, kAXRoleAttribute as CFString) : nil,
+            subrole: self.string(element, kAXSubroleAttribute as CFString),
+            characterCount: self.number(element, kAXNumberOfCharactersAttribute as CFString),
+            caret: self.range(element, kAXSelectedTextRangeAttribute as CFString)
+        )
+    }
+
+    private nonisolated static func snapshotKnownFocusedElement(
+        _ element: AXUIElement,
+        role: String,
+        pid: pid_t
+    ) -> Snapshot? {
+        guard self.isTextRole(role) else { return nil }
+        let metadata = self.readBatchedMetadata(element, includesRole: false)
+        guard metadata.subrole != kAXSecureTextFieldSubrole as String else { return nil }
+        let count = metadata.characterCount
+        let value: String? = (count ?? 0) <= self.maxReadableCharacters
+            ? self.string(element, kAXValueAttribute as CFString)
+            : nil
+        return Snapshot(
+            element: element,
+            pid: pid,
+            role: role,
+            value: value,
+            characterCount: count,
+            caret: metadata.caret
+        )
     }
 
     nonisolated static func capture() -> Snapshot? {
@@ -89,11 +288,14 @@ enum PasteVerifier {
     }
 
     private nonisolated static func snapshot(_ element: AXUIElement) -> Snapshot? {
-        guard self.eligibleTextElement(element) else { return nil }
+        let metadata = self.readBatchedMetadata(element, includesRole: true)
+        guard let role = metadata.role,
+              self.isTextRole(role),
+              metadata.subrole != kAXSecureTextFieldSubrole as String
+        else { return nil }
         var pid: pid_t = 0
         AXUIElementGetPid(element, &pid)
-        let role = self.string(element, kAXRoleAttribute as CFString) ?? "unknown"
-        let count = self.number(element, kAXNumberOfCharactersAttribute as CFString)
+        let count = metadata.characterCount
         let value: String? = (count ?? 0) <= self.maxReadableCharacters
             ? self.string(element, kAXValueAttribute as CFString)
             : nil
@@ -103,14 +305,14 @@ enum PasteVerifier {
             role: role,
             value: value,
             characterCount: count,
-            caret: self.range(element, kAXSelectedTextRangeAttribute as CFString)
+            caret: metadata.caret
         )
     }
 
     nonisolated static func isTextRole(_ role: String) -> Bool {
         // Generic containers can expose dummy zero counts/ranges. They do not
         // establish what happened inside their web editor. Never read passwords.
-        ["AXTextField", "AXTextArea", "AXComboBox"].contains(role)
+        ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"].contains(role)
     }
 
     private nonisolated static func element(_ parent: AXUIElement, _ attribute: CFString) -> AXUIElement? {

@@ -150,7 +150,92 @@ final class CohereV2SpeechModelTests: XCTestCase {
         XCTAssertEqual(routes.map(\.model), [.cohereTranscribeSixBit, .cohereV2, .cohereV2Nano, .whisperLargeTurbo])
     }
 
-    private func installCohereV2Fixture(size: String, at directory: URL) throws {
+    func testNanoFastModeHasItsOwnDownload() throws {
+        let metal = try XCTUnwrap(CohereV2SpeechModelCatalog.nano.metal)
+        XCTAssertEqual(metal.engine, .metal)
+        XCTAssertEqual(metal.modelID, CohereV2SpeechModelCatalog.nano.modelID)
+        XCTAssertEqual(metal.folderName, "cohere-asr-v2-nano-metal-q8")
+        XCTAssertNotEqual(metal.folderName, CohereV2SpeechModelCatalog.nano.folderName)
+        let url = try XCTUnwrap(metal.archiveURL)
+        XCTAssertEqual(url.scheme, "https")
+        XCTAssertEqual(url.host, SpeechModelFeed.host)
+        XCTAssertEqual(url.path, "/cohere/v2/\(metal.folderName).tar")
+        XCTAssertEqual(metal.expectedDownloadBytes, 515_668_992)
+        XCTAssertNotNil(metal.archiveSHA256?.range(of: "^[0-9a-f]{64}$", options: .regularExpression))
+        XCTAssertNil(metal.metal, "a Fast mode folder has no Fast mode of its own")
+    }
+
+    func testStandardFastModeRequiresLocalFilesAndKeepsTheBaseInstallSeparate() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let standard = CohereV2SpeechModelCatalog.standard
+        let metal = try XCTUnwrap(standard.metal)
+        XCTAssertFalse(metal.hasPinnedArchive)
+        XCTAssertEqual(metal.modelID, standard.modelID)
+        XCTAssertLessThanOrEqual(metal.expectedDownloadBytes, CohereV2SpeechModelCatalog.maximumArchiveBytes)
+        let probe = SpeechModelInstallationSnapshot.Probe(modelID: standard.modelID, kind: .cohereV2(standard))
+        let dir = metal.cacheDirectory(in: root)
+        try self.installCohereV2Fixture(size: "2b", at: dir, metal: true)
+        var scan = try await SpeechModelInstallationSnapshot.scanResult([probe], modelsDirectory: root)
+        XCTAssertEqual(scan.fastModeInstalledIDs, [standard.modelID])
+        XCTAssertTrue(scan.installedIDs.isEmpty)
+        XCTAssertFalse(try XCTUnwrap(CohereV2SpeechModelCatalog.nano.metal).artifactsAreComplete(at: dir))
+        XCTAssertTrue(standard.isInstalled(in: root, fastMode: true))
+        XCTAssertFalse(standard.isInstalled(in: root, fastMode: false))
+        let fast = SpeechModelInstallationSnapshot.Probe(modelID: standard.modelID, kind: .cohereV2(standard, fastMode: true))
+        scan = try await SpeechModelInstallationSnapshot.scanResult([fast], modelsDirectory: root)
+        XCTAssertEqual(scan.installedIDs, [standard.modelID])
+        XCTAssertLessThanOrEqual(metal.expectedDownloadBytes, 1_400_000_000)
+
+        try self.installCohereV2Fixture(size: "2b", at: standard.cacheDirectory(in: root))
+        try FileManager.default.removeItem(at: dir.appendingPathComponent("index.json"))
+        scan = try await SpeechModelInstallationSnapshot.scanResult([probe], modelsDirectory: root)
+        XCTAssertTrue(scan.fastModeInstalledIDs.isEmpty)
+        XCTAssertEqual(scan.installedIDs, [standard.modelID])
+    }
+
+    func testFastModeFolderValidatesOnlyAsMetalAndCoreMLFolderOnlyAsCoreML() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("CohereV2Metal-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let nano = CohereV2SpeechModelCatalog.nano
+        let metal = try XCTUnwrap(nano.metal)
+        let metalDir = metal.cacheDirectory(in: root)
+        let coreMLDir = nano.cacheDirectory(in: root)
+
+        try self.installCohereV2Fixture(size: "nano", at: metalDir, metal: true)
+        try self.installCohereV2Fixture(size: "nano", at: coreMLDir)
+        XCTAssertTrue(metal.artifactsAreComplete(at: metalDir))
+        XCTAssertFalse(nano.artifactsAreComplete(at: metalDir), "a Metal folder is not a Core ML install")
+        XCTAssertTrue(nano.artifactsAreComplete(at: coreMLDir))
+        XCTAssertFalse(metal.artifactsAreComplete(at: coreMLDir), "a Core ML folder is not a Fast mode install")
+
+        try FileManager.default.removeItem(at: metalDir.appendingPathComponent("weights.bin"))
+        XCTAssertFalse(metal.artifactsAreComplete(at: metalDir))
+    }
+
+    func testFastModeIsPerModelAndRoundTripsThroughBackup() throws {
+        let settings = SettingsStore.shared
+        let previous = settings.cohereV2FastModeModelIDs
+        defer { settings.cohereV2FastModeModelIDs = previous }
+
+        settings.cohereV2FastModeModelIDs = []
+        settings.setCohereV2FastMode(true, for: .cohereV2Nano)
+        XCTAssertTrue(settings.isCohereV2FastModeOn(for: .cohereV2Nano))
+        XCTAssertFalse(settings.isCohereV2FastModeOn(for: .cohereV2))
+
+        let encoded = try JSONEncoder().encode(settings.makeBackupPayload())
+        settings.setCohereV2FastMode(false, for: .cohereV2Nano)
+        try settings.restore(from: JSONDecoder().decode(SettingsBackupPayload.self, from: encoded))
+        XCTAssertTrue(settings.isCohereV2FastModeOn(for: .cohereV2Nano))
+
+        var legacyJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        legacyJSON.removeValue(forKey: "cohereV2FastModeModelIDs")
+        settings.setCohereV2FastMode(false, for: .cohereV2Nano)
+        try settings.restore(from: JSONDecoder().decode(SettingsBackupPayload.self, from: JSONSerialization.data(withJSONObject: legacyJSON)))
+        XCTAssertFalse(settings.isCohereV2FastModeOn(for: .cohereV2Nano), "an older backup leaves Fast mode as it is")
+    }
+
+    private func installCohereV2Fixture(size: String, at directory: URL, metal: Bool = false) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let manifest: [String: Any] = [
             "size": size,
@@ -164,9 +249,17 @@ final class CohereV2SpeechModelTests: XCTestCase {
             "timing": ["ctc_vocab": "ctc_vocab.json"],
             "tokenizer": "tokenizer.json",
         ]
-        try JSONSerialization.data(withJSONObject: manifest).write(to: directory.appendingPathComponent("cohere_v2.json"))
+        var written = manifest
+        if metal { written["engine"] = "metal" }
+        try JSONSerialization.data(withJSONObject: written).write(to: directory.appendingPathComponent("cohere_v2.json"))
         for file in ["mel_filters.bin", "ctc_vocab.json", "tokenizer.json", "tokenizer_config.json"] {
             try Data("fixture".utf8).write(to: directory.appendingPathComponent(file))
+        }
+        if metal {
+            for file in ["weights.bin", "index.json"] {
+                try Data("fixture".utf8).write(to: directory.appendingPathComponent(file))
+            }
+            return
         }
         for model in ["CohereEncoder.mlmodelc", "CohereTimingHeads.mlmodelc", "CohereCrossKV.mlmodelc", "CohereDecoderStep.mlmodelc"] {
             let folder = directory.appendingPathComponent(model, isDirectory: true)

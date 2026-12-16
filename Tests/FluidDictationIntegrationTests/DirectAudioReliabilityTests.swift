@@ -92,6 +92,38 @@ final class DirectAudioReliabilityTests: XCTestCase {
     }
 
     @MainActor
+    func testAIStreamPreviewFlushIfStreamedSkipsFastPathAndFlushesStreamedRemainder() async {
+        var fastPublished: [String] = []
+        let fastPreview = DictationAIStreamPreviewBuffer(minimumUpdateInterval: 60, initialUpdateDelay: 60) { text in
+            fastPublished.append(text)
+        }
+        fastPreview.append("Fast local output")
+        fastPreview.flushIfStreamed()
+        await Task.yield()
+        XCTAssertTrue(fastPublished.isEmpty, "Fast AI run that never streamed must not flash text on flushIfStreamed()")
+
+        var armedPublished: [String] = []
+        let armedPreview = DictationAIStreamPreviewBuffer(minimumUpdateInterval: 60, initialUpdateDelay: 0) { text in
+            armedPublished.append(text)
+        }
+        armedPreview.append("Armed chunk")
+        armedPreview.flushIfStreamed()
+        await Task.yield()
+        await Task.yield()
+        XCTAssertTrue(armedPublished.isEmpty, "flushIfStreamed() must disarm a queued publish when nothing has published yet")
+
+        var slowPublished: [String] = []
+        let slowPreview = DictationAIStreamPreviewBuffer(minimumUpdateInterval: 60, initialUpdateDelay: 0) { text in
+            slowPublished.append(text)
+        }
+        slowPreview.append("First")
+        await Task.yield()
+        slowPreview.append(" second")
+        slowPreview.flushIfStreamed()
+        XCTAssertEqual(slowPublished, ["First", "First second"])
+    }
+
+    @MainActor
     func testCaptureSettledEventDoesNotInvalidateWholeASRService() {
         let service = ASRService()
         var settledEventCount = 0
@@ -673,7 +705,9 @@ final class DirectAudioReliabilityTests: XCTestCase {
         )
         XCTAssertTrue(deliveryHandlerSection.contains("self.overlayLifecycleID == expectedOverlayLifecycleID"))
         XCTAssertTrue(normalOutputSection
-            .contains("shouldHideOverlay: deliveryResult.wasDispatched && !shouldShowAIProcessingFailure && !stopOverlay.didRequestHide && !spokenSendRequested"))
+            .contains("let shouldHideBeforeDispatch = !shouldShowAIProcessingFailure && !stopOverlay.didRequestHide && !spokenSendRequested"))
+        XCTAssertTrue(normalOutputSection
+            .contains("shouldHideOverlay: !didHideOverlayForDelivery && deliveryResult.wasDispatched && shouldHideBeforeDispatch"))
         XCTAssertTrue(deliveryHandlerSection.contains("guard shouldHideOverlay else { return }"))
         XCTAssertFalse(deliveryHandlerSection.contains("await self.menuBarManager.beginProcessingCompletionAndHideOverlay"))
 
@@ -974,6 +1008,51 @@ final class DirectAudioReliabilityTests: XCTestCase {
         XCTAssertTrue(cancel.contains("self.menuBarManager.beginProcessingCompletionAndHideOverlay()"))
         XCTAssertTrue(cancel.contains("self.spokenSendAutoStopTask?.cancel()"))
         XCTAssertTrue(cancel.contains("self.stopSpokenSendVoiceActivityMonitoring()"))
+    }
+
+    func testPasteLastDiscardReservesLifecycleBeforeAwaitingCaptureTeardown() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/Fluid/ContentView.swift"), encoding: .utf8)
+        let paste = try XCTUnwrap(source.components(separatedBy: "private func pasteLastDictationFromHistory(trigger:").last?
+            .components(separatedBy: "private func retryTextDelivery(").first)
+        let reserve = try XCTUnwrap(paste.range(of: "self.processingDictationLifecycleID = discardLifecycleID"))
+        let clearMode = try XCTUnwrap(paste.range(of: "self.clearActiveRecordingMode()"))
+        let cancelSpokenSend = try XCTUnwrap(paste.range(of: "self.spokenSendAutoStopTask?.cancel()"))
+        let resetTracking = try XCTUnwrap(paste.range(of: "resetModifierOnlyShortcutTracking(reason: .cancel)"))
+        let discard = try XCTUnwrap(paste.range(of: "await self.asr.stopWithoutTranscription()"))
+        let release = try XCTUnwrap(paste.range(of: "if let pasteDiscardLifecycleID, self.processingDictationLifecycleID == pasteDiscardLifecycleID"))
+        XCTAssertLessThan(reserve.lowerBound, discard.lowerBound, "Reserve the discard lifecycle before awaiting capture teardown")
+        XCTAssertLessThan(clearMode.lowerBound, discard.lowerBound, "Clear the recording mode before awaiting capture teardown")
+        XCTAssertLessThan(cancelSpokenSend.lowerBound, discard.lowerBound, "Cancel spoken-send auto-stop before awaiting capture teardown")
+        XCTAssertLessThan(resetTracking.lowerBound, discard.lowerBound, "Cancel shortcut tracking before awaiting capture teardown")
+        XCTAssertLessThan(release.lowerBound, discard.lowerBound, "Register the deferred release before awaiting capture teardown")
+    }
+
+    func testPasteLastDiscardRespectsCancellationBeforeInserting() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/Fluid/ContentView.swift"), encoding: .utf8)
+        let paste = try XCTUnwrap(source.components(separatedBy: "private func pasteLastDictationFromHistory(trigger:").last?
+            .components(separatedBy: "private func retryTextDelivery(").first)
+        let discard = try XCTUnwrap(paste.range(of: "await self.asr.stopWithoutTranscription()"))
+        let cancelCheck = try XCTUnwrap(paste.range(of: "guard self.cancelledOutputLifecycleID != discardLifecycleID else"))
+        let delivery = try XCTUnwrap(paste.range(of: "isOutputValid:"))
+        XCTAssertLessThan(discard.lowerBound, cancelCheck.lowerBound, "Check cancellation after capture teardown finishes")
+        XCTAssertLessThan(cancelCheck.lowerBound, delivery.lowerBound, "Check cancellation before inserting the last transcription")
+        XCTAssertTrue(paste.contains("guard let discardLifecycleIDForDelivery else { return true }"))
+        XCTAssertTrue(paste.contains("return self.cancelledOutputLifecycleID != discardLifecycleIDForDelivery"))
+        XCTAssertTrue(paste.contains("} else if result == .cancelled {"))
+    }
+
+    func testPasteLastDiscardStaysCancellableUntilDeliveryCompletes() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/Fluid/ContentView.swift"), encoding: .utf8)
+        let paste = try XCTUnwrap(source.components(separatedBy: "private func pasteLastDictationFromHistory(trigger:").last?
+            .components(separatedBy: "private func retryTextDelivery(").first)
+        let release = try XCTUnwrap(paste.range(of: "if let pasteDiscardLifecycleID, self.processingDictationLifecycleID == pasteDiscardLifecycleID"))
+        let wait = try XCTUnwrap(paste.range(of: "waitForHotkeyModifiersReleased"))
+        XCTAssertLessThan(release.lowerBound, wait.lowerBound, "Register the deferred release before the modifier wait")
+        XCTAssertTrue(paste.contains("self.processingDictationLifecycleID == nil || self.processingDictationLifecycleID == pasteDiscardLifecycleID"), "Allow our own discard reservation at the post-wait guard instead of a normal stop")
+        XCTAssertTrue(paste.contains("await self.asr.typeOutputPlanToActiveField("))
     }
 
     func testEscapeCancelsVoiceEditAndCommandWithoutAddingThemToDictationHistory() throws {

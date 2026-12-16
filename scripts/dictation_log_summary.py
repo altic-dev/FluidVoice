@@ -150,8 +150,8 @@ def parse_logs(lines):
             "APP_BENCH", "PIPELINE_SUMMARY", "LLM_BENCH") else None)
         if correlation and family in ("APP_BENCH", "PIPELINE_SUMMARY", "LLM_BENCH") and fields.get("id", correlation) != correlation:
             continue
-        if family == "TEXT_DELIVERY" and correlation and correlation not in by_id:
-            # Normal INFO logs can contain delivery evidence without benchmark
+        if family in ("DICTATION_SUMMARY", "TEXT_DELIVERY") and correlation and correlation not in by_id:
+            # Normal INFO logs can contain durations and delivery evidence without
             # recording/stop markers. Preserve evidence but invent no timings.
             wall = WALL.match(line)
             partial = {"id": correlation, "time": wall.group(1) if wall else "?",
@@ -289,6 +289,12 @@ def summarize(run):
     ai_call = find("APP_BENCH", {"ai_process_call"}, after)
     summary = find("PIPELINE_SUMMARY", {"summary"}, after)
     ready_summary = find_untimed("DICTATION_SUMMARY", {"summary"}, stop_event_index)
+    # Release builds omit the debug stop marker. Only use recorded durations
+    # for a matched pair. Leave all missing phase timestamps unknown.
+    if stop is None and ready_summary and ready_summary["pipeline_id"]:
+        summary = find("PIPELINE_SUMMARY", {"summary"})
+        if summary and summary["pipeline_id"] != ready_summary["pipeline_id"]:
+            summary = None
     typing_request = find_untimed("TYPING_BENCH", {"request"}, stop_event_index)
     clipboard_snapshot = find_untimed("TYPING_BENCH", {"clipboard_snapshot_complete"}, stop_event_index)
     clipboard_write = find_untimed("TYPING_BENCH", {"clipboard_write"}, stop_event_index)
@@ -448,6 +454,7 @@ def summarize(run):
         "ready_to_injection_ms": delta(phases["injection_return"], phases["text_ready"]),
         "ready_to_delivery_ms": delta(phases["delivery_callback"], phases["text_ready"]),
         "stop_to_delivery_ms": numeric_field(summary, "totalMs"),
+        "summary_output_ms": numeric_field(summary, "readyToDeliveryMs"),
         "summary_asr_ms": numeric_field(ready_summary, "asrMs"),
         "summary_ai_ms": numeric_field(ready_summary, "aiMs"),
         "summary_app_overhead_ms": numeric_field(ready_summary, "appOverheadMs"),
@@ -1096,7 +1103,32 @@ def add_boundary_diagnostics(rows):
         row["boundaries"] = {key: round(value, 2) if value is not None else None for key, value in m.items()}
 
 
+SUMMARY_STAGES = [
+    ("Final transcription", "metrics", "summary_asr_ms"),
+    ("AI cleanup", "metrics", "summary_ai_ms"),
+    ("Other app work", "metrics", "summary_app_overhead_ms"),
+    ("Stop to text ready", "metrics", "summary_ready_ms"),
+    ("Text ready to output callback", "metrics", "summary_output_ms"),
+    ("Stop to output callback", "metrics", "stop_to_delivery_ms"),
+]
+
+
+def needs_summary_table(rows):
+    return any(row["stop_uptime"] is None and row["metrics"]["summary_ready_ms"] is not None
+               for row in rows)
+
+
 def render_terminal_pipeline(rows, width=None):
+    summary = ""
+    if needs_summary_table(rows):
+        # Keep recording numbers aligned across tables. A summary duration
+        # does not establish a dispatch timestamp for the detailed timeline.
+        summary = render_terminal_stages(rows, width, SUMMARY_STAGES, "DICTATION SUMMARY", [
+            "Timing starts when the app handles Stop. Text ready includes transcription, cleanup and other app work.",
+            "Check the outcome for each recording. The output callback does not confirm text appeared in the field.",
+        ])
+        if all(row["stop_uptime"] is None for row in rows):
+            return summary
     add_pipeline_breakdown(rows)
     add_boundary_diagnostics(rows)
     notes = [
@@ -1112,9 +1144,19 @@ def render_terminal_pipeline(rows, width=None):
     if failed:
         notes.append("No completed dispatch measured in #" + ", #".join(failed) + "; no successful total is claimed.")
     stages = [stage for stage in PIPELINE_STAGES if stage[2] != "asr_ms" or any(r["pipeline"]["asr_ms"] is not None for r in rows)]
-    return render_terminal_stages(rows, width, stages, "FULL TIMELINE: STOP → TEXT DISPATCH", notes, precision=2) + "\n\n" + render_terminal_stages(
+    timeline = render_terminal_stages(rows, width, stages, "FULL TIMELINE: STOP → TEXT DISPATCH", notes, precision=2) + "\n\n" + render_terminal_stages(
         rows, width, BOUNDARY_STAGES, "BOUNDARY DIAGNOSTICS (OVERLAPPING)", BOUNDARY_NOTES, precision=2)
+    return summary + "\n\n" + timeline if summary else timeline
 
+
+
+def markdown_timing_table(rows, stages, heading="Stage"):
+    lines = [f"| {heading} | " + " | ".join(f"{r['time']} / {r['id']}" for r in rows) + " |",
+             "|---|" + "---:|" * len(rows)]
+    for label, source, key in stages:
+        values = ("—" if r[source][key] is None else f"{r[source][key]:.2f}" for r in rows)
+        lines.append("| " + label + " | " + " | ".join(values) + " |")
+    return lines
 
 
 def main():
@@ -1161,20 +1203,22 @@ def main():
     add_pipeline_breakdown(rows)
     add_boundary_diagnostics(rows)
     if args.markdown and not args.stages and not args.details and not args.json:
-        lines = ["# " + ("Text ready → paste command sent" if args.delivery else "Full timeline: Stop → text dispatch"), "", "All durations in ms. — = not measured.", "",
-                 "| Stage | " + " | ".join(f"{r['time']} / {r['id']}" for r in rows) + " |",
-                 "|---|" + "---:|" * len(rows)]
-        for label, source, key in (DELIVERY_STAGES if args.delivery else PIPELINE_STAGES):
-            lines.append("| " + label + " | " + " | ".join(
-                "—" if r[source][key] is None else f"{r[source][key]:.2f}" for r in rows) + " |")
+        lines = []
+        if not args.delivery and needs_summary_table(rows):
+            lines += ["# Dictation summary", "", "All durations in ms. — = not measured.", "",
+                      "The output callback does not confirm text appeared in the field.", ""]
+            lines += markdown_timing_table(rows, SUMMARY_STAGES)
+            if all(row["stop_uptime"] is None for row in rows):
+                print("\n".join(lines))
+                return
+            lines.append("")
+        title = "Text ready → paste command sent" if args.delivery else "Full timeline: Stop → text dispatch"
+        lines += ["# " + title, "", "All durations in ms. — = not measured.", ""]
+        lines += markdown_timing_table(rows, DELIVERY_STAGES if args.delivery else PIPELINE_STAGES)
         lines += ["", "Ends at text dispatch. Start uses the stop-request callback (handler-only in older logs). Rendering and later restoration are excluded."]
         if not args.delivery:
-            lines += ["", "## Boundary diagnostics (overlapping)", "",
-                      "| Measurement | " + " | ".join(f"{r['time']} / {r['id']}" for r in rows) + " |",
-                      "|---|" + "---:|" * len(rows)]
-            for label, source, key in BOUNDARY_STAGES:
-                lines.append("| " + label + " | " + " | ".join(
-                    "—" if r[source][key] is None else f"{r[source][key]:.2f}" for r in rows) + " |")
+            lines += ["", "## Boundary diagnostics (overlapping)", ""]
+            lines += markdown_timing_table(rows, BOUNDARY_STAGES, "Measurement")
             for note in BOUNDARY_NOTES:
                 lines += ["", note]
         print("\n".join(lines))

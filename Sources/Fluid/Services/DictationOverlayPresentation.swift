@@ -93,8 +93,8 @@ nonisolated struct DictationOverlayPresentationInput: Equatable {
         )
     }
 
-    func resolve() -> DictationOverlayPresentations {
-        let verifiedModelID = self.verification.verifiedModelID(recheckInstallation: true)
+    func resolve(recheckInstallation: Bool = true) -> DictationOverlayPresentations {
+        let verifiedModelID = self.verification.verifiedModelID(recheckInstallation: recheckInstallation)
         let modelName: (String) -> String = { id in
             guard !id.isEmpty else { return "" }
             return PrivateAIModelRegistry.model(id: id)?.displayName ?? id
@@ -124,11 +124,20 @@ final class DictationOverlayPresentationStore: ObservableObject {
     private var forceRefreshQueued = false
     private var revision: UInt64 = 0
     private var requestedInput: DictationOverlayPresentationInput?
+    private var requestedRecheckInstallation = false
     private var worker: Task<Void, Never>?
-    private let resolve: @Sendable (DictationOverlayPresentationInput) async -> DictationOverlayPresentations
+    private let resolve: @Sendable (DictationOverlayPresentationInput, Bool) async -> DictationOverlayPresentations
 
-    init(resolve: @escaping @Sendable (DictationOverlayPresentationInput) async -> DictationOverlayPresentations = { $0.resolve() }) {
-        self.resolve = resolve
+    convenience init(resolve: @escaping @Sendable (DictationOverlayPresentationInput) async -> DictationOverlayPresentations) {
+        self.init(resolveWithRecheck: { input, _ in await resolve(input) })
+    }
+
+    init(
+        resolveWithRecheck: @escaping @Sendable (DictationOverlayPresentationInput, Bool) async -> DictationOverlayPresentations = { input, recheck in
+            input.resolve(recheckInstallation: recheck)
+        }
+    ) {
+        self.resolve = resolveWithRecheck
     }
 
     func start() {
@@ -167,17 +176,24 @@ final class DictationOverlayPresentationStore: ObservableObject {
     func update(_ input: DictationOverlayPresentationInput, force: Bool = false) {
         guard force || input != self.requestedInput else { return }
         self.requestedInput = input
+        self.requestedRecheckInstallation = self.requestedRecheckInstallation || force
         self.revision &+= 1
         guard self.worker == nil else { return }
         self.worker = Task { [weak self] in
             guard let self else { return }
             while let input = self.requestedInput {
                 let revision = self.revision
+                let recheck = self.requestedRecheckInstallation
+                self.requestedRecheckInstallation = false
                 let resolve = self.resolve
-                let result = await Task.detached(priority: .utility) { await resolve(input) }.value
+                let result = await Task.detached(priority: .utility) { await resolve(input, recheck) }.value
                 // Model removal, a prompt edit, or a new target app supersedes this result.
-                guard revision == self.revision else { continue }
+                guard revision == self.revision else {
+                    self.requestedRecheckInstallation = self.requestedRecheckInstallation || recheck
+                    continue
+                }
                 if self.value != result { self.value = result }
+                guard revision == self.revision else { continue }
                 break
             }
             self.worker = nil

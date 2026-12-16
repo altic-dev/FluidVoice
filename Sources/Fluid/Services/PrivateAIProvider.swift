@@ -280,6 +280,12 @@ protocol PrivateAIIntegrationProviding: Sendable {
     func loadModel(_ model: PrivateAIRegisteredModel) async throws -> PrivateAIStatus
     func verifyModel(_ model: PrivateAIRegisteredModel) async throws -> PrivateAIStatus
     func prewarmDictation() async
+    /// Wakes an already-loaded local model's GPU state asynchronously when dictation stops.
+    func prepareDictationForStop() async
+    /// Pins an already-loaded local model's Metal residency set without running GPU compute.
+    func holdDictationResidency() async
+    /// Feeds growing ASR partials so long dictations prefill incrementally while speaking.
+    func prewarmDictationPartial(_ partialText: String) async
     func unloadCachedRuntime(reason: String) async
     func shutdownForTermination() async
     /// Loads the Edit Mode model ahead of its first request.
@@ -376,6 +382,12 @@ extension PrivateAIIntegrationProviding {
     /// (the local FluidIntelligence bridge) override this to load and prime the
     /// dictation runtime ahead of the first request.
     func prewarmDictation() async {}
+
+    func prepareDictationForStop() async {}
+
+    func holdDictationResidency() async {}
+
+    func prewarmDictationPartial(_: String) async {}
 
     func shutdownForTermination() async {
         await self.unloadCachedRuntime(reason: "termination")

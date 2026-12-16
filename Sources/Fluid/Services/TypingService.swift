@@ -99,12 +99,18 @@ final class TypingService {
         Self.emitDebugLog(message())
     }
 
-    struct RecordingTargetContext {
+    struct RecordingTargetContext: @unchecked Sendable {
         let id: UUID
         let pid: pid_t
         let bundleIdentifier: String?
         let window: AXUIElement?
         let element: AXUIElement?
+    }
+
+    struct StopWindowAndContext: @unchecked Sendable {
+        let window: AXUIElement?
+        let windowTitle: String?
+        let precedingText: String?
     }
 
     enum FocusPreparationResult: String {
@@ -321,11 +327,272 @@ final class TypingService {
         TypingService().captureTextBeforeCursorInFocusedField()
     }
 
+    /// Reuses the recording-start window when the stop-boundary element is the exact
+    /// same Accessibility element in the same process, avoiding a redundant window lookup.
+    nonisolated static func reuseMatchingWindow(
+        pid: pid_t,
+        element: AXUIElement,
+        from original: RecordingTargetContext?
+    ) -> AXUIElement? {
+        guard let original,
+              original.pid == pid,
+              let originalElement = original.element,
+              CFEqual(originalElement, element)
+        else { return nil }
+        return original.window
+    }
+
+    /// Captures the immutable stop-boundary focused element and PID with a single
+    /// Accessibility IPC read so later focus changes cannot hijack delivery, while
+    /// leaving window resolution, window title, and preceding-text reads off-main.
+    static func captureFocusedElementForStop(
+        reusingWindowFrom originalTarget: RecordingTargetContext? = nil
+    ) -> RecordingTargetContext? {
+        guard AXIsProcessTrusted() else {
+            return self.fallbackRecordingTargetContext()
+        }
+
+        let systemWideElement = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWideElement, 0.25)
+        var focusedElementRef: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(
+            systemWideElement,
+            kAXFocusedUIElementAttribute as CFString,
+            &focusedElementRef
+        )
+        guard result == .success, let focusedElementRef,
+              CFGetTypeID(focusedElementRef) == AXUIElementGetTypeID()
+        else { return self.fallbackRecordingTargetContext() }
+
+        let element = unsafeBitCast(focusedElementRef, to: AXUIElement.self)
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
+        guard pid > 0 else { return self.fallbackRecordingTargetContext() }
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        let bundleID = (frontmost?.processIdentifier == pid ? frontmost?.bundleIdentifier : nil)
+            ?? NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        let reusedWindow = Self.reuseMatchingWindow(pid: pid, element: element, from: originalTarget)
+        return RecordingTargetContext(
+            id: UUID(),
+            pid: pid,
+            bundleIdentifier: bundleID,
+            window: reusedWindow,
+            element: element
+        )
+    }
+
+    /// Resolves the enclosing window for a pinned stop-boundary element without ever
+    /// adopting a window from a focus change that happened after recording stopped.
+    nonisolated static func resolveStopWindow(
+        elementWindow: () -> AXUIElement?,
+        isElementStillFocused: () -> Bool,
+        appWindowFallback: () -> AXUIElement?
+    ) -> AXUIElement? {
+        if let owningWindow = elementWindow() {
+            return owningWindow
+        }
+        guard isElementStillFocused() else {
+            return nil
+        }
+        return appWindowFallback()
+    }
+
+    /// Resolves the pinned stop-boundary element's owning window, window title, and
+    /// (optionally) text before the cursor off the main actor so `asr.stop()` never waits on them.
+    nonisolated static func fetchStopWindowAndContextOffMain(
+        target: RecordingTargetContext,
+        capturePrecedingText: Bool
+    ) -> StopWindowAndContext {
+        let targetPID = target.pid
+        let windowTitle = self.frontmostWindowTitleOffMain(ownerPID: targetPID)
+        let trusted = AXIsProcessTrusted()
+
+        let resolvedWindow: AXUIElement?
+        if target.window != nil || !trusted {
+            resolvedWindow = target.window
+        } else if let pinnedElement = target.element {
+            AXUIElementSetMessagingTimeout(pinnedElement, 0.25)
+            resolvedWindow = self.resolveStopWindow(
+                elementWindow: {
+                    Self.copyAXElementAttribute(from: pinnedElement, attribute: kAXWindowAttribute as CFString)
+                },
+                isElementStillFocused: {
+                    Self.isExactFocusedElement(pinnedElement)
+                },
+                appWindowFallback: {
+                    let appElement = AXUIElementCreateApplication(targetPID)
+                    AXUIElementSetMessagingTimeout(appElement, 0.25)
+                    return Self.copyAXElementAttribute(from: appElement, attribute: kAXFocusedWindowAttribute as CFString)
+                        ?? Self.copyAXElementAttribute(from: appElement, attribute: kAXMainWindowAttribute as CFString)
+                }
+            )
+        } else {
+            resolvedWindow = nil
+        }
+
+        guard capturePrecedingText, trusted else {
+            return StopWindowAndContext(
+                window: resolvedWindow,
+                windowTitle: windowTitle,
+                precedingText: nil
+            )
+        }
+
+        let precedingText: String?
+        if let pinnedElement = target.element {
+            precedingText = self.readPrecedingTextOffMain(
+                element: pinnedElement,
+                focusedPID: targetPID,
+                bundleIdentifier: target.bundleIdentifier
+            )
+        } else {
+            precedingText = self.fetchStopContextOffMain(
+                targetPID: targetPID,
+                capturePrecedingText: true
+            ).precedingText
+        }
+        return StopWindowAndContext(
+            window: resolvedWindow,
+            windowTitle: windowTitle,
+            precedingText: precedingText
+        )
+    }
+
+    private nonisolated static func isExactFocusedElement(_ expectedElement: AXUIElement) -> Bool {
+        let systemWideElement = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWideElement, 0.25)
+        var focusedElementRef: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(
+            systemWideElement,
+            kAXFocusedUIElementAttribute as CFString,
+            &focusedElementRef
+        )
+        guard result == .success, let focusedElementRef,
+              CFGetTypeID(focusedElementRef) == AXUIElementGetTypeID()
+        else { return false }
+        let currentElement = unsafeBitCast(focusedElementRef, to: AXUIElement.self)
+        return CFEqual(currentElement, expectedElement)
+    }
+
+    private nonisolated static func frontmostWindowTitleOffMain(ownerPID: pid_t) -> String? {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let windowInfo = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+            return nil
+        }
+        for info in windowInfo {
+            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid == ownerPID else { continue }
+            if let name = info[kCGWindowName as String] as? String, !name.isEmpty {
+                return name
+            }
+        }
+        return nil
+    }
+
+    private nonisolated static func readPrecedingTextOffMain(
+        element: AXUIElement,
+        focusedPID: pid_t,
+        bundleIdentifier: String?
+    ) -> String {
+        AXUIElementSetMessagingTimeout(element, 0.25)
+        let attributes: [CFString] = [
+            kAXSubroleAttribute as CFString,
+            kAXNumberOfCharactersAttribute as CFString,
+            kAXSelectedTextRangeAttribute as CFString,
+        ]
+        var valuesRef: CFArray?
+        let status = AXUIElementCopyMultipleAttributeValues(
+            element,
+            attributes as CFArray,
+            AXCopyMultipleAttributeOptions(rawValue: 0),
+            &valuesRef
+        )
+        let subrole: String?
+        let charCount: Int?
+        let selectedRange: CFRange?
+        if status == .success,
+           let rawValues = valuesRef as? [Any],
+           let decoded = PasteVerifier.decodeBatchedMetadata(from: rawValues, includesRole: false)
+        {
+            subrole = decoded.subrole
+            charCount = decoded.characterCount
+            selectedRange = decoded.caret
+        } else {
+            var subroleRef: CFTypeRef?
+            subrole = AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subroleRef) == .success
+                ? (subroleRef as? String)
+                : nil
+            var countRef: CFTypeRef?
+            charCount = AXUIElementCopyAttributeValue(element, kAXNumberOfCharactersAttribute as CFString, &countRef) == .success
+                ? (countRef as? NSNumber)?.intValue
+                : nil
+            var rangeRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
+               let rangeRef
+            {
+                selectedRange = PasteVerifier.extractCFRange(from: rangeRef)
+            } else {
+                selectedRange = nil
+            }
+        }
+        if subrole == (kAXSecureTextFieldSubrole as String) {
+            return ""
+        }
+        if let charCount, charCount > 60_000 {
+            return ""
+        }
+        if let selectedRange {
+            var valueRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valueRef) == .success,
+               let value = valueRef as? String
+            {
+                return Self.prefix(in: value, before: selectedRange.location)
+            }
+        }
+        let resolvedBundleID = bundleIdentifier ?? NSRunningApplication(processIdentifier: focusedPID)?.bundleIdentifier
+        if let scriptSnapshot = Self.captureAppScriptTextSnapshot(forBundleIdentifier: resolvedBundleID),
+           let scriptValue = scriptSnapshot.value,
+           let scriptRange = scriptSnapshot.selectedRange
+        {
+            return Self.prefix(in: scriptValue, before: scriptRange.location)
+        }
+        return ""
+    }
+
+    /// Best-effort: resolves frontmost window title and (optionally) text before the cursor off the main actor.
+    nonisolated static func fetchStopContextOffMain(
+        targetPID: pid_t,
+        capturePrecedingText: Bool
+    ) -> (windowTitle: String?, precedingText: String?) {
+        let windowTitle = self.frontmostWindowTitleOffMain(ownerPID: targetPID)
+        guard capturePrecedingText, AXIsProcessTrusted() else {
+            return (windowTitle, nil)
+        }
+        let systemWideElement = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWideElement, 0.25)
+        var focusedElementRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(systemWideElement, kAXFocusedUIElementAttribute as CFString, &focusedElementRef) == .success,
+              let focusedElementRef,
+              CFGetTypeID(focusedElementRef) == AXUIElementGetTypeID()
+        else {
+            return (windowTitle, "")
+        }
+        let element = unsafeBitCast(focusedElementRef, to: AXUIElement.self)
+        var focusedPID: pid_t = 0
+        AXUIElementGetPid(element, &focusedPID)
+        guard focusedPID == targetPID else {
+            return (windowTitle, nil)
+        }
+        let preceding = self.readPrecedingTextOffMain(
+            element: element,
+            focusedPID: focusedPID,
+            bundleIdentifier: nil
+        )
+        return (windowTitle, preceding)
+    }
+
     static func prepareTargetForDelivery(_ context: RecordingTargetContext, isOutputValid: @escaping @MainActor () -> Bool = { true }) async -> FocusPreparationResult {
         guard isOutputValid() else { return .failed }
-        if context.pid == self.currentFocusedPID(),
-           context.element == nil || self.isCapturedFocusStillActive(context)
-        {
+        if self.isTargetAlreadyFocused(context) {
             return .alreadyFocused
         }
 
@@ -341,6 +608,44 @@ final class TypingService {
 
         try? await Task.sleep(nanoseconds: 25_000_000)
         return await self.restoreExactTarget(context, isOutputValid: isOutputValid) ? .activatedForRecovery : .failed
+    }
+
+    /// Single-query check for whether `context` is already focused, avoiding two back-to-back
+    /// `kAXFocusedUIElementAttribute` IPC round-trips on the paste critical path.
+    private static func isTargetAlreadyFocused(_ context: RecordingTargetContext) -> Bool {
+        guard AXIsProcessTrusted() else {
+            return context.element == nil && context.pid == NSWorkspace.shared.frontmostApplication?.processIdentifier
+        }
+        let systemWideElement = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWideElement, 0.05)
+        var focusedElementRef: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(
+            systemWideElement,
+            kAXFocusedUIElementAttribute as CFString,
+            &focusedElementRef
+        )
+        guard result == .success, let focusedElementRef,
+              CFGetTypeID(focusedElementRef) == AXUIElementGetTypeID()
+        else {
+            return context.element == nil && context.pid == NSWorkspace.shared.frontmostApplication?.processIdentifier
+        }
+
+        let currentElement = unsafeBitCast(focusedElementRef, to: AXUIElement.self)
+        var currentPID: pid_t = 0
+        AXUIElementGetPid(currentElement, &currentPID)
+        guard currentPID == context.pid else { return false }
+        guard let expectedElement = context.element else { return true }
+        if CFEqual(currentElement, expectedElement) { return true }
+
+        AXUIElementSetMessagingTimeout(currentElement, 0.05)
+        var currentRoleRef: CFTypeRef?
+        let roleResult = AXUIElementCopyAttributeValue(
+            currentElement,
+            kAXRoleAttribute as CFString,
+            &currentRoleRef
+        )
+        guard roleResult == .success, let currentRole = currentRoleRef as? String else { return false }
+        return ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXWebArea", "AXGroup"].contains(currentRole)
     }
 
     private static func restoreExactTarget(_ context: RecordingTargetContext, isOutputValid: @escaping @MainActor () -> Bool) async -> Bool {
@@ -480,6 +785,7 @@ final class TypingService {
         tracksDictionaryCorrections: Bool = false,
         preserveTranscriptOnClipboard: Bool = false,
         verifiesLanding: Bool = true,
+        onBeforeDispatch: (@MainActor () -> Void)? = nil,
         isOutputValid: @escaping @MainActor () -> Bool = { true }
     ) async -> TextDeliveryResult {
         guard isOutputValid() else { return .cancelled }
@@ -533,7 +839,8 @@ final class TypingService {
         let frontmost = NSWorkspace.shared.frontmostApplication
         let focusDiagnostic = "frontmostApp=\(frontmost?.bundleIdentifier ?? "unknown") " +
             "frontmostPID=\(frontmost?.processIdentifier ?? 0) intendedPID=\(preferredTargetPID ?? 0)"
-        let targetAssessment = DeliveryTargetAssessment.assessFocusedElement()
+        let targetInfo = DeliveryTargetAssessment.assessFocusedElementWithTarget()
+        let targetAssessment = targetInfo.assessment
         DebugLogger.shared.info("FOCUS_ASSESS \(targetAssessment.logDescription) \(focusDiagnostic)", source: "TypingService")
         if targetAssessment.isCertainlyNotEditable {
             await PasteDeliveryCoordinator.shared.copyBackup(text, enabled: preserveTranscriptOnClipboard, isOutputValid: isOutputValid)
@@ -552,6 +859,14 @@ final class TypingService {
 
         let usesClipboard = mode == .reliablePaste ||
             self.ghosttyTargetPID(preferredTargetPID: preferredTargetPID) != nil
+        let shouldCaptureVerificationBaseline = verifiesLanding && SettingsStore.shared.showPasteCheckAlerts
+        let baselineStrategy = PasteVerifier.deliveryCaptureStrategy(
+            focusedElementPresent: targetInfo.element != nil,
+            role: targetInfo.role,
+            pid: targetInfo.pid,
+            frontmostPID: frontmost?.processIdentifier
+        )
+        let shouldLaunchBaselineCapture = shouldCaptureVerificationBaseline && baselineStrategy != .skipNonTextFocusedElement
         // The read-back baseline costs an AX value read; only the clipboard
         // paths verify, so the direct path skips it.
         let evidence = PasteRecoveryEvidence { recovery in
@@ -567,8 +882,22 @@ final class TypingService {
                 "unverified": recovery == .unverified,
             ])
         }
-        var verificationBefore = usesClipboard ? await PasteVerifier.captureForDelivery() : nil
-        guard isOutputValid() else { return .cancelled }
+        let baselineCaptureTask: Task<PasteVerifier.Snapshot?, Never>? = usesClipboard && shouldLaunchBaselineCapture
+            ? Task {
+                await PasteVerifier.captureForDelivery(
+                    focusedElement: targetInfo.element,
+                    role: targetInfo.role,
+                    pid: targetInfo.pid,
+                    frontmostPID: frontmost?.processIdentifier
+                )
+            }
+            : nil
+        defer { baselineCaptureTask?.cancel() }
+        var verificationBefore: PasteVerifier.Snapshot?
+        guard isOutputValid() else {
+            return .cancelled
+        }
+        onBeforeDispatch?()
         let result: TextDeliveryResult
         let deliveryPath: AnalyticsInsertionPath
         var dispatchedAt: TimeInterval?
@@ -578,6 +907,11 @@ final class TypingService {
                 text,
                 preserveTranscriptOnClipboard: preserveTranscriptOnClipboard,
                 isOutputValid: isOutputValid,
+                beforeCommandPost: baselineCaptureTask.map { task in
+                    {
+                        verificationBefore = await task.value
+                    }
+                },
                 onCommandPosted: { dispatchedAt = $0 },
                 onReadTimeout: { evidence.clipboardTimedOut() }
             )
@@ -587,12 +921,27 @@ final class TypingService {
             result = .commandPosted
         } else {
             deliveryPath = .clipboardFallback
-            verificationBefore = await PasteVerifier.captureForDelivery()
+            let fallbackBaselineTask = shouldLaunchBaselineCapture
+                ? Task {
+                    await PasteVerifier.captureForDelivery(
+                        focusedElement: targetInfo.element,
+                        role: targetInfo.role,
+                        pid: targetInfo.pid,
+                        frontmostPID: frontmost?.processIdentifier
+                    )
+                }
+                : nil
+            defer { fallbackBaselineTask?.cancel() }
             self.log("[TypingService] Direct insertion failed; using non-blocking clipboard fallback")
             result = await PasteDeliveryCoordinator.shared.deliver(
                 text,
                 preserveTranscriptOnClipboard: preserveTranscriptOnClipboard,
                 isOutputValid: isOutputValid,
+                beforeCommandPost: fallbackBaselineTask.map { task in
+                    {
+                        verificationBefore = await task.value
+                    }
+                },
                 onCommandPosted: { dispatchedAt = $0 },
                 onReadTimeout: { evidence.clipboardTimedOut() }
             )
@@ -611,9 +960,9 @@ final class TypingService {
             toggleStopRequestedAt: toggleStopRequestedAt,
             completedAt: completedAt
         )
-        if verifiesLanding, result == .commandPosted, deliveryPath != .direct, let verificationBefore {
+        if shouldCaptureVerificationBaseline, result == .commandPosted, deliveryPath != .direct, let verificationBefore {
             self.verifyPasteLanded(text, before: verificationBefore, postedAt: completedAt, evidence: evidence)
-        } else if verifiesLanding, result == .commandPosted, deliveryPath != .direct {
+        } else if shouldCaptureVerificationBaseline, result == .commandPosted, deliveryPath != .direct {
             DebugLogger.shared.info("PASTE_VERIFY unknown reason=baseline_unavailable \(focusDiagnostic)", source: "TypingService")
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: UInt64(PasteVerifier.totalDecisionDelay * 1_000_000_000))
@@ -1351,13 +1700,18 @@ final class TypingService {
 
     private func captureFocusedTextSnapshot() -> FocusedTextSnapshot? {
         guard let focusInfo = self.getSystemFocusedElementAndPID() else { return nil }
+        let value = self.getElementStringValue(focusInfo.element)
+        let selectedRange = self.getSelectedTextRange(focusInfo.element)
         let bundleIdentifier = NSRunningApplication(processIdentifier: focusInfo.pid)?.bundleIdentifier
-        let appScriptSnapshot = self.captureAppScriptTextSnapshot(forBundleIdentifier: bundleIdentifier)
+        // Only query app scripting if Accessibility did not already provide both value and selection.
+        let appScriptSnapshot = (value == nil || selectedRange == nil)
+            ? Self.captureAppScriptTextSnapshot(forBundleIdentifier: bundleIdentifier)
+            : nil
         return FocusedTextSnapshot(
             pid: focusInfo.pid,
             bundleIdentifier: bundleIdentifier,
-            value: self.getElementStringValue(focusInfo.element),
-            selectedRange: self.getSelectedTextRange(focusInfo.element),
+            value: value,
+            selectedRange: selectedRange,
             appScriptValue: appScriptSnapshot?.value,
             appScriptSelectedRange: appScriptSnapshot?.selectedRange
         )
@@ -1393,19 +1747,17 @@ final class TypingService {
         let selectedRange: CFRange?
     }
 
-    private func captureAppScriptTextSnapshot(forBundleIdentifier bundleIdentifier: String?) -> AppScriptTextSnapshot? {
+    private nonisolated static func captureAppScriptTextSnapshot(forBundleIdentifier bundleIdentifier: String?) -> AppScriptTextSnapshot? {
         switch bundleIdentifier {
         case "com.apple.dt.Xcode":
             return self.captureXcodeScriptSnapshot()
-        case "com.apple.Notes":
-            return self.captureNotesScriptSnapshot()
         default:
             return nil
         }
     }
 
-    private func captureXcodeScriptSnapshot() -> AppScriptTextSnapshot? {
-        guard let value = self.runAppleScript("""
+    private nonisolated static func captureXcodeScriptSnapshot() -> AppScriptTextSnapshot? {
+        guard let value = runAppleScript("""
         tell application "Xcode"
             if (count of source documents) is 0 then return ""
             return text of source document 1
@@ -1414,42 +1766,30 @@ final class TypingService {
             return nil
         }
 
-        let selectedRange = self.runAppleScript("""
+        let selectedRange = Self.runAppleScript("""
         tell application "Xcode"
             if (count of source documents) is 0 then return ""
             return selected character range of source document 1
         end tell
-        """).flatMap(self.parseAppleScriptRange)
+        """).flatMap(Self.parseAppleScriptRange)
 
         return AppScriptTextSnapshot(value: value, selectedRange: selectedRange)
     }
 
-    private func captureNotesScriptSnapshot() -> AppScriptTextSnapshot? {
-        guard let value = self.runAppleScript("""
-        tell application "Notes"
-            set selectedNotes to selection as list
-            if (count of selectedNotes) is 0 then return ""
-            set noteId to id of item 1 of selectedNotes
-            return plaintext of note id noteId
-        end tell
-        """) else {
-            return nil
-        }
-        return AppScriptTextSnapshot(value: value, selectedRange: nil)
-    }
-
-    private func runAppleScript(_ source: String) -> String? {
+    private nonisolated static func runAppleScript(_ source: String) -> String? {
         guard let script = NSAppleScript(source: source) else { return nil }
         var error: NSDictionary?
         let result = script.executeAndReturnError(&error)
         if let error {
-            self.log("[TypingService] AppleScript verification failed: \(error)")
+            if Self.isLoggingEnabled {
+                Self.emitDebugLog("[TypingService] AppleScript verification failed: \(error)")
+            }
             return nil
         }
         return result.stringValue
     }
 
-    private func parseAppleScriptRange(_ rawValue: String) -> CFRange? {
+    private nonisolated static func parseAppleScriptRange(_ rawValue: String) -> CFRange? {
         let components = rawValue
             .split(separator: ",")
             .compactMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }

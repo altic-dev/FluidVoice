@@ -250,6 +250,83 @@ final class PrivateAIProviderPromptFormatTests: XCTestCase {
         withExtendedLifetime(subscription) {}
     }
 
+    @MainActor
+    func testOverlayPresentationStoreRechecksInstallationOnlyWhenForced() async {
+        let settings = SettingsStore.shared
+        let restore = self.saveOverlaySettings(settings)
+        defer { restore() }
+        settings.setDictationPromptSelection(.off, for: .primary)
+        let first = DictationOverlayPresentationInput(settings: settings, appBundleID: "com.apple.TextEdit")
+        settings.setDictationPromptSelection(.default, for: .primary)
+        let second = DictationOverlayPresentationInput(settings: settings, appBundleID: "com.apple.Notes")
+        XCTAssertNotEqual(first, second)
+
+        let recheckFlags = OverlayPresentationRecheckRecorder()
+        let firstDone = expectation(description: "non-forced update resolved")
+        let forcedDone = expectation(description: "forced update resolved")
+        let store = DictationOverlayPresentationStore(resolveWithRecheck: { input, recheck in
+            await recheckFlags.record(recheck)
+            let label = input == first ? "first-\(recheck)" : "second-\(recheck)"
+            let value = DictationOverlayPresentation(label: label, builtInLabel: nil, hasAppOverride: false)
+            return DictationOverlayPresentations(primary: value, secondary: value)
+        })
+        let subscription = store.$value.sink { value in
+            if value.primary.label == "first-false" { firstDone.fulfill() }
+            if value.primary.label == "second-true" { forcedDone.fulfill() }
+        }
+
+        store.update(first, force: false)
+        await fulfillment(of: [firstDone], timeout: 2)
+        store.update(second, force: true)
+        await fulfillment(of: [forcedDone], timeout: 2)
+
+        let recorded = await recheckFlags.values()
+        XCTAssertEqual(recorded, [false, true])
+        withExtendedLifetime(subscription) {}
+    }
+
+    @MainActor
+    func testOverlayPresentationStorePreservesForcedRecheckWhenSupersededByNonForcedUpdate() async {
+        let settings = SettingsStore.shared
+        let restore = self.saveOverlaySettings(settings)
+        defer { restore() }
+        settings.setDictationPromptSelection(.off, for: .primary)
+        let first = DictationOverlayPresentationInput(settings: settings, appBundleID: "com.apple.TextEdit")
+        settings.setDictationPromptSelection(.default, for: .primary)
+        let second = DictationOverlayPresentationInput(settings: settings, appBundleID: "com.apple.Notes")
+        XCTAssertNotEqual(first, second)
+
+        let recheckFlags = OverlayPresentationRecheckRecorder()
+        let firstStarted = AsyncStream<Void>.makeStream()
+        let releaseFirst = AsyncStream<Void>.makeStream()
+        let secondDone = expectation(description: "superseding non-forced update resolved with preserved recheck")
+
+        let store = DictationOverlayPresentationStore(resolveWithRecheck: { input, recheck in
+            await recheckFlags.record(recheck)
+            if input == first {
+                firstStarted.continuation.yield()
+                for await _ in releaseFirst.stream { break }
+            }
+            let label = input == first ? "first-\(recheck)" : "second-\(recheck)"
+            let value = DictationOverlayPresentation(label: label, builtInLabel: nil, hasAppOverride: false)
+            return DictationOverlayPresentations(primary: value, secondary: value)
+        })
+        let subscription = store.$value.sink { value in
+            if value.primary.label == "second-true" { secondDone.fulfill() }
+        }
+
+        store.update(first, force: true)
+        for await _ in firstStarted.stream { break }
+        store.update(second, force: false)
+        releaseFirst.continuation.yield()
+        releaseFirst.continuation.finish()
+        await fulfillment(of: [secondDone], timeout: 2)
+
+        let recorded = await recheckFlags.values()
+        XCTAssertEqual(recorded, [true, true])
+        withExtendedLifetime(subscription) {}
+    }
+
     private func saveOverlaySettings(_ settings: SettingsStore) -> () -> Void {
         let profiles = settings.dictationPromptProfiles
         let bindings = settings.appPromptBindings
@@ -367,6 +444,28 @@ final class CleanupModesTests: XCTestCase {
         XCTAssertNil(CleanupLevel.none.fluidIntelligenceStyle)
         XCTAssertEqual(CleanupLevel.allCases, [.none, .prose, .balanced, .structured])
         XCTAssertEqual(CleanupLevel.allCases.filter { !$0.needsStyleModel }, [.none, .balanced])
+    }
+
+    func testEmailCapabilityIsOnlyReadForAnActiveEmailMode() {
+        let settings = SettingsStore.shared
+        let app = "com.example.editor"
+        var checks = 0
+        func capability() -> Bool {
+            checks += 1
+            return false
+        }
+
+        settings.setCleanupLevel(.balanced, forMode: "everything-else")
+        XCTAssertTrue(settings.cleansUp(forApp: app, writesEmail: capability()))
+        XCTAssertEqual(checks, 0)
+
+        settings.moveApp(.init(bundleID: app, name: "Editor"), toMode: "email")
+        settings.setCleanupLevel(.balanced, forMode: "email")
+        XCTAssertEqual(settings.cleanupMode(forApp: app, writesEmail: capability()).kind, .everythingElse)
+        XCTAssertEqual(checks, 1)
+        settings.setCleanupLevel(.none, forMode: "email")
+        XCTAssertFalse(settings.cleansUp(forApp: app, writesEmail: capability()))
+        XCTAssertEqual(checks, 1)
     }
 
     /// Email apps get the email format when the model writes emails, and follow Everything else when it doesn't.
@@ -730,5 +829,17 @@ final class CleanupModesTests: XCTestCase {
         settings.setDictationTextStyle(.formal, forMode: "personal")
         XCTAssertEqual(snapshot.cleanupMode?.level, .prose)
         XCTAssertEqual(snapshot.cleanupMode?.textStyle, .veryCasual)
+    }
+}
+
+private actor OverlayPresentationRecheckRecorder {
+    private var flags: [Bool] = []
+
+    func record(_ flag: Bool) {
+        self.flags.append(flag)
+    }
+
+    func values() -> [Bool] {
+        self.flags
     }
 }

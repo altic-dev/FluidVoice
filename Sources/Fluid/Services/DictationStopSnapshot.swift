@@ -8,9 +8,10 @@ struct DictationStopSnapshot {
         capture()
     }
 
-    let target: TypingService.RecordingTargetContext?
+    private(set) var target: TypingService.RecordingTargetContext?
     private(set) var appInfo: (name: String, bundleId: String, windowTitle: String)
     let route: DictationProviderRoute
+    let overlayLabel: String
     let usesAI: Bool
     let systemPrompt: String
     let hasCustomPrompt: Bool
@@ -36,12 +37,32 @@ struct DictationStopSnapshot {
         if let precedingText { self.precedingText = precedingText }
     }
 
+    /// Attaches the owning window resolved for the pinned stop-boundary element
+    /// alongside stop-time window title and preceding text. Never replaces the
+    /// stop-boundary element, PID, or bundle identifier.
+    mutating func completeWindowAndContext(
+        window: AXUIElement?,
+        windowTitle: String?,
+        precedingText: String?
+    ) {
+        if let window, let existing = self.target, existing.window == nil, existing.element != nil {
+            self.target = TypingService.RecordingTargetContext(
+                id: existing.id,
+                pid: existing.pid,
+                bundleIdentifier: existing.bundleIdentifier,
+                window: window,
+                element: existing.element
+            )
+        }
+        self.completeContext(windowTitle: windowTitle, precedingText: precedingText)
+    }
+
     var focusTarget: TypingService.CapturedFocusTarget? {
         guard let target, let element = target.element else { return nil }
         return .init(pid: target.pid, window: target.window, element: element)
     }
 
-    static func selectTarget(
+    nonisolated static func selectTarget(
         current: TypingService.RecordingTargetContext?,
         original: TypingService.RecordingTargetContext?,
         returnToStartingField: Bool,
@@ -73,20 +94,35 @@ struct DictationStopSnapshot {
     ) -> Self {
         let settings = SettingsStore.shared
         let promptAppID = Self.promptResolutionAppID(slot: slot, targetBundleID: appInfo.bundleId)
-        let customPrompt = settings.resolvedDictationPromptProfile(for: slot, appBundleID: promptAppID)
+        // Share verification only within this synchronous stop. An external or disabled
+        // selection should not have to look up the installed on-device model.
+        lazy var verifiedID = PrivateAIProviderPromptFormat.verifiedModelID(settings: settings)
+        let selectsPrivateAI = settings.dictationPromptSelection(for: slot, privateAIAvailable: true) == .privateAI
+        let available = selectsPrivateAI && verifiedID != nil
+        let selection = settings.resolvedDictationPromptSelection(for: slot, appBundleID: promptAppID, privateAIAvailable: available)
+        let route = DictationProviderRoute.resolve(
+            settings: settings, selection: selection, appBundleID: promptAppID, verifiedPrivateModelID: verifiedID
+        )
+        let label = promptAppID == appInfo.bundleId
+            ? settings.dictationOverlayLabel(for: slot, appBundleID: appInfo.bundleId, route: route, privateAIAvailable: available)
+            : settings.dictationOverlayLabel(for: slot, appBundleID: appInfo.bundleId)
+        let customPrompt = settings.resolvedDictationPromptProfile(for: slot, appBundleID: promptAppID, privateAIAvailable: available)
             .flatMap { settings.shortcutOverrideSystemPrompt(for: $0) }
         let followsCleanupStyles = settings.dictationFollowsCleanupStyles(
             for: slot,
             appBundleID: promptAppID,
-            privateAIAvailable: privateAIAvailable
+            privateAIAvailable: privateAIAvailable ?? available
         )
         let cleanupMode = followsCleanupStyles ? settings.cleanupMode(forApp: promptAppID) : nil
         return Self(
             target: target,
             appInfo: appInfo,
-            route: DictationProviderRoute.resolve(settings: settings, dictationSlot: slot, appBundleID: promptAppID),
-            usesAI: target != nil && DictationAIPostProcessingGate.isConfigured(for: slot, appBundleID: promptAppID),
-            systemPrompt: customPrompt ?? settings.effectiveDictationSystemPrompt(for: slot, appBundleID: promptAppID),
+            route: route,
+            overlayLabel: label,
+            usesAI: target != nil && DictationAIPostProcessingGate.isProviderConfigured(
+                route: route, settings: settings, privateAIAvailable: verifiedID != nil
+            ),
+            systemPrompt: customPrompt ?? settings.effectiveDictationSystemPrompt(for: slot, appBundleID: promptAppID, privateAIAvailable: available),
             hasCustomPrompt: customPrompt != nil,
             precedingText: precedingText,
             readsContextFromFocusedField: readsContextFromFocusedField,

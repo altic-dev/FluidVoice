@@ -389,6 +389,11 @@ final class LLMClientRequestBodyTests: XCTestCase {
             let info = (name: "Stop app", bundleId: "test.stop", windowTitle: "Stop window")
             let snapshot = DictationStopSnapshot.capture(target: target, appInfo: info, slot: .primary, precedingText: "Before cursor")
             XCTAssertTrue(snapshot.usesAI)
+            XCTAssertEqual(snapshot.overlayLabel, "Stop rule · stop-model")
+            settings.verifiedProviderFingerprints.removeValue(forKey: "ollama")
+            let unverified = DictationStopSnapshot.capture(target: target, appInfo: info, slot: .primary, precedingText: "")
+            XCTAssertFalse(unverified.usesAI)
+            XCTAssertTrue(snapshot.usesAI)
             session.select(.off, slot: .primary, appID: "test.stop")
             let basic = DictationStopSnapshot.capture(target: target, appInfo: info, slot: .primary, precedingText: "")
             session.activate("test.next")
@@ -401,6 +406,7 @@ final class LLMClientRequestBodyTests: XCTestCase {
             XCTAssertEqual(snapshot.appInfo.bundleId, "test.stop")
             XCTAssertEqual(snapshot.precedingText, "Before cursor")
             XCTAssertFalse(basic.usesAI)
+            XCTAssertEqual(basic.overlayLabel, "Basic")
             XCTAssertTrue(basic.route.providerID.isEmpty)
             let missing = DictationStopSnapshot.capture(target: nil, appInfo: info, slot: .primary, precedingText: "")
             XCTAssertFalse(missing.usesAI)
@@ -424,6 +430,7 @@ final class LLMClientRequestBodyTests: XCTestCase {
             let target = TypingService.RecordingTargetContext(id: UUID(), pid: 7, bundleIdentifier: "test.notes", window: nil, element: nil)
             let info = (name: "Notes", bundleId: "test.notes", windowTitle: "")
             let snapshot = DictationStopSnapshot.capture(target: target, appInfo: info, slot: .primary, precedingText: "")
+            XCTAssertEqual(snapshot.overlayLabel, settings.dictationOverlayLabel(for: .primary, appBundleID: "test.notes"))
             XCTAssertEqual(snapshot.systemPrompt, "Keep it casual.")
             XCTAssertEqual(snapshot.appInfo.bundleId, "test.notes")
             // Without a pick, the delivery target's own rules apply.
@@ -469,6 +476,153 @@ final class LLMClientRequestBodyTests: XCTestCase {
         XCTAssertEqual(DictationStopSnapshot.selectTarget(current: end, original: start, returnToStartingField: true, ownOverlayFocused: false)?.id, start.id)
         XCTAssertEqual(DictationStopSnapshot.selectTarget(current: end, original: start, returnToStartingField: false, ownOverlayFocused: true)?.id, start.id)
         XCTAssertNil(DictationStopSnapshot.selectTarget(current: nil, original: start, returnToStartingField: false, ownOverlayFocused: false))
+    }
+
+    func testStopSnapshotCompleteWindowAndContextPreservesStopBoundaryTarget() {
+        let stopElement = AXUIElementCreateApplication(getpid())
+        let stopWindow = AXUIElementCreateSystemWide()
+        let otherWindow = AXUIElementCreateApplication(1)
+
+        // 1. Pinned stop-boundary element without window yet gets its owning window attached
+        // while preserving exact stop-boundary id, pid, bundleIdentifier, and element.
+        let pinnedAtStop = TypingService.RecordingTargetContext(
+            id: UUID(),
+            pid: 42,
+            bundleIdentifier: "com.example.editor",
+            window: nil,
+            element: stopElement
+        )
+        let info = (name: "Editor", bundleId: "com.example.editor", windowTitle: "")
+        var snapshot = DictationStopSnapshot.capture(
+            target: pinnedAtStop,
+            appInfo: info,
+            slot: .primary,
+            precedingText: "Existing ",
+            readsContextFromFocusedField: true
+        )
+        XCTAssertNil(snapshot.target?.window)
+        snapshot.completeWindowAndContext(window: stopWindow, windowTitle: "Notes.md", precedingText: nil)
+        XCTAssertEqual(snapshot.target?.id, pinnedAtStop.id)
+        XCTAssertEqual(snapshot.target?.pid, 42)
+        XCTAssertEqual(snapshot.target?.bundleIdentifier, "com.example.editor")
+        XCTAssertTrue(snapshot.target?.element.map { CFEqual($0, stopElement) } ?? false)
+        XCTAssertTrue(snapshot.target?.window.map { CFEqual($0, stopWindow) } ?? false)
+        XCTAssertEqual(snapshot.appInfo.windowTitle, "Notes.md")
+        // Nil precedingText keeps the existing preceding text intact.
+        XCTAssertEqual(snapshot.precedingText, "Existing ")
+
+        // 2. Existing window (e.g. starting-field target) is never overwritten by a later window.
+        snapshot.completeWindowAndContext(window: otherWindow, windowTitle: "Other.md", precedingText: "Hello ")
+        XCTAssertTrue(snapshot.target?.window.map { CFEqual($0, stopWindow) } ?? false)
+        XCTAssertEqual(snapshot.appInfo.windowTitle, "Other.md")
+        XCTAssertEqual(snapshot.precedingText, "Hello ")
+
+        // 3. Fallback target without a pinned stop-boundary element never accepts an off-main window.
+        let fallbackOnly = TypingService.RecordingTargetContext(
+            id: UUID(),
+            pid: 42,
+            bundleIdentifier: "com.example.editor",
+            window: nil,
+            element: nil
+        )
+        var fallbackSnapshot = DictationStopSnapshot.capture(
+            target: fallbackOnly,
+            appInfo: info,
+            slot: .primary,
+            precedingText: "",
+            readsContextFromFocusedField: true
+        )
+        fallbackSnapshot.completeWindowAndContext(window: stopWindow, windowTitle: "Notes.md", precedingText: "Hi ")
+        XCTAssertNil(fallbackSnapshot.target?.window)
+        XCTAssertNil(fallbackSnapshot.target?.element)
+        XCTAssertEqual(fallbackSnapshot.target?.id, fallbackOnly.id)
+        XCTAssertEqual(fallbackSnapshot.precedingText, "Hi ")
+    }
+
+    func testResolveStopWindowRejectsFallbackAfterFocusMoves() {
+        let owningWindow = AXUIElementCreateApplication(getpid())
+        let fallbackWindow = AXUIElementCreateSystemWide()
+
+        // Direct owning window from pinned element succeeds even if focus already moved elsewhere.
+        var fallbackCalls = 0
+        let direct = TypingService.resolveStopWindow(
+            elementWindow: { owningWindow },
+            isElementStillFocused: { false },
+            appWindowFallback: {
+                fallbackCalls += 1
+                return fallbackWindow
+            }
+        )
+        XCTAssertTrue(direct.map { CFEqual($0, owningWindow) } ?? false)
+        XCTAssertEqual(fallbackCalls, 0)
+
+        // When element does not expose AXWindow and focus is still on the exact stop element, fallback runs.
+        let stillFocused = TypingService.resolveStopWindow(
+            elementWindow: { nil },
+            isElementStillFocused: { true },
+            appWindowFallback: {
+                fallbackCalls += 1
+                return fallbackWindow
+            }
+        )
+        XCTAssertTrue(stillFocused.map { CFEqual($0, fallbackWindow) } ?? false)
+        XCTAssertEqual(fallbackCalls, 1)
+
+        // When focus moved to another app or field after stop, fallback is rejected instead of adopting a new window.
+        let movedFocus = TypingService.resolveStopWindow(
+            elementWindow: { nil },
+            isElementStillFocused: { false },
+            appWindowFallback: {
+                fallbackCalls += 1
+                return fallbackWindow
+            }
+        )
+        XCTAssertNil(movedFocus)
+        XCTAssertEqual(fallbackCalls, 1)
+    }
+
+    @MainActor
+    func testStopWindowCompletionRestoresDictationContextCaptureMatchAndReusesSameFieldWindow() {
+        let fieldElement = AXUIElementCreateApplication(getpid())
+        let otherElement = AXUIElementCreateApplication(1)
+        let windowElement = AXUIElementCreateSystemWide()
+        let startTarget = TypingService.RecordingTargetContext(
+            id: UUID(),
+            pid: 42,
+            bundleIdentifier: "com.example.editor",
+            window: windowElement,
+            element: fieldElement
+        )
+
+        // Same PID + same element reuses the recording-start window directly; different PID or element does not.
+        let reusedSame = TypingService.reuseMatchingWindow(pid: 42, element: fieldElement, from: startTarget)
+        XCTAssertTrue(reusedSame.map { CFEqual($0, windowElement) } ?? false)
+        XCTAssertNil(TypingService.reuseMatchingWindow(pid: 99, element: fieldElement, from: startTarget))
+        XCTAssertNil(TypingService.reuseMatchingWindow(pid: 42, element: otherElement, from: startTarget))
+
+        // When stop target starts with nil window, DictationContextCapture rejects it until completeWindowAndContext runs.
+        let stopTargetWithoutWindow = TypingService.RecordingTargetContext(
+            id: UUID(),
+            pid: 42,
+            bundleIdentifier: "com.example.editor",
+            window: nil,
+            element: fieldElement
+        )
+        let capture = DictationContextCapture(
+            target: startTarget,
+            task: Task { nil }
+        )
+        let info = (name: "Editor", bundleId: "com.example.editor", windowTitle: "")
+        var snapshot = DictationStopSnapshot.capture(
+            target: stopTargetWithoutWindow,
+            appInfo: info,
+            slot: .primary,
+            precedingText: "",
+            readsContextFromFocusedField: true
+        )
+        XCTAssertFalse(capture.matches(stopTargetWithoutWindow))
+        snapshot.completeWindowAndContext(window: windowElement, windowTitle: "Notes.md", precedingText: nil)
+        XCTAssertTrue(snapshot.target.map { capture.matches($0) } ?? false)
     }
 
     private func withPromptSettingsRestored(run: () -> Void) {

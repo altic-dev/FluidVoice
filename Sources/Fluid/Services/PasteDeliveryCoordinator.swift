@@ -353,6 +353,19 @@ final class SystemPasteboardManager: PasteboardManaging {
 
     func restoreTemporarySnapshot(_ snapshot: PasteboardSnapshot, sessionID: String, expectedText _: String) -> Bool {
         guard let temporaryWrite, temporaryWrite.sessionID == sessionID else { return false }
+        if snapshot.items.isEmpty {
+            guard self.pasteboard.changeCount == temporaryWrite.changeCount else {
+                self.temporaryTextProvider = nil
+                return false
+            }
+            // Nothing was captured (e.g. an empty or all-oversized board). Clear our owned
+            // temporary promise before releasing its data provider so no orphaned lazy item
+            // or transient markers remain.
+            self.pasteboard.clearContents()
+            self.temporaryTextProvider = nil
+            self.log("clipboard_restore_cleared reason=nothing_captured")
+            return true
+        }
         let restored = self.restore(snapshot, ifUnchangedSince: temporaryWrite.changeCount)
         self.temporaryTextProvider = nil
         return restored
@@ -363,9 +376,9 @@ final class SystemPasteboardManager: PasteboardManaging {
     }
 
     private func restore(_ snapshot: PasteboardSnapshot, ifUnchangedSince changeCount: Int?) -> Bool {
+        if let changeCount, self.pasteboard.changeCount != changeCount { return false }
         guard !snapshot.items.isEmpty else {
-            // Every representation was too large to keep; leave the transcript
-            // on the clipboard rather than clearing it.
+            // Every representation was too large to keep; leave the board untouched.
             self.log("clipboard_restore_skipped reason=nothing_captured")
             return true
         }
@@ -722,6 +735,7 @@ final class PasteDeliveryCoordinator {
         _ text: String,
         preserveTranscriptOnClipboard: Bool,
         isOutputValid: @escaping @MainActor () -> Bool = { true },
+        beforeCommandPost: (() async -> Void)? = nil,
         onCommandPosted: ((TimeInterval) -> Void)? = nil,
         onReadTimeout: (() -> Void)? = nil
     ) async -> TextDeliveryResult {
@@ -740,15 +754,31 @@ final class PasteDeliveryCoordinator {
         self.generation &+= 1
         let generation = self.generation
         self.log("clipboard_slot_acquired generation=\(generation) waitMs=\((slotAcquiredAt - slotRequestedAt) * 1000)")
-        let originalChangeCount = self.pasteboard.changeCount
-        let originalSnapshot = self.pasteboard.captureSnapshot()
-
-        guard let originalSnapshot else {
+        var originalChangeCount = self.pasteboard.changeCount
+        guard var originalSnapshot = self.pasteboard.captureSnapshot() else {
             if preserveTranscriptOnClipboard, self.pasteboard.changeCount == originalChangeCount {
                 self.writeBackup(text)
             }
             self.log("delivery_failed generation=\(generation) reason=clipboard_snapshot_failed")
             return .recoverableFailure(.clipboardSnapshotFailed)
+        }
+
+        if let beforeCommandPost {
+            await beforeCommandPost()
+            guard isOutputValid() else { return .cancelled }
+            // Refresh the backup snapshot if the user copied something while
+            // beforeCommandPost was suspended so restoration preserves their newer copy.
+            if self.pasteboard.changeCount != originalChangeCount {
+                originalChangeCount = self.pasteboard.changeCount
+                guard let refreshedSnapshot = self.pasteboard.captureSnapshot() else {
+                    if preserveTranscriptOnClipboard, self.pasteboard.changeCount == originalChangeCount {
+                        self.writeBackup(text)
+                    }
+                    self.log("delivery_failed generation=\(generation) reason=clipboard_snapshot_failed")
+                    return .recoverableFailure(.clipboardSnapshotFailed)
+                }
+                originalSnapshot = refreshedSnapshot
+            }
         }
 
         let sessionID = UUID().uuidString
