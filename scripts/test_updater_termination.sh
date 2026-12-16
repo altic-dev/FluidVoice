@@ -24,3 +24,7 @@ for task_run in 1 2 3; do
     grep -q '^termination-completed$' "$task_test_dir/fixed.log"
     echo "PASS: fixed termination run $task_run saved history and exited"
 done
+"$task_test_dir/termination-tests" --fallback > "$task_test_dir/fallback.log"
+cat "$task_test_dir/fallback.log"
+grep -q '^fallback-completed$' "$task_test_dir/fallback.log"
+echo "PASS: restart fallback skips begun termination and runs helper, cleanup, exit in order"

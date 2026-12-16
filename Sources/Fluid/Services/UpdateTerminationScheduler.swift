@@ -15,6 +15,39 @@ enum UpdateTerminationScheduler {
     }
 }
 
+extension UpdateTerminationScheduler {
+    /// Runs `body` from a run-loop callout in all common modes (including modal and event tracking),
+    /// so it is not inside a main-queue job and may pump the run loop while waiting on MainActor tasks.
+    static func performOutsideMainQueueJob(_ body: @escaping @MainActor () -> Void) {
+        RunLoop.main.perform(inModes: [.common]) {
+            MainActor.assumeIsolated { body() }
+        }
+    }
+}
+
+/// Used when a restart's `NSApp.terminate(nil)` is suppressed (e.g. by an open sheet). Whichever of this and
+/// `applicationWillTerminate` sets the flag first owns the relaunch helper and the cleanup; the other does nothing.
+@MainActor
+enum RestartTerminationFallback {
+    static func run(
+        hasTerminationBegun: () -> Bool,
+        setTerminationBegun: (Bool) -> Void,
+        launchHelper: () -> Bool,
+        cleanup: () -> Void,
+        exit: () -> Void
+    ) {
+        guard !hasTerminationBegun() else { return }
+        setTerminationBegun(true)
+        guard launchHelper() else {
+            // Let a later normal termination still launch the helper and clean up.
+            setTerminationBegun(false)
+            return
+        }
+        cleanup()
+        exit()
+    }
+}
+
 /// Releases before 1.6.10-beta.8 quit after an update from a main-queue block, which can leave the
 /// old copy stuck mid-quit with its install progress window on screen. Those releases cannot be
 /// changed, so the first launch of a fixed build removes that stuck copy, once.
