@@ -3849,7 +3849,8 @@ final class SettingsStore: ObservableObject {
     }
 
     func makeBackupPayload() -> SettingsBackupPayload {
-        SettingsBackupPayload(
+        let fastModeIDs = self.cohereV2FastModeModelIDs
+        return SettingsBackupPayload(
             selectedProviderID: self.selectedProviderID,
             selectedModelByProvider: self.selectedModelByProvider,
             savedProviders: self.savedProviders,
@@ -3862,7 +3863,8 @@ final class SettingsStore: ObservableObject {
             selectedWhisperLanguageCode: Self.whisperLanguageBackupValue(for: self.selectedWhisperLanguageCode),
             selectedCohereLanguage: self.selectedCohereLanguage,
             selectedCohereV2Language: self.selectedCohereV2Language,
-            cohereV2FastModeModelIDs: self.cohereV2FastModeModelIDs.sorted(),
+            cohereV2FastModeAutomatic: fastModeIDs == nil ? true : nil,
+            cohereV2FastModeModelIDs: fastModeIDs?.sorted(),
             selectedNemotronLanguage: self.selectedNemotronLanguage,
             selectedAppleSpeechLocaleIdentifier: self.selectedAppleSpeechLocaleIdentifier,
             meetingTranscriptionBackendID: self.meetingTranscriptionBackendID.rawValue,
@@ -4017,6 +4019,8 @@ final class SettingsStore: ObservableObject {
         }
         if let fastModeModelIDs = payload.cohereV2FastModeModelIDs {
             self.cohereV2FastModeModelIDs = Set(fastModeModelIDs)
+        } else if payload.cohereV2FastModeAutomatic == true {
+            self.cohereV2FastModeModelIDs = nil
         }
         if let selectedNemotronLanguage = payload.selectedNemotronLanguage {
             self.selectedNemotronLanguage = selectedNemotronLanguage
@@ -6106,7 +6110,7 @@ final class SettingsStore: ObservableObject {
                 else {
                     return false
                 }
-                return descriptor.isInstalled(in: root, fastMode: SettingsStore.shared.isCohereV2FastModeOn(for: self) && CohereV2SpeechModelCatalog.fastModeIsSupported)
+                return descriptor.isInstalled(in: root, fastMode: SettingsStore.shared.cohereV2FastModePreference(for: self) != false && CohereV2SpeechModelCatalog.fastModeIsSupported)
             case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
                 let hint: String
                 switch self {
@@ -6887,21 +6891,22 @@ extension SettingsStore {
         }
     }
 
-    /// Cohere v2 models the user runs in Fast mode (the Metal kernels on the GPU); the rest run on Core ML.
-    var cohereV2FastModeModelIDs: Set<String> {
-        get { Set(self.defaults.stringArray(forKey: Keys.cohereV2FastModeModelIDs) ?? []) }
+    // No saved list means automatic. An explicitly empty list keeps Fast mode off.
+    // swiftlint:disable:next discouraged_optional_collection
+    var cohereV2FastModeModelIDs: Set<String>? {
+        get { self.defaults.stringArray(forKey: Keys.cohereV2FastModeModelIDs).map { Set($0) } }
         set {
             objectWillChange.send()
-            self.defaults.set(newValue.sorted(), forKey: Keys.cohereV2FastModeModelIDs)
+            self.defaults.set(newValue?.sorted(), forKey: Keys.cohereV2FastModeModelIDs)
         }
     }
 
-    func isCohereV2FastModeOn(for model: SpeechModel) -> Bool {
-        self.cohereV2FastModeModelIDs.contains(model.rawValue)
+    func cohereV2FastModePreference(for model: SpeechModel) -> Bool? {
+        self.cohereV2FastModeModelIDs?.contains(model.rawValue)
     }
 
-    func setCohereV2FastMode(_ isOn: Bool, for model: SpeechModel) {
-        var ids = self.cohereV2FastModeModelIDs
+    func setCohereV2FastMode(_ isOn: Bool, for model: SpeechModel, defaultIDs: @autoclosure () -> Set<String>) {
+        var ids = self.cohereV2FastModeModelIDs ?? defaultIDs()
         if isOn { ids.insert(model.rawValue) } else { ids.remove(model.rawValue) }
         self.cohereV2FastModeModelIDs = ids
     }

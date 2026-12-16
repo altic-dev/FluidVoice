@@ -58,7 +58,8 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
     private let descriptor: CohereV2SpeechModelCatalog.Descriptor
     private let modelsDirectoryOverride: URL?
     private let languageProvider: () -> SettingsStore.CohereV2Language
-    private let fastModeProvider: () -> Bool
+    private let fastModeProvider: () -> Bool?
+    private let fastModeSetup: CohereV2SpeechModelCatalog.FastModeSetup?
     private let streamStateLock = NSLock()
     private var manager: CohereV2AsrManager?
     private var loadedEngineIsMetal: Bool = false
@@ -70,14 +71,16 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
         model: SettingsStore.SpeechModel,
         modelsDirectory: URL? = nil,
         languageProvider: @escaping () -> SettingsStore.CohereV2Language = { SettingsStore.shared.selectedCohereV2Language },
-        fastModeProvider: (() -> Bool)? = nil
+        fastModeProvider: (() -> Bool?)? = nil,
+        fastModeSetup: CohereV2SpeechModelCatalog.FastModeSetup? = nil
     ) {
         let descriptor = model.cohereV2Descriptor ?? CohereV2SpeechModelCatalog.standard
         self.descriptor = descriptor
         self.name = descriptor.displayName
         self.modelsDirectoryOverride = modelsDirectory
         self.languageProvider = languageProvider
-        self.fastModeProvider = fastModeProvider ?? { SettingsStore.shared.isCohereV2FastModeOn(for: model) }
+        self.fastModeSetup = fastModeSetup
+        self.fastModeProvider = fastModeProvider ?? { SettingsStore.shared.cohereV2FastModePreference(for: model) }
     }
 
     func prepare(progressHandler: ((ModelPreparationProgress) -> Void)? = nil) async throws {
@@ -89,8 +92,22 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
         }
         let relay = ModelPreparationProgressRelay(progressHandler)
 
+        // An explicit activation must prove Metal works before saving the user's choice.
+        // A normal dictation can still fall back to Core ML.
+        if let setup = self.fastModeSetup {
+            guard let metal = self.descriptor.metal, CohereV2SpeechModelCatalog.fastModeIsSupported else {
+                throw Self.makeError("Fast mode isn’t available on this Mac.")
+            }
+            let directory = try await self.ensureFiles(metal, in: modelsRoot, relay: relay, allowDownload: setup == .download)
+            try await self.load(from: directory, engine: .metal, relay: relay)
+            return
+        }
+
         // Load the chosen engine first. A working Fast mode install needs no second download.
-        if let metal = self.descriptor.metal, self.fastModeProvider(), CohereV2SpeechModelCatalog.fastModeIsSupported {
+        if let metal = self.descriptor.metal, CohereV2SpeechModelCatalog.fastModeIsSupported,
+           await self.descriptor.prefersFastMode(in: modelsRoot, saved: self.fastModeProvider())
+        {
+            try Task.checkCancellation()
             do {
                 let metalDirectory = try await self.ensureFiles(metal, in: modelsRoot, relay: relay)
                 try await self.load(from: metalDirectory, engine: .metal, relay: relay)
@@ -111,11 +128,12 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
     private func ensureFiles(
         _ descriptor: CohereV2SpeechModelCatalog.Descriptor,
         in modelsRoot: URL,
-        relay: ModelPreparationProgressRelay
+        relay: ModelPreparationProgressRelay,
+        allowDownload: Bool = true
     ) async throws -> URL {
         let directory = descriptor.cacheDirectory(in: modelsRoot)
         if !descriptor.artifactsAreComplete(at: directory) {
-            guard descriptor.hasPinnedArchive else {
+            guard allowDownload, descriptor.hasPinnedArchive else {
                 throw Self.makeError("\(descriptor.displayName) model files were not found in \(directory.path).")
             }
             _ = try await CohereV2ArchiveDownloader.ensurePresent(
@@ -340,7 +358,7 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
 
     func modelsExistOnDisk() -> Bool {
         guard let root = self.modelsRootDirectory() else { return false }
-        return self.descriptor.isInstalled(in: root, fastMode: self.fastModeProvider() && CohereV2SpeechModelCatalog.fastModeIsSupported)
+        return self.descriptor.isInstalled(in: root, fastMode: self.fastModeProvider() != false && CohereV2SpeechModelCatalog.fastModeIsSupported)
     }
 
     func clearCache() async throws {
@@ -455,7 +473,8 @@ final class CohereV2Provider: TranscriptionProvider {
     init(
         model: SettingsStore.SpeechModel,
         modelsDirectory: URL? = nil,
-        languageProvider: @escaping () -> SettingsStore.CohereV2Language = { SettingsStore.shared.selectedCohereV2Language }
+        languageProvider: @escaping () -> SettingsStore.CohereV2Language = { SettingsStore.shared.selectedCohereV2Language },
+        fastModeSetup _: CohereV2SpeechModelCatalog.FastModeSetup? = nil
     ) {
         self.name = model.cohereV2Descriptor?.displayName ?? "Cohere v2"
     }

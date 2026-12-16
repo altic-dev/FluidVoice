@@ -7,13 +7,17 @@ nonisolated enum CohereV2SpeechModelCatalog {
         case nano
     }
 
-    /// Where a model folder runs: Core ML (the default) or the Metal kernels (Fast mode).
+    /// Where a model folder runs: Core ML or the Metal kernels (Fast mode).
     enum Engine: Equatable {
         case coreML
         case metal
     }
 
-    /// The Fast mode files of a model: the same model exported for the Metal kernels.
+    enum FastModeSetup {
+        case useInstalled
+        case download
+    }
+
     struct MetalArchive: Equatable {
         let folderName: String
         let expectedDownloadBytes: Int64
@@ -89,6 +93,24 @@ nonisolated enum CohereV2SpeechModelCatalog {
 
         func cacheDirectory(in modelsDirectory: URL) -> URL {
             modelsDirectory.appendingPathComponent(self.folderName, isDirectory: true)
+        }
+
+        /// A fresh download prefers Metal. Never download a second copy on upgrade
+        /// without a user choice, or attempt a local-only export that is missing.
+        func prefersFastMode(saved: Bool?, supported: Bool, metalInstalled: Bool, coreMLInstalled: Bool) -> Bool {
+            guard supported, let metal, metalInstalled || metal.hasPinnedArchive else { return false }
+            return saved ?? !coreMLInstalled
+        }
+
+        @concurrent func prefersFastMode(in root: URL, saved: Bool?) async -> Bool {
+            guard saved != false, let metal else { return false }
+            let installed = metal.artifactsAreComplete(at: metal.cacheDirectory(in: root))
+            return self.prefersFastMode(
+                saved: saved,
+                supported: true,
+                metalInstalled: installed,
+                coreMLInstalled: saved == nil && self.artifactsAreComplete(at: self.cacheDirectory(in: root))
+            )
         }
 
         /// A working Fast mode install can stand alone. A Core ML copy is always usable as a fallback.
@@ -254,12 +276,11 @@ nonisolated enum CohereV2SpeechModelCatalog {
         accuracyPercent: 1.00,
         streamingPreviewIntervalSeconds: 1.0,
         minimumStreamingPreviewSeconds: 1.0,
-        // Available only with a complete local export until a verified download is published.
         metalArchive: MetalArchive(
             folderName: "cohere-asr-v2-2b-metal-q4b16",
-            expectedDownloadBytes: 1_385_123_840,
-            archiveURL: nil,
-            archiveSHA256: "49b7071129e004bb9350f614f31c7183b05b535d97362db48a95646f3c8d3eb1"
+            expectedDownloadBytes: 1_385_134_080,
+            archiveURL: URL(string: "https://models.fluidvoice.com/cohere/v2/cohere-asr-v2-2b-metal-q4b16.tar"),
+            archiveSHA256: "88de6eb5c6004f30535e8c1b4d3e5c5f58e3b90d15d8a68c55a05f2e628580a6"
         )
     )
 

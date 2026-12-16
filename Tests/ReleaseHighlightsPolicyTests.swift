@@ -96,17 +96,22 @@ struct ReleaseHighlightsPolicyTests {
         let info = try require(PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any])
         let version = try require(info["CFBundleShortVersionString"] as? String)
         precondition(!version.isEmpty)
+        precondition(ReleaseHighlightsContent.iPhoneBetaURL?.absoluteString == "https://fluidvoice.com/ios/download")
+        precondition(ReleaseHighlightsContent.androidBetaURL?.absoluteString == "https://fluidvoice.com/android")
         for privateAI in [false, true] {
             let content = ReleaseHighlightsContent.current(hasPrivateAI: privateAI)
-            precondition(!content.release.isEmpty, "The displayed release label must be present")
+            precondition(content.release == version, "Update What’s New for the version being shipped")
             precondition(content.features.count == 3)
             precondition(Set(content.features.map(\.id)).count == content.features.count)
-            precondition(content.features.map(\.destination) == [.voiceEngine, .cleanupStyles, .meetings])
+            precondition(content.features.map(\.destination) == [.cleanupStyles, .voiceEngine, .meetings])
             for feature in content.features {
                 precondition(!feature.title.isEmpty && !feature.detail.isEmpty && !feature.action.isEmpty)
             }
             let stylesFeature = try require(content.features.first { $0.destination == .cleanupStyles })
-            precondition(stylesFeature.detail.contains("Email") == privateAI, "Only private builds should advertise Email cleanup")
+            precondition(stylesFeature.detail.contains("Fluid Intelligence") == privateAI)
+            let fastMode = try require(content.features.first { $0.destination == .voiceEngine })
+            precondition(fastMode.title.contains("5×") && fastMode.detail.contains("Cohere v2") && fastMode.detail.contains("Nano"))
+            precondition(fastMode.detail.contains("battery"))
         }
         print("PASS: version ledger, persistence, multiple owners, rapid dismissal, interruption/retry, stale callbacks, bounded history, and release content")
     }

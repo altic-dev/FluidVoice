@@ -17,7 +17,7 @@ struct ReleaseFeaturePreview: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(self.theme.look.surface)
         .overlay {
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: self.theme.metrics.corners.md)
                 .strokeBorder(self.theme.look.edge, lineWidth: 1)
         }
         .foregroundStyle(self.theme.look.text)
@@ -29,8 +29,8 @@ struct ReleaseFeaturePreview: View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Speech & AI", systemImage: "waveform")
                 .font(.fluidSystem(size: 11, weight: .semibold))
-            self.row("Cohere v2", detail: "14 languages", symbol: "sparkles")
-            self.row("Cohere v2 Nano", detail: "Compact & fast", symbol: "bolt")
+            self.row("Cohere v2", detail: "Fast mode", symbol: "bolt")
+            self.row("Cohere v2 Nano", detail: "Fast mode", symbol: "bolt")
             self.row("Language", detail: "Auto-detect", symbol: "globe")
         }
     }
@@ -49,9 +49,9 @@ struct ReleaseFeaturePreview: View {
         VStack(alignment: .leading, spacing: 10) {
             Label("FluidMeet", systemImage: "person.2.wave.2")
                 .font(.fluidSystem(size: 11, weight: .semibold))
-            self.row("Apple Calendar", detail: "Auto-named", symbol: "calendar")
-            self.row("Notes", detail: "On each meeting", symbol: "note.text")
-            self.row("Speaker samples", detail: "Tap to hear", symbol: "waveform.circle")
+            self.row("Audio source", detail: "Computer audio", symbol: "speaker.wave.2")
+            self.row("Language", detail: "English", symbol: "globe")
+            self.row("Duration", detail: "24 min", symbol: "clock")
         }
     }
 

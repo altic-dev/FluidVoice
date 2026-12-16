@@ -1599,7 +1599,7 @@ struct OnboardingFlowView: View {
 
                 Spacer()
 
-                Text(self.installations.latestDescriptors[model.id]?.downloadSize ?? model.downloadSize)
+                Text(self.installations.downloadSize(for: model))
                     .font(self.theme.typography.bodySmallStrong)
                     .foregroundStyle(.white)
                     .lineLimit(1)
@@ -1993,7 +1993,7 @@ struct OnboardingFlowView: View {
 
     private func onboardingModelTooltip(for route: VoiceEngineLanguageRoute) -> String {
         let model = route.model
-        let downloadSize = self.installations.latestDescriptors[model.id]?.downloadSize ?? model.downloadSize
+        let downloadSize = self.installations.downloadSize(for: model)
         let credit = model.parakeetDescriptor.map { "\n\($0.creditLine)" } ?? ""
         return "\(self.onboardingModelSubtitle(for: model)) - \(downloadSize)\n\(model.cardDescription)\(credit)"
     }

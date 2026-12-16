@@ -3,6 +3,11 @@ import SwiftUI
 extension AppTheme {
     /// Shared monochrome surfaces, controls, text and data colors.
     struct Look {
+        static let confirmationWidth: CGFloat = 500
+        static let releaseHighlightsWidth: CGFloat = 800
+        static let releaseIllustrationHeight: CGFloat = 156
+        static let releaseHighlightsExpandedHeight: CGFloat = 630
+
         /// A surface: its fill (top and bottom may differ for a lit look), its edge and its shadow.
         /// The current look keeps every surface flat with no shadow.
         struct Lit {

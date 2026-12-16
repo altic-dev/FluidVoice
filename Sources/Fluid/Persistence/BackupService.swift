@@ -20,7 +20,8 @@ struct SettingsBackupPayload: Codable, Equatable {
     let selectedWhisperLanguageCode: String?
     let selectedCohereLanguage: SettingsStore.CohereLanguage
     var selectedCohereV2Language: SettingsStore.CohereV2Language? = nil
-    // Older backups have no Fast mode list; nil leaves the current choice alone.
+    /// A missing list means automatic only when marked. Older backups omitted both fields.
+    var cohereV2FastModeAutomatic: Bool? = nil
     // swiftlint:disable:next discouraged_optional_collection
     var cohereV2FastModeModelIDs: [String]? = nil
     let selectedNemotronLanguage: SettingsStore.NemotronLanguage?

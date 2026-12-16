@@ -165,12 +165,15 @@ final class CohereV2SpeechModelTests: XCTestCase {
         XCTAssertNil(metal.metal, "a Fast mode folder has no Fast mode of its own")
     }
 
-    func testStandardFastModeRequiresLocalFilesAndKeepsTheBaseInstallSeparate() async throws {
+    func testStandardFastModeHasAPinnedDownloadAndKeepsTheBaseInstallSeparate() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let standard = CohereV2SpeechModelCatalog.standard
         let metal = try XCTUnwrap(standard.metal)
-        XCTAssertFalse(metal.hasPinnedArchive)
+        XCTAssertTrue(metal.hasPinnedArchive)
+        XCTAssertEqual(metal.archiveURL?.absoluteString, "https://models.fluidvoice.com/cohere/v2/cohere-asr-v2-2b-metal-q4b16.tar")
+        XCTAssertEqual(metal.archiveSHA256, "88de6eb5c6004f30535e8c1b4d3e5c5f58e3b90d15d8a68c55a05f2e628580a6")
+        XCTAssertEqual(metal.expectedDownloadBytes, 1_385_134_080)
         XCTAssertEqual(metal.modelID, standard.modelID)
         XCTAssertLessThanOrEqual(metal.expectedDownloadBytes, CohereV2SpeechModelCatalog.maximumArchiveBytes)
         let probe = SpeechModelInstallationSnapshot.Probe(modelID: standard.modelID, kind: .cohereV2(standard))
@@ -179,6 +182,7 @@ final class CohereV2SpeechModelTests: XCTestCase {
         var scan = try await SpeechModelInstallationSnapshot.scanResult([probe], modelsDirectory: root)
         XCTAssertEqual(scan.fastModeInstalledIDs, [standard.modelID])
         XCTAssertTrue(scan.installedIDs.isEmpty)
+        XCTAssertTrue(scan.cohereCoreMLInstalledIDs.isEmpty)
         XCTAssertFalse(try XCTUnwrap(CohereV2SpeechModelCatalog.nano.metal).artifactsAreComplete(at: dir))
         XCTAssertTrue(standard.isInstalled(in: root, fastMode: true))
         XCTAssertFalse(standard.isInstalled(in: root, fastMode: false))
@@ -188,6 +192,9 @@ final class CohereV2SpeechModelTests: XCTestCase {
         XCTAssertLessThanOrEqual(metal.expectedDownloadBytes, 1_400_000_000)
 
         try self.installCohereV2Fixture(size: "2b", at: standard.cacheDirectory(in: root))
+        scan = try await SpeechModelInstallationSnapshot.scanResult([fast], modelsDirectory: root)
+        XCTAssertEqual(scan.cohereCoreMLInstalledIDs, [standard.modelID])
+        XCTAssertEqual(scan.fastModeInstalledIDs, [standard.modelID])
         try FileManager.default.removeItem(at: dir.appendingPathComponent("index.json"))
         scan = try await SpeechModelInstallationSnapshot.scanResult([probe], modelsDirectory: root)
         XCTAssertTrue(scan.fastModeInstalledIDs.isEmpty)
@@ -213,26 +220,167 @@ final class CohereV2SpeechModelTests: XCTestCase {
         XCTAssertFalse(metal.artifactsAreComplete(at: metalDir))
     }
 
+    func testFastModeOfferRequiresAUsableModelAndRespectsLaunchChoices() throws {
+        typealias Model = SettingsStore.SpeechModel
+        let nano = Model.cohereV2Nano
+        let standard = Model.cohereV2
+        func offer(
+            _ model: Model,
+            saved: Bool? = nil,
+            supported: Bool = true,
+            local: Bool = false,
+            core: Bool = true,
+            selection: Model? = nil,
+            launch: Bool = true
+        ) -> CohereFastModeOffer? {
+            .make(
+                model: model,
+                selection: selection ?? model,
+                saved: saved,
+                supported: supported,
+                installed: .init(
+                    installedIDs: core || local ? [model.id] : [],
+                    fastModeInstalledIDs: local ? [model.id] : [],
+                    cohereCoreMLInstalledIDs: core ? [model.id] : []
+                ),
+                onLaunch: launch
+            )
+        }
+        let first = try XCTUnwrap(offer(nano))
+        XCTAssertEqual(first.bytes, 515_668_992)
+        XCTAssertEqual(first.benefit, "Cohere v2 Nano can transcribe up to 5× faster.")
+        XCTAssertTrue(first.downloadSize.contains("MB"))
+        XCTAssertEqual(first.action, "Download & Activate")
+        XCTAssertNil(offer(nano, saved: false))
+        XCTAssertNil(offer(nano, saved: true))
+        XCTAssertNil(offer(nano, supported: false))
+        XCTAssertNil(offer(nano, core: false))
+        XCTAssertNil(offer(nano, selection: .parakeetTDT))
+        XCTAssertNil(offer(.cohereTranscribeSixBit))
+        let download = try XCTUnwrap(offer(standard))
+        XCTAssertEqual(download, offer(standard, launch: false))
+        XCTAssertEqual(download.bytes, 1_385_134_080)
+        XCTAssertEqual(download.action, "Download & Activate")
+        XCTAssertEqual(download.benefit, "Cohere v2 can transcribe up to 5× faster.")
+        XCTAssertNil(offer(standard, saved: false))
+        XCTAssertNil(offer(standard, supported: false))
+        XCTAssertNil(offer(standard, core: false))
+        let ready = try XCTUnwrap(offer(standard, local: true))
+        XCTAssertNil(ready.bytes)
+        XCTAssertEqual(ready.benefit, download.benefit)
+        XCTAssertEqual(ready.action, "Activate")
+        XCTAssertNotNil(offer(nano, saved: false, launch: false))
+        XCTAssertNotEqual(first, offer(nano, selection: standard, launch: false))
+        XCTAssertNotEqual(first, offer(nano, local: true))
+    }
+
+    #if arch(arm64)
+    func testFastActivationCannotFallBackToCoreMLOrDownloadWithoutApproval() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let nano = CohereV2SpeechModelCatalog.nano
+        let core = nano.cacheDirectory(in: root)
+        try self.installCohereV2Fixture(size: "nano", at: core)
+        let provider = CohereV2Provider(model: .cohereV2Nano, modelsDirectory: root, fastModeSetup: .useInstalled)
+        do {
+            try await provider.prepare()
+            XCTFail("Missing Fast files should stop activation")
+        } catch {
+            XCTAssertFalse(provider.isReady)
+            XCTAssertTrue(nano.artifactsAreComplete(at: core))
+            XCTAssertFalse(try FileManager.default.fileExists(atPath: XCTUnwrap(nano.metal).cacheDirectory(in: root).path))
+        }
+    }
+    #endif
+
+    func testAutomaticFastModeRequiresSupportAndUsableFiles() async throws {
+        let nano = CohereV2SpeechModelCatalog.nano
+        let standard = CohereV2SpeechModelCatalog.standard
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        XCTAssertFalse(nano.prefersFastMode(saved: true, supported: false, metalInstalled: true, coreMLInstalled: false))
+        for model in [nano, standard] {
+            let metal = try XCTUnwrap(model.metal)
+            let folder = metal.cacheDirectory(in: root)
+            let fresh = await model.prefersFastMode(in: root, saved: nil)
+            XCTAssertTrue(fresh)
+            try self.installCohereV2Fixture(size: model.variant.rawValue, at: folder, metal: true)
+            let fastOnly = await model.prefersFastMode(in: root, saved: nil)
+            let optedOut = await model.prefersFastMode(in: root, saved: false)
+            XCTAssertTrue(fastOnly)
+            XCTAssertFalse(optedOut)
+
+            try self.installCohereV2Fixture(size: model.variant.rawValue, at: model.cacheDirectory(in: root))
+            let both = await model.prefersFastMode(in: root, saved: nil)
+            let enabled = await model.prefersFastMode(in: root, saved: true)
+            XCTAssertFalse(both, "Keep an existing Core ML installation until the user opts in")
+            XCTAssertTrue(enabled)
+
+            try FileManager.default.removeItem(at: folder.appendingPathComponent("weights.bin"))
+            let incomplete = await model.prefersFastMode(in: root, saved: nil)
+            XCTAssertFalse(incomplete)
+            try FileManager.default.removeItem(at: folder)
+            let upgrade = await model.prefersFastMode(in: root, saved: nil)
+            let optedIn = await model.prefersFastMode(in: root, saved: true)
+            XCTAssertFalse(upgrade, "Do not silently download another copy")
+            XCTAssertTrue(optedIn)
+        }
+    }
+
+    func testFastModeDistinguishesUntouchedAndExplicitlyDisabled() {
+        let settings = SettingsStore.shared
+        let previous = settings.cohereV2FastModeModelIDs
+        defer { settings.cohereV2FastModeModelIDs = previous }
+        settings.cohereV2FastModeModelIDs = nil
+        XCTAssertNil(settings.cohereV2FastModePreference(for: .cohereV2Nano))
+        XCTAssertNil(settings.makeBackupPayload().cohereV2FastModeModelIDs)
+        settings.setCohereV2FastMode(false, for: .cohereV2, defaultIDs: ["cohere-v2", "cohere-v2-nano"])
+        XCTAssertEqual(settings.cohereV2FastModePreference(for: .cohereV2Nano), true)
+        settings.setCohereV2FastMode(false, for: .cohereV2Nano, defaultIDs: ["cohere-v2"])
+        XCTAssertEqual(settings.cohereV2FastModePreference(for: .cohereV2Nano), false)
+        XCTAssertEqual(settings.makeBackupPayload().cohereV2FastModeModelIDs, [])
+    }
+
+    func testAutomaticFastModeRestoresAfterExplicitChanges() throws {
+        let settings = SettingsStore.shared
+        let previous = settings.cohereV2FastModeModelIDs
+        defer { settings.cohereV2FastModeModelIDs = previous }
+
+        settings.cohereV2FastModeModelIDs = nil
+        let automatic = try JSONEncoder().encode(settings.makeBackupPayload())
+        settings.cohereV2FastModeModelIDs = []
+        let disabled = try JSONEncoder().encode(settings.makeBackupPayload())
+        settings.setCohereV2FastMode(true, for: .cohereV2Nano, defaultIDs: [])
+
+        try settings.restore(from: JSONDecoder().decode(SettingsBackupPayload.self, from: automatic))
+        XCTAssertNil(settings.cohereV2FastModePreference(for: .cohereV2))
+        XCTAssertNil(settings.cohereV2FastModePreference(for: .cohereV2Nano))
+
+        try settings.restore(from: JSONDecoder().decode(SettingsBackupPayload.self, from: disabled))
+        XCTAssertEqual(settings.cohereV2FastModeModelIDs, [])
+    }
+
     func testFastModeIsPerModelAndRoundTripsThroughBackup() throws {
         let settings = SettingsStore.shared
         let previous = settings.cohereV2FastModeModelIDs
         defer { settings.cohereV2FastModeModelIDs = previous }
 
         settings.cohereV2FastModeModelIDs = []
-        settings.setCohereV2FastMode(true, for: .cohereV2Nano)
-        XCTAssertTrue(settings.isCohereV2FastModeOn(for: .cohereV2Nano))
-        XCTAssertFalse(settings.isCohereV2FastModeOn(for: .cohereV2))
+        settings.setCohereV2FastMode(true, for: .cohereV2Nano, defaultIDs: [])
+        XCTAssertTrue(settings.cohereV2FastModePreference(for: .cohereV2Nano) == true)
+        XCTAssertFalse(settings.cohereV2FastModePreference(for: .cohereV2) == true)
 
         let encoded = try JSONEncoder().encode(settings.makeBackupPayload())
-        settings.setCohereV2FastMode(false, for: .cohereV2Nano)
+        settings.setCohereV2FastMode(false, for: .cohereV2Nano, defaultIDs: [])
         try settings.restore(from: JSONDecoder().decode(SettingsBackupPayload.self, from: encoded))
-        XCTAssertTrue(settings.isCohereV2FastModeOn(for: .cohereV2Nano))
+        XCTAssertTrue(settings.cohereV2FastModePreference(for: .cohereV2Nano) == true)
 
         var legacyJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
         legacyJSON.removeValue(forKey: "cohereV2FastModeModelIDs")
-        settings.setCohereV2FastMode(false, for: .cohereV2Nano)
+        settings.setCohereV2FastMode(false, for: .cohereV2Nano, defaultIDs: [])
         try settings.restore(from: JSONDecoder().decode(SettingsBackupPayload.self, from: JSONSerialization.data(withJSONObject: legacyJSON)))
-        XCTAssertFalse(settings.isCohereV2FastModeOn(for: .cohereV2Nano), "an older backup leaves Fast mode as it is")
+        XCTAssertFalse(settings.cohereV2FastModePreference(for: .cohereV2Nano) == true, "an older backup leaves Fast mode as it is")
     }
 
     private func installCohereV2Fixture(size: String, at directory: URL, metal: Bool = false) throws {
