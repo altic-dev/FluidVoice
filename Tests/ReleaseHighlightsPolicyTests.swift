@@ -96,6 +96,8 @@ struct ReleaseHighlightsPolicyTests {
         let info = try require(PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any])
         let version = try require(info["CFBundleShortVersionString"] as? String)
         precondition(!version.isEmpty)
+        precondition(ReleaseHighlightsContent.iPhoneBetaURL?.absoluteString == "https://fluidvoice.com/ios/download")
+        precondition(ReleaseHighlightsContent.androidBetaURL?.absoluteString == "https://fluidvoice.com/android")
         for privateAI in [false, true] {
             let content = ReleaseHighlightsContent.current(hasPrivateAI: privateAI)
             precondition(content.release == version, "Update What’s New for the version being shipped")

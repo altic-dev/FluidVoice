@@ -22,7 +22,8 @@ struct ReleaseHighlightsContent {
     let release: String
     let title: String
     let subtitle: String
-    let officialSiteNotice: String
+    static let iPhoneBetaURL = URL(string: "https://fluidvoice.com/ios/download")
+    static let androidBetaURL = URL(string: "https://fluidvoice.com/android")
     let features: [Feature]
 
     static func current(hasPrivateAI: Bool) -> Self {
@@ -59,9 +60,6 @@ struct ReleaseHighlightsContent {
             release: "1.6.15",
             title: "From your voice to your app, faster",
             subtitle: "Pasting is more reliable in browsers and desktop apps.",
-            officialSiteNotice: "**Help people find the real FluidVoice.** A site impersonating FluidVoice is appearing above us in search results, making it harder for people to find us. "
-                + "Our official websites are [fluidvoice.com](https://fluidvoice.com) and [altic.dev/fluid](https://altic.dev/fluid). "
-                + "If FluidVoice has helped you, please visit [fluidvoice.com](https://fluidvoice.com) and explore. Bookmark and share it to help others find the real app. Thank you for supporting us.",
             features: [dictation, cohere, fluidMeet]
         )
     }
