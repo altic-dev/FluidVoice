@@ -557,25 +557,32 @@ actor PrivateAIIntegrationService {
     /// Throwing makes the caller type the raw transcript. A run that the input also has is legitimate speech.
     nonisolated static func rejectRepetitionLoop(input: String, output: String) throws {
         let limit = Self.repetitionLoopMinimumRuns
-        guard let loop = Self.longestRepeatedPhrase(in: output), loop.runs >= limit, Self.longestRun(of: loop.phrase, in: input) < limit else { return }
-        throw AIProcessingError.degenerateAIOutput
+        for loop in Self.repeatedPhrases(in: output, minimumRuns: limit)
+            where Self.longestRun(of: loop.phrase, in: input) < limit
+        {
+            throw AIProcessingError.degenerateAIOutput
+        }
     }
 
-    /// The phrase of 1 to 4 words that repeats back to back the most times, and how many times it repeats.
-    nonisolated static func longestRepeatedPhrase(in text: String) -> (phrase: [String], runs: Int)? {
+    /// Every phrase of 1 to 4 words that repeats back to back at least `minimumRuns` times, with its run count.
+    nonisolated static func repeatedPhrases(in text: String, minimumRuns: Int) -> [(phrase: [String], runs: Int)] {
         let words = Self.loopWords(in: text)
-        var best: (phrase: [String], runs: Int)?
+        var loops: [(phrase: [String], runs: Int)] = []
         for size in 1...4 where words.count > size {
             var streak = 0
-            for index in size..<words.count {
-                streak = words[index] == words[index - size] ? streak + 1 : 0
-                let runs = streak / size + 1
-                if runs > (best?.runs ?? 1) {
-                    best = (Array(words[(index - size + 1)...index]), runs)
+            for index in size...words.count {
+                if index < words.count, words[index] == words[index - size] {
+                    streak += 1
+                    continue
                 }
+                let runs = streak / size + 1
+                if runs >= minimumRuns {
+                    loops.append((Array(words[(index - size)..<index]), runs))
+                }
+                streak = 0
             }
         }
-        return best
+        return loops
     }
 
     /// The most times `phrase`, in any rotation, repeats back to back in `text`.
