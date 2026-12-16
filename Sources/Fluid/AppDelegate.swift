@@ -13,6 +13,9 @@ import UserNotifications
 class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     private static var restartPrepared = false
     private static var restartInProgress = false
+    private static var didEnterWillTerminate = false
+    /// The SwiftUI adaptor makes NSApp.delegate its own wrapper, so keep the real instance.
+    private weak static var current: AppDelegate?
 
     @MainActor
     static func restartAfterSaving() {
@@ -32,16 +35,31 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             NSApp.terminate(nil)
             // If AppKit suppresses terminate (e.g. a sheet is open), relaunch directly so the app never stays stuck in terminating state.
             try? await Task.sleep(nanoseconds: 1_500_000_000)
-            let helper = Process()
-            helper.executableURL = URL(fileURLWithPath: "/bin/sh")
-            let waitForExit = "i=0; while kill -0 \"$1\" 2>/dev/null; do i=$((i+1)); [ \"$i\" -lt 120 ] || exit 1; sleep 1; done; exec /usr/bin/open \"$2\""
-            helper.arguments = ["-c", waitForExit, "fluidvoice-restart", String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundlePath]
-            do {
-                try helper.run()
-                exit(0)
-            } catch {
-                DebugLogger.shared.error("Could not schedule relaunch: \(error)", source: "AppDelegate")
+            // Run from a run-loop callout, not this main-queue job: cleanup pumps the run loop and waits on MainActor tasks.
+            UpdateTerminationScheduler.performOutsideMainQueueJob {
+                RestartTerminationFallback.run(
+                    hasTerminationBegun: { Self.didEnterWillTerminate },
+                    setTerminationBegun: { Self.didEnterWillTerminate = $0 },
+                    launchHelper: { Self.launchRelaunchHelper() },
+                    cleanup: { Self.current?.finishTermination() },
+                    exit: { exit(0) }
+                )
             }
+        }
+    }
+
+    /// Launch only after this process exits: never overlap two app instances.
+    private static func launchRelaunchHelper() -> Bool {
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sh")
+        let waitForExit = "i=0; while kill -0 \"$1\" 2>/dev/null; do i=$((i+1)); [ \"$i\" -lt 120 ] || exit 1; sleep 1; done; exec /usr/bin/open \"$2\""
+        helper.arguments = ["-c", waitForExit, "fluidvoice-restart", String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundlePath]
+        do {
+            try helper.run()
+            return true
+        } catch {
+            DebugLogger.shared.error("Could not schedule relaunch: \(error)", source: "AppDelegate")
+            return false
         }
     }
 
@@ -61,6 +79,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.current = self
         AccessibilityMessagingTimeout.configure()
         #if DEBUG
         self.updateUISimulationObserver = UpdatePromptSimulation.register(self)
@@ -179,22 +198,22 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // First, before anything can pump the run loop: the restart fallback checks this flag.
+        guard !Self.didEnterWillTerminate else { return }
+        Self.didEnterWillTerminate = true
+        if Self.restartPrepared {
+            _ = Self.launchRelaunchHelper()
+        }
+        self.finishTermination()
+    }
+
+    private func finishTermination() {
         #if DEBUG
         if let observer = self.updateUISimulationObserver {
             DistributedNotificationCenter.default().removeObserver(observer)
             self.updateUISimulationObserver = nil
         }
         #endif
-        if Self.restartPrepared {
-            // Launch only after this process exits: never overlap two app instances.
-            let helper = Process()
-            helper.executableURL = URL(fileURLWithPath: "/bin/sh")
-            let waitForExit = "i=0; while kill -0 \"$1\" 2>/dev/null; do i=$((i+1)); [ \"$i\" -lt 120 ] || exit 1; sleep 1; done; exec /usr/bin/open \"$2\""
-            helper.arguments = ["-c", waitForExit, "fluidvoice-restart", String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundlePath]
-            do { try helper.run() } catch {
-                DebugLogger.shared.error("Could not schedule relaunch: \(error)", source: "AppDelegate")
-            }
-        }
         DebugLogger.shared.info("Application will terminate", source: "AppDelegate")
         if !Self.restartPrepared {
             self.shutdownPrivateAIRuntimeForTermination()
