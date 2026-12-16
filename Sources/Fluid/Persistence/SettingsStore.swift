@@ -31,6 +31,13 @@ final class SettingsStore: ObservableObject {
     static let defaultTranscriptionPreviewCharLimit = 150
     static let privateAIContextTokenLimitRange: ClosedRange<Int> = 2048...8192
     static let privateAIContextTokenLimitStep = 512
+    /// Minutes of inactivity before on-device speech models are released. 0 = never.
+    static let modelIdleUnloadMinuteOptions = [0, 2, 5, 10, 30]
+    static let defaultModelIdleUnloadMinutes = 5
+
+    static func normalizedModelIdleUnloadMinutes(_ minutes: Int) -> Int {
+        self.modelIdleUnloadMinuteOptions.contains(minutes) ? minutes : self.defaultModelIdleUnloadMinutes
+    }
     static let defaultPrivateAIContextTokenLimit = 4096
     static let privateAIDictationSystemOverheadTokens = 1280
     static let privateAIDictationMinimumOutputTokens = 256
@@ -1800,6 +1807,19 @@ final class SettingsStore: ObservableObject {
         set {
             objectWillChange.send()
             self.defaults.set(Self.clampPrivateAIContextTokenLimit(newValue), forKey: Keys.privateAIContextTokenLimit)
+        }
+    }
+
+    var modelIdleUnloadMinutes: Int {
+        get {
+            guard self.defaults.object(forKey: Keys.modelIdleUnloadMinutes) != nil else {
+                return Self.defaultModelIdleUnloadMinutes
+            }
+            return Self.normalizedModelIdleUnloadMinutes(self.defaults.integer(forKey: Keys.modelIdleUnloadMinutes))
+        }
+        set {
+            objectWillChange.send()
+            self.defaults.set(Self.normalizedModelIdleUnloadMinutes(newValue), forKey: Keys.modelIdleUnloadMinutes)
         }
     }
 
@@ -3975,6 +3995,7 @@ final class SettingsStore: ObservableObject {
             fileTranscriptionExpectedSpeakerCount: self.fileTranscriptionExpectedSpeakerCount,
             meetingRecordingDefaults: self.meetingRecordingDefaults,
             privateAIIdleUnload: self.privateAIIdleUnload,
+            modelIdleUnloadMinutes: self.modelIdleUnloadMinutes,
             dictationPromptConfigurations: self.dictationPromptConfigurations,
             automaticDictionaryPromptDelay: self.automaticDictionaryPromptDelay,
             autoSendDictationShortcuts: self.autoSendDictationShortcuts
@@ -4008,6 +4029,9 @@ final class SettingsStore: ObservableObject {
         }
         if let privateAIIdleUnload = payload.privateAIIdleUnload {
             self.privateAIIdleUnload = privateAIIdleUnload
+        }
+        if let modelIdleUnloadMinutes = payload.modelIdleUnloadMinutes {
+            self.modelIdleUnloadMinutes = modelIdleUnloadMinutes
         }
         self.selectedSpeechModel = payload.selectedSpeechModel
         if let selectedWhisperLanguageCode = payload.selectedWhisperLanguageCode {
@@ -6296,6 +6320,7 @@ private extension SettingsStore {
         static let privateAIIdleUnloadTestSeconds = "PrivateAIProviderIdleUnloadTestSeconds"
         static let privateAIBackendPreference = SettingsStore.privateAIBackendPreferenceDefaultsKey
         static let privateAIContextTokenLimit = "PrivateAIProviderContextTokenLimit"
+        static let modelIdleUnloadMinutes = "ModelIdleUnloadMinutes"
         static let privateAIContextDefaultMigratedTo4K = "PrivateAIProviderContextDefaultMigratedTo4K"
         static let providerAPIKeys = "ProviderAPIKeys"
         static let providerAPIKeyIdentifiers = "ProviderAPIKeyIdentifiers"

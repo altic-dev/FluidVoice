@@ -584,6 +584,19 @@ final class VoiceModelDeletionTests: XCTestCase {
         asr.releaseExclusiveActivity(retry)
     }
 
+    func testIdleUnloadClearsPreparationLoadingStateWithoutExclusiveLease() {
+        let asr = ASRService()
+        asr.isAsrReady = true
+        asr.isLoadingModel = true
+        asr.modelPreparationPhase = .loading
+        XCTAssertTrue(asr.canUnloadForIdle)
+        asr.unloadForIdle()
+        XCTAssertFalse(asr.isAsrReady)
+        XCTAssertFalse(asr.isLoadingModel, "idle unload must not leave a loading spinner with no load running")
+        XCTAssertNil(asr.modelPreparationPhase)
+        XCTAssertNil(asr.activeExclusiveActivity, "idle unload must not take the .modelMaintenance lease")
+    }
+
     func testCompletedProviderResetDoesNotPermanentlyBlockBackupImport() async throws {
         let settings = SettingsStore.shared
         let previous = settings.selectedSpeechModel

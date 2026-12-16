@@ -57,6 +57,7 @@ ERRORS
 struct Payload: Codable {
     var owner: String
     var privateAIIdleUnload: Int?
+    var modelIdleUnloadMinutes: Int? = nil
     var meetingLanguage: String? = nil
     var promptConfigurations: [String: String]? = nil
 }
@@ -76,18 +77,20 @@ struct AppBackupDocument {
     static let shared = SettingsStore()
     var owner = "original"
     var privateAIIdleUnload = 30
+    var modelIdleUnloadMinutes = 5
     var meetingLanguage = "en"
     var configurations = ["__default__": "original"]
     var dictationPromptProfiles: [String] = []
     var appPromptBindings: [String] = []
     var cleanupModes: [String] = ["original"]
     func makeBackupPayload() -> Payload {
-        .init(owner: owner, privateAIIdleUnload: privateAIIdleUnload,
+        .init(owner: owner, privateAIIdleUnload: privateAIIdleUnload, modelIdleUnloadMinutes: modelIdleUnloadMinutes,
               meetingLanguage: meetingLanguage, promptConfigurations: configurations)
     }
     func restore(from payload: Payload, promptProfiles: [String], appPromptBindings: [String]) {
         owner = payload.owner
         if let idle = payload.privateAIIdleUnload { privateAIIdleUnload = idle }
+        if let minutes = payload.modelIdleUnloadMinutes { modelIdleUnloadMinutes = minutes }
         if let language = payload.meetingLanguage { meetingLanguage = language }
         if let configurations = payload.promptConfigurations { self.configurations = configurations }
         dictationPromptProfiles = promptProfiles
@@ -162,6 +165,11 @@ actor IdleDouble {
     func state() -> (Int, [Int]) { (calls, observations) }
 }
 enum PrivateAIIntegrationService { static let idleUnloader = IdleDouble() }
+@MainActor final class IdleModelUnloader {
+    static let shared = IdleModelUnloader()
+    var recordCalls = 0
+    func recordActivity() { recordCalls += 1 }
+}
 @MainActor final class NotificationCenter {
     static let `default` = NotificationCenter()
     var snapshots: [(String, [String])] = []
@@ -243,6 +251,8 @@ MEMBERS
     DictionaryAudioLearningService.shared.activityEnds = 0
     SettingsStore.shared.owner = "original"
     SettingsStore.shared.privateAIIdleUnload = 30
+    SettingsStore.shared.modelIdleUnloadMinutes = 5
+    IdleModelUnloader.shared.recordCalls = 0
     SettingsStore.shared.meetingLanguage = "en"
     SettingsStore.shared.configurations = ["__default__": "original"]
     SettingsStore.shared.dictationPromptProfiles = []
@@ -537,6 +547,14 @@ func awaitGate(_ gate: Gate) async {
             let state = await PrivateAIIntegrationService.idleUnloader.state()
             expect(state.0 == expectedCalls, "only changed present idle values reschedule")
             expect(SettingsStore.shared.privateAIIdleUnload == (idle ?? 30), "legacy absent idle preserves preference")
+        }
+        for (minutes, expectedCalls, expected) in [(Int?.none, 0, 5), (Optional(5), 0, 5), (Optional(0), 1, 0), (Optional(10), 1, 10)] {
+            await reset()
+            var interval = document("interval", idle: nil)
+            interval.settings.modelIdleUnloadMinutes = minutes
+            try await service.restore(interval)
+            expect(IdleModelUnloader.shared.recordCalls == expectedCalls, "only a changed present speech idle interval re-arms the countdown once")
+            expect(SettingsStore.shared.modelIdleUnloadMinutes == expected, "absent or unchanged speech idle interval preserves the current preference")
         }
         await reset()
         var legacy = document("legacy", idle: nil); legacy.pronunciationProfiles = nil

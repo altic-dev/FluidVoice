@@ -102,7 +102,7 @@ final class SettingsBackupRoundTripTests: XCTestCase {
             let profile = self.profile(id: "legacy-survivor")
             settings.dictationPromptProfiles = [profile]
             let payload = try self.payload(removing: [
-                "meetingRecordingDefaults", "privateAIIdleUnload", "dictationPromptConfigurations",
+                "meetingRecordingDefaults", "privateAIIdleUnload", "modelIdleUnloadMinutes", "dictationPromptConfigurations",
             ])
             let meeting = self.meetingDefaults()
             let configurations = self.configurations(profileID: profile.id)
@@ -110,12 +110,48 @@ final class SettingsBackupRoundTripTests: XCTestCase {
             let recentApplication = MeetingApplicationIdentity(bundleIdentifier: "fixture.recent", processID: 55, displayName: "Recent")
             settings.meetingRecentApplication = recentApplication
             settings.privateAIIdleUnload = .thirtyMinutes
+            settings.modelIdleUnloadMinutes = 10
             settings.dictationPromptConfigurations = configurations
             settings.restore(from: payload, promptProfiles: [profile], appPromptBindings: [])
             XCTAssertEqual(settings.meetingRecordingDefaults, meeting)
             XCTAssertEqual(settings.meetingRecentApplication, recentApplication)
             XCTAssertEqual(settings.privateAIIdleUnload, .thirtyMinutes)
+            XCTAssertEqual(settings.modelIdleUnloadMinutes, 10)
             XCTAssertEqual(settings.dictationPromptConfigurations, configurations)
+        }
+    }
+
+    func testModelIdleUnloadNeverSurvivesBackupRoundTrip() throws {
+        try self.withSavedDefaults {
+            let settings = SettingsStore.shared
+            settings.modelIdleUnloadMinutes = 0
+            let encoded = try JSONEncoder().encode(settings.makeBackupPayload())
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+            XCTAssertEqual(json["modelIdleUnloadMinutes"] as? Int, 0)
+
+            settings.modelIdleUnloadMinutes = 30
+            let decoded = try JSONDecoder().decode(SettingsBackupPayload.self, from: encoded)
+            settings.restore(from: decoded)
+            XCTAssertEqual(settings.modelIdleUnloadMinutes, 0, "a saved Never must not fall back to the 5-minute default")
+        }
+    }
+
+    func testModelIdleUnloadRejectsOverflowingAndUnsupportedBackupValues() throws {
+        try self.withSavedDefaults {
+            let settings = SettingsStore.shared
+            for rawValue in [Int.max, -5, 999] {
+                settings.modelIdleUnloadMinutes = 10
+                var payload = settings.makeBackupPayload()
+                payload.modelIdleUnloadMinutes = rawValue
+                settings.restore(from: payload)
+                XCTAssertEqual(
+                    settings.modelIdleUnloadMinutes,
+                    SettingsStore.defaultModelIdleUnloadMinutes,
+                    "unsupported backup value \(rawValue) must normalize to the default interval"
+                )
+                IdleModelUnloader.shared.recordActivity()
+                IdleModelUnloader.shared.cancel()
+            }
         }
     }
 

@@ -1550,6 +1550,62 @@ final class ASRService: ObservableObject {
         }
     }
 
+    /// Whether an idle unload can safely release the cached speech provider without interfering with active work.
+    var canUnloadForIdle: Bool {
+        self.isAsrReady
+            && !self.isRunningOrStarting
+            && !self.isStoppingFinalTranscription
+            && self.activeActivityLease == nil
+            && !self.recordingBufferHandoffGate.isActive
+            && !self.recordingBufferHandoffGate.isRecovering
+            && !self.hasActiveModelDownload
+            && !self.hasActiveModelPreparation
+            && self.deletingModelID == nil
+            && self.providerResetDrain == nil
+            && !self.isCancellingModelPreparation
+            && !self.isCancellingModelDownload
+            && !self.meetingModelResidency.isExclusive
+            && !self.isMeetingASRPreparationClaimed
+    }
+
+    /// Release the loaded speech model to reclaim memory while idle without acquiring
+    /// an exclusive `.modelMaintenance` lease that could block an incoming dictation start.
+    func unloadForIdle() {
+        guard self.canUnloadForIdle else { return }
+        DebugLogger.shared.info("ASRService: unloading speech model after idle", source: "ASRService")
+        self.meetingModelResidency.vetoRestoration(owner: "speech")
+        self.streamingWorkState.invalidateProvider()
+        self.isAsrReady = false
+        // Preparation keeps isLoadingModel true until the first transcription; no load is running now, so clear it.
+        self.isLoadingModel = false
+        self.modelPreparationPhase = nil
+        self.hasCompletedFirstTranscription = false
+        self.ensureReadyProviderKey = nil
+        self.ensureReadyOperationID = nil
+        self.lastBoostHitTerm = nil
+        self.wordBoostStatusText = "Word boost: off"
+
+        let resetDrainID = UUID()
+        let executor = self.transcriptionExecutor
+        let resetDrainTask = Task { @MainActor [weak self] in
+            await executor.cancelAndAwaitPending()
+            if self?.providerResetDrain?.id == resetDrainID {
+                self?.providerResetDrain = nil
+            }
+        }
+        self.providerResetDrain = (resetDrainID, resetDrainTask)
+
+        // Release cached providers so ARC reclaims weights without clearing modelsExistOnDisk.
+        self.fluidAudioProvider = nil
+        self.parakeetRealtimeProvider = nil
+        self.externalCoreMLProvider = nil
+        self.cohereV2Providers.removeAll()
+        self.nemotronProviders.removeAll()
+        self.whisperProvider = nil
+        self.appleSpeechProvider = nil
+        self._appleSpeechAnalyzerProvider = nil
+    }
+
     /// Call this when the transcription provider setting changes to reset state
     func resetTranscriptionProvider() {
         self.meetingModelResidency.vetoRestoration(owner: "speech")
@@ -2911,6 +2967,7 @@ final class ASRService: ObservableObject {
             DebugLogger.shared.warning("START() blocked - app is terminating", source: "ASRService")
             return .failed
         }
+        IdleModelUnloader.shared.cancel()
         do {
             self.dictationActivityLease = try self.acquireExclusiveActivity(.dictation)
         } catch {
@@ -2919,6 +2976,7 @@ final class ASRService: ObservableObject {
             self.errorMessage = message
             self.showError = true
             DebugLogger.shared.warning("START() blocked - \(message)", source: "ASRService")
+            IdleModelUnloader.shared.recordActivity()
             return .failed
         }
         self.retainDictionaryLearningRecording(nil)
@@ -2933,6 +2991,9 @@ final class ASRService: ObservableObject {
             self.pronunciationTrainingStartGeneration = nil
             self.isPronunciationTrainingStart = false
             self.finishAudioCaptureStart()
+            if !self.isRunning {
+                IdleModelUnloader.shared.recordActivity()
+            }
         }
 
         // A prior stop may already have disabled capture while its final live-preview
@@ -3245,6 +3306,13 @@ final class ASRService: ObservableObject {
                 self.startMonitoringDevice(currentDevice.id)
             } else if self.activeAudioCaptureBackend == .audioEngine {
                 DebugLogger.shared.debug("ℹ️ No device to monitor", source: "ASRService")
+            }
+
+            if !self.isAsrReady, !forDictionaryTraining {
+                DebugLogger.shared.info("Model not ready at start; preloading in background while recording", source: "ASRService")
+                Task { [weak self] in
+                    try? await self?.ensureAsrReady()
+                }
             }
 
             // Only start streaming for models that support it (large Whisper models are too slow)
@@ -3597,7 +3665,10 @@ final class ASRService: ObservableObject {
             )
             tracePreviousAt = now
         }
-        defer { traceStop("stop_return") }
+        defer {
+            traceStop("stop_return")
+            IdleModelUnloader.shared.recordActivity()
+        }
         self.benchmarkLog("stop_start ageMs=\(self.elapsedMilliseconds(since: self.benchmarkRecordingStartedAt)) bufferedSamples=\(self.audioBuffer.count)")
 
         if self.isStarting, self.isRunning == false {
@@ -4497,6 +4568,7 @@ final class ASRService: ObservableObject {
     }
 
     private func stopWithoutTranscription(finishingRecovery: Bool) async {
+        defer { IdleModelUnloader.shared.recordActivity() }
         if self.isStarting, self.isRunning == false {
             await self.cancelPendingAudioCaptureStart(reason: "stop_without_transcription")
         }
@@ -6762,6 +6834,7 @@ final class ASRService: ObservableObject {
             DebugLogger.shared.info("Total initialization time: \(String(format: "%.1f", totalDuration)) seconds", source: "ASRService")
 
             self.isAsrReady = true
+            IdleModelUnloader.shared.recordActivity()
             if !SettingsStore.shared.onboardingCompleted,
                SettingsStore.shared.analyticsOnboardingOrigin == .firstRun
             {
