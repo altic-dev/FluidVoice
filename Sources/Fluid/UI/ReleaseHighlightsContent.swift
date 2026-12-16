@@ -1,5 +1,9 @@
 import Foundation
 
+enum CohereFastModeCopy {
+    static let speedup = "5×"
+}
+
 /// Edit this definition for each release. The renderer and acknowledgement logic stay unchanged.
 struct ReleaseHighlightsContent {
     enum Destination { case meetings, dashboard, aiProviders, voiceEngine, cleanupStyles }
@@ -22,43 +26,43 @@ struct ReleaseHighlightsContent {
     let features: [Feature]
 
     static func current(hasPrivateAI: Bool) -> Self {
+        let dictation = Feature(
+            id: "dictation",
+            preview: .cleanupStyles,
+            eyebrow: "DICTATION",
+            title: "Less waiting",
+            detail: hasPrivateAI
+                ? "Text appears sooner after you release the shortcut, even with Fluid Intelligence cleanup on."
+                : "Text appears sooner after you release the shortcut, even with AI cleanup on.",
+            action: "Explore cleanup styles",
+            destination: .cleanupStyles
+        )
         let cohere = Feature(
             id: "cohere-v2",
             preview: .cohere,
-            eyebrow: "NEW SPEECH MODELS",
-            title: "Cohere v2 & Nano",
-            detail: "Dictate in 14 languages on your Mac. It detects the language as you speak.",
+            eyebrow: "FAST MODE",
+            title: "Up to \(CohereFastModeCopy.speedup) faster",
+            detail: "Speed up transcription with Cohere v2 or Nano on supported Macs. Fast mode uses more battery.",
             action: "Explore Speech & AI",
             destination: .voiceEngine
-        )
-        let cleanupStyles = Feature(
-            id: "cleanup-styles",
-            preview: .cleanupStyles,
-            eyebrow: "CLEANUP STYLES",
-            title: "Cleanup that fits each app",
-            detail: hasPrivateAI
-                ? "Set the cleanup and tone for your Work, Personal and Email apps and websites. Splash and Ripple can write emails."
-                : "Give each dictation shortcut its own cleanup style, and send right after you dictate.",
-            action: "Set up styles",
-            destination: .cleanupStyles
         )
         let fluidMeet = Feature(
             id: "fluidmeet",
             preview: .meeting,
             eyebrow: "FLUIDMEET",
-            title: "Names, notes and voices",
-            detail: "Meetings get their names from Apple Calendar or the transcript. Take notes, and hear a speaker before naming them.",
+            title: "Less background activity",
+            detail: "Meeting detection does less work while idle. Recordings now show the right audio source.",
             action: "Open FluidMeet",
             destination: .meetings
         )
         return Self(
-            release: "1.6.14",
-            title: "A fresh look. Smarter dictation.",
-            subtitle: "Every screen is redesigned. Here’s what else is new.",
+            release: "1.6.15",
+            title: "From your voice to your app, faster",
+            subtitle: "Pasting is more reliable in browsers and desktop apps.",
             officialSiteNotice: "**Help people find the real FluidVoice.** A site impersonating FluidVoice is appearing above us in search results, making it harder for people to find us. "
                 + "Our official websites are [fluidvoice.com](https://fluidvoice.com) and [altic.dev/fluid](https://altic.dev/fluid). "
                 + "If FluidVoice has helped you, please visit [fluidvoice.com](https://fluidvoice.com) and explore. Bookmark and share it to help others find the real app. Thank you for supporting us.",
-            features: [cohere, cleanupStyles, fluidMeet]
+            features: [dictation, cohere, fluidMeet]
         )
     }
 }

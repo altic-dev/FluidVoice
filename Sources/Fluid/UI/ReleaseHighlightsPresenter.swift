@@ -53,6 +53,7 @@ struct ReleaseHighlightsPresenter: ViewModifier {
     @State private var processing = false
     @State private var refining = false
     @State private var isPresented = false
+    @State private var showsIllustrations = false
     @State private var session: ReleaseHighlightsPolicy.Session?
     @State private var pendingDestination: ReleaseHighlightsContent.Destination?
     private let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
@@ -77,8 +78,17 @@ struct ReleaseHighlightsPresenter: ViewModifier {
                 self.host.window = window
                 self.presentIfNeeded()
             })
+            .onGeometryChange(for: Bool.self) { proxy in
+                proxy.size.height - proxy.safeAreaInsets.top - proxy.safeAreaInsets.bottom >= AppTheme.Look.releaseHighlightsExpandedHeight
+            } action: { self.showsIllustrations = $0 }
             .sheet(isPresented: self.$isPresented, onDismiss: self.didDismiss) {
-                ReleaseHighlightsView(canExplore: self.canExplore, version: self.version, content: self.highlights, onClose: self.close)
+                ReleaseHighlightsView(
+                    canExplore: self.canExplore,
+                    showsIllustrations: self.showsIllustrations,
+                    version: self.version,
+                    content: self.highlights,
+                    onClose: self.close
+                )
             }
             .cohereFastModeConfirmation(self.$fastModeOffer, cancel: { self.answered = true }) { offer in
                 self.answered = true

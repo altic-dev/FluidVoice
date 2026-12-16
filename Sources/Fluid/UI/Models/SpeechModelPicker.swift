@@ -216,7 +216,7 @@ struct SpeechModelPicker: View {
         }
     }
 
-    private static let fastModeNote = "Up to \(CohereFastModeOffer.speedup) faster. Uses more battery."
+    private static let fastModeNote = "Up to \(CohereFastModeCopy.speedup) faster. Uses more battery."
 
     /// The header already shows this Mac's memory, so the reason does not repeat it.
     private var recommendationReason: String {

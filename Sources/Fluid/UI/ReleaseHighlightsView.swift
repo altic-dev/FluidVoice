@@ -2,13 +2,14 @@ import SwiftUI
 
 struct ReleaseHighlightsView: View {
     let canExplore: Bool
+    let showsIllustrations: Bool
     let version: String
     let content: ReleaseHighlightsContent
     let onClose: (ReleaseHighlightsContent.Destination?) -> Void
     @Environment(\.theme) private var theme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 28) {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("FLUIDVOICE \(self.version)")
@@ -46,20 +47,22 @@ struct ReleaseHighlightsView: View {
                 .foregroundStyle(self.theme.look.tertiaryText)
                 .frame(maxWidth: .infinity)
         }
-        .padding(30)
-        .frame(width: 800)
+        .padding(self.theme.metrics.spacing.xl)
+        .frame(width: AppTheme.Look.releaseHighlightsWidth)
         .background(self.theme.look.sheet)
         .onExitCommand { self.onClose(nil) }
     }
 
     private func feature(_ feature: ReleaseHighlightsContent.Feature) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            ReleaseFeaturePreview(kind: feature.preview)
-                .frame(height: 156)
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .accessibilityHidden(true)
-                .padding(.bottom, 20)
+            if self.showsIllustrations {
+                ReleaseFeaturePreview(kind: feature.preview)
+                    .frame(height: AppTheme.Look.releaseIllustrationHeight)
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: self.theme.metrics.corners.md))
+                    .accessibilityHidden(true)
+                    .padding(.bottom, self.theme.metrics.spacing.xl)
+            }
             Text(feature.eyebrow)
                 .font(.fluidSystem(size: 9, weight: .semibold))
                 .tracking(1)
