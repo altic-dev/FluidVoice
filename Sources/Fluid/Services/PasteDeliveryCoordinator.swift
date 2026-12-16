@@ -703,6 +703,8 @@ final class PasteDeliveryCoordinator {
         let shouldKeepTranscript: Bool
         let isOutputValid: @MainActor () -> Bool
         let commandPostedAt: TimeInterval
+        /// Sampled just before Cmd+V is posted; reads at or after it count for Spoken Send.
+        let commandPostStartedAt: TimeInterval
         let onReadTimeout: (() -> Void)?
         let pipelineID: String?
         var readAt: TimeInterval?
@@ -718,6 +720,9 @@ final class PasteDeliveryCoordinator {
     private var isDelivering = false
     private var deliveryWaiters: [CheckedContinuation<Void, Never>] = []
     private var lastWrittenChangeCount: Int?
+    /// Generations whose temporary text was read after Cmd+V. Spoken Send uses this as
+    /// landing evidence for its own delivery when Accessibility cannot identify the focus.
+    private var readGenerations: [UInt64] = []
 
     init(
         pasteboard: PasteboardManaging? = nil,
@@ -737,7 +742,8 @@ final class PasteDeliveryCoordinator {
         isOutputValid: @escaping @MainActor () -> Bool = { true },
         beforeCommandPost: (() async -> Void)? = nil,
         onCommandPosted: ((TimeInterval) -> Void)? = nil,
-        onReadTimeout: (() -> Void)? = nil
+        onReadTimeout: (() -> Void)? = nil,
+        onGenerationPosted: ((UInt64) -> Void)? = nil
     ) async -> TextDeliveryResult {
         guard isOutputValid() else { return .cancelled }
         self.log("delivery_policy keepTranscript=\(preserveTranscriptOnClipboard) auditSchema=1")
@@ -798,6 +804,7 @@ final class PasteDeliveryCoordinator {
             self.finishFailedDelivery(originalSnapshot, sessionID: sessionID, text: text, originalChangeCount: originalChangeCount, keepBackup: false)
             return .cancelled
         }
+        let commandPostStartedAt = ProcessInfo.processInfo.systemUptime
         let commandPosted = await self.commandPoster.postGlobalPasteCommand()
         let commandPostedAt = ProcessInfo.processInfo.systemUptime
         self.pasteboard.recordAudit("command_after", detail: "session=\(sessionID) success=\(commandPosted)")
@@ -808,6 +815,7 @@ final class PasteDeliveryCoordinator {
             return .recoverableFailure(.pasteCommandFailed)
         }
         onCommandPosted?(commandPostedAt)
+        onGenerationPosted?(generation)
 
         self.log(
             "command_posted generation=\(generation) totalMs=\(Self.elapsedMs(since: startedAt))"
@@ -821,6 +829,7 @@ final class PasteDeliveryCoordinator {
             shouldKeepTranscript: preserveTranscriptOnClipboard,
             isOutputValid: isOutputValid,
             commandPostedAt: commandPostedAt,
+            commandPostStartedAt: commandPostStartedAt,
             onReadTimeout: onReadTimeout,
             pipelineID: DebugLogger.pipelineID,
             readAt: nil,
@@ -906,6 +915,16 @@ final class PasteDeliveryCoordinator {
         self.deliveryWaiters.removeFirst().resume()
     }
 
+    /// Waits until the delivery with this generation was read after its Cmd+V was posted.
+    func waitForReadReceipt(generation: UInt64, timeout: TimeInterval) async -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        while !self.readGenerations.contains(generation) {
+            guard ProcessInfo.processInfo.systemUptime < deadline, !Task.isCancelled else { return false }
+            try? await Task.sleep(nanoseconds: 15_000_000)
+        }
+        return true
+    }
+
     func runPendingSettlementForTesting() {
         guard let lease = self.lease else { return }
         lease.settlementTask?.cancel()
@@ -917,6 +936,12 @@ final class PasteDeliveryCoordinator {
               lease.generation == generation, lease.readAt == nil
         else { return }
         self.lease?.readAt = readAt
+        // A clipboard manager can read the promise as soon as it is written; only a read
+        // after Cmd+V was posted is evidence for Spoken Send.
+        if readAt >= lease.commandPostStartedAt {
+            self.readGenerations.append(generation)
+            if self.readGenerations.count > 16 { self.readGenerations.removeFirst() }
+        }
         self.lease?.settlementTask?.cancel()
         DebugLogger.$pipelineID.withValue(lease.pipelineID) {
             DebugLogger.shared.info(

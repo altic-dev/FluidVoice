@@ -86,6 +86,117 @@ final class TypingService {
         return !isSecureTextField && exactFocusIsActive
     }
 
+    /// Where the user was when recording started, for apps that expose no focused AX element.
+    struct PasteReceiptAnchor: Equatable {
+        let bundleIdentifier: String
+        /// CGWindow number of the app's frontmost on-screen window at recording start.
+        let windowNumber: Int
+        /// `ProcessInfo.systemUptime` when the anchor was captured.
+        let recordingStartedAt: TimeInterval
+        var stopRequestedAt: TimeInterval?
+    }
+
+    /// How the send key decides the transcript landed where the user dictated.
+    enum PostInsertionFocusPolicy: Equatable {
+        /// The Accessibility element focused at recording start must still be focused.
+        case exactElement
+        /// Accessibility exposed no focused element (common in Electron apps). The same app
+        /// and window must stay frontmost, the user must not have clicked or typed since
+        /// recording started, secure input must be off, and the transcript must be read
+        /// from the clipboard after Cmd+V before Return.
+        case pasteReceipt(PasteReceiptAnchor)
+    }
+
+    /// Apps where Return could run the transcript as a command. Terminals are also blocked by
+    /// `isSpokenSendBlockedApp`; editors with integrated terminals are blocked here because the
+    /// fallback cannot see which pane has focus.
+    private nonisolated static let pasteReceiptExcludedBundlePrefixes = [
+        "com.apple.terminal", "com.googlecode.iterm2", "dev.warp.", "com.mitchellh.ghostty",
+        "net.kovidgoyal.kitty", "io.alacritty", "co.zeit.hyper", "org.tabby", "com.github.wez.wezterm",
+        "com.microsoft.vscode", "com.vscodium", "com.todesktop.", "com.exafunction.windsurf",
+        "dev.zed.", "com.jetbrains.", "com.google.android.studio", "com.sublimetext.",
+        "com.panic.nova", "com.apple.dt.xcode",
+    ]
+
+    nonisolated static func isPasteReceiptSendExcludedApp(_ bundleIdentifier: String) -> Bool {
+        let id = bundleIdentifier.lowercased()
+        return id.contains("term") || self.pasteReceiptExcludedBundlePrefixes.contains { id.hasPrefix($0) }
+    }
+
+    /// Returns the app to require for a paste-receipt send, or nil when that fallback does not apply.
+    /// Applies only when no focus target was captured, so apps with working Accessibility keep the
+    /// exact-element check.
+    nonisolated static func pasteReceiptSendBundleIdentifier(
+        focusTargetCaptured: Bool,
+        sendsExistingDraft: Bool,
+        recordingBundleIdentifier: String?,
+        frontmostBundleIdentifier: String?,
+        ownBundleIdentifier: String?
+    ) -> String? {
+        guard !focusTargetCaptured, !sendsExistingDraft,
+              let recordingBundleIdentifier, !recordingBundleIdentifier.isEmpty,
+              recordingBundleIdentifier == frontmostBundleIdentifier,
+              recordingBundleIdentifier != ownBundleIdentifier,
+              !self.isPasteReceiptSendExcludedApp(recordingBundleIdentifier)
+        else { return nil }
+        return recordingBundleIdentifier
+    }
+
+    /// True when the user pressed no key and clicked no button since recording started, other
+    /// than the stop shortcut (keyboard or mouse). `keyDownTimes` and `mouseDownTimes` hold every
+    /// physical event seen since recording started (FluidVoice's own synthesized events are
+    /// excluded where they are recorded). Times are `systemUptime` seconds.
+    nonisolated static func userInputAllowsPasteReceiptSend(
+        keyDownTimes: [TimeInterval],
+        mouseDownTimes: [TimeInterval],
+        stopRequestedAt: TimeInterval?
+    ) -> Bool {
+        let events = keyDownTimes + mouseDownTimes
+        guard let stopRequestedAt else { return events.isEmpty }
+        let stopShortcut = (stopRequestedAt - 0.15)...(stopRequestedAt + 0.1)
+        return events.allSatisfy { stopShortcut.contains($0) }
+    }
+
+    static func capturePasteReceiptAnchor(bundleIdentifier: String) -> PasteReceiptAnchor? {
+        guard !bundleIdentifier.isEmpty,
+              let windowNumber = self.frontWindowNumber(bundleIdentifier: bundleIdentifier)
+        else { return nil }
+        PasteReceiptInputMonitor.shared.start()
+        return PasteReceiptAnchor(
+            bundleIdentifier: bundleIdentifier,
+            windowNumber: windowNumber,
+            recordingStartedAt: ProcessInfo.processInfo.systemUptime
+        )
+    }
+
+    private static func frontWindowNumber(bundleIdentifier: String) -> Int? {
+        let pids = Set(NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).map(\.processIdentifier))
+        guard !pids.isEmpty,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return nil }
+        // Front-to-back order: the first normal-layer window of the app is its front window.
+        let window = windows.first {
+            ($0[kCGWindowLayer as String] as? Int) == 0
+                && ($0[kCGWindowOwnerPID as String] as? pid_t).map(pids.contains) == true
+        }
+        return window?[kCGWindowNumber as String] as? Int
+    }
+
+    /// Nil when the destination is unchanged; otherwise the reason to suppress the send.
+    private static func pasteReceiptDestinationChange(_ anchor: PasteReceiptAnchor) -> String? {
+        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == anchor.bundleIdentifier else { return "app_changed" }
+        guard self.frontWindowNumber(bundleIdentifier: anchor.bundleIdentifier) == anchor.windowNumber else { return "window_changed" }
+        guard !IsSecureEventInputEnabled() else { return "secure_input" }
+        let monitor = PasteReceiptInputMonitor.shared
+        guard monitor.isRunning else { return "input_monitor_unavailable" }
+        guard self.userInputAllowsPasteReceiptSend(
+            keyDownTimes: monitor.keyDownTimes,
+            mouseDownTimes: monitor.mouseDownTimes,
+            stopRequestedAt: anchor.stopRequestedAt
+        ) else { return "user_input" }
+        return nil
+    }
+
     /// Logging toggle (off by default). Enable by setting env FLUID_TYPING_LOGS=1
     /// or UserDefaults bool for key "enableTypingLogs".
     private nonisolated static var isLoggingEnabled: Bool {
@@ -785,6 +896,8 @@ final class TypingService {
         tracksDictionaryCorrections: Bool = false,
         preserveTranscriptOnClipboard: Bool = false,
         verifiesLanding: Bool = true,
+        forcesClipboard: Bool = false,
+        onClipboardGenerationPosted: ((UInt64) -> Void)? = nil,
         onBeforeDispatch: (@MainActor () -> Void)? = nil,
         isOutputValid: @escaping @MainActor () -> Bool = { true }
     ) async -> TextDeliveryResult {
@@ -857,7 +970,7 @@ final class TypingService {
             return result
         }
 
-        let usesClipboard = mode == .reliablePaste ||
+        let usesClipboard = forcesClipboard || mode == .reliablePaste ||
             self.ghosttyTargetPID(preferredTargetPID: preferredTargetPID) != nil
         let shouldCaptureVerificationBaseline = verifiesLanding && SettingsStore.shared.showPasteCheckAlerts
         let baselineStrategy = PasteVerifier.deliveryCaptureStrategy(
@@ -913,7 +1026,8 @@ final class TypingService {
                     }
                 },
                 onCommandPosted: { dispatchedAt = $0 },
-                onReadTimeout: { evidence.clipboardTimedOut() }
+                onReadTimeout: { evidence.clipboardTimedOut() },
+                onGenerationPosted: onClipboardGenerationPosted
             )
         } else if await self.insertTextDirectlyOffMain(text, preferredTargetPID: preferredTargetPID, isOutputValid: isOutputValid) {
             deliveryPath = .direct
@@ -943,7 +1057,8 @@ final class TypingService {
                     }
                 },
                 onCommandPosted: { dispatchedAt = $0 },
-                onReadTimeout: { evidence.clipboardTimedOut() }
+                onReadTimeout: { evidence.clipboardTimedOut() },
+                onGenerationPosted: onClipboardGenerationPosted
             )
         }
 
@@ -983,6 +1098,7 @@ final class TypingService {
         postInsertionKey: SettingsStore.SpokenSendKey? = nil,
         beforePostInsertionAction: (@MainActor () async -> Void)? = nil,
         requiredFocusTarget: CapturedFocusTarget? = nil,
+        focusPolicy: PostInsertionFocusPolicy = .exactElement,
         preserveTranscriptOnClipboard: Bool = false,
         isOutputValid: @escaping @MainActor () -> Bool = { true },
         completion: (@MainActor (DeliveryOutcome) -> Void)? = nil
@@ -995,7 +1111,21 @@ final class TypingService {
                 return
             }
 
-            if postInsertionKey != nil {
+            // The fallback only decides whether Return is sent; when it does not apply, the text
+            // is still inserted exactly as it was before this fallback existed.
+            var sendSuppressedBeforeInsertion = false
+            if postInsertionKey != nil, case let .pasteReceipt(anchor) = focusPolicy {
+                guard hasTextToInsert else {
+                    PasteReceiptInputMonitor.shared.stop()
+                    completion?(.actionSuppressed)
+                    return
+                }
+                if let change = Self.pasteReceiptDestinationChange(anchor) {
+                    PasteReceiptInputMonitor.shared.stop()
+                    DebugLogger.shared.info("SPOKEN_SEND paste_receipt suppressed reason=\(change) app=\(anchor.bundleIdentifier)", source: "TypingService")
+                    sendSuppressedBeforeInsertion = true
+                }
+            } else if postInsertionKey != nil {
                 guard let preferredTargetPID, let requiredFocusTarget,
                       Self.canInsertBeforePostInsertionAction(
                           preferredTargetPID: preferredTargetPID,
@@ -1010,6 +1140,10 @@ final class TypingService {
                 }
             }
 
+            // The paste-receipt send needs a clipboard delivery whose own read it can wait for.
+            var usesPasteReceipt = false
+            if postInsertionKey != nil, case .pasteReceipt = focusPolicy { usesPasteReceipt = !sendSuppressedBeforeInsertion }
+            var postedClipboardGeneration: UInt64?
             var outcome: DeliveryOutcome = .actionSuppressed
             if hasTextToInsert {
                 let result = await self.typeOutputPlanInstantly(
@@ -1021,6 +1155,8 @@ final class TypingService {
                     preserveTranscriptOnClipboard: preserveTranscriptOnClipboard,
                     // A send key empties the field right after the paste, so the read-back would report a false miss.
                     verifiesLanding: postInsertionKey == nil,
+                    forcesClipboard: usesPasteReceipt,
+                    onClipboardGenerationPosted: { postedClipboardGeneration = $0 },
                     isOutputValid: isOutputValid
                 )
                 guard result.wasDispatched else {
@@ -1040,6 +1176,22 @@ final class TypingService {
                     )
                     self.bench("dictionary_tracking_scheduled afterDeliveryCallback=true")
                 }
+                return
+            }
+            if sendSuppressedBeforeInsertion {
+                completion?(.insertedActionSuppressed)
+                return
+            }
+            if case let .pasteReceipt(anchor) = focusPolicy {
+                let dispatched = await self.dispatchPostInsertionActionAfterPasteReceipt(
+                    postInsertionKey,
+                    anchor: anchor,
+                    clipboardGeneration: postedClipboardGeneration,
+                    beforePostInsertionAction: beforePostInsertionAction,
+                    isOutputValid: isOutputValid
+                )
+                PasteReceiptInputMonitor.shared.stop()
+                completion?(dispatched ? .insertedAndActionDispatched : .insertedActionSuppressed)
                 return
             }
             guard let preferredTargetPID, let requiredFocusTarget else {
@@ -1073,6 +1225,56 @@ final class TypingService {
             }
             completion?(hasTextToInsert ? .insertedAndActionDispatched : .actionDispatched)
         }
+    }
+
+    /// Sends the key once the target has read the pasted transcript and is still frontmost.
+    private func dispatchPostInsertionActionAfterPasteReceipt(
+        _ key: SettingsStore.SpokenSendKey,
+        anchor: PasteReceiptAnchor,
+        clipboardGeneration: UInt64?,
+        beforePostInsertionAction: (@MainActor () async -> Void)?,
+        isOutputValid: @escaping @MainActor () -> Bool
+    ) async -> Bool {
+        let bundleIdentifier = anchor.bundleIdentifier
+        func suppress(_ reason: String) -> Bool {
+            DebugLogger.shared.info("SPOKEN_SEND paste_receipt suppressed reason=\(reason) app=\(bundleIdentifier)", source: "TypingService")
+            return false
+        }
+        guard let clipboardGeneration else { return suppress("no_clipboard_delivery") }
+        guard await PasteDeliveryCoordinator.shared.waitForReadReceipt(
+            generation: clipboardGeneration,
+            timeout: Self.pasteReceiptSendTimeout
+        ) else { return suppress("no_read_receipt") }
+        guard await Self.preparePostInsertionAction(wait: beforePostInsertionAction, isOutputValid: isOutputValid) else {
+            return suppress("cancelled")
+        }
+        guard await self.waitForPhysicalModifiersToRelease(timeout: 2) else { return suppress("modifiers_held") }
+        guard isOutputValid() else { return suppress("cancelled") }
+        if let change = Self.pasteReceiptDestinationChange(anchor) { return suppress(change) }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        guard isOutputValid() else { return suppress("cancelled") }
+        if let change = Self.pasteReceiptDestinationChange(anchor) { return suppress(change) }
+        guard self.postReturnKeyToSession(key) else { return suppress("event_failed") }
+        DebugLogger.shared.info("SPOKEN_SEND paste_receipt dispatched app=\(bundleIdentifier)", source: "TypingService")
+        return true
+    }
+
+    private nonisolated static let pasteReceiptSendTimeout: TimeInterval = 1.0
+
+    /// Posts like the paste command: to the frontmost app through the session tap,
+    /// because the target PID can be unknown when Accessibility exposes no focus.
+    private func postReturnKeyToSession(_ key: SettingsStore.SpokenSendKey) -> Bool {
+        let returnKeyCode = CGKeyCode(kVK_Return)
+        guard let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: returnKeyCode, keyDown: true),
+              let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: returnKeyCode, keyDown: false)
+        else { return false }
+        keyDown.flags = key.eventFlags
+        keyUp.flags = key.eventFlags
+        keyDown.setIntegerValueField(.eventSourceUserData, value: Self.synthesizedEventUserData)
+        keyUp.setIntegerValueField(.eventSourceUserData, value: Self.synthesizedEventUserData)
+        keyDown.post(tap: .cgSessionEventTap)
+        keyUp.post(tap: .cgSessionEventTap)
+        return true
     }
 
     /// Called after insertion, before rechecking focus and dispatching the send key.
@@ -1887,5 +2089,45 @@ final class TypingService {
             self.log("[TypingService] FAILED: Insertion point method - error: \(result.rawValue)")
             return false
         }
+    }
+}
+
+/// Records every physical key press and click in other apps while a Spoken Send paste-receipt
+/// fallback is pending, so any focus change inside the target app can be detected. Only event
+/// times are kept, never keys. FluidVoice's own synthesized events are skipped by their marker.
+@MainActor
+final class PasteReceiptInputMonitor {
+    static let shared = PasteReceiptInputMonitor()
+
+    private var monitor: Any?
+    private(set) var keyDownTimes: [TimeInterval] = []
+    private(set) var mouseDownTimes: [TimeInterval] = []
+
+    var isRunning: Bool { self.monitor != nil }
+
+    func start() {
+        self.stop()
+        self.keyDownTimes = []
+        self.mouseDownTimes = []
+        self.monitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] event in
+            if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == TypingService.synthesizedEventUserData { return }
+            let isKey = event.type == .keyDown
+            let time = event.timestamp
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if isKey {
+                    if self.keyDownTimes.count < 64 { self.keyDownTimes.append(time) }
+                } else if self.mouseDownTimes.count < 64 {
+                    self.mouseDownTimes.append(time)
+                }
+            }
+        }
+    }
+
+    func stop() {
+        if let monitor = self.monitor { NSEvent.removeMonitor(monitor) }
+        self.monitor = nil
     }
 }
