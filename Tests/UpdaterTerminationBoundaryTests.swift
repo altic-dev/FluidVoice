@@ -4,6 +4,15 @@ private func record(_ message: String) {
     FileHandle.standardOutput.write(Data((message + "\n").utf8))
 }
 
+// Stand-in for the production logger, which UpdateTerminationScheduler.swift references. MainActor-isolated
+// so the `await` in SupersededInstanceRetirement's detached task suspends and compiles without a warning.
+@MainActor
+final class DebugLogger {
+    static let shared = DebugLogger()
+    func info(_ message: String, source: String) {}
+    func warning(_ message: String, source: String) {}
+}
+
 @MainActor
 private final class TerminationDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
