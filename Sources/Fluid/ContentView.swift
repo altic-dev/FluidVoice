@@ -1104,12 +1104,15 @@ struct ContentView: View {
         return (provider: providerOut, model: modelOut)
     }
 
-    private func currentTranscriptionModelInfo() -> (provider: String, model: String) {
-        let selectedModel = SettingsStore.shared.selectedSpeechModel
-        return (
+    private func transcriptionModelInfo(for selectedModel: SettingsStore.SpeechModel) -> (provider: String, model: String) {
+        (
             provider: selectedModel.provider.rawValue.lowercased(),
             model: selectedModel.rawValue
         )
+    }
+
+    private func currentTranscriptionModelInfo() -> (provider: String, model: String) {
+        self.transcriptionModelInfo(for: SettingsStore.shared.selectedSpeechModel)
     }
 
     private func recordDictationUsage(
@@ -3254,6 +3257,7 @@ struct ContentView: View {
         let correctionRecording = self.asr.consumeCorrectionRecording()
         let transcriptionDurationMilliseconds = self.asr.consumeLastFinalTranscriptionDurationMs()
         let parakeetProcessingDurationMilliseconds = self.asr.consumeLastFinalParakeetProcessingMs()
+        let completedSpeechModel = self.asr.consumeLastFinalTranscriptionSpeechModel()
         DebugLogger.shared.info(
             "Stop transcription result | chars=\(transcribedText.count) | empty=\(transcribedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)",
             source: "ContentView"
@@ -3372,7 +3376,9 @@ struct ContentView: View {
             for: activeDictationSlot ?? .primary,
             appBundleID: appInfo.bundleId
         )))
-        let transcriptionModelInfo = self.currentTranscriptionModelInfo()
+        let transcriptionModelInfo = self.transcriptionModelInfo(
+            for: completedSpeechModel ?? SettingsStore.shared.selectedSpeechModel
+        )
         let postProcessingModelInfo = stopSnapshot.map { (provider: Optional($0.route.providerKey), model: Optional($0.route.model)) }
             ?? self.currentDictationAIModelInfo(
                 dictationSlot: activeDictationSlot,
