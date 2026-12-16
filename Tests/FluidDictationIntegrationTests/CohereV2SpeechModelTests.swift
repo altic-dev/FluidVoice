@@ -342,6 +342,25 @@ final class CohereV2SpeechModelTests: XCTestCase {
         XCTAssertEqual(settings.makeBackupPayload().cohereV2FastModeModelIDs, [])
     }
 
+    func testAutomaticFastModeRestoresAfterExplicitChanges() throws {
+        let settings = SettingsStore.shared
+        let previous = settings.cohereV2FastModeModelIDs
+        defer { settings.cohereV2FastModeModelIDs = previous }
+
+        settings.cohereV2FastModeModelIDs = nil
+        let automatic = try JSONEncoder().encode(settings.makeBackupPayload())
+        settings.cohereV2FastModeModelIDs = []
+        let disabled = try JSONEncoder().encode(settings.makeBackupPayload())
+        settings.setCohereV2FastMode(true, for: .cohereV2Nano, defaultIDs: [])
+
+        try settings.restore(from: JSONDecoder().decode(SettingsBackupPayload.self, from: automatic))
+        XCTAssertNil(settings.cohereV2FastModePreference(for: .cohereV2))
+        XCTAssertNil(settings.cohereV2FastModePreference(for: .cohereV2Nano))
+
+        try settings.restore(from: JSONDecoder().decode(SettingsBackupPayload.self, from: disabled))
+        XCTAssertEqual(settings.cohereV2FastModeModelIDs, [])
+    }
+
     func testFastModeIsPerModelAndRoundTripsThroughBackup() throws {
         let settings = SettingsStore.shared
         let previous = settings.cohereV2FastModeModelIDs

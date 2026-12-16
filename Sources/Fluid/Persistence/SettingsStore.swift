@@ -3849,7 +3849,8 @@ final class SettingsStore: ObservableObject {
     }
 
     func makeBackupPayload() -> SettingsBackupPayload {
-        SettingsBackupPayload(
+        let fastModeIDs = self.cohereV2FastModeModelIDs
+        return SettingsBackupPayload(
             selectedProviderID: self.selectedProviderID,
             selectedModelByProvider: self.selectedModelByProvider,
             savedProviders: self.savedProviders,
@@ -3862,7 +3863,8 @@ final class SettingsStore: ObservableObject {
             selectedWhisperLanguageCode: Self.whisperLanguageBackupValue(for: self.selectedWhisperLanguageCode),
             selectedCohereLanguage: self.selectedCohereLanguage,
             selectedCohereV2Language: self.selectedCohereV2Language,
-            cohereV2FastModeModelIDs: self.cohereV2FastModeModelIDs?.sorted(),
+            cohereV2FastModeAutomatic: fastModeIDs == nil ? true : nil,
+            cohereV2FastModeModelIDs: fastModeIDs?.sorted(),
             selectedNemotronLanguage: self.selectedNemotronLanguage,
             selectedAppleSpeechLocaleIdentifier: self.selectedAppleSpeechLocaleIdentifier,
             meetingTranscriptionBackendID: self.meetingTranscriptionBackendID.rawValue,
@@ -4017,6 +4019,8 @@ final class SettingsStore: ObservableObject {
         }
         if let fastModeModelIDs = payload.cohereV2FastModeModelIDs {
             self.cohereV2FastModeModelIDs = Set(fastModeModelIDs)
+        } else if payload.cohereV2FastModeAutomatic == true {
+            self.cohereV2FastModeModelIDs = nil
         }
         if let selectedNemotronLanguage = payload.selectedNemotronLanguage {
             self.selectedNemotronLanguage = selectedNemotronLanguage
