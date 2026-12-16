@@ -2009,7 +2009,8 @@ final class SettingsStore: ObservableObject {
         var configured = self.primaryDictationShortcuts + self.dictationPromptShortcutAssignments().map(\.shortcut)
         configured += [self.promptModeHotkeyShortcut, self.rewriteModeHotkeyShortcut]
         if let command = self.commandModeHotkeyShortcut { configured.append(command) }
-        ShortcutActivationModePreferences(defaults: self.defaults).retain(configured)
+        guard ShortcutActivationModePreferences(defaults: self.defaults).retain(configured) else { return }
+        NotificationCenter.default.post(name: .shortcutActivationModesChanged, object: self)
     }
 
     var holdSpaceToMute: Bool {
@@ -3395,6 +3396,7 @@ final class SettingsStore: ObservableObject {
         }
         set {
             objectWillChange.send()
+            defer { self.pruneShortcutActivationModes() }
             guard let newValue else {
                 self.defaults.removeObject(forKey: Keys.commandModeHotkeyShortcut)
                 return
@@ -3517,6 +3519,7 @@ final class SettingsStore: ObservableObject {
             if let data = try? JSONEncoder().encode(newValue) {
                 self.defaults.set(data, forKey: Keys.rewriteModeHotkeyShortcut)
             }
+            self.pruneShortcutActivationModes()
         }
     }
 

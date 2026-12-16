@@ -365,6 +365,7 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
     /// True when the held modifier-only press began the current recording rather than finding one running.
     private var modifierOnlyPressStartedFromIdle = false
     private var dictationShortcutHandOffCallback: ((HotkeyShortcut) -> Void)?
+    private var pendingStartRedirect: PendingStartRedirect?
     private let automaticTapThresholdSeconds: TimeInterval = 0.4
     private var holdToMuteKeyState = HoldToMuteKeyState()
     let holdToMuteSpaceTap = HoldToMuteSpaceTap()
@@ -632,6 +633,7 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
             name: .init("HoldSpaceToMuteChanged"),
             object: nil
         )
+        self.observeShortcutActivationModeChanges()
 
         self.initializeWithDelay()
     }
@@ -1339,7 +1341,7 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
             }
 
             if let assignment = self.promptShortcutAssignments.first(where: { $0.shortcut.matchesRecordingShortcut(keyCode: keyCode, modifiers: eventModifiers) }) {
-                guard !isAutorepeat else { return nil }
+                guard !isAutorepeat, !self.handOffModifierOnlyPress(to: assignment.shortcut, assignment: assignment) else { return nil }
                 switch self.activationMode(for: assignment.shortcut) {
                 case .hold:
                     if !self.isPromptAssignmentKeyPressed {
@@ -1501,7 +1503,7 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
             // Then check transcription hotkeys
             if let shortcut = self.primaryShortcuts.first(where: { $0.matchesRecordingShortcut(keyCode: keyCode, modifiers: eventModifiers) }) {
                 guard !isAutorepeat else { return nil }
-                guard !self.handOffModifierOnlyDictationPress(to: shortcut), self.beginPrimaryShortcutPress(.keyboard(shortcut)) else { return nil }
+                guard !self.handOffModifierOnlyPress(to: shortcut), self.beginPrimaryShortcutPress(.keyboard(shortcut)) else { return nil }
                 self.handlePrimaryDictationTriggerDown(shortcut: shortcut)
                 return nil
             }
@@ -1862,7 +1864,8 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
                 guard let self = self else { return }
                 guard self.isPendingReleaseStopCurrent(for: type, token: token) else { return }
 
-                if self.asrService.isRunning {
+                // A queued switch for this shortcut (a chord taking over a held key) decides the active mode first.
+                if self.asrService.isRunning, self.pendingRecordingActionCounts[type, default: 0] == 0 {
                     guard !requireTargetMode || self.isRecordingTargetActive(for: type) else {
                         DebugLogger.shared.debug("\(label) deferred stop skipped - active mode changed", source: "GlobalHotkeyManager")
                         self.clearPendingReleaseStop(for: type, token: token)
@@ -2545,7 +2548,7 @@ private extension GlobalHotkeyManager {
     }
 
     /// Keep rapid taps in order through the actual asynchronous capture start/stop.
-    func queueRecordingAction(for type: HotkeyHoldModeType, shortcut: HotkeyShortcut?, selection: SettingsStore.DictationPromptSelection? = nil, action: @escaping @MainActor () async -> Void) {
+    func queueRecordingAction(for type: HotkeyHoldModeType, shortcut: HotkeyShortcut?, selection: SettingsStore.DictationPromptSelection? = nil, stopsActiveToggle: Bool = true, action: @escaping @MainActor () async -> Void) {
         guard self.canTriggerRecordingAction(self.label(for: type)) else { return }
         let revision = self.recordingActionRevisions[type, default: 0]
         let previous = self.pendingRecordingActions[type]
@@ -2558,6 +2561,7 @@ private extension GlobalHotkeyManager {
             }
             guard !Task.isCancelled else { return }
             guard let self, self.recordingActionRevisions[type, default: 0] == revision else { return }
+            let reportedShortcut = self.consumeStartRedirect(for: type, shortcut: shortcut, revision: revision)
             defer {
                 if self.recordingActionRevisions[type, default: 0] == revision {
                     self.pendingRecordingActionCounts[type, default: 0] -= 1
@@ -2568,13 +2572,13 @@ private extension GlobalHotkeyManager {
             }
             guard self.canTriggerRecordingAction(self.label(for: type)) else { return }
             if let shortcut, !self.isRecordingShortcutConfigured(shortcut, for: type, selection: selection) { return }
-            self.activeRecordingActionShortcuts[type] = shortcut
+            self.activeRecordingActionShortcuts[type] = reportedShortcut
             defer {
                 if self.recordingActionRevisions[type, default: 0] == revision {
                     self.activeRecordingActionShortcuts.removeValue(forKey: type)
                 }
             }
-            if self.activationMode(for: shortcut) == .toggle, self.asrService.isRunningOrStarting, self.isRecordingTargetActive(for: type) {
+            if stopsActiveToggle, self.activationMode(for: shortcut) == .toggle, self.asrService.isRunningOrStarting, self.isRecordingTargetActive(for: type) {
                 // Changing an input binding must not cancel transcription already processing.
                 await Task { @MainActor in
                     await self.stopRecordingInternal(toggleStopRequestedAt: ProcessInfo.processInfo.systemUptime)
@@ -3024,23 +3028,37 @@ extension GlobalHotkeyManager {
         }
     }
 
-    /// A held modifier-only dictation shortcut that starts on press (Left Option set to Hold) can be the
-    /// first half of a dictation chord (Option-Space set to Toggle). When the chord completes, the chord
-    /// owns the press: releasing the modifier no longer stops the recording. If the modifier press began
-    /// the recording, the chord keeps it running in the chord's own style. Returns true when the key
-    /// event was fully handled here.
-    private func handOffModifierOnlyDictationPress(to shortcut: HotkeyShortcut) -> Bool {
+    typealias PromptShortcutAssignment = (selection: SettingsStore.DictationPromptSelection, shortcut: HotkeyShortcut)
+
+    struct PendingStartRedirect {
+        let type: HotkeyHoldModeType
+        let revision: UInt64
+        let from: HotkeyShortcut
+        let to: HotkeyShortcut
+    }
+
+    /// A chord that begins with a held modifier-only shortcut (Option, then Option-Space) takes over the
+    /// recording the modifier started, so the chord's own press style, prompt, and auto-send apply.
+    /// Covers plain dictation and cleanup-prompt shortcuts on either side. Returns true when the
+    /// chord's key-down needs no further handling.
+    private func handOffModifierOnlyPress(to shortcut: HotkeyShortcut, assignment: PromptShortcutAssignment? = nil) -> Bool {
         guard self.modifierOnlyKeyDown,
-              self.activeModifierOnlyType == .transcription,
-              self.isKeyPressed,
+              let heldType = self.activeModifierOnlyType,
+              heldType == .transcription ? self.isKeyPressed : heldType == .promptAssignment && self.isPromptAssignmentKeyPressed,
               let modifierShortcut = self.activeModifierOnlyShortcut,
               modifierShortcut != shortcut
         else { return false }
 
-        self.isKeyPressed = false
-        self.cancelPendingReleaseStop(for: .transcription)
-        self.clearHoldModeStartTriggered(for: .transcription)
-        _ = self.finishAutomaticPress(for: .transcription)
+        let heldSelection = heldType == .promptAssignment ? self.activePromptAssignmentPress?.selection : nil
+        if heldType == .transcription {
+            self.isKeyPressed = false
+        } else {
+            self.isPromptAssignmentKeyPressed = false
+            self.activePromptAssignmentPress = nil
+        }
+        self.cancelPendingReleaseStop(for: heldType)
+        self.clearHoldModeStartTriggered(for: heldType)
+        _ = self.finishAutomaticPress(for: heldType)
         self.activeModifierOnlyType = nil
         self.activeModifierOnlyShortcut = nil
         self.modifierOnlyKeyDown = false
@@ -3057,21 +3075,79 @@ extension GlobalHotkeyManager {
             "Dictation chord \(shortcut.displayString) adopted recording started by \(modifierShortcut.displayString)",
             source: "GlobalHotkeyManager"
         )
+        self.redirectPendingStart(for: heldType, from: modifierShortcut, to: shortcut)
         self.dictationShortcutHandOffCallback?(shortcut)
-        switch self.activationMode(for: shortcut) {
-        case .toggle:
-            // Keep recording; the chord's next press stops it.
-            return true
-        case .hold:
-            // The hold press finds its own recording running and stops it on release.
-            return false
-        case .automatic:
-            // Already started: a tap keeps recording and a long hold stops on release.
+
+        let chordType: HotkeyHoldModeType = assignment == nil ? .transcription : .promptAssignment
+        let mode = self.activationMode(for: shortcut)
+        let switchesTarget = chordType != heldType || assignment?.selection != heldSelection
+        // A hold chord on the same target acts as a fresh hold press on the recording already running.
+        guard switchesTarget || mode != .hold else { return false }
+        if switchesTarget {
+            self.switchAdoptedRecording(to: shortcut, assignment: assignment, after: heldType)
+        }
+        // Toggle: keep recording; the chord's next press stops it.
+        guard mode != .toggle else { return true }
+        // Hold stops on release. Both is already started, so a tap keeps recording and a long hold stops on release.
+        if let assignment {
+            self.activePromptAssignmentPress = assignment
+            self.isPromptAssignmentKeyPressed = true
+        } else {
             guard self.beginPrimaryShortcutPress(.keyboard(shortcut)) else { return true }
             self.isKeyPressed = true
-            self.beginAutomaticPress(for: .transcription, wasTargetActive: false)
-            self.markAutomaticPressStarted(for: .transcription)
-            return true
         }
+        if mode == .hold {
+            self.markHoldModeStartTriggered(for: chordType)
+        } else {
+            self.beginAutomaticPress(for: chordType, wasTargetActive: false)
+            self.markAutomaticPressStarted(for: chordType)
+        }
+        return true
+    }
+
+    /// Moves an adopted recording to the chord's own prompt without the stop a fresh toggle press would do.
+    /// It waits for the held key's start, because a capture that is still starting cannot switch prompts.
+    private func switchAdoptedRecording(to shortcut: HotkeyShortcut, assignment: PromptShortcutAssignment?, after heldType: HotkeyHoldModeType) {
+        let heldStart = self.pendingRecordingActions[heldType]
+        if let assignment {
+            self.queueRecordingAction(for: .promptAssignment, shortcut: shortcut, selection: assignment.selection, stopsActiveToggle: false) { [weak self] in
+                await heldStart?.value
+                await self?.promptSelectionCallback?(assignment.selection)
+            }
+        } else {
+            self.queueRecordingAction(for: .transcription, shortcut: shortcut, stopsActiveToggle: false) { [weak self] in
+                await heldStart?.value
+                guard let self else { return }
+                await (self.dictationModeCallback ?? self.startRecordingCallback)?()
+            }
+        }
+    }
+
+    /// The chord can take over before the held modifier's queued start has run; that start then reports
+    /// the chord, so its auto-send choice is the one applied.
+    private func redirectPendingStart(for type: HotkeyHoldModeType, from: HotkeyShortcut, to: HotkeyShortcut) {
+        guard self.pendingRecordingActionCounts[type, default: 0] > 0, self.activeRecordingActionShortcuts[type] == nil else { return }
+        self.pendingStartRedirect = .init(type: type, revision: self.recordingActionRevisions[type, default: 0], from: from, to: to)
+    }
+
+    private func consumeStartRedirect(for type: HotkeyHoldModeType, shortcut: HotkeyShortcut?, revision: UInt64) -> HotkeyShortcut? {
+        guard let redirect = self.pendingStartRedirect, redirect.type == type else { return shortcut }
+        self.pendingStartRedirect = nil
+        return redirect.revision == revision && redirect.from == shortcut ? redirect.to : shortcut
+    }
+
+    /// Settings drop the press style of a removed shortcut; keep the live copy in step so a re-added
+    /// shortcut uses what the Press picker shows.
+    private func observeShortcutActivationModeChanges() {
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(self.shortcutActivationModesChanged),
+            name: .shortcutActivationModesChanged,
+            object: SettingsStore.shared
+        )
+    }
+
+    @objc private func shortcutActivationModesChanged() {
+        self.setShortcutActivationModes(SettingsStore.shared.shortcutActivationModes)
     }
 }

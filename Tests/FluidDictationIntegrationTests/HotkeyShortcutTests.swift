@@ -527,6 +527,222 @@ final class HotkeyShortcutTests: XCTestCase {
     }
 
     @MainActor
+    func testRemovingAShortcutDropsItsPressStyleFromSettingsAndTheHotkeyManager() {
+        let defaults = UserDefaults.standard
+        let keys = ["PrimaryDictationShortcuts", "CommandModeHotkeyShortcut", ShortcutActivationModePreferences.key, DictationAutoSendPreferences.key]
+        let previous = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, previous) {
+                if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+            }
+        }
+        let settings = SettingsStore.shared
+        let kept = HotkeyShortcut(keyCode: 2, modifierFlags: [.control, .command])
+        let removed = HotkeyShortcut(keyCode: 3, modifierFlags: [.control, .command])
+        let oldCommand = HotkeyShortcut(keyCode: 4, modifierFlags: [.control, .command])
+        let newCommand = HotkeyShortcut(keyCode: 5, modifierFlags: [.control, .command])
+        settings.primaryDictationShortcuts = [kept, removed]
+        settings.commandModeHotkeyShortcut = oldCommand
+        settings.shortcutActivationModes = [.init(shortcut: kept, mode: .hold), .init(shortcut: removed, mode: .hold), .init(shortcut: oldCommand, mode: .hold)]
+        let manager = self.makePrimaryReleaseTestManager(asr: ASRService(), onStart: {})
+        manager.setShortcutActivationModes(settings.shortcutActivationModes)
+        XCTAssertEqual(manager.activationMode(for: removed), .hold)
+
+        settings.primaryDictationShortcuts = [kept]
+        XCTAssertFalse(settings.shortcutActivationModes.contains { $0.shortcut == removed })
+        XCTAssertEqual(manager.activationMode(for: removed), .toggle, "A re-added shortcut must use the style the Press picker shows")
+        XCTAssertEqual(manager.activationMode(for: kept), .hold)
+
+        settings.commandModeHotkeyShortcut = newCommand
+        XCTAssertFalse(settings.shortcutActivationModes.contains { $0.shortcut == oldCommand }, "Replacing Command Mode's key drops the old key's style")
+        XCTAssertEqual(manager.activationMode(for: oldCommand), .toggle)
+    }
+
+    @MainActor
+    func testHeldOptionHandsItsRecordingToAnOptionSpaceCleanupToggle() async throws {
+        let option = HotkeyShortcut(keyCode: 58, modifierFlags: [], modifierKeyCodes: [58])
+        let optionSpace = HotkeyShortcut(keyCode: 49, modifierFlags: [.option])
+        let harness = self.makeHandOffTestManager(primary: [option], assignments: [(selection: .privateAI, shortcut: optionSpace)])
+        defer { harness.asr.isRunning = false }
+        harness.manager.setShortcutActivationModes([.init(shortcut: option, mode: .hold), .init(shortcut: optionSpace, mode: .toggle)])
+
+        // Option starts dictation; the cleanup chord switches it to its prompt instead of stopping it.
+        try await self.pressOptionSpace(harness.manager)
+        XCTAssertEqual(harness.events.items, ["dictate", "prompt privateAI"])
+        XCTAssertTrue(harness.asr.isRunning, "Letting go of Option must not stop a recording the chord now owns")
+        XCTAssertEqual(harness.events.handedOff, [optionSpace], "The chord's own auto-send applies")
+
+        // The next chord press stops it.
+        try await self.pressOptionSpace(harness.manager)
+        XCTAssertEqual(harness.events.items.last, "stop")
+        XCTAssertFalse(harness.asr.isRunning)
+    }
+
+    @MainActor
+    func testHeldCleanupOptionHandsItsRecordingToAnotherCleanupChord() async throws {
+        let option = HotkeyShortcut(keyCode: 58, modifierFlags: [], modifierKeyCodes: [58])
+        let optionSpace = HotkeyShortcut(keyCode: 49, modifierFlags: [.option])
+        let harness = self.makeHandOffTestManager(
+            primary: [HotkeyShortcut(keyCode: 2, modifierFlags: [.control, .command])],
+            assignments: [(selection: .default, shortcut: option), (selection: .privateAI, shortcut: optionSpace)]
+        )
+        defer { harness.asr.isRunning = false }
+        harness.manager.setShortcutActivationModes([.init(shortcut: option, mode: .hold), .init(shortcut: optionSpace, mode: .toggle)])
+
+        try await self.pressOptionSpace(harness.manager)
+        XCTAssertEqual(harness.events.items, ["prompt default", "prompt privateAI"], "The chord takes over instead of stopping Option's recording")
+        XCTAssertTrue(harness.asr.isRunning)
+        XCTAssertEqual(harness.events.handedOff, [optionSpace])
+    }
+
+    @MainActor
+    func testFastOptionSpaceStartsWithTheChordsShortcut() throws {
+        let option = HotkeyShortcut(keyCode: 58, modifierFlags: [], modifierKeyCodes: [58])
+        let optionSpace = HotkeyShortcut(keyCode: 49, modifierFlags: [.option])
+        let harness = self.makeHandOffTestManager(primary: [option, optionSpace], assignments: [])
+        defer { harness.asr.isRunning = false }
+        harness.manager.setShortcutActivationModes([.init(shortcut: option, mode: .hold), .init(shortcut: optionSpace, mode: .toggle)])
+        let started = expectation(description: "queued start ran")
+        harness.events.onDictate = {
+            XCTAssertEqual(harness.manager.shortcutForCurrentRecordingAction(.transcription), optionSpace, "Auto-send is read from the chord, not Option")
+            started.fulfill()
+        }
+
+        // Space arrives before Option's queued start has had a chance to run.
+        _ = try harness.manager.handleKeyEvent(type: .flagsChanged, event: self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 58, modifiers: .maskAlternate))
+        XCTAssertNil(try harness.manager.handleKeyEvent(type: .keyDown, event: self.primaryReleaseTestEvent(type: .keyDown, keyCode: 49, modifiers: .maskAlternate)))
+        XCTAssertEqual(harness.events.items, [], "The start is still queued")
+        wait(for: [started], timeout: 2)
+        XCTAssertEqual(harness.events.items, ["dictate"])
+    }
+
+    @MainActor
+    func testHoldCleanupChordWaitsForTheHeldStartAndStopsOnRelease() async throws {
+        let option = HotkeyShortcut(keyCode: 58, modifierFlags: [], modifierKeyCodes: [58])
+        let optionSpace = HotkeyShortcut(keyCode: 49, modifierFlags: [.option])
+        let harness = self.makeHandOffTestManager(primary: [option], assignments: [(selection: .privateAI, shortcut: optionSpace)])
+        defer { harness.asr.isRunning = false }
+        harness.manager.setShortcutActivationModes([.init(shortcut: option, mode: .hold), .init(shortcut: optionSpace, mode: .hold)])
+        harness.events.startYields = 20
+
+        // Space lands while Option's dictation is still starting.
+        _ = try harness.manager.handleKeyEvent(type: .flagsChanged, event: self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 58, modifiers: .maskAlternate))
+        await Task.yield()
+        XCTAssertNil(try harness.manager.handleKeyEvent(type: .keyDown, event: self.primaryReleaseTestEvent(type: .keyDown, keyCode: 49, modifiers: .maskAlternate)))
+        for _ in 0..<40 {
+            await Task.yield()
+        }
+        XCTAssertEqual(harness.events.items, ["dictate", "prompt privateAI"], "The prompt switch waits until the capture has started")
+        XCTAssertEqual(harness.events.handedOff, [optionSpace])
+
+        // Releasing the Hold chord stops the recording; releasing Option afterwards does nothing more.
+        _ = try harness.manager.handleKeyEvent(type: .keyUp, event: self.primaryReleaseTestEvent(type: .keyUp, keyCode: 49, modifiers: .maskAlternate))
+        _ = try harness.manager.handleKeyEvent(type: .flagsChanged, event: self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 58, modifiers: []))
+        for _ in 0..<40 where harness.events.items.last != "stop" {
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        XCTAssertEqual(harness.events.items, ["dictate", "prompt privateAI", "stop"])
+        XCTAssertFalse(harness.asr.isRunning)
+    }
+
+    @MainActor
+    func testReRecordingAShortcutKeepsItsPressStyle() {
+        let defaults = UserDefaults.standard
+        let keys = ["PrimaryDictationShortcuts", ShortcutActivationModePreferences.key, DictationAutoSendPreferences.key]
+        let previous = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, previous) {
+                if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+            }
+        }
+        let settings = SettingsStore.shared
+        let old = HotkeyShortcut(keyCode: 2, modifierFlags: [.control, .command])
+        let new = HotkeyShortcut(keyCode: 3, modifierFlags: [.control, .command])
+        settings.primaryDictationShortcuts = [old]
+        settings.shortcutActivationModes = [.init(shortcut: old, mode: .hold)]
+
+        // Same order as re-recording in Settings: move the style, then save the new key.
+        settings.moveActivationMode(from: old, to: new)
+        settings.primaryDictationShortcuts = [new]
+        XCTAssertEqual(settings.shortcutActivationModes, [.init(shortcut: new, mode: .hold)])
+    }
+
+    @MainActor
+    private final class HandOffEvents {
+        var items: [String] = []
+        var handedOff: [HotkeyShortcut] = []
+        var promptActive = false
+        var onDictate: () -> Void = {}
+        /// Yields a capture start spends "starting" before it runs, like a real microphone start.
+        var startYields = 0
+        var isStarting = false
+    }
+
+    @MainActor
+    private func makeHandOffTestManager(
+        primary: [HotkeyShortcut],
+        assignments: [(selection: SettingsStore.DictationPromptSelection, shortcut: HotkeyShortcut)]
+    ) -> (manager: GlobalHotkeyManager, asr: ASRService, events: HandOffEvents) {
+        let asr = ASRService()
+        let events = HandOffEvents()
+        let dictate: () async -> Void = {
+            events.onDictate()
+            events.isStarting = true
+            for _ in 0..<events.startYields {
+                await Task.yield()
+            }
+            events.isStarting = false
+            events.items.append("dictate")
+            asr.isRunning = true
+            events.promptActive = false
+        }
+        let manager = GlobalHotkeyManager(
+            asrService: asr,
+            primaryShortcuts: primary,
+            promptModeShortcut: HotkeyShortcut(keyCode: 60, modifierFlags: []),
+            commandModeShortcut: nil,
+            rewriteModeShortcut: HotkeyShortcut(keyCode: 15, modifierFlags: [.control, .command]),
+            promptShortcutAssignments: assignments,
+            promptModeShortcutEnabled: false,
+            commandModeShortcutEnabled: false,
+            rewriteModeShortcutEnabled: false,
+            startRecordingCallback: dictate,
+            dictationModeCallback: dictate,
+            stopAndProcessCallback: { _ in
+                events.items.append("stop")
+                asr.isRunning = false
+                events.promptActive = false
+            },
+            promptSelectionCallback: { selection in
+                events.items.append(events.isStarting ? "prompt \(selection) while starting" : "prompt \(selection)")
+                asr.isRunning = true
+                events.promptActive = true
+            },
+            isDictateRecordingProvider: { asr.isRunning && !events.promptActive },
+            isPromptModeRecordingProvider: { asr.isRunning && events.promptActive },
+            isSessionLockedProvider: { false }
+        )
+        manager.setHotkeyMode(.toggle)
+        manager.setDictationShortcutHandOffCallback { events.handedOff.append($0) }
+        return (manager, asr, events)
+    }
+
+    /// Option down, Space down and up, Option up, letting queued actions run between steps as a person would.
+    @MainActor
+    private func pressOptionSpace(_ manager: GlobalHotkeyManager) async throws {
+        _ = try manager.handleKeyEvent(type: .flagsChanged, event: self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 58, modifiers: .maskAlternate))
+        for _ in 0..<10 {
+            await Task.yield()
+        }
+        XCTAssertNil(try manager.handleKeyEvent(type: .keyDown, event: self.primaryReleaseTestEvent(type: .keyDown, keyCode: 49, modifiers: .maskAlternate)))
+        _ = try manager.handleKeyEvent(type: .keyUp, event: self.primaryReleaseTestEvent(type: .keyUp, keyCode: 49, modifiers: .maskAlternate))
+        _ = try manager.handleKeyEvent(type: .flagsChanged, event: self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 58, modifiers: []))
+        for _ in 0..<20 {
+            await Task.yield()
+        }
+    }
+
+    @MainActor
     func testPrimaryHoldAndAutomaticStillStartOnKeyDown() async throws {
         for mode in [HotkeyActivationMode.hold, .automatic] {
             let asr = ASRService()

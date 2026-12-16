@@ -5507,9 +5507,10 @@ struct ContentView: View {
         self.hotkeyManager?.setCancelCallback {
             self.handleCancelShortcutResult()
         }
-        // A chord that takes over a held modifier's recording brings its own auto-send choice.
+        // A chord that takes over a held modifier's recording brings its own auto-send choice. A recording
+        // that has not started yet picks it up from the hotkey manager instead.
         self.hotkeyManager?.setDictationShortcutHandOffCallback { shortcut in
-            guard self.activeRecordingMode == .dictate else { return }
+            guard self.activeRecordingMode == .dictate || self.activeRecordingMode == .promptMode else { return }
             let autoSend = self.settings.autoSendEnabled(for: shortcut)
             self.activeDictationAutoSend = autoSend
             NotchContentState.shared.isAutoSendArmed = autoSend

@@ -33,6 +33,11 @@ enum HotkeyActivationMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+extension Notification.Name {
+    /// Posted by `SettingsStore` when removing shortcuts drops their saved press styles.
+    static let shortcutActivationModesChanged = Notification.Name("ShortcutActivationModesChanged")
+}
+
 /// How each recording shortcut starts and stops. A shortcut with no entry uses the
 /// app-wide `SettingsStore.hotkeyMode`, so settings saved before per-shortcut modes keep working.
 struct ShortcutActivationModePreferences {
@@ -62,10 +67,14 @@ struct ShortcutActivationModePreferences {
         Self.mode(for: shortcut, in: self.entries)
     }
 
-    func retain(_ configured: [HotkeyShortcut]) {
+    /// Drops styles of shortcuts that are no longer configured. Returns true when anything was dropped.
+    @discardableResult
+    func retain(_ configured: [HotkeyShortcut]) -> Bool {
         let previous = self.entries
         let retained = previous.filter { configured.contains($0.shortcut) }
-        if retained != previous { self.entries = retained }
+        guard retained != previous else { return false }
+        self.entries = retained
+        return true
     }
 
     static func mode(for shortcut: HotkeyShortcut?, in entries: [Entry]) -> HotkeyActivationMode? {
