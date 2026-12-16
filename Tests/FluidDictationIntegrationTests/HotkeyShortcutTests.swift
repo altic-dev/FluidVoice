@@ -420,6 +420,112 @@ final class HotkeyShortcutTests: XCTestCase {
         XCTAssertEqual(starts, 0, "A stale press must not start recording after an edit, capture, or mode change")
     }
 
+    func testShortcutActivationModePreferencesKeepOneStylePerShortcutAndFallBack() throws {
+        let suiteName = "ShortcutActivationModeTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let option = HotkeyShortcut(keyCode: 58, modifierFlags: [], modifierKeyCodes: [58])
+        let optionSpace = HotkeyShortcut(keyCode: 49, modifierFlags: [.option])
+        let preferences = ShortcutActivationModePreferences(defaults: defaults)
+
+        XCTAssertNil(preferences.mode(for: option), "A shortcut without a style uses the app-wide default")
+        preferences.entries = [.init(shortcut: option, mode: .toggle), .init(shortcut: optionSpace, mode: .toggle), .init(shortcut: option, mode: .hold)]
+        XCTAssertEqual(preferences.entries.count, 2, "Each shortcut keeps one style")
+        XCTAssertEqual(preferences.mode(for: option), .hold, "The latest style for a shortcut wins")
+        XCTAssertEqual(preferences.mode(for: optionSpace), .toggle)
+        XCTAssertNil(preferences.mode(for: nil))
+
+        preferences.retain([optionSpace])
+        XCTAssertNil(preferences.mode(for: option), "Styles for removed shortcuts are dropped")
+        XCTAssertEqual(preferences.mode(for: optionSpace), .toggle)
+    }
+
+    @MainActor
+    func testEachPrimaryShortcutUsesItsOwnPressStyle() async throws {
+        let toggleKey = HotkeyShortcut(keyCode: 2, modifierFlags: [.control, .command])
+        let holdKey = HotkeyShortcut(keyCode: 3, modifierFlags: [.control, .command])
+        for (pressed, expectedStartsOnDown) in [(holdKey, 1), (toggleKey, 0)] {
+            var starts = 0
+            let manager = self.makePrimaryReleaseTestManager(asr: ASRService(), onStart: { starts += 1 })
+            manager.updatePrimaryShortcuts([toggleKey, holdKey])
+            manager.setShortcutActivationModes([.init(shortcut: holdKey, mode: .hold)])
+            XCTAssertEqual(manager.activationMode(for: holdKey), .hold)
+            XCTAssertEqual(manager.activationMode(for: toggleKey), .toggle, "Shortcuts without a style keep the default")
+
+            let down = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: pressed.keyCode)
+            XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: down))
+            for _ in 0..<10 {
+                await Task.yield()
+            }
+            XCTAssertEqual(starts, expectedStartsOnDown, "\(pressed.displayString) must follow its own press style on key down")
+
+            let up = try self.primaryReleaseTestEvent(type: .keyUp, keyCode: pressed.keyCode)
+            _ = manager.handleKeyEvent(type: .keyUp, event: up)
+            for _ in 0..<10 {
+                await Task.yield()
+            }
+            XCTAssertEqual(starts, 1, "\(pressed.displayString) must start exactly once per press")
+            manager.resetModifierOnlyShortcutTracking()
+        }
+    }
+
+    @MainActor
+    func testHeldOptionHandsItsRecordingToAnOptionSpaceToggle() async throws {
+        let option = HotkeyShortcut(keyCode: 58, modifierFlags: [], modifierKeyCodes: [58])
+        let optionSpace = HotkeyShortcut(keyCode: 49, modifierFlags: [.option])
+        let asr = ASRService()
+        defer { asr.isRunning = false }
+        var starts = 0
+        var stops = 0
+        var handedOff: [HotkeyShortcut] = []
+        let manager = self.makePrimaryReleaseTestManager(
+            asr: asr,
+            onStart: { starts += 1; asr.isRunning = true },
+            onStop: { stops += 1; asr.isRunning = false }
+        )
+        manager.updatePrimaryShortcuts([option, optionSpace])
+        manager.setShortcutActivationModes([.init(shortcut: option, mode: .hold), .init(shortcut: optionSpace, mode: .toggle)])
+        manager.setDictationShortcutHandOffCallback { handedOff.append($0) }
+
+        func press() async throws {
+            _ = try manager.handleKeyEvent(type: .flagsChanged, event: self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 58, modifiers: .maskAlternate))
+            for _ in 0..<10 {
+                await Task.yield()
+            }
+            XCTAssertNil(try manager.handleKeyEvent(type: .keyDown, event: self.primaryReleaseTestEvent(type: .keyDown, keyCode: 49, modifiers: .maskAlternate)))
+            _ = try manager.handleKeyEvent(type: .keyUp, event: self.primaryReleaseTestEvent(type: .keyUp, keyCode: 49, modifiers: .maskAlternate))
+            _ = try manager.handleKeyEvent(type: .flagsChanged, event: self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 58, modifiers: []))
+            for _ in 0..<10 {
+                await Task.yield()
+            }
+        }
+
+        // Option starts on press (hold); completing Option-Space takes the recording over as a toggle.
+        try await press()
+        XCTAssertEqual(starts, 1)
+        XCTAssertEqual(stops, 0, "Letting go of Option must not stop a recording Option-Space now owns")
+        XCTAssertTrue(asr.isRunning)
+        XCTAssertEqual(handedOff, [optionSpace], "The chord's own settings, such as auto-send, apply to the recording")
+
+        // The next Option-Space stops it once, even though Option is pressed first.
+        try await press()
+        XCTAssertEqual(starts, 1)
+        XCTAssertEqual(stops, 1)
+        XCTAssertFalse(asr.isRunning)
+
+        // Option alone still records only while held.
+        _ = try manager.handleKeyEvent(type: .flagsChanged, event: self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 58, modifiers: .maskAlternate))
+        for _ in 0..<10 {
+            await Task.yield()
+        }
+        XCTAssertEqual(starts, 2)
+        _ = try manager.handleKeyEvent(type: .flagsChanged, event: self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 58, modifiers: []))
+        for _ in 0..<20 {
+            await Task.yield()
+        }
+        XCTAssertEqual(stops, 2)
+    }
+
     @MainActor
     func testPrimaryHoldAndAutomaticStillStartOnKeyDown() async throws {
         for mode in [HotkeyActivationMode.hold, .automatic] {

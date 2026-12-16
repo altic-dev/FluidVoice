@@ -43,7 +43,6 @@ struct SettingsView: View {
     @Binding var commandModeShortcutEnabled: Bool
     @Binding var rewriteShortcutEnabled: Bool
     @Binding var pasteLastTranscriptionShortcutEnabled: Bool
-    @Binding var hotkeyMode: HotkeyActivationMode
     @Binding var enableStreamingPreview: Bool
     @Binding var copyToClipboard: Bool
 
@@ -1015,6 +1014,7 @@ struct SettingsView: View {
 
     private static let dictationStyleColumnWidth: CGFloat = 184
     private static let dictationAutoSendColumnWidth: CGFloat = 64
+    private static let pressStyleColumnWidth: CGFloat = 96
 
     private var shortcutsPage: some View {
         VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
@@ -1022,7 +1022,7 @@ struct SettingsView: View {
             self.shortcutsSection(
                 title: "Dictation",
                 hint: "Hold or tap a key to dictate",
-                footnote: "Auto-send presses your send key after your text is inserted."
+                footnote: "Press sets how each key works: hold to talk, tap to start and stop, or both. Auto-send presses your send key after your text is inserted."
             ) {
                 self.dictationShortcutRows
             }
@@ -1066,6 +1066,7 @@ struct SettingsView: View {
             HStack(spacing: 14) {
                 Text("Key").frame(width: ShortcutKeyField.width, alignment: .center)
                 Text("Cleanup").frame(width: Self.dictationStyleColumnWidth, alignment: .leading)
+                Text("Press").frame(width: Self.pressStyleColumnWidth, alignment: .leading)
                 Text("Auto-send").frame(width: Self.dictationAutoSendColumnWidth, alignment: .center)
                 Spacer(minLength: 0)
             }
@@ -1076,6 +1077,7 @@ struct SettingsView: View {
             .padding(.top, 10)
             .padding(.bottom, 2)
             .accessibilityHidden(true)
+            .settingsSearchTarget(.activationMode)
         }
         ForEach(Array(packages.enumerated()), id: \.offset) { index, package in
             if index > 0 { self.shortcutsRowDivider }
@@ -1125,6 +1127,7 @@ struct SettingsView: View {
                     )
                 }
                 self.dictationStylePicker(for: package, routing: routing)
+                self.pressStylePicker(for: package.key, title: package.key.displayString)
                 self.autoSendToggle(for: package.key)
                     .labelsHidden()
                     .frame(width: Self.dictationAutoSendColumnWidth, alignment: .center)
@@ -1154,6 +1157,7 @@ struct SettingsView: View {
             description: "Speak to edit selected text or write new text",
             shortcut: self.rewriteShortcutEnabled ? self.rewriteShortcut : nil,
             target: .edit,
+            hasPressStyle: true,
             onClear: { self.rewriteShortcutEnabled = false }
         )
         .settingsSearchTarget(.editModeShortcut)
@@ -1163,6 +1167,7 @@ struct SettingsView: View {
             description: "Execute voice commands",
             shortcut: self.commandModeShortcutEnabled ? self.commandModeShortcut : nil,
             target: .command,
+            hasPressStyle: true,
             onClear: {
                 self.commandModeShortcut = nil
                 self.commandModeShortcutEnabled = false
@@ -1209,6 +1214,7 @@ struct SettingsView: View {
         description: String,
         shortcut: HotkeyShortcut?,
         target: ShortcutRecordingTarget,
+        hasPressStyle: Bool = false,
         onClear: @escaping () -> Void
     ) -> some View {
         let isRecording = self.isRecording(target)
@@ -1224,6 +1230,9 @@ struct SettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                if hasPressStyle {
+                    self.pressStylePicker(for: shortcut, title: title)
+                }
                 ShortcutKeyField(
                     shortcut: shortcut,
                     title: title,
@@ -1240,6 +1249,28 @@ struct SettingsView: View {
         }
         .padding(.horizontal, Self.shortcutsGroupInset)
         .padding(.vertical, FluidSettingsLayout.rowVerticalPadding)
+    }
+
+    /// How this shortcut starts and stops dictation. Shortcuts that were never given a style use the
+    /// style chosen before styles were per shortcut.
+    private func pressStylePicker(for shortcut: HotkeyShortcut?, title: String) -> some View {
+        let mode = self.settings.activationMode(for: shortcut)
+        return FluidDropdownPicker("Press style for \(title)", selectedTitle: mode.shortName, selection: Binding(
+            get: { mode },
+            set: { newValue in
+                guard let shortcut else { return }
+                self.settings.setActivationMode(newValue, for: shortcut)
+                self.hotkeyManager?.setShortcutActivationModes(self.settings.shortcutActivationModes)
+            }
+        )) {
+            ForEach(HotkeyActivationMode.allCases) { option in
+                Text(option.displayName).tag(option)
+            }
+        }
+        .fluidDropdownStyle(fillsWidth: true)
+        .frame(width: Self.pressStyleColumnWidth)
+        .disabled(shortcut == nil || self.isRecordingAnyShortcut)
+        .help(mode.description)
     }
 
     /// Starts recording a shortcut for `target`, or stops if it is already recording.
@@ -1809,26 +1840,6 @@ private extension SettingsView {
 
     var whileDictatingRows: some View {
         VStack(spacing: 0) {
-            self.shortcutsSettingRow(
-                title: "Press Style",
-                description: self.hotkeyMode.description
-            ) {
-                FluidDropdownPicker("Press style", selectedTitle: self.hotkeyMode.displayName, selection: self.$hotkeyMode) {
-                    ForEach(HotkeyActivationMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
-                .fluidDropdownStyle(fillsWidth: true)
-                .frame(width: ShortcutKeyField.width)
-            }
-            .onChange(of: self.hotkeyMode) { _, newValue in
-                SettingsStore.shared.hotkeyMode = newValue
-                self.hotkeyManager?.setHotkeyMode(newValue)
-            }
-            .settingsSearchTarget(.activationMode)
-
-            self.shortcutsRowDivider
-
             self.shortcutsSettingRow(
                 title: "Hold Space to Mute",
                 description: "Hold Space to mute, release to resume. A quick tap types a space. Other Space shortcuts take priority."

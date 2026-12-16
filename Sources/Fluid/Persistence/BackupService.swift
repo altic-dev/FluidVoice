@@ -158,6 +158,8 @@ struct SettingsBackupPayload: Codable, Equatable {
     var automaticDictionaryPromptDelay: SettingsStore.AutomaticDictionaryPromptDelay? = nil
     // swiftlint:disable:next discouraged_optional_collection
     var autoSendDictationShortcuts: [HotkeyShortcut]? = nil
+    // swiftlint:disable:next discouraged_optional_collection
+    var shortcutActivationModes: [ShortcutActivationModePreferences.Entry]? = nil
 }
 
 struct AppBackupDocument: Codable, Equatable {
