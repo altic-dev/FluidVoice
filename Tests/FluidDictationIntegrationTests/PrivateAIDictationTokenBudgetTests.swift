@@ -788,6 +788,11 @@ final class PrivateAIRepetitionGuardTests: XCTestCase {
         try PrivateAIIntegrationService.rejectRepetitionLoop(input: input, output: output)
     }
 
+    func testRejectsLoopSeparatedByStandalonePunctuation() {
+        let output = String(repeating: "and then we go \u{2014} ", count: 12)
+        XCTAssertThrowsError(try PrivateAIIntegrationService.rejectRepetitionLoop(input: "x", output: output))
+    }
+
     func testAcceptsRunThatTheInputAlsoHas() throws {
         let spoken = String(repeating: "ha ", count: 12)
         try PrivateAIIntegrationService.rejectRepetitionLoop(input: spoken, output: spoken)

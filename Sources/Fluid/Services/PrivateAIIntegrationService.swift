@@ -603,7 +603,9 @@ actor PrivateAIIntegrationService {
     }
 
     private nonisolated static func loopWords(in text: String) -> [String] {
-        text.split { $0.isWhitespace }.map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters) }
+        text.split { $0.isWhitespace }
+            .map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters) }
+            .filter { !$0.isEmpty }
     }
 
     private nonisolated static func validatedDictationBudget(
