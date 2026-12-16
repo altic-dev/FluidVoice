@@ -799,6 +799,16 @@ final class PrivateAIRepetitionGuardTests: XCTestCase {
         XCTAssertThrowsError(try PrivateAIIntegrationService.rejectRepetitionLoop(input: "x", output: output))
     }
 
+    func testRejectsLoopWithoutSpacesBetweenRepeats() {
+        let output = String(repeating: "TL;DR,", count: 167)
+        XCTAssertThrowsError(try PrivateAIIntegrationService.rejectRepetitionLoop(input: "a normal dictation", output: output))
+    }
+
+    func testAcceptsOutputThatKeepsAnOverlappingRunFromTheInput() throws {
+        let spoken = "one two " + String(repeating: "one two one ", count: 10)
+        try PrivateAIIntegrationService.rejectRepetitionLoop(input: spoken, output: spoken)
+    }
+
     func testAcceptsRunThatTheInputAlsoHas() throws {
         let spoken = String(repeating: "ha ", count: 12)
         try PrivateAIIntegrationService.rejectRepetitionLoop(input: spoken, output: spoken)

@@ -552,67 +552,45 @@ actor PrivateAIIntegrationService {
     }
 
     static let repetitionLoopMinimumRuns = 10
+    static let repetitionLoopMinimumCharacters = 30
+    static let repetitionLoopMaximumUnit = 40
 
     /// The model can loop on one phrase until it hits the output cap, and the rest of the dictation is lost.
-    /// Throwing makes the caller type the raw transcript. A run that the input also has is legitimate speech.
+    /// Throwing makes the caller type the raw transcript. A loop that the input also has is legitimate speech.
     nonisolated static func rejectRepetitionLoop(input: String, output: String) throws {
-        let limit = Self.repetitionLoopMinimumRuns
-        for loop in Self.repeatedPhrases(in: output, minimumRuns: limit)
-            where Self.longestRun(of: loop.phrase, in: input) < limit
-        {
+        let spoken = Self.repeatedUnits(in: input, minimumCharacters: 0)
+        let loops = Self.repeatedUnits(in: output, minimumCharacters: Self.repetitionLoopMinimumCharacters)
+        for unit in loops.keys where (spoken[unit] ?? 0) < Self.repetitionLoopMinimumRuns {
             throw AIProcessingError.degenerateAIOutput
         }
     }
 
-    /// Every phrase of 1 to 4 words that repeats back to back at least `minimumRuns` times, with its run count.
-    nonisolated static func repeatedPhrases(in text: String, minimumRuns: Int) -> [(phrase: [String], runs: Int)] {
-        let words = Self.loopWords(in: text)
-        var loops: [(phrase: [String], runs: Int)] = []
-        for size in 1...4 where words.count > size {
+    /// Each unit of up to 40 letters and digits that repeats back to back at least 10 times, keyed by its
+    /// smallest rotation, with its longest run. Spaces and punctuation are ignored, so they cannot hide a loop.
+    nonisolated static func repeatedUnits(in text: String, minimumCharacters: Int) -> [String: Int] {
+        let characters = Array(text.lowercased().filter { $0.isLetter || $0.isNumber })
+        var units: [String: Int] = [:]
+        for size in 1...Self.repetitionLoopMaximumUnit where characters.count >= 2 * size {
             var streak = 0
-            for index in size...words.count {
-                if index < words.count, words[index] == words[index - size] {
+            for index in size...characters.count {
+                if index < characters.count, characters[index] == characters[index - size] {
                     streak += 1
                     continue
                 }
-                let runs = streak / size + 1
-                if runs >= minimumRuns {
-                    loops.append((Array(words[(index - size)..<index]), runs))
+                let length = streak + size
+                let runs = length / size
+                if runs >= Self.repetitionLoopMinimumRuns, length >= minimumCharacters {
+                    let unit = Self.smallestRotation(of: Array(characters[(index - size)..<index]))
+                    units[unit] = max(units[unit] ?? 0, runs)
                 }
                 streak = 0
             }
         }
-        return loops
+        return units
     }
 
-    /// The most times `phrase`, in any rotation, repeats back to back in `text`.
-    nonisolated static func longestRun(of phrase: [String], in text: String) -> Int {
-        let words = Self.loopWords(in: text)
-        let size = phrase.count
-        guard size > 0, words.count >= size else { return 0 }
-        var longest = 0
-        for shift in 0..<size {
-            let rotation = Array(phrase[shift...] + phrase[..<shift])
-            var runs = 0
-            var index = 0
-            while index + size <= words.count {
-                if Array(words[index..<index + size]) == rotation {
-                    runs += 1
-                    longest = max(longest, runs)
-                    index += size
-                } else {
-                    runs = 0
-                    index += 1
-                }
-            }
-        }
-        return longest
-    }
-
-    private nonisolated static func loopWords(in text: String) -> [String] {
-        text.split { $0.isWhitespace }
-            .map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters) }
-            .filter { !$0.isEmpty }
+    private nonisolated static func smallestRotation(of unit: [Character]) -> String {
+        (0..<unit.count).map { String(unit[$0...] + unit[..<$0]) }.min() ?? ""
     }
 
     private nonisolated static func validatedDictationBudget(
