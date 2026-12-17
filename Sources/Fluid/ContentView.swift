@@ -3475,6 +3475,27 @@ struct ContentView: View {
             sendsExistingDraft = false
             finalText = ASRService.applyGAAVFormatting(punctuationFormattedText)
         }
+        if !self.settings.dictationPipelines.isEmpty,
+           !finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            let pipelineContext = DictationPipelineContext(
+                rawText: transcribedText,
+                appBundleID: appInfo.bundleId,
+                appName: appInfo.name,
+                windowTitle: appInfo.windowTitle,
+                websiteHost: DictationAppSession.shared.website(for: appInfo.bundleId)
+            )
+            let pipelineResult = await DictationPipelineEngine.run(
+                text: finalText,
+                context: pipelineContext,
+                pipelines: self.settings.dictationPipelines
+            )
+            finalText = pipelineResult.text
+            for warning in pipelineResult.warnings {
+                DebugLogger.shared.warning(warning, source: "DictationPipeline")
+            }
+        }
+
         if outputRoute.publishesEditorResult, self.cancelledOutputLifecycleID != expectedOverlayLifecycleID { self.asr.finalText = finalText }
         if route == .onboardingSandbox,
            self.cancelledOutputLifecycleID != expectedOverlayLifecycleID,

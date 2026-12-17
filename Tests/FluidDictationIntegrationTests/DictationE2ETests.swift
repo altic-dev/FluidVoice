@@ -4848,3 +4848,96 @@ extension DictationE2ETests {
     }
 }
 #endif
+
+final class DictationPipelineTests: XCTestCase {
+    func testOrderedGlobalAppAndWebsitePipelinesWithWordRegexAndScriptSteps() async throws {
+        let globalPipeline = DictationPipeline(
+            name: "Global Terms",
+            enabled: true,
+            targetKind: .global,
+            targetIdentifier: "",
+            steps: [
+                DictationPipelineStep(
+                    name: "Normalize FluidVoice",
+                    kind: .wordReplacement(find: "fluid voice", replace: "FluidVoice", caseSensitive: false, wholeWord: true)
+                ),
+            ]
+        )
+        let browserPipeline = DictationPipeline(
+            name: "Dia Browser",
+            enabled: true,
+            targetKind: .app,
+            targetIdentifier: "company.thebrowser.dia",
+            steps: [
+                DictationPipelineStep(
+                    name: "Ticket link regex",
+                    kind: .regexReplacement(pattern: #"\bLIN-(\d+)\b"#, replace: "[LIN-$1]", caseSensitive: true)
+                ),
+            ]
+        )
+        let slackWebsitePipeline = DictationPipeline(
+            name: "Slack Website Script",
+            enabled: true,
+            targetKind: .website,
+            targetIdentifier: "slack.com",
+            steps: [
+                DictationPipelineStep(
+                    name: "Uppercase via python3 JSON hook",
+                    kind: .scriptHook(
+                        command: "/usr/bin/python3",
+                        arguments: [
+                            "-c",
+                            "import sys, json; d = json.load(sys.stdin); print(json.dumps({'text': d['text'] + ' (' + d['websiteHost'] + ')'}))",
+                        ],
+                        timeoutSeconds: 5
+                    )
+                ),
+            ]
+        )
+
+        let context = DictationPipelineContext(
+            rawText: "fluid voice fixed LIN-42",
+            appBundleID: "company.thebrowser.dia",
+            appName: "Dia",
+            windowTitle: "Slack",
+            websiteHost: "app.slack.com"
+        )
+        let result = await DictationPipelineEngine.run(
+            text: "fluid voice fixed LIN-42",
+            context: context,
+            pipelines: [slackWebsitePipeline, browserPipeline, globalPipeline]
+        )
+        XCTAssertTrue(result.warnings.isEmpty, "Unexpected warnings: \(result.warnings)")
+        XCTAssertEqual(result.text, "FluidVoice fixed [LIN-42] (app.slack.com)")
+        XCTAssertEqual(result.appliedStepCount, 3)
+    }
+
+    func testScriptHookFailSafePreservesOriginalTextOnErrorOrTimeout() async {
+        let failingPipeline = DictationPipeline(
+            name: "Failing Hook",
+            enabled: true,
+            targetKind: .global,
+            targetIdentifier: "",
+            steps: [
+                DictationPipelineStep(
+                    name: "Non-zero exit",
+                    kind: .scriptHook(command: "/bin/sh", arguments: ["-c", "exit 2"], timeoutSeconds: 2)
+                ),
+            ]
+        )
+        let context = DictationPipelineContext(
+            rawText: "keep this text",
+            appBundleID: "com.apple.Notes",
+            appName: "Notes",
+            windowTitle: "",
+            websiteHost: nil
+        )
+        let result = await DictationPipelineEngine.run(
+            text: "keep this text",
+            context: context,
+            pipelines: [failingPipeline]
+        )
+        XCTAssertEqual(result.text, "keep this text")
+        XCTAssertEqual(result.warnings.count, 1)
+    }
+}
