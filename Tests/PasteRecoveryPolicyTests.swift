@@ -111,6 +111,32 @@ enum PasteRecoveryPolicyTests {
         guard case .unknown = await self.verify(container, [container]).0 else {
             fatalError("A container is not evidence of an unchanged editor")
         }
+        // xterm.js terminals (Orca, VS Code, Cursor, Hyper) focus a hidden helper
+        // textarea that forwards the paste to the PTY and stays empty, so an
+        // unchanged read-back there is not evidence of a failed paste (#1370).
+        let terminalProxy = PasteVerifier.Snapshot(
+            element: self.element,
+            pid: getpid(),
+            role: "AXTextField",
+            value: "",
+            characterCount: 0,
+            caret: CFRange(location: 0, length: 0),
+            isTerminalInputProxy: true
+        )
+        let terminalResult = await PasteVerifier.verify(
+            before: terminalProxy,
+            pastedText: "hello",
+            capture: { fatalError("A terminal input proxy must not be read back") },
+            wait: { _ in true }
+        )
+        precondition(terminalResult == .unknown(reason: "terminal_input_proxy"), "xterm helper textarea must never report notLanded")
+        precondition(PasteVerifier.isTerminalInputProxy(domClassList: ["xterm-helper-textarea"]))
+        precondition(PasteVerifier.isTerminalInputProxy(domClassList: ["foo", "xterm-helper-textarea"]))
+        precondition(!PasteVerifier.isTerminalInputProxy(domClassList: ["composer"]))
+        precondition(!PasteVerifier.isTerminalInputProxy(domClassList: nil))
+        precondition(!PasteVerifier.isTerminalInputProxy(domClassList: NSNumber(value: 1)), "Unsupported-attribute placeholders are not class lists")
+        print("PASS: xterm.js terminal input proxies stay unverified instead of reporting a false miss")
+
         let recovered = await self.verify(before, [nil, before, inserted])
         precondition(recovered.0 == .confirmed(method: "value"), "A transient unreadable sample must not abandon later insertion evidence")
 

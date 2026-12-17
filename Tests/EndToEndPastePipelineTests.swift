@@ -679,6 +679,72 @@ enum EndToEndPastePipelineTests {
             PasteVerifier.decodeBatchedMetadata(from: ["AXTextArea", "sub", NSNumber(value: 5)], includesRole: true) == nil,
             "Mismatched 4-element batch array must return nil to trigger fallback"
         )
+
+        // 6. The DOM class list rides in the last slot of the real batch read.
+        //    It must set the terminal proxy flag without shifting the other slots.
+        let terminalClassList = ["xterm-helper-textarea"]
+        let fourWithClass = PasteVerifier.decodeBatchedMetadataWithDOMClassList(
+            from: ["AXStandardTextField", NSNumber(value: 42), validRangeValue, terminalClassList],
+            includesRole: false
+        )
+        self.expect(fourWithClass?.isTerminalInputProxy == true, "Class-list slot (no role) must flag the xterm helper textarea")
+        self.expect(fourWithClass?.role == nil, "Class-list batch (no role) must leave role nil")
+        self.expect(fourWithClass?.subrole == "AXStandardTextField", "Class-list batch (no role) must keep subrole")
+        self.expect(fourWithClass?.characterCount == 42, "Class-list batch (no role) must keep character count")
+        self.expect(
+            fourWithClass?.caret?.location == 12 && fourWithClass?.caret?.length == 4,
+            "Class-list batch (no role) must keep caret"
+        )
+
+        let fiveWithClass = PasteVerifier.decodeBatchedMetadataWithDOMClassList(
+            from: ["AXTextField", "AXStandardTextField", NSNumber(value: 0), validRangeValue, terminalClassList],
+            includesRole: true
+        )
+        self.expect(fiveWithClass?.isTerminalInputProxy == true, "Class-list slot (with role) must flag the xterm helper textarea")
+        self.expect(fiveWithClass?.role == "AXTextField", "Class-list batch (with role) must keep role")
+        self.expect(fiveWithClass?.subrole == "AXStandardTextField", "Class-list batch (with role) must keep subrole")
+        self.expect(fiveWithClass?.characterCount == 0, "Class-list batch (with role) must keep character count")
+        self.expect(
+            fiveWithClass?.caret?.location == 12 && fiveWithClass?.caret?.length == 4,
+            "Class-list batch (with role) must keep caret"
+        )
+
+        let otherClassList = ["monaco-editor", "inputarea"]
+        let fiveOtherClass = PasteVerifier.decodeBatchedMetadataWithDOMClassList(
+            from: ["AXTextArea", "AXStandardTextField", NSNumber(value: 7), validRangeValue, otherClassList],
+            includesRole: true
+        )
+        self.expect(fiveOtherClass?.isTerminalInputProxy == false, "Other DOM classes must not flag a terminal proxy")
+        self.expect(fiveOtherClass?.characterCount == 7, "Other-class batch must keep character count")
+
+        let fourUnsupportedClass = PasteVerifier.decodeBatchedMetadataWithDOMClassList(
+            from: ["AXStandardTextField", NSNumber(value: 9), validRangeValue, errorSentinel],
+            includesRole: false
+        )
+        self.expect(fourUnsupportedClass != nil, "Unsupported class-list slot (no role) must still decode")
+        self.expect(fourUnsupportedClass?.isTerminalInputProxy == false, "Unsupported class-list slot (no role) must not flag a proxy")
+        self.expect(fourUnsupportedClass?.characterCount == 9, "Unsupported class-list slot (no role) must keep character count")
+        self.expect(fourUnsupportedClass?.caret?.location == 12, "Unsupported class-list slot (no role) must keep caret")
+
+        let fiveUnsupportedClass = PasteVerifier.decodeBatchedMetadataWithDOMClassList(
+            from: ["AXTextArea", "AXStandardTextField", NSNumber(value: 3), validRangeValue, errorSentinel],
+            includesRole: true
+        )
+        self.expect(fiveUnsupportedClass?.isTerminalInputProxy == false, "Unsupported class-list slot (with role) must not flag a proxy")
+        self.expect(fiveUnsupportedClass?.role == "AXTextArea", "Unsupported class-list slot (with role) must keep role")
+        self.expect(fiveUnsupportedClass?.characterCount == 3, "Unsupported class-list slot (with role) must keep character count")
+
+        self.expect(
+            PasteVerifier.decodeBatchedMetadataWithDOMClassList(
+                from: ["AXStandardTextField", NSNumber(value: 9), validRangeValue],
+                includesRole: false
+            ) == nil,
+            "Batch missing the class-list slot must return nil to trigger fallback"
+        )
+        self.expect(
+            PasteVerifier.decodeBatchedMetadataWithDOMClassList(from: [], includesRole: true) == nil,
+            "Empty batch must return nil to trigger fallback"
+        )
         print("PASS: batched AX metadata decoding, axError sentinel hardening, and fallback guards")
     }
 
