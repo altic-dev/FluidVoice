@@ -154,6 +154,7 @@
 		C093F64545C6FDD2D79BF559 /* ParakeetArchiveInstallerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F06B51CF3F45AF989D0CA7F /* ParakeetArchiveInstallerTests.swift */; };
 		640AB09C7781553DF72D1156 /* CompactSpeechModelArchiveTransportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01DEEE85A263FAED9ED5DEF8 /* CompactSpeechModelArchiveTransportTests.swift */; };
 		F5E000000000000000000014 /* fluidvoice in Embed Helpers */ = {isa = PBXBuildFile; fileRef = F5E000000000000000000005 /* fluidvoice */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		F5E000000000000000000030 /* FluidAudio in Frameworks */ = {isa = PBXBuildFile; productRef = 7C078DA42E3B386A00FB7CAC /* FluidAudio */; };
 		C0DE123A0000000000000002 /* DictationContextCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE123A0000000000000001 /* DictationContextCaptureTests.swift */; };
 		E01100000000000000000002 /* EditModeRouteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E01100000000000000000001 /* EditModeRouteTests.swift */; };
 		4F1300000000000000000001 /* Hummingbird in Frameworks */ = {isa = PBXBuildFile; productRef = 4F1300000000000000000004 /* Hummingbird */; };
@@ -375,6 +376,7 @@
 				Services/FluidServe/FluidServeCommand.swift,
 				Services/FluidServe/FluidServeMeetings.swift,
 				Services/FluidServe/FluidServeSkill.swift,
+				Services/FluidServe/FluidServeTranscribe.swift,
 			);
 			target = F5E000000000000000000001 /* fluidvoice */;
 		};
@@ -452,6 +454,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F5E000000000000000000030 /* FluidAudio in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -795,6 +798,9 @@
 				F5E000000000000000000010 /* Sources/FluidVoiceCLI */,
 			);
 			name = fluidvoice;
+			packageProductDependencies = (
+				7C078DA42E3B386A00FB7CAC /* FluidAudio */,
+			);
 			productName = fluidvoice;
 			productReference = F5E000000000000000000005 /* fluidvoice */;
 			productType = "com.apple.product-type.tool";
