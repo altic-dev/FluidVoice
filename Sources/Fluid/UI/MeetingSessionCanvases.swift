@@ -582,12 +582,18 @@ struct MeetingResultCanvas: View {
 
                 switch self.documentSection {
                 case .summary:
+                    if let chapters = self.session.chapters, !chapters.isEmpty {
+                        MeetingChaptersOverviewCard(chapters: chapters)
+                    }
                     MeetingSummaryView(session: self.session, isQuiescent: self.isQuiescent)
                         .id(self.session.id)
                 case .notes:
                     MeetingNotesPane(notes: self.notes, minHeight: 320)
                         .accessibilityIdentifier("meeting-result-notes")
                 case .transcript, .captions:
+                    if let chapters = self.session.chapters, !chapters.isEmpty {
+                        MeetingChaptersOverviewCard(chapters: chapters)
+                    }
                     if let warning = self.session.microphoneEchoWarning {
                         MeetingAudioTranscriptNotice(
                             text: "Some audio may have an echo.",
@@ -1580,5 +1586,72 @@ private struct MeetingRetranscriptionLanguageSheet: View {
         .frame(width: 460)
         .background(self.theme.look.sheet)
         .interactiveDismissDisabled(self.isBusy)
+    }
+}
+
+/// Renders topic chapters with [mm:ss–mm:ss] spans and summaries inside a meeting view.
+struct MeetingChaptersOverviewCard: View {
+    let chapters: [MeetingChapter]
+
+    @Environment(\.theme) private var theme
+    @State private var isExpanded = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+            Button {
+                self.isExpanded.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: self.isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.fluidSystem(size: 10, weight: .semibold))
+                        .foregroundStyle(self.theme.palette.secondaryText)
+                    Text("Chapters (\(self.chapters.count))")
+                        .font(self.theme.typography.captionStrong)
+                        .foregroundStyle(self.theme.palette.primaryText)
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if self.isExpanded {
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                    ForEach(self.chapters.sorted { $0.startSeconds < $1.startSeconds }) { chapter in
+                        HStack(alignment: .top, spacing: 10) {
+                            Text("\(FluidServeMeetings.timestampText(chapter.startSeconds))–\(FluidServeMeetings.timestampText(chapter.endSeconds))")
+                                .font(.system(.caption2, design: .monospaced))
+                                .foregroundStyle(self.theme.palette.secondaryText)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .fill(self.theme.palette.primaryText.opacity(0.06))
+                                )
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(chapter.title)
+                                    .font(self.theme.typography.bodyStrong)
+                                    .foregroundStyle(self.theme.palette.primaryText)
+                                if !chapter.summary.isEmpty {
+                                    Text(chapter.summary)
+                                        .font(self.theme.typography.caption)
+                                        .foregroundStyle(self.theme.palette.secondaryText)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(self.theme.palette.elevatedCardBackground.opacity(0.65))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(self.theme.palette.separator.opacity(0.4), lineWidth: 1)
+        )
     }
 }
