@@ -998,7 +998,19 @@ final class AXBrowserTabReader: BrowserTabReading {
         _ = AXUIElementSetMessagingTimeout(appElement, Self.messagingTimeoutSeconds)
 
         var windowValue: CFTypeRef?
-        let windowStatus = AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &windowValue)
+        var windowStatus = AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &windowValue)
+        if windowStatus != .success, windowStatus != .cannotComplete {
+            windowStatus = AXUIElementCopyAttributeValue(appElement, kAXMainWindowAttribute as CFString, &windowValue)
+        }
+        if windowStatus != .success, windowStatus != .cannotComplete {
+            var windowsValue: CFTypeRef?
+            let listStatus = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsValue)
+            if listStatus == .cannotComplete { return .timedOut }
+            if listStatus == .success, let windows = windowsValue as? [AXUIElement], let first = windows.first {
+                windowValue = first
+                windowStatus = .success
+            }
+        }
         guard windowStatus != .cannotComplete else { return .timedOut }
         guard windowStatus == .success, let window = windowValue else { return .notFound("focused-window status=\(windowStatus.rawValue)") }
         // swiftlint:disable:next force_cast
@@ -1085,7 +1097,10 @@ final class LiveDetectionActivityGate: DetectionActivityGate {
         guard self.isIdle else { return .busy }
         guard CGPreflightScreenCaptureAccess() else { return .needsSetup(.screenRecording) }
         guard AVCaptureDeviceAuthorization.isMicrophoneAuthorized() else { return .needsSetup(.microphone) }
-        guard AppServices.shared.audioObserver.hasAvailableInputDevice else { return .needsSetup(.noInputDevice) }
+        let hasInputDevice = AppServices.shared.audioObserver.hasAvailableInputDevice
+            || AudioDevice.getDefaultInputDevice() != nil
+            || !AudioDevice.listInputDevices().isEmpty
+        guard hasInputDevice else { return .needsSetup(.noInputDevice) }
         guard MeetingStorageReadiness.hasSufficientFreeSpace() else { return .needsSetup(.storage) }
         return .ready
     }

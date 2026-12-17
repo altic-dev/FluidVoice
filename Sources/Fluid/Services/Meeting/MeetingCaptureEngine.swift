@@ -2690,7 +2690,17 @@ nonisolated enum MeetingCaptureSourceCatalog {
     }
 
     static func availableApplications() async throws -> [MeetingApplicationIdentity] {
-        let content = try await SCShareableContent.current
+        let content: SCShareableContent
+        do {
+            content = try await SCShareableContent.current
+        } catch {
+            if Self.isScreenCapturePermissionError(error) {
+                throw MeetingCaptureError.screenCapturePermissionDenied(
+                    "Enable Screen & System Audio Recording for FluidVoice in System Settings."
+                )
+            }
+            throw error
+        }
         let ownBundleIdentifier = Bundle.main.bundleIdentifier
         return content.applications
             .filter { $0.bundleIdentifier != ownBundleIdentifier }
@@ -2748,6 +2758,15 @@ nonisolated enum MeetingCaptureSourceCatalog {
               let microphone = microphones.first(where: { $0.coreAudioUID == defaultUID })
         else { throw MeetingCaptureError.microphoneUnavailable }
         return microphone
+    }
+
+    static func isScreenCapturePermissionError(_ error: Error) -> Bool {
+        if case MeetingCaptureError.screenCapturePermissionDenied = error { return true }
+        let nsError = error as NSError
+        if nsError.domain == SCStreamErrorDomain, nsError.code == SCStreamError.userDeclined.rawValue {
+            return true
+        }
+        return nsError.domain == "com.apple.ScreenCaptureKit.SCStreamErrorDomain" && nsError.code == -3801
     }
 }
 

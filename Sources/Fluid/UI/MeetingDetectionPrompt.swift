@@ -55,8 +55,35 @@ final class MeetingDetectionPromptController: ObservableObject {
         case openSetup
     }
 
+    enum PermissionSettingsDestination: Equatable {
+        case screenRecording
+        case microphone
+
+        var systemSettingsURL: URL? {
+            switch self {
+            case .screenRecording:
+                return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+            case .microphone:
+                return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+            }
+        }
+    }
+
     static func primaryAction(for cta: MeetingAutoDetector.PromptCTA) -> PrimaryAction {
         cta == .setup ? .openSetup : .startRecording
+    }
+
+    static func permissionDestination(for error: Error) -> PermissionSettingsDestination? {
+        if case MeetingCaptureError.screenCapturePermissionDenied = error {
+            return .screenRecording
+        }
+        if case MeetingCaptureError.microphonePermissionDenied = error {
+            return .microphone
+        }
+        if MeetingCaptureSourceCatalog.isScreenCapturePermissionError(error) {
+            return .screenRecording
+        }
+        return nil
     }
 
     enum CheapSuppressionDecision: Equatable {
@@ -69,6 +96,7 @@ final class MeetingDetectionPromptController: ObservableObject {
     @Published private(set) var appIcon: NSImage?
     @Published private(set) var appDisplayName: String = ""
     @Published private(set) var startErrorMessage: String?
+    @Published private(set) var startErrorPermissionDestination: PermissionSettingsDestination?
     @Published private(set) var isStarting = false
 
     var onStart: ((UUID) async throws -> Void)?
@@ -110,6 +138,7 @@ final class MeetingDetectionPromptController: ObservableObject {
         }
         self.timeoutReplacedEpisodes(incoming: request.episodeID)
         self.startErrorMessage = nil
+        self.startErrorPermissionDestination = nil
         self.isStarting = false
 
         switch self.cheapSuppressionDecision(for: request) {
@@ -121,6 +150,8 @@ final class MeetingDetectionPromptController: ObservableObject {
     }
 
     func invalidateEpisode(_ episodeID: UUID) {
+        // Never cancel an accepted start that is already in flight awaiting capture setup.
+        guard !self.isStarting else { return }
         guard Self.shouldSilentlyInvalidatePrompt(
             episodeID: episodeID,
             visibleEpisodeID: self.request?.episodeID,
@@ -137,6 +168,15 @@ final class MeetingDetectionPromptController: ObservableObject {
 
     func startTapped() {
         guard let request, !self.isStarting else { return }
+        if let destination = self.startErrorPermissionDestination {
+            let episodeID = request.episodeID
+            if let url = destination.systemSettingsURL {
+                NSWorkspace.shared.open(url)
+            }
+            self.hide()
+            self.onSetup?(episodeID)
+            return
+        }
         guard Self.primaryAction(for: request.cta) == .startRecording else {
             let episodeID = request.episodeID
             self.hide()
@@ -145,6 +185,7 @@ final class MeetingDetectionPromptController: ObservableObject {
         }
         self.isStarting = true
         self.startErrorMessage = nil
+        self.startErrorPermissionDestination = nil
         self.pauseAutoDismiss()
         let episodeID = request.episodeID
         self.startTask?.cancel()
@@ -162,6 +203,7 @@ final class MeetingDetectionPromptController: ObservableObject {
                 guard !Task.isCancelled, self.request?.episodeID == episodeID else { return }
                 DebugLogger.shared.log("prompt-start-failed error=\(error)", source: "MeetingAutoDetector")
                 self.startErrorMessage = Self.startErrorMessage(from: error, appDisplayName: self.appDisplayName)
+                self.startErrorPermissionDestination = Self.permissionDestination(for: error)
                 self.isStarting = false
                 if !self.isPointerInsidePanel() {
                     self.resumeAutoDismiss()
@@ -222,6 +264,7 @@ final class MeetingDetectionPromptController: ObservableObject {
         self.startTask = nil
         self.isStarting = false
         self.startErrorMessage = nil
+        self.startErrorPermissionDestination = nil
         self.cancelSuppressionRetry()
         self.pendingSuppressedRequest = nil
         self.hasLoggedCurrentSuppression = false
@@ -486,6 +529,9 @@ final class MeetingDetectionPromptController: ObservableObject {
         if case MeetingCaptureError.applicationUnavailable = error {
             return "\(appDisplayName) is no longer available to record."
         }
+        if MeetingCaptureSourceCatalog.isScreenCapturePermissionError(error) {
+            return "Screen Recording permission is required to record this meeting."
+        }
         return (error as? LocalizedError)?.errorDescription ?? "Can't start recording right now."
     }
 
@@ -524,6 +570,9 @@ final class MeetingDetectionPromptController: ObservableObject {
             }
         )
         let panel = MeetingFloatingPanelFactory.make(size: Self.panelSize, resizable: false, content: content)
+        // Fixed-position banner: keep window dragging off so clicks on Record are never swallowed
+        // as background drag gestures while another app holds focus.
+        panel.isMovableByWindowBackground = false
         panel.acceptsMouseMovedEvents = true
         self.placeAtDefaultPosition(panel)
         self.panel = panel
@@ -616,6 +665,7 @@ private struct MeetingDetectionPromptContent: View {
             title: self.invite?.title ?? "Record this meeting?",
             appName: self.invite.map { "\($0.start.formatted(date: .omitted, time: .shortened)) · \(self.controller.appDisplayName)" } ?? self.controller.appDisplayName,
             cta: self.controller.request?.cta ?? .record,
+            primaryTitleOverride: self.controller.startErrorPermissionDestination != nil ? "Open Settings" : nil,
             isStarting: self.controller.isStarting,
             error: self.controller.startErrorMessage,
             onDismiss: self.controller.dismissTapped,
@@ -653,6 +703,7 @@ private struct MeetingDetectionPromptFace<Progress: View>: View {
     let title: String
     let appName: String
     let cta: MeetingAutoDetector.PromptCTA
+    var primaryTitleOverride: String? = nil
     let isStarting: Bool
     let error: String?
     let onDismiss: () -> Void
@@ -695,7 +746,7 @@ private struct MeetingDetectionPromptFace<Progress: View>: View {
             .font(self.theme.typography.caption)
             .lineLimit(1)
             Spacer(minLength: 0)
-            FluidSplitAction(title: self.cta == .setup ? "Set up" : "Record") {
+            FluidSplitAction(title: self.primaryTitleOverride ?? (self.cta == .setup ? "Set up" : "Record")) {
                 self.onStart()
             } options: {
                 Button("Don’t show again") { self.onOptOut() }
