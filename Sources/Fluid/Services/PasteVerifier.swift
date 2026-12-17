@@ -197,6 +197,21 @@ enum PasteVerifier {
         (raw as? [String])?.contains(self.terminalInputProxyClass) == true
     }
 
+    /// Decodes a batch read whose last slot is `AXDOMClassList`, after the
+    /// role/subrole/count/caret slots that `decodeBatchedMetadata` expects.
+    /// Apps without a DOM class list return an error placeholder in that slot,
+    /// which decodes as not-a-terminal-proxy.
+    nonisolated static func decodeBatchedMetadataWithDOMClassList(
+        from rawValues: [Any],
+        includesRole: Bool
+    ) -> BatchedTextMetadata? {
+        guard let domClassList = rawValues.last,
+              var decoded = self.decodeBatchedMetadata(from: Array(rawValues.dropLast()), includesRole: includesRole)
+        else { return nil }
+        decoded.isTerminalInputProxy = self.isTerminalInputProxy(domClassList: domClassList)
+        return decoded
+    }
+
     private nonisolated static func readBatchedMetadata(
         _ element: AXUIElement,
         includesRole: Bool,
@@ -224,14 +239,12 @@ enum PasteVerifier {
             AXCopyMultipleAttributeOptions(rawValue: 0),
             &valuesRef
         )
-        // The class list rides in the same IPC round trip; apps without it
-        // return an error placeholder in that slot, which is not a [String].
+        // The class list rides in the same IPC round trip.
         if status == .success,
            let rawValues = valuesRef as? [Any],
            rawValues.count == attributes.count,
-           var decoded = self.decodeBatchedMetadata(from: Array(rawValues.dropLast()), includesRole: includesRole)
+           let decoded = self.decodeBatchedMetadataWithDOMClassList(from: rawValues, includesRole: includesRole)
         {
-            decoded.isTerminalInputProxy = self.isTerminalInputProxy(domClassList: rawValues.last)
             return decoded
         }
         var classList: CFTypeRef?
