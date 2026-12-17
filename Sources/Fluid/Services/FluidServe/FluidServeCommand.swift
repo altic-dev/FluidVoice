@@ -13,11 +13,13 @@ nonisolated enum FluidServeCommand {
     }
 
     static let usage = """
-    fluidvoice reads FluidVoice meetings. It is read-only.
+    fluidvoice reads FluidVoice meetings and serves MCP over stdio.
 
+      fluidvoice mcp [--root PATH]
       fluidvoice meet list [--since 7d|24h|YYYY-MM-DD] [--limit N] [--json]
       fluidvoice meet show <id|latest> [--from MM:SS] [--to MM:SS] [--json]
       fluidvoice meet summary <id|latest> [--style NAME]
+      fluidvoice meet chapters <id|latest> [--json]
       fluidvoice meet search [--since 7d|24h|YYYY-MM-DD] [--limit N] [--] text
       fluidvoice status [--json]
       fluidvoice skill          (prints the skill file for a coding agent)
@@ -219,6 +221,32 @@ nonisolated enum FluidServeCommand {
                 return facts.joined(separator: "\n") + "\n\n" + summary.text
             }.joined(separator: "\n\n==========\n\n")
             return Result(output: FluidServeMeetings.header(for: entry, timeZone: timeZone) + "\n----------\n" + body, exitCode: 0)
+
+        case "chapters":
+            let options = try self.parse(rest, valued: [], flags: ["--json"])
+            let entry = try FluidServeMeetings.resolve(
+                options.positional.first ?? "latest",
+                in: FluidServeMeetings.entries(root: root, fileManager: fileManager)
+            )
+            let chapters = (entry.meeting.chapters ?? []).sorted { $0.startSeconds < $1.startSeconds }
+            if options.flags.contains("--json") {
+                let payload: [[String: Any]] = chapters.map { chapter in
+                    [
+                        "id": chapter.id.uuidString,
+                        "title": chapter.title,
+                        "summary": chapter.summary,
+                        "startSeconds": chapter.startSeconds,
+                        "endSeconds": chapter.endSeconds,
+                    ]
+                }
+                return try Result(output: self.json(payload), exitCode: 0)
+            }
+            let rendered = FluidServeMeetings.chaptersText(for: entry.meeting)
+            return Result(
+                output: FluidServeMeetings.header(for: entry, timeZone: timeZone) + "\n----------\n"
+                    + (rendered.isEmpty ? "No chapters stored for this meeting." : rendered),
+                exitCode: 0
+            )
 
         case "search":
             let options = try self.parse(rest, valued: ["--since", "--limit"], flags: [])

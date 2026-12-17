@@ -36,6 +36,14 @@ nonisolated enum FluidServeMeetings {
         var attributionState: String?
     }
 
+    struct Chapter: Codable, Equatable {
+        var id: UUID
+        var title: String
+        var summary: String
+        var startSeconds: TimeInterval
+        var endSeconds: TimeInterval
+    }
+
     struct Meeting: Decodable, Equatable {
         var id: UUID
         var title: String
@@ -46,6 +54,8 @@ nonisolated enum FluidServeMeetings {
         var speakers: [Speaker]
         var transcriptSegments: [Segment]
         var notes: String?
+        // swiftlint:disable:next discouraged_optional_collection
+        var chapters: [Chapter]?
 
         /// Turns the reader prints: echoes of the other side dropped, oldest first.
         var turns: [Segment] {
@@ -186,9 +196,14 @@ nonisolated enum FluidServeMeetings {
 
     // MARK: - Reading
 
-    /// Finished meetings that have a transcript, newest first. Reads one small file per meeting and
-    /// skips any it cannot decode instead of failing the whole listing.
-    static func entries(root: URL, since: Date? = nil, fileManager: FileManager = .default) -> [Entry] {
+    /// Finished meetings that have a transcript (or optionally in-progress meetings too), newest first.
+    static func entries(
+        root: URL,
+        since: Date? = nil,
+        until: Date? = nil,
+        includeInProgress: Bool = false,
+        fileManager: FileManager = .default
+    ) -> [Entry] {
         let directories = (try? fileManager.contentsOfDirectory(
             at: root,
             includingPropertiesForKeys: nil,
@@ -200,10 +215,13 @@ nonisolated enum FluidServeMeetings {
         for directory in directories {
             let manifest = directory.appendingPathComponent("session.json", isDirectory: false)
             guard let data = try? Data(contentsOf: manifest, options: .mappedIfSafe),
-                  let meeting = try? decoder.decode(Meeting.self, from: data),
-                  meeting.isFinished, !meeting.turns.isEmpty
+                  let meeting = try? decoder.decode(Meeting.self, from: data)
             else { continue }
+            if !includeInProgress {
+                guard meeting.isFinished, !meeting.turns.isEmpty else { continue }
+            }
             if let since, meeting.startedAt < since { continue }
+            if let until, meeting.startedAt >= until { continue }
             entries.append(Entry(meeting: meeting, directory: directory))
         }
         return entries.sorted { $0.meeting.startedAt > $1.meeting.startedAt }
@@ -402,18 +420,105 @@ nonisolated enum FluidServeMeetings {
         }.joined(separator: "\n")
     }
 
-    /// Case-insensitive search through transcripts, newest meeting first, stopping at `limit` lines.
-    static func search(_ query: String, in entries: [Entry], limit: Int) -> [SearchHit] {
+    /// Chapters block for CLI and MCP rendering.
+    static func chaptersText(for meeting: Meeting) -> String {
+        guard let chapters = meeting.chapters, !chapters.isEmpty else { return "" }
+        return chapters
+            .sorted { $0.startSeconds < $1.startSeconds }
+            .enumerated()
+            .map { idx, chapter in
+                let range = "\(self.timestampText(chapter.startSeconds))–\(self.timestampText(chapter.endSeconds))"
+                let summary = chapter.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+                return summary.isEmpty
+                    ? "\(idx + 1). [\(range)] \(chapter.title)"
+                    : "\(idx + 1). [\(range)] \(chapter.title)\n   \(summary)"
+            }
+            .joined(separator: "\n")
+    }
+
+    static func markdown(for entry: Entry, fileManager: FileManager = .default, timeZone: TimeZone = .current) -> String {
+        var sections: [String] = []
+        sections.append("# \(entry.meeting.title)\n\n" + self.header(for: entry, timeZone: timeZone))
+        let chapters = self.chaptersText(for: entry.meeting)
+        if !chapters.isEmpty {
+            sections.append("## Chapters\n\n" + chapters)
+        }
+        if let notes = self.notes(of: entry.meeting) {
+            sections.append("## Notes\n\n" + notes)
+        }
+        let summaries = self.savedSummaries(for: entry, fileManager: fileManager)
+        if !summaries.isEmpty {
+            let rendered = summaries.map { "### \($0.style)\n\n\($0.text)" }.joined(separator: "\n\n")
+            sections.append("## Summaries\n\n" + rendered)
+        }
+        let transcript = self.transcript(for: entry.meeting)
+        sections.append("## Transcript\n\n" + (transcript.isEmpty ? "_No transcript turns._" : transcript))
+        return sections.joined(separator: "\n\n")
+    }
+
+    /// Case- and accent-insensitive search with optional fuzzy matching for ASR errors.
+    static func search(_ query: String, in entries: [Entry], limit: Int, fuzzy: Bool = false) -> [SearchHit] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty, limit > 0 else { return [] }
-        var hits: [SearchHit] = []
+        let normalizedNeedle = self.fold(needle)
+        let exactPhrase = needle.hasPrefix("\"") && needle.hasSuffix("\"") && needle.count >= 2
+        let phraseCore = exactPhrase ? self.fold(String(needle.dropFirst().dropLast())) : normalizedNeedle
+        let queryTokens = phraseCore.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        guard !queryTokens.isEmpty else { return [] }
+
+        var scored: [(score: Int, order: Int, hit: SearchHit)] = []
+        var order = 0
         for entry in entries {
-            for segment in entry.meeting.turns where segment.text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil {
-                hits.append(SearchHit(meeting: entry.meeting, line: self.line(for: segment, in: entry.meeting)))
-                if hits.count == limit { return hits }
+            for segment in entry.meeting.turns {
+                let text = self.fold(segment.text)
+                let score: Int
+                if exactPhrase || !fuzzy {
+                    score = text.contains(phraseCore) ? 100 : 0
+                } else if text.contains(phraseCore) {
+                    score = 100
+                } else {
+                    let words = text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+                    var matched = 0
+                    for token in queryTokens where words.contains(where: { Self.tokenMatches(token, candidate: $0) }) {
+                        matched += 1
+                    }
+                    score = matched == queryTokens.count ? (matched * 20) : 0
+                }
+                if score > 0 {
+                    scored.append((score, order, SearchHit(meeting: entry.meeting, line: self.line(for: segment, in: entry.meeting))))
+                    order += 1
+                }
+            }
+            if let notes = self.notes(of: entry.meeting), self.fold(notes).contains(phraseCore) {
+                let snippet = notes.split(separator: "\n").first.map(String.init) ?? notes
+                scored.append((60, order, SearchHit(meeting: entry.meeting, line: "[notes] \(snippet)")))
+                order += 1
             }
         }
-        return hits
+        return scored
+            .sorted { $0.score != $1.score ? $0.score > $1.score : $0.order < $1.order }
+            .prefix(limit)
+            .map(\.hit)
+    }
+
+    private static func fold(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    private static func tokenMatches(_ token: String, candidate: String) -> Bool {
+        if candidate == token || candidate.hasPrefix(token) { return true }
+        guard token.count >= 4, abs(token.count - candidate.count) <= 1 else { return false }
+        let a = Array(token), b = Array(candidate)
+        var prev = Array(0...b.count)
+        for i in 1...a.count {
+            var curr = [i] + Array(repeating: 0, count: b.count)
+            for j in 1...b.count {
+                let cost = a[i - 1] == b[j - 1] ? 0 : 1
+                curr[j] = min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
+            }
+            prev = curr
+        }
+        return prev[b.count] <= 1
     }
 
     static func dateText(_ date: Date, timeZone: TimeZone = .current) -> String {
