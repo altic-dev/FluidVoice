@@ -1556,6 +1556,22 @@ final class SettingsStore: ObservableObject {
         }
     }
 
+    /// Ordered per-app and per-website dictation post-processing pipelines (word/regex replacements & local scripts).
+    var dictationPipelines: [DictationPipeline] {
+        get {
+            guard let data = self.defaults.data(forKey: Keys.dictationPipelines),
+                  let decoded = try? JSONDecoder().decode([DictationPipeline].self, from: data)
+            else { return [] }
+            return decoded
+        }
+        set {
+            objectWillChange.send()
+            if let data = try? JSONEncoder().encode(newValue) {
+                self.defaults.set(data, forKey: Keys.dictationPipelines)
+            }
+        }
+    }
+
     var privateAIInterestCaptured: Bool {
         get { self.defaults.bool(forKey: Keys.privateAIInterestCaptured) }
         set {
@@ -6347,6 +6363,7 @@ private extension SettingsStore {
         static let copyTranscriptionToClipboard = "CopyTranscriptionToClipboard"
         static let textInsertionMode = "TextInsertionMode"
         static let spokenSendEnabled = "SpokenSendEnabled"
+        static let dictationPipelines = "DictationCustomPipelines"
         static let spokenSendPhrase = "SpokenSendPhrase"
         static let spokenSendKey = "SpokenSendKey"
         static let spokenSendWait = "SpokenSendWait"

@@ -2447,6 +2447,10 @@ private extension SettingsView {
             DictionarySuggestionsSettingsRow()
         }
 
+        FluidSettingsGroup(title: "Pipelines") {
+            DictationPipelinesSettingsSection()
+        }
+
         FluidSettingsGroup(title: "Privacy") {
             FluidSettingsRow(
                 title: "Share Detailed Anonymous Analytics",
