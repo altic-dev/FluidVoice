@@ -119,6 +119,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     @Published private(set) var latestCompletedSession: MeetingSession?
     @Published private(set) var trackHealth: [MeetingAudioTrackKind: MeetingTrackHealth] = [:]
     @Published private(set) var liveTranscript: MeetingLiveTranscriptSnapshot = .empty
+    @Published private(set) var liveChapters: [MeetingChapter] = []
     @Published private(set) var calendarChoices: [MeetingCalendarEvent] = []
     /// Meetings whose title the user asked for and is still being made.
     @Published private(set) var titlesBeingGenerated: Set<MeetingSessionID> = []
@@ -180,6 +181,9 @@ final class MeetingSessionCoordinator: ObservableObject {
 
     private var sweepPending = false
     private var retentionTimerTask: Task<Void, Never>?
+    private var liveChaptering = MeetingLiveChaptering()
+    private var liveChapterTask: Task<Void, Never>?
+    private var postMeetingChapterTasks: [MeetingSessionID: Task<Void, Never>] = [:]
 
     private enum TranscriptCorrection {
         case editText(segmentID: MeetingTranscriptSegmentID, previousText: String, previousOriginalText: String?, previousRevision: Int)
@@ -496,12 +500,17 @@ final class MeetingSessionCoordinator: ObservableObject {
                     else { return }
                     if snapshot.hasNewWords(since: self.liveTranscript) { self.lastLiveSpeechAt = Date() }
                     self.liveTranscript = snapshot
+                    self.scheduleLiveChapterPassIfNeeded(snapshot: snapshot, generation: generation)
                 }
             }
             CFRunLoopWakeUp(CFRunLoopGetMain())
         }
         self.liveTranscriptionCoordinator = liveTranscriptionCoordinator
         self.liveTranscript = .empty
+        self.liveChapterTask?.cancel()
+        self.liveChapterTask = nil
+        self.liveChaptering = MeetingLiveChaptering()
+        self.liveChapters = []
         self.lastLiveSpeechAt = nil
         liveTranscriptionCoordinator.start(mode: configuration.mode, languageCode: configuration.languageCode)
 
@@ -2048,6 +2057,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             // afterTranscription policy deletes here; sweep failures are logged, never affect this result.
             Task { @MainActor [weak self] in await self?.sweepExpiredAudio() }
             self.generateTitleIfNeeded(for: session)
+            self.generateChaptersIfNeeded(for: session, existingLiveChapters: self.liveChapters)
             #if DEBUG
             diagnosticsProcessingSucceeded = true
             #endif
@@ -2861,6 +2871,78 @@ extension MeetingSessionCoordinator {
         {
             // Linked as it was about to start, but the recording ended first.
             session.unlinkCalendarEvent(declined: false)
+        }
+    }
+
+    // MARK: - Live & Post-Meeting Chapters
+
+    private func scheduleLiveChapterPassIfNeeded(
+        snapshot: MeetingLiveTranscriptSnapshot,
+        generation: UUID
+    ) {
+        guard self.liveChapterTask == nil, !snapshot.utterances.isEmpty else { return }
+        let turns = snapshot.utterances.map { utterance in
+            (
+                start: utterance.start,
+                end: utterance.end,
+                speaker: utterance.speaker == .you ? "You" : "Them",
+                text: utterance.text
+            )
+        }
+        let currentAccumulator = self.liveChaptering
+        let endSeconds = turns.map(\.end).max() ?? 0
+        self.liveChapterTask = Task { @MainActor [weak self] in
+            defer { self?.liveChapterTask = nil }
+            var nextAccumulator = currentAccumulator
+            let changed = await MeetingChapterEngine.evaluateLivePass(
+                accumulator: &nextAccumulator,
+                turns: turns
+            )
+            guard let self, !Task.isCancelled, self.captureGeneration == generation else { return }
+            self.liveChaptering = nextAccumulator
+            if changed {
+                let updated = nextAccumulator.chapters(meetingEndSeconds: endSeconds)
+                self.liveChapters = updated
+                if var active = self.activeSession {
+                    active.chapters = updated
+                    self.activeSession = active
+                }
+            }
+        }
+    }
+
+    private func generateChaptersIfNeeded(
+        for session: MeetingSession,
+        existingLiveChapters: [MeetingChapter]
+    ) {
+        let sessionID = session.id
+        self.postMeetingChapterTasks[sessionID]?.cancel()
+        var closedLive = self.liveChaptering
+        if closedLive.close() {
+            let closed = closedLive.chapters(meetingEndSeconds: session.duration)
+            self.liveChapters = closed
+        }
+        let seedChapters = existingLiveChapters.isEmpty ? self.liveChapters : existingLiveChapters
+        self.postMeetingChapterTasks[sessionID] = Task { @MainActor [weak self] in
+            defer { self?.postMeetingChapterTasks[sessionID] = nil }
+            let chapters = await MeetingChapterEngine.generateChapters(
+                for: session,
+                existingLiveChapters: seedChapters
+            )
+            guard let self, !Task.isCancelled, !chapters.isEmpty else { return }
+            do {
+                guard var latest = try await self.store.load(id: sessionID) else { return }
+                latest.chapters = chapters
+                latest.updatedAt = Date()
+                try await self.store.save(latest)
+                self.refreshSlots(with: latest)
+                self.generatedTitleSaved.send(latest)
+            } catch {
+                DebugLogger.shared.warning(
+                    "Could not persist chapters for \(sessionID): \(error.localizedDescription)",
+                    source: "MeetingSessionCoordinator"
+                )
+            }
         }
     }
 }
