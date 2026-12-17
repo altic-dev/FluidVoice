@@ -2771,4 +2771,32 @@ final class MeetingAutoDetectExtendedCoverageTests: XCTestCase {
         XCTAssertEqual(AppServices.autoDetectedCaptureMode(forBundleIdentifier: "com.hnc.Discord"), .onlineCall)
         XCTAssertEqual(AppServices.autoDetectedCaptureMode(forBundleIdentifier: "net.whatsapp.WhatsApp"), .onlineCall)
     }
+
+    func testSpoofedDaemonUnderUsrLocalIsIgnoredForFaceTime() async {
+        let h = DetectorHarness()
+        let faceTimePID: Int32 = 810
+        h.detector.handleWorkspaceEvent(
+            .init(kind: .launched, bundleIdentifier: "com.apple.FaceTime", processID: faceTimePID),
+            at: h.clock.now()
+        )
+        let faceTimeOwner = MeetingProcessOwner(
+            processID: faceTimePID,
+            bundleIdentifier: "com.apple.FaceTime",
+            bundlePath: "/System/Applications/FaceTime.app"
+        )
+        let spoofedDaemon = AudioProcessDescriptor(
+            processID: 811,
+            bundleIdentifier: "com.apple.avconferenced",
+            executablePath: "/usr/local/bin/avconferenced",
+            isInputRunning: true,
+            isOutputRunning: true
+        )
+        h.audioProcessActivity.snapshotOverride = AudioProcessActivitySnapshot(
+            processes: [spoofedDaemon],
+            owners: [faceTimeOwner],
+            queryState: .valid
+        )
+        await h.detector.pollAudioProcessActivity(at: h.clock.now())
+        XCTAssertTrue(h.prompts.isEmpty, "user-writable /usr/local/bin/avconferenced must not trigger FaceTime detection")
+    }
 }

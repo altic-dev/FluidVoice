@@ -145,7 +145,7 @@ nonisolated enum MeetingAudioProcessResolver {
     }
 
     private static func isTrustedSystemCallAudioDaemon(_ process: AudioProcessDescriptor, canonicalPath path: String) -> Bool {
-        let isSystemLocation = path.hasPrefix("/usr/") || path.hasPrefix("/System/")
+        let isSystemLocation = path.hasPrefix("/usr/libexec/") || path.hasPrefix("/System/")
         guard isSystemLocation else { return false }
         if let bundleID = process.bundleIdentifier?.lowercased(),
            Self.systemCallDaemonBundleIdentifiers.contains(bundleID)
