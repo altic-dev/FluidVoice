@@ -1055,6 +1055,66 @@ final class DirectAudioReliabilityTests: XCTestCase {
         XCTAssertTrue(paste.contains("await self.asr.typeOutputPlanToActiveField("))
     }
 
+    func testHistoryActionsDiscardRecordingWithEscapeCleanupAndSkipInFlightStop() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/Fluid/ContentView.swift"), encoding: .utf8)
+        let helper = try XCTUnwrap(source.components(separatedBy: "private func discardActiveRecordingForHistoryAction()").last?
+            .components(separatedBy: "private func applyHistoryTextOutput(").first)
+        let skipCheck = try XCTUnwrap(helper.range(of: "guard self.processingDictationLifecycleID == nil else"))
+        let recordingCheck = try XCTUnwrap(helper.range(of: "guard self.asr.isRunningOrStarting else"))
+        let reserve = try XCTUnwrap(helper.range(of: "self.processingDictationLifecycleID = discardLifecycleID"))
+        let discard = try XCTUnwrap(helper.range(of: "await self.asr.stopWithoutTranscription()"))
+        let cancelCheck = try XCTUnwrap(helper.range(of: "guard self.cancelledOutputLifecycleID != discardLifecycleID else"))
+        let releaseOnCancel = try XCTUnwrap(helper.range(of: "if self.processingDictationLifecycleID == discardLifecycleID"))
+        XCTAssertLessThan(skipCheck.lowerBound, recordingCheck.lowerBound, "Skip while a normal stop is already delivering the recording")
+        XCTAssertLessThan(recordingCheck.lowerBound, reserve.lowerBound, "Only discard a recording that is starting or running")
+        XCTAssertLessThan(reserve.lowerBound, discard.lowerBound, "Reserve the discard lifecycle before awaiting capture teardown")
+        for cleanup in [
+            "self.rewriteModeService.clearState()",
+            "self.clearActiveRecordingMode()",
+            "self.cancelPrewarmDictationIfNeeded()",
+            "self.cancelDictationContextCapture()",
+            "self.spokenSendAutoStopTask?.cancel()",
+            "self.stopSpokenSendVoiceActivityMonitoring()",
+            "self.spokenSendCountdownStartedAt = nil",
+            "self.hotkeyManager?.resetModifierOnlyShortcutTracking(reason: .cancel)",
+        ] {
+            let cleanupRange = try XCTUnwrap(helper.range(of: cleanup), "Missing Escape cleanup: \(cleanup)")
+            XCTAssertLessThan(cleanupRange.lowerBound, discard.lowerBound, "\(cleanup) should run before awaiting capture teardown")
+        }
+        XCTAssertLessThan(discard.lowerBound, cancelCheck.lowerBound, "Check cancellation after capture teardown finishes")
+        XCTAssertLessThan(cancelCheck.lowerBound, releaseOnCancel.lowerBound, "Release our reservation when Escape cancels the discard")
+        let apply = try XCTUnwrap(source.components(separatedBy: "private func applyHistoryTextOutput(").last?
+            .components(separatedBy: "private func reprocessDictationText(").first)
+        let reprocess = try XCTUnwrap(source.components(separatedBy: "private func reprocessDictationText(").last?
+            .components(separatedBy: "private func processRewriteWithVoiceInstruction(").first)
+        for section in [apply, reprocess] {
+            XCTAssertTrue(section.contains("switch await self.discardActiveRecordingForHistoryAction()"))
+            XCTAssertTrue(section.contains("case .skip:\n            return"))
+            XCTAssertFalse(section.contains("if self.asr.isRunning {"))
+        }
+    }
+
+    func testHistoryActionsKeepDiscardReservationUntilDeliveryCompletes() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/Fluid/ContentView.swift"), encoding: .utf8)
+        let apply = try XCTUnwrap(source.components(separatedBy: "private func applyHistoryTextOutput(").last?
+            .components(separatedBy: "private func reprocessDictationText(").first)
+        let reprocess = try XCTUnwrap(source.components(separatedBy: "private func reprocessDictationText(").last?
+            .components(separatedBy: "private func processRewriteWithVoiceInstruction(").first)
+        for section in [apply, reprocess] {
+            let release = try XCTUnwrap(section.range(of: "if let discardLifecycleID, self.processingDictationLifecycleID == discardLifecycleID"))
+            let delivery = try XCTUnwrap(section.range(of: "await self.asr.typeOutputPlanToActiveField("))
+            XCTAssertLessThan(release.lowerBound, delivery.lowerBound, "Register the deferred release before delivering output")
+            XCTAssertTrue(section.contains("guard let discardLifecycleID else { return true }"))
+            XCTAssertTrue(section.contains("return self.cancelledOutputLifecycleID != discardLifecycleID"))
+            XCTAssertTrue(section.contains("isOutputValid:"))
+        }
+        let cancelDuringReprocess = try XCTUnwrap(reprocess.range(of: "if let discardLifecycleID, self.cancelledOutputLifecycleID == discardLifecycleID"))
+        let reprocessDelivery = try XCTUnwrap(reprocess.range(of: "await self.asr.typeOutputPlanToActiveField("))
+        XCTAssertLessThan(cancelDuringReprocess.lowerBound, reprocessDelivery.lowerBound, "Respect cancellation that lands during AI reprocessing before delivery")
+    }
+
     func testEscapeCancelsVoiceEditAndCommandWithoutAddingThemToDictationHistory() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let source = try String(contentsOf: root.appendingPathComponent("Sources/Fluid/ContentView.swift"), encoding: .utf8)
