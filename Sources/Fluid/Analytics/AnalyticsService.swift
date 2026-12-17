@@ -14,15 +14,35 @@ final class AnalyticsService {
     }
 
     func bootstrap() {
-        self.submit { core, context in
+        let analyticsEnabled = SettingsStore.shared.shareAnonymousUsageAnalytics
+        let context = Self.context(
+            analyticsEnabled: analyticsEnabled,
+            detailedAnalyticsEnabled: analyticsEnabled && SettingsStore.shared.shareDetailedAnalytics,
+            detailedConsentGeneration: self.detailedConsentGate.currentGeneration
+        )
+        Task.detached(priority: .background) { [core] in
             await core.bootstrap(context: context)
+        }
+    }
+
+    func setAnonymousUsageAnalyticsEnabled(_ enabled: Bool) {
+        let consentGeneration = self.detailedConsentGate.advance()
+        let context = Self.context(
+            analyticsEnabled: enabled,
+            detailedAnalyticsEnabled: enabled && SettingsStore.shared.shareDetailedAnalytics,
+            detailedConsentGeneration: consentGeneration
+        )
+        Task.detached(priority: .background) { [core] in
+            await core.setAnonymousUsageAnalyticsEnabled(context: context)
         }
     }
 
     func setDetailedAnalyticsEnabled(_ enabled: Bool) {
         let consentGeneration = self.detailedConsentGate.advance()
+        let analyticsEnabled = SettingsStore.shared.shareAnonymousUsageAnalytics
         let context = Self.context(
-            detailedAnalyticsEnabled: enabled,
+            analyticsEnabled: analyticsEnabled,
+            detailedAnalyticsEnabled: analyticsEnabled && enabled,
             detailedConsentGeneration: consentGeneration
         )
         Task.detached(priority: .background) { [core] in
@@ -209,7 +229,10 @@ final class AnalyticsService {
     private func submit(
         _ operation: @escaping @Sendable (AnalyticsCore, AnalyticsContext) async -> Void
     ) {
+        let analyticsEnabled = SettingsStore.shared.shareAnonymousUsageAnalytics
+        guard analyticsEnabled else { return }
         let context = Self.context(
+            analyticsEnabled: analyticsEnabled,
             detailedAnalyticsEnabled: SettingsStore.shared.shareDetailedAnalytics,
             detailedConsentGeneration: self.detailedConsentGate.currentGeneration
         )
@@ -219,11 +242,13 @@ final class AnalyticsService {
     }
 
     private static func context(
+        analyticsEnabled: Bool,
         detailedAnalyticsEnabled: Bool,
         detailedConsentGeneration: UInt64
     ) -> AnalyticsContext {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
         return AnalyticsContext(
+            analyticsEnabled: analyticsEnabled,
             detailedAnalyticsEnabled: detailedAnalyticsEnabled,
             detailedConsentGeneration: detailedConsentGeneration,
             config: AnalyticsConfig.fromBundle(),
@@ -235,7 +260,8 @@ final class AnalyticsService {
     }
 }
 
-private struct AnalyticsContext {
+struct AnalyticsContext {
+    let analyticsEnabled: Bool
     let detailedAnalyticsEnabled: Bool
     let detailedConsentGeneration: UInt64
     let config: AnalyticsConfig
@@ -264,9 +290,14 @@ final nonisolated class DetailedAnalyticsConsentGate: @unchecked Sendable {
     }
 }
 
-private actor AnalyticsCore {
+actor AnalyticsCore {
+    typealias Transport = @Sendable ([AnalyticsOutboxItem], AnalyticsConfig) async throws -> Int
+    typealias DatabaseURLProvider = @Sendable () throws -> URL
+
     private var context: AnalyticsContext?
     private let detailedConsentGate: DetailedAnalyticsConsentGate
+    private let databaseURLProvider: DatabaseURLProvider
+    private let transport: Transport
     private var database: AnalyticsDatabase?
     private var flushTask: Task<Void, Never>?
     private var activeUploadTask: Task<Int, Error>?
@@ -274,13 +305,25 @@ private actor AnalyticsCore {
 
     private let batchSize = 50
 
-    init(detailedConsentGate: DetailedAnalyticsConsentGate) {
+    init(
+        detailedConsentGate: DetailedAnalyticsConsentGate,
+        databaseURLProvider: @escaping DatabaseURLProvider = AnalyticsCore.defaultDatabaseURL,
+        transport: @escaping Transport = AnalyticsCore.postHogSend
+    ) {
         self.detailedConsentGate = detailedConsentGate
+        self.databaseURLProvider = databaseURLProvider
+        self.transport = transport
     }
 
     func bootstrap(context: AnalyticsContext) async {
         guard self.apply(context) else { return }
         do {
+            guard context.analyticsEnabled else {
+                self.activeUploadTask?.cancel()
+                self.stopFlushLoop()
+                try self.purgeStoredAllAnalyticsIfPresent(context: context)
+                return
+            }
             if !context.detailedAnalyticsEnabled {
                 try self.purgeStoredDetailedAnalyticsIfPresent(context: context)
             }
@@ -295,6 +338,13 @@ private actor AnalyticsCore {
         } catch {
             self.stopFlushLoop()
         }
+    }
+
+    func setAnonymousUsageAnalyticsEnabled(context: AnalyticsContext) async {
+        guard self.apply(context) else { return }
+        self.activeUploadTask?.cancel()
+        self.stopFlushLoop()
+        await self.bootstrap(context: context)
     }
 
     func setDetailedAnalyticsEnabled(context: AnalyticsContext) async {
@@ -342,7 +392,9 @@ private actor AnalyticsCore {
         tokensPerSecond: Double?,
         context: AnalyticsContext
     ) async {
-        guard context.collectsBetaPerformance,
+        guard self.apply(context),
+              context.analyticsEnabled,
+              context.collectsBetaPerformance,
               context.config.isConfigured
         else { return }
         do {
@@ -500,7 +552,10 @@ private actor AnalyticsCore {
         context: AnalyticsContext,
         operation: (AnalyticsDatabase, Date) throws -> Void
     ) async {
-        guard context.config.isConfigured else { return }
+        guard self.apply(context),
+              context.analyticsEnabled,
+              context.config.isConfigured
+        else { return }
         do {
             let database = try self.database(for: context)
             try operation(database, Date())
@@ -515,8 +570,11 @@ private actor AnalyticsCore {
         fallbackActivity: AnalyticsActivityKind? = nil,
         operation: (AnalyticsDatabase, Date) throws -> Void
     ) async {
-        let mayRecordDetails = self.apply(context) && context.detailedAnalyticsEnabled
-        guard context.config.isConfigured else { return }
+        guard self.apply(context),
+              context.analyticsEnabled,
+              context.config.isConfigured
+        else { return }
+        let mayRecordDetails = context.detailedAnalyticsEnabled
         guard mayRecordDetails || fallbackActivity != nil else { return }
         do {
             let database = try self.database(for: context)
@@ -551,6 +609,10 @@ private actor AnalyticsCore {
     }
 
     private func databaseURL() throws -> URL {
+        try self.databaseURLProvider()
+    }
+
+    private nonisolated static func defaultDatabaseURL() throws -> URL {
         let applicationSupport = try FileManager.default.url(
             for: .applicationSupportDirectory,
             in: .userDomainMask,
@@ -562,6 +624,21 @@ private actor AnalyticsCore {
             .appendingPathComponent(directoryName, isDirectory: true)
             .appendingPathComponent("Analytics", isDirectory: true)
             .appendingPathComponent("analytics-v2.sqlite3")
+    }
+
+    private func purgeStoredAllAnalyticsIfPresent(context: AnalyticsContext) throws {
+        if let database {
+            try database.purgeAll()
+            return
+        }
+        let url = try self.databaseURL()
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        let existingDatabase = try AnalyticsDatabase(
+            url: url,
+            distinctID: context.distinctID,
+            appVersion: context.appVersion
+        )
+        try existingDatabase.purgeAll()
     }
 
     private func purgeStoredDetailedAnalyticsIfPresent(context: AnalyticsContext) throws {
@@ -582,6 +659,7 @@ private actor AnalyticsCore {
     private func startFlushLoopIfNeeded() {
         guard self.flushTask == nil,
               let context,
+              context.analyticsEnabled,
               self.detailedConsentGate.accepts(context.detailedConsentGeneration),
               context.config.isConfigured
         else { return }
@@ -599,9 +677,10 @@ private actor AnalyticsCore {
         self.flushTask = nil
     }
 
-    private func flushIfNeeded() async {
+    func flushIfNeeded(at date: Date = Date()) async {
         guard !self.isFlushing,
               let context,
+              context.analyticsEnabled,
               self.detailedConsentGate.accepts(context.detailedConsentGeneration),
               context.config.isConfigured,
               let database
@@ -615,8 +694,8 @@ private actor AnalyticsCore {
 
         let items: [AnalyticsOutboxItem]
         do {
-            try database.finalizeDays(before: Date())
-            items = try database.readyOutbox(limit: self.batchSize, at: Date())
+            try database.finalizeDays(before: date)
+            items = try database.readyOutbox(limit: self.batchSize, at: date)
         } catch {
             return
         }
@@ -624,11 +703,12 @@ private actor AnalyticsCore {
         guard self.detailedConsentGate.accepts(context.detailedConsentGeneration) else { return }
 
         let ids = items.map(\.id)
+        let transport = self.transport
         let uploadTask = Task {
             guard self.detailedConsentGate.accepts(context.detailedConsentGeneration) else {
                 throw CancellationError()
             }
-            return try await self.send(items: items, config: context.config)
+            return try await transport(items, context.config)
         }
         self.activeUploadTask = uploadTask
 
@@ -637,22 +717,22 @@ private actor AnalyticsCore {
             status = try await uploadTask.value
         } catch {
             guard self.detailedConsentGate.accepts(context.detailedConsentGeneration) else { return }
-            try? database.retry(ids: ids, at: Date())
+            try? database.retry(ids: ids, at: date)
             return
         }
         guard self.detailedConsentGate.accepts(context.detailedConsentGeneration) else { return }
 
         switch status {
         case 200..<300:
-            try? database.acknowledgeUploaded(ids: ids, at: Date())
+            try? database.acknowledgeUploaded(ids: ids, at: date)
         case 408, 429, 500...599:
-            try? database.retry(ids: ids, at: Date())
+            try? database.retry(ids: ids, at: date)
         default:
             try? database.discardPermanently(ids: ids)
         }
     }
 
-    private func send(items: [AnalyticsOutboxItem], config: AnalyticsConfig) async throws -> Int {
+    private nonisolated static func postHogSend(items: [AnalyticsOutboxItem], config: AnalyticsConfig) async throws -> Int {
         guard let url = URL(string: config.postHogHost)?.appendingPathComponent("batch") else {
             throw URLError(.badURL)
         }

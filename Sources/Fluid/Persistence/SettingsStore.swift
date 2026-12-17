@@ -1542,7 +1542,21 @@ final class SettingsStore: ObservableObject {
         }
     }
 
-    /// Detailed anonymous analytics toggle (default: ON). The daily activity signal is always enabled.
+    /// Master anonymous usage analytics toggle (default: ON to preserve upstream behavior).
+    /// When OFF, FluidVoice records and sends no outbound analytics events at all.
+    var shareAnonymousUsageAnalytics: Bool {
+        get {
+            let value = self.defaults.object(forKey: Keys.shareAnonymousUsageAnalytics)
+            if value == nil { return true }
+            return self.defaults.bool(forKey: Keys.shareAnonymousUsageAnalytics)
+        }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue, forKey: Keys.shareAnonymousUsageAnalytics)
+        }
+    }
+
+    /// Detailed anonymous analytics toggle (default: ON).
     /// Uses default-true semantics so existing installs upgrading to analytics do not default to OFF.
     var shareDetailedAnalytics: Bool {
         get {
@@ -3903,6 +3917,7 @@ final class SettingsStore: ObservableObject {
             betaReleasesEnabled: self.betaReleasesEnabled,
             enableDebugLogs: self.enableDebugLogs,
             shareAnonymousAnalytics: self.shareDetailedAnalytics,
+            shareAnonymousUsageAnalytics: self.shareAnonymousUsageAnalytics,
             pressAndHoldMode: self.pressAndHoldMode,
             hotkeyMode: self.hotkeyMode,
             holdSpaceToMute: self.holdSpaceToMute,
@@ -4078,6 +4093,10 @@ final class SettingsStore: ObservableObject {
         self.betaReleasesEnabled = payload.betaReleasesEnabled
         self.enableDebugLogs = payload.enableDebugLogs
         self.shareDetailedAnalytics = payload.shareAnonymousAnalytics
+        if let shareAnonymousUsageAnalytics = payload.shareAnonymousUsageAnalytics {
+            self.shareAnonymousUsageAnalytics = shareAnonymousUsageAnalytics
+        }
+        AnalyticsService.shared.setAnonymousUsageAnalyticsEnabled(self.shareAnonymousUsageAnalytics)
         self.hotkeyMode = payload.hotkeyMode ?? (payload.pressAndHoldMode ? .hold : .toggle)
         self.holdSpaceToMute = payload.holdSpaceToMute ?? false
         self.enableStreamingPreview = payload.enableStreamingPreview
@@ -6303,6 +6322,7 @@ private extension SettingsStore {
         static let verifiedProviderFingerprints = "VerifiedProviderFingerprints"
         static let verifiedPrivateAIModelFingerprints = "VerifiedPrivateAIModelFingerprints"
         static let shareAnonymousAnalytics = "ShareAnonymousAnalytics"
+        static let shareAnonymousUsageAnalytics = "ShareAnonymousUsageAnalytics"
         static let privateAIInterestCaptured = "PrivateAIProviderInterestCaptured"
         static let hotkeyShortcutKey = "HotkeyShortcutKey"
         static let primaryDictationShortcutsKey = "PrimaryDictationShortcuts"

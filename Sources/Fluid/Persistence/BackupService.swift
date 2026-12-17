@@ -70,6 +70,8 @@ struct SettingsBackupPayload: Codable, Equatable {
     let betaReleasesEnabled: Bool
     let enableDebugLogs: Bool
     let shareAnonymousAnalytics: Bool
+    /// Optional so older backups preserve the default-on setting when restored.
+    var shareAnonymousUsageAnalytics: Bool? = nil
     let pressAndHoldMode: Bool
     let hotkeyMode: HotkeyActivationMode?
     var holdSpaceToMute: Bool? = nil
