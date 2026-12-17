@@ -23,11 +23,17 @@ final class MeetingCalendarSpeakerNamerTests: XCTestCase {
         MeetingSessionSpeaker(id: id, displayName: name, diarizationClusterID: nil, trackKind: kind, isLocalUser: false, identityCandidates: [])
     }
 
+    /// Microphone and call turns take turns by default, as they do in a conversation.
     private func segment(_ speakerID: UUID, track: UUID, echo: Bool = false) -> MeetingTranscriptSegment {
+        let start: Double = track == self.micTrack ? 0 : 1
+        return self.segment(speakerID, track: track, from: start, to: start + 1, echo: echo)
+    }
+
+    private func segment(_ speakerID: UUID, track: UUID, from start: Double, to end: Double, echo: Bool = false) -> MeetingTranscriptSegment {
         MeetingTranscriptSegment(
             id: UUID(),
-            start: MeetingMediaTime(value: 0, timescale: 1000),
-            end: MeetingMediaTime(value: 1000, timescale: 1000),
+            start: MeetingMediaTime(value: Int64(start * 1000), timescale: 1000),
+            end: MeetingMediaTime(value: Int64(end * 1000), timescale: 1000),
             sourceTrackID: track,
             speakerID: speakerID,
             text: "hello",
@@ -36,6 +42,20 @@ final class MeetingCalendarSpeakerNamerTests: XCTestCase {
             overlap: .none,
             completeness: .complete,
             isLikelyEcho: echo
+        )
+    }
+
+    private func track(_ id: UUID, _ kind: MeetingAudioTrackKind) -> MeetingAudioTrack {
+        let start = MeetingMediaTime(value: 0, timescale: 1000)
+        return MeetingAudioTrack(
+            id: id,
+            kind: kind,
+            sourceIdentifier: "\(kind)",
+            sourceDisplayName: "\(kind)",
+            format: nil,
+            timebase: MeetingTimebaseMetadata(startedHostTime: 1, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: start),
+            health: MeetingTrackHealth(status: .stopped, lastPresentationTime: start, lastSampleAt: nil, level: 0, droppedSampleCount: 0, detail: nil),
+            chunks: []
         )
     }
 
@@ -96,9 +116,161 @@ final class MeetingCalendarSpeakerNamerTests: XCTestCase {
 
     func testNothingIsNamedWhenTheUserIsNotOnTheInvite() {
         var session = self.session(attendees: [self.attendee("Ana")])
-        MeetingCalendarSpeakerNamer.applyNames(to: &session)
+        MeetingCalendarSpeakerNamer.applyNames(to: &session, accountName: "")
         XCTAssertEqual(self.name(self.micSpeaker, in: session), "Speaker 1")
         XCTAssertEqual(self.name(self.remoteSpeaker, in: session), "Speaker 2")
+    }
+
+    // MARK: - Local voice without a calendar invitation
+
+    private func sessionWithoutCalendar(mode: MeetingCaptureMode = .onlineCall) -> MeetingSession {
+        var session = self.session(attendees: [])
+        session.calendarLink = nil
+        session.mode = mode
+        return session
+    }
+
+    func testAccountNameNamesTheLocalVoiceWithoutACalendar() throws {
+        var session = self.sessionWithoutCalendar()
+        MeetingCalendarSpeakerNamer.applyNames(to: &session, accountName: " Filipe Esteves ")
+        let local = try XCTUnwrap(session.speakers.first { $0.id == self.micSpeaker })
+        XCTAssertEqual(local.displayName, "Filipe Esteves")
+        XCTAssertTrue(local.isLocalUser)
+        XCTAssertEqual(local.identityCandidates.first?.source, MeetingCalendarSpeakerNamer.accountNameSource)
+        XCTAssertFalse(MeetingCalendarSpeakerNamer.isCalendarNamed(local))
+        XCTAssertEqual(self.name(self.remoteSpeaker, in: session), "Speaker 2")
+    }
+
+    func testSystemAudioRecordingNamesTheLocalVoice() {
+        var session = self.sessionWithoutCalendar(mode: .systemAudio)
+        MeetingCalendarSpeakerNamer.applyNames(to: &session, accountName: "Filipe")
+        XCTAssertEqual(self.name(self.micSpeaker, in: session), "Filipe")
+    }
+
+    func testEmptyAccountNameLeavesTheLocalVoiceUnnamed() {
+        var session = self.sessionWithoutCalendar()
+        MeetingCalendarSpeakerNamer.applyNames(to: &session, accountName: "  ")
+        XCTAssertEqual(self.name(self.micSpeaker, in: session), "Speaker 1")
+        XCTAssertEqual(session.speakers.first { $0.id == self.micSpeaker }?.isLocalUser, false)
+    }
+
+    func testCallAudioLeakingIntoTheMicrophoneIsNotTheLocalVoice() {
+        // The user talks while the call is quiet; a second microphone voice only repeats the call.
+        let leak = UUID()
+        var session = self.sessionWithoutCalendar()
+        session.speakers.append(self.speaker(leak, "Speaker 3", .microphone))
+        session.transcriptSegments = [
+            self.segment(self.micSpeaker, track: self.micTrack, from: 0, to: 10),
+            self.segment(self.remoteSpeaker, track: self.remoteTrack, from: 10, to: 40),
+            self.segment(leak, track: self.micTrack, from: 12, to: 38),
+        ]
+        MeetingCalendarSpeakerNamer.applyNames(to: &session, accountName: "Filipe")
+        XCTAssertEqual(self.name(self.micSpeaker, in: session), "Filipe")
+        XCTAssertEqual(self.name(leak, in: session), "Speaker 3")
+        XCTAssertEqual(session.speakers.first { $0.id == leak }?.isLocalUser, false)
+    }
+
+    func testCalendarNameReachesTheLocalVoiceDespiteLeakedCallAudio() {
+        let leak = UUID()
+        var session = self.session(attendees: [self.attendee("Rohan", me: true), self.attendee("Ana"), self.attendee("Bo")])
+        session.speakers.append(self.speaker(leak, "Speaker 3", .microphone))
+        session.transcriptSegments.append(self.segment(leak, track: self.micTrack, from: 1, to: 2))
+        MeetingCalendarSpeakerNamer.applyNames(to: &session, accountName: "Filipe")
+        XCTAssertEqual(self.name(self.micSpeaker, in: session), "Rohan")
+        XCTAssertEqual(self.name(leak, in: session), "Speaker 3")
+    }
+
+    func testMicrophoneThatOnlyCarriesCallAudioIsNotNamed() {
+        var session = self.sessionWithoutCalendar()
+        session.transcriptSegments = [
+            self.segment(self.remoteSpeaker, track: self.remoteTrack, from: 0, to: 20),
+            self.segment(self.micSpeaker, track: self.micTrack, from: 2, to: 18),
+        ]
+        MeetingCalendarSpeakerNamer.applyNames(to: &session, accountName: "Filipe")
+        XCTAssertEqual(self.name(self.micSpeaker, in: session), "Speaker 1")
+    }
+
+    func testTwoComparableMicrophoneVoicesStayUnnamed() {
+        let roommate = UUID()
+        var session = self.sessionWithoutCalendar()
+        session.speakers.append(self.speaker(roommate, "Speaker 3", .microphone))
+        session.transcriptSegments = [
+            self.segment(self.micSpeaker, track: self.micTrack, from: 0, to: 10),
+            self.segment(roommate, track: self.micTrack, from: 10, to: 18),
+            self.segment(self.remoteSpeaker, track: self.remoteTrack, from: 20, to: 30),
+        ]
+        MeetingCalendarSpeakerNamer.applyNames(to: &session, accountName: "Filipe")
+        XCTAssertEqual(self.name(self.micSpeaker, in: session), "Speaker 1")
+        XCTAssertEqual(self.name(roommate, in: session), "Speaker 3")
+    }
+
+    func testSecondVoiceWithExactlyHalfTheSpeechLeavesBothUnnamed() {
+        let roommate = UUID()
+        var session = self.sessionWithoutCalendar()
+        session.speakers.append(self.speaker(roommate, "Speaker 3", .microphone))
+        session.transcriptSegments = [
+            self.segment(self.micSpeaker, track: self.micTrack, from: 0, to: 10),
+            self.segment(roommate, track: self.micTrack, from: 10, to: 15),
+            self.segment(self.remoteSpeaker, track: self.remoteTrack, from: 20, to: 30),
+        ]
+        MeetingCalendarSpeakerNamer.applyNames(to: &session, accountName: "Filipe")
+        XCTAssertEqual(self.name(self.micSpeaker, in: session), "Speaker 1")
+    }
+
+    func testSimultaneousCallVoicesCountOnce() {
+        // Two call voices over the same 4 s: 40% of the user's 10 s, not 80%.
+        var session = self.sessionWithoutCalendar()
+        session.speakers.append(self.speaker(self.secondRemoteSpeaker, "Speaker 3", .applicationAudio))
+        session.transcriptSegments = [
+            self.segment(self.micSpeaker, track: self.micTrack, from: 0, to: 10),
+            self.segment(self.remoteSpeaker, track: self.remoteTrack, from: 0, to: 4),
+            self.segment(self.secondRemoteSpeaker, track: self.remoteTrack, from: 0, to: 4),
+        ]
+        MeetingCalendarSpeakerNamer.applyNames(to: &session, accountName: "Filipe")
+        XCTAssertEqual(self.name(self.micSpeaker, in: session), "Filipe")
+    }
+
+    func testCallSpeechWithoutAResolvedSpeakerStillCounts() {
+        var session = self.sessionWithoutCalendar()
+        session.audioTracks = [self.track(self.micTrack, .microphone), self.track(self.remoteTrack, .applicationAudio)]
+        var unresolved = self.segment(self.remoteSpeaker, track: self.remoteTrack, from: 0, to: 20)
+        unresolved.speakerID = nil
+        session.transcriptSegments = [unresolved, self.segment(self.micSpeaker, track: self.micTrack, from: 2, to: 18)]
+        MeetingCalendarSpeakerNamer.applyNames(to: &session, accountName: "Filipe")
+        XCTAssertEqual(self.name(self.micSpeaker, in: session), "Speaker 1")
+    }
+
+    func testWholeChunkCallFallbackDoesNotHideTheLocalVoice() {
+        // Remote diarization failed: one transcript spans the whole 60 s chunk.
+        let fallback = MeetingProcessingPipeline.remoteFallbackSpeakerID
+        var session = self.sessionWithoutCalendar()
+        session.speakers.append(self.speaker(fallback, "Meeting audio", .applicationAudio))
+        session.transcriptSegments = [
+            self.segment(fallback, track: self.remoteTrack, from: 0, to: 60),
+            self.segment(self.micSpeaker, track: self.micTrack, from: 0, to: 10),
+        ]
+        MeetingCalendarSpeakerNamer.applyNames(to: &session, accountName: "Filipe")
+        XCTAssertEqual(self.name(self.micSpeaker, in: session), "Filipe")
+    }
+
+    func testWholeChunkMicrophoneFallbackIsNotTheLocalVoice() {
+        let fallback = MeetingProcessingPipeline.microphoneFallbackSpeakerID
+        var session = self.sessionWithoutCalendar()
+        session.speakers.append(self.speaker(fallback, "Microphone / Unknown", .microphone))
+        session.transcriptSegments = [
+            self.segment(fallback, track: self.micTrack, from: 60, to: 120),
+            self.segment(self.micSpeaker, track: self.micTrack, from: 0, to: 10),
+            self.segment(self.remoteSpeaker, track: self.remoteTrack, from: 10, to: 20),
+        ]
+        MeetingCalendarSpeakerNamer.applyNames(to: &session, accountName: "Filipe")
+        XCTAssertEqual(self.name(self.micSpeaker, in: session), "Filipe")
+        XCTAssertEqual(self.name(fallback, in: session), "Microphone / Unknown")
+    }
+
+    func testMicrophoneOnlyRecordingIsNotNamed() {
+        var session = self.sessionWithoutCalendar(mode: .inRoom)
+        MeetingCalendarSpeakerNamer.applyNames(to: &session, accountName: "Filipe")
+        XCTAssertEqual(self.name(self.micSpeaker, in: session), "Speaker 1")
     }
 
     func testUnnamedInviteeBlocksOneOnOneNaming() {
