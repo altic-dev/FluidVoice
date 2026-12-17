@@ -2623,3 +2623,54 @@ extension MeetingManualRecordingEndTests {
         XCTAssertNil(h.detector.automaticTarget)
     }
 }
+
+@MainActor
+final class MeetingAutoDetectStartReliabilityTests: XCTestCase {
+    func testAutoDetectedCaptureConfigurationHandlesPIDMismatchPWAAndMissingProcessFallback() {
+        let mic = MeetingMicrophoneIdentity(captureDeviceID: "mic-1", coreAudioUID: "mic-1", displayName: "Built-in Mic")
+        let arc = MeetingApplicationIdentity(bundleIdentifier: "company.thebrowser.Browser", processID: 88, displayName: "Arc")
+        let chrome = MeetingApplicationIdentity(bundleIdentifier: "com.google.Chrome", processID: 99, displayName: "Google Chrome")
+
+        // Exact PID mismatch falls back to unambiguous bundle ID match.
+        let arcConfig = AppServices.resolveAutoDetectedCaptureConfiguration(
+            target: .init(bundleIdentifier: "company.thebrowser.Browser", pid: 9999, windowID: nil),
+            applications: [arc, chrome],
+            microphone: mic
+        )
+        XCTAssertEqual(arcConfig.mode, .onlineCall)
+        XCTAssertEqual(arcConfig.application?.bundleIdentifier, "company.thebrowser.Browser")
+
+        // Chrome PWA falls back to parent Chrome browser when shim PID isn't in SCK list.
+        let pwaConfig = AppServices.resolveAutoDetectedCaptureConfiguration(
+            target: .init(bundleIdentifier: "com.google.Chrome.app.kjgfgldnnfoeklkmfkjfagphfepbbdan", pid: 4444, windowID: nil),
+            applications: [chrome],
+            microphone: mic
+        )
+        XCTAssertEqual(pwaConfig.mode, .onlineCall)
+        XCTAssertEqual(pwaConfig.application?.bundleIdentifier, "com.google.Chrome")
+
+        // Missing SCK app falls back to systemAudio instead of failing Record click.
+        let fallbackConfig = AppServices.resolveAutoDetectedCaptureConfiguration(
+            target: .init(bundleIdentifier: "us.zoom.xos", pid: 777, windowID: nil),
+            applications: [chrome],
+            microphone: mic,
+            fallbackDisplayName: "Zoom"
+        )
+        XCTAssertEqual(fallbackConfig.mode, .systemAudio)
+        XCTAssertNil(fallbackConfig.application)
+        XCTAssertEqual(fallbackConfig.platform?.displayName, "Zoom")
+    }
+
+    func testPromptPermissionErrorMapsToActionableSettingsDestination() {
+        let screenErr = MeetingCaptureError.screenCapturePermissionDenied("Enable in Settings.")
+        XCTAssertEqual(MeetingDetectionPromptController.permissionDestination(for: screenErr), .screenRecording)
+        XCTAssertEqual(
+            MeetingDetectionPromptController.startErrorMessage(from: screenErr, appDisplayName: "Google Chrome"),
+            "Screen Recording permission is required to record this meeting."
+        )
+        XCTAssertEqual(
+            MeetingDetectionPromptController.permissionDestination(for: MeetingCaptureError.microphonePermissionDenied),
+            .microphone
+        )
+    }
+}
