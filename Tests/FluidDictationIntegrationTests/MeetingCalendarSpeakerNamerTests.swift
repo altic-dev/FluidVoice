@@ -268,3 +268,174 @@ final class MeetingGeneratedTitleTests: XCTestCase {
         XCTAssertGreaterThan(Int(lastWord?.dropFirst() ?? "") ?? 0, 1500, "The last passage comes from the end")
     }
 }
+
+final class MeetingSpeakingRingTests: XCTestCase {
+    private func makeSegment(speakerID: UUID, trackID: UUID, start: Double, end: Double) -> MeetingTranscriptSegment {
+        MeetingTranscriptSegment(
+            id: UUID(),
+            start: MeetingMediaTime(value: Int64(start * 1000), timescale: 1000),
+            end: MeetingMediaTime(value: Int64(end * 1000), timescale: 1000),
+            sourceTrackID: trackID,
+            speakerID: speakerID,
+            text: "spoken turn",
+            revision: 0,
+            status: .final,
+            overlap: .none,
+            completeness: .complete,
+            isLikelyEcho: false
+        )
+    }
+
+    func testGoogleMeetAdapterIdentifiesSoleRemoteSpeakerAndIgnoresSelfView() {
+        let localTile = MeetingAXNodeSnapshot(
+            role: "AXGroup",
+            domClasses: ["dkjMxf", "Gt2yUd"],
+            children: [
+                MeetingAXNodeSnapshot(role: "AXGroup", domClasses: ["kssMZb"]),
+                MeetingAXNodeSnapshot(role: "AXGroup", domClasses: ["XEazBc"], children: [
+                    MeetingAXNodeSnapshot(role: "AXStaticText", value: "Alex"),
+                ]),
+            ]
+        )
+        let remoteTile = MeetingAXNodeSnapshot(
+            role: "AXGroup",
+            domClasses: ["dkjMxf", "iPFm3e"],
+            children: [
+                MeetingAXNodeSnapshot(role: "AXGroup", domClasses: ["kssMZb"]),
+                MeetingAXNodeSnapshot(role: "AXGroup", domClasses: ["XEazBc"], children: [
+                    MeetingAXNodeSnapshot(role: "AXStaticText", value: "Elena *Ross*"),
+                ]),
+            ]
+        )
+        let window = MeetingAXNodeSnapshot(role: "AXWindow", children: [localTile, remoteTile])
+        XCTAssertEqual(
+            MeetingSpeakingRingAdapters.activeRemoteSpeaker(in: [window], adapter: .googleMeet),
+            "Elena Ross"
+        )
+    }
+
+    func testGoogleMeetAdapterReturnsNilOnSimultaneousRemoteSpeakers() {
+        let alice = MeetingAXNodeSnapshot(
+            role: "AXGroup",
+            domClasses: ["dkjMxf", "iPFm3e"],
+            children: [
+                MeetingAXNodeSnapshot(role: "AXGroup", domClasses: ["kssMZb"]),
+                MeetingAXNodeSnapshot(role: "AXGroup", domClasses: ["XEazBc"], children: [
+                    MeetingAXNodeSnapshot(role: "AXStaticText", value: "Alice"),
+                ]),
+            ]
+        )
+        let bob = MeetingAXNodeSnapshot(
+            role: "AXGroup",
+            domClasses: ["dkjMxf", "iPFm3e"],
+            children: [
+                MeetingAXNodeSnapshot(role: "AXGroup", domClasses: ["kssMZb"]),
+                MeetingAXNodeSnapshot(role: "AXGroup", domClasses: ["XEazBc"], children: [
+                    MeetingAXNodeSnapshot(role: "AXStaticText", value: "Bob"),
+                ]),
+            ]
+        )
+        let window = MeetingAXNodeSnapshot(role: "AXWindow", children: [alice, bob])
+        XCTAssertNil(MeetingSpeakingRingAdapters.activeRemoteSpeaker(in: [window], adapter: .googleMeet))
+    }
+
+    func testSlackHuddleAdapterSkipsSelfTileAndReadsOverlayOrProfileFallback() {
+        let selfTile = MeetingAXNodeSnapshot(
+            role: "AXGroup",
+            domIdentifier: "huddle-grid-gridcell-self_U1",
+            domClasses: ["p-huddle_peer_tile"],
+            children: [
+                MeetingAXNodeSnapshot(role: "AXGroup", domClasses: ["p-huddle_peer_tile__overlay--active_speaker"]),
+            ]
+        )
+        let peerTile = MeetingAXNodeSnapshot(
+            role: "AXGroup",
+            title: "View Maya Lin's profile",
+            domIdentifier: "huddle-grid-gridcell-U2",
+            domClasses: ["p-huddle_peer_tile"],
+            children: [
+                MeetingAXNodeSnapshot(role: "AXGroup", domClasses: ["p-huddle_peer_tile__overlay--active_speaker"]),
+            ]
+        )
+        let window = MeetingAXNodeSnapshot(role: "AXWindow", children: [selfTile, peerTile])
+        XCTAssertEqual(
+            MeetingSpeakingRingAdapters.activeRemoteSpeaker(in: [window], adapter: .slackHuddle),
+            "Maya Lin"
+        )
+    }
+
+    func testZoomAndFaceTimeAdaptersExtractActiveSpeaker() {
+        let zoomWindow = MeetingAXNodeSnapshot(role: "AXWindow", children: [
+            MeetingAXNodeSnapshot(role: "AXStaticText", value: "Currently speaking: Marcus Vance"),
+        ])
+        XCTAssertEqual(
+            MeetingSpeakingRingAdapters.activeRemoteSpeaker(in: [zoomWindow], adapter: .zoom),
+            "Marcus Vance"
+        )
+
+        let ftWindow = MeetingAXNodeSnapshot(role: "AXWindow", children: [
+            MeetingAXNodeSnapshot(role: "AXGroup", description: "Nora Chen, speaking"),
+        ])
+        XCTAssertEqual(
+            MeetingSpeakingRingAdapters.activeRemoteSpeaker(in: [ftWindow], adapter: .faceTime),
+            "Nora Chen"
+        )
+    }
+
+    func testTimelineDebouncesShortFlashesAndClearsCompletely() {
+        var timeline = MeetingSpeakingRingTimeline()
+        // 0.3s flash ignored (< 0.8s hold)
+        timeline.record(speakerName: "Noise", at: 1.0)
+        timeline.record(speakerName: "Noise", at: 1.3)
+        timeline.record(speakerName: nil, at: 1.6)
+        // 2.5s real turn confirmed
+        timeline.record(speakerName: "Elena", at: 2.0)
+        timeline.record(speakerName: "Elena", at: 3.0)
+        timeline.record(speakerName: "Elena", at: 4.5)
+        let intervals = timeline.finish()
+        XCTAssertEqual(intervals, [MeetingSpeakingRingInterval(speakerName: "Elena", startSeconds: 2.0, endSeconds: 4.5)])
+        timeline.clear()
+        XCTAssertTrue(timeline.intervals.isEmpty)
+    }
+
+    func testMapperAssignsSortformerGenericSpeakersOneToOneAndLeavesLocalUntouched() {
+        let micTrack = UUID()
+        let remoteTrack = UUID()
+        let localID = UUID()
+        let remote1 = UUID()
+        let remote2 = UUID()
+
+        var session = MeetingSession(
+            configuration: MeetingCaptureConfiguration(
+                mode: .onlineCall,
+                title: "Sync",
+                microphone: MeetingMicrophoneIdentity(captureDeviceID: "mic", coreAudioUID: "mic", displayName: "Mic", role: .personal)
+            ),
+            timebase: MeetingTimebaseMetadata(startedHostTime: 1, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: MeetingMediaTime(value: 0, timescale: 1000))
+        )
+        session.speakers = [
+            MeetingSessionSpeaker(id: localID, displayName: "Speaker 1", diarizationClusterID: nil, trackKind: .microphone, isLocalUser: true, identityCandidates: []),
+            MeetingSessionSpeaker(id: remote1, displayName: "Speaker 2", diarizationClusterID: nil, trackKind: .applicationAudio, isLocalUser: false, identityCandidates: []),
+            MeetingSessionSpeaker(id: remote2, displayName: "Speaker 3", diarizationClusterID: nil, trackKind: .applicationAudio, isLocalUser: false, identityCandidates: []),
+        ]
+        session.transcriptSegments = [
+            self.makeSegment(speakerID: localID, trackID: micTrack, start: 0, end: 4),
+            self.makeSegment(speakerID: remote1, trackID: remoteTrack, start: 5, end: 12),
+            self.makeSegment(speakerID: remote2, trackID: remoteTrack, start: 14, end: 22),
+        ]
+
+        let intervals = [
+            MeetingSpeakingRingInterval(speakerName: "Elena", startSeconds: 5.0, endSeconds: 11.5),
+            MeetingSpeakingRingInterval(speakerName: "Marcus", startSeconds: 14.5, endSeconds: 21.5),
+        ]
+        let renamed = MeetingSpeakingRingSpeakerMapper.applyNames(intervals: intervals, to: &session)
+        XCTAssertEqual(renamed, 2)
+        XCTAssertEqual(session.speakers.first { $0.id == localID }?.displayName, "Speaker 1")
+        XCTAssertEqual(session.speakers.first { $0.id == remote1 }?.displayName, "Elena")
+        XCTAssertEqual(session.speakers.first { $0.id == remote2 }?.displayName, "Marcus")
+        XCTAssertEqual(
+            session.speakers.first { $0.id == remote1 }?.identityCandidates.first?.source,
+            MeetingSpeakingRingSpeakerMapper.identitySource
+        )
+    }
+}
