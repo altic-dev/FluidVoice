@@ -61,6 +61,17 @@ nonisolated enum DictationAIFailurePresentationPolicy {
     }
 }
 
+nonisolated enum HistoryActionOutputPolicy {
+    static func isOutputValid(discardLifecycleID: UInt64?, cancelledOutputLifecycleID: UInt64?) -> Bool {
+        guard let discardLifecycleID else { return true }
+        return cancelledOutputLifecycleID != discardLifecycleID
+    }
+
+    static func isCancelledDelivery(result: TextDeliveryResult, isOutputValid: Bool) -> Bool {
+        result == .cancelled || !isOutputValid
+    }
+}
+
 nonisolated enum DictationStreamingFallbackPolicy {
     static func shouldRetryWithoutStreaming(after error: Error) -> Bool {
         if error is CancellationError || error is URLError {
@@ -4601,6 +4612,12 @@ struct ContentView: View {
                 self.processingDictationLifecycleID = nil
             }
         }
+        let isOutputValid: @MainActor () -> Bool = {
+            HistoryActionOutputPolicy.isOutputValid(
+                discardLifecycleID: discardLifecycleID,
+                cancelledOutputLifecycleID: self.cancelledOutputLifecycleID
+            )
+        }
 
         let appInfo = self.getCurrentAppInfo()
         let literalFormattedText = ASRService.applyDictationLiteralFormatting(
@@ -4648,7 +4665,15 @@ struct ContentView: View {
         if shouldTypeExternally {
             let typingTarget = self.resolveTypingTargetPID()
             if typingTarget.shouldRestoreOriginalFocus {
-                guard await self.prepareRecordingTargetForDelivery(finalText, keepBackup: SettingsStore.shared.copyTranscriptionToClipboard) else {
+                guard await self.prepareRecordingTargetForDelivery(
+                    finalText,
+                    keepBackup: SettingsStore.shared.copyTranscriptionToClipboard,
+                    isOutputValid: isOutputValid
+                ) else {
+                    guard isOutputValid() else {
+                        DebugLogger.shared.info("Actions: history action output skipped - recording cancelled while restoring focus", source: "ContentView")
+                        return
+                    }
                     self.showTextDeliveryFailure(.targetRestoreFailed, transcript: finalText)
                     return
                 }
@@ -4657,24 +4682,20 @@ struct ContentView: View {
                 outputPlan,
                 preferredTargetPID: typingTarget.pid,
                 preserveTranscriptOnClipboard: SettingsStore.shared.copyTranscriptionToClipboard,
-                isOutputValid: {
-                    guard let discardLifecycleID else { return true }
-                    return self.cancelledOutputLifecycleID != discardLifecycleID
-                }
+                isOutputValid: isOutputValid
             )
+            if HistoryActionOutputPolicy.isCancelledDelivery(result: result, isOutputValid: isOutputValid()) {
+                DebugLogger.shared.info("Actions: history action output skipped - recording cancelled while stopping", source: "ContentView")
+                return
+            }
             if case let .recoverableFailure(failure) = result {
                 self.showTextDeliveryFailure(failure, transcript: finalText)
-            } else if result == .cancelled {
-                DebugLogger.shared.info("Actions: history action output skipped - recording cancelled while stopping", source: "ContentView")
             }
         } else {
             await PasteDeliveryCoordinator.shared.copyBackup(
                 finalText,
                 enabled: SettingsStore.shared.copyTranscriptionToClipboard,
-                isOutputValid: {
-                    guard let discardLifecycleID else { return true }
-                    return self.cancelledOutputLifecycleID != discardLifecycleID
-                }
+                isOutputValid: isOutputValid
             )
         }
     }
@@ -4697,8 +4718,15 @@ struct ContentView: View {
                 self.processingDictationLifecycleID = nil
             }
         }
+        let isOutputValid: @MainActor () -> Bool = {
+            HistoryActionOutputPolicy.isOutputValid(
+                discardLifecycleID: discardLifecycleID,
+                cancelledOutputLifecycleID: self.cancelledOutputLifecycleID
+            )
+        }
 
         self.setActiveRecordingMode(.dictate)
+        defer { self.clearActiveRecordingMode() }
         self.menuBarManager.setProcessing(true)
         NotchOverlayManager.shared.updateTranscriptionText("Reprocessing...")
 
@@ -4748,9 +4776,8 @@ struct ContentView: View {
 
         // Escape during AI processing marks the reserved discard lifecycle
         // cancelled. Respect that instead of delivering output the user cancelled.
-        if let discardLifecycleID, self.cancelledOutputLifecycleID == discardLifecycleID {
+        guard isOutputValid() else {
             DebugLogger.shared.info("Actions: Reprocess skipped - recording cancelled while processing", source: "ContentView")
-            self.clearActiveRecordingMode()
             return
         }
 
@@ -4813,7 +4840,15 @@ struct ContentView: View {
         if shouldTypeExternally {
             let typingTarget = self.resolveTypingTargetPID()
             if typingTarget.shouldRestoreOriginalFocus {
-                guard await self.prepareRecordingTargetForDelivery(finalText, keepBackup: SettingsStore.shared.copyTranscriptionToClipboard) else {
+                guard await self.prepareRecordingTargetForDelivery(
+                    finalText,
+                    keepBackup: SettingsStore.shared.copyTranscriptionToClipboard,
+                    isOutputValid: isOutputValid
+                ) else {
+                    guard isOutputValid() else {
+                        DebugLogger.shared.info("Actions: Reprocess skipped - recording cancelled while restoring focus", source: "ContentView")
+                        return
+                    }
                     self.showTextDeliveryFailure(.targetRestoreFailed, transcript: finalText)
                     return
                 }
@@ -4822,26 +4857,27 @@ struct ContentView: View {
                 outputPlan,
                 preferredTargetPID: typingTarget.pid,
                 preserveTranscriptOnClipboard: SettingsStore.shared.copyTranscriptionToClipboard,
-                isOutputValid: {
-                    guard let discardLifecycleID else { return true }
-                    return self.cancelledOutputLifecycleID != discardLifecycleID
-                }
+                isOutputValid: isOutputValid
             )
+            if HistoryActionOutputPolicy.isCancelledDelivery(result: result, isOutputValid: isOutputValid()) {
+                DebugLogger.shared.info("Actions: Reprocess output skipped - recording cancelled while stopping", source: "ContentView")
+                return
+            }
             if case let .recoverableFailure(failure) = result {
                 self.showTextDeliveryFailure(failure, transcript: finalText)
                 return
-            } else if result == .cancelled {
-                DebugLogger.shared.info("Actions: Reprocess output skipped - recording cancelled while stopping", source: "ContentView")
             }
         } else {
             await PasteDeliveryCoordinator.shared.copyBackup(
                 finalText,
                 enabled: SettingsStore.shared.copyTranscriptionToClipboard,
-                isOutputValid: {
-                    guard let discardLifecycleID else { return true }
-                    return self.cancelledOutputLifecycleID != discardLifecycleID
-                }
+                isOutputValid: isOutputValid
             )
+        }
+
+        guard isOutputValid() else {
+            DebugLogger.shared.info("Actions: Reprocess skipped - recording cancelled while stopping", source: "ContentView")
+            return
         }
 
         NotchOverlayManager.shared.updateTranscriptionText("")
@@ -4855,8 +4891,6 @@ struct ContentView: View {
         } else {
             self.hideOverlayAfterOutput()
         }
-
-        self.clearActiveRecordingMode()
     }
 
     // MARK: - Rewrite Mode Voice Processing
