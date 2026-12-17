@@ -115,11 +115,17 @@ enum PasteRecoveryPolicyTests {
         // textarea that forwards the paste to the PTY and stays empty, so an
         // unchanged read-back there is not evidence of a failed paste (#1370).
         let terminalProxy = PasteVerifier.Snapshot(
-            element: self.element, pid: getpid(), role: "AXTextField", value: "", characterCount: 0,
-            caret: CFRange(location: 0, length: 0), isTerminalInputProxy: true
+            element: self.element,
+            pid: getpid(),
+            role: "AXTextField",
+            value: "",
+            characterCount: 0,
+            caret: CFRange(location: 0, length: 0),
+            isTerminalInputProxy: true
         )
         let terminalResult = await PasteVerifier.verify(
-            before: terminalProxy, pastedText: "hello",
+            before: terminalProxy,
+            pastedText: "hello",
             capture: { fatalError("A terminal input proxy must not be read back") },
             wait: { _ in true }
         )
