@@ -4096,6 +4096,7 @@ final class SettingsStore: ObservableObject {
         if let shareAnonymousUsageAnalytics = payload.shareAnonymousUsageAnalytics {
             self.shareAnonymousUsageAnalytics = shareAnonymousUsageAnalytics
         }
+        AnalyticsService.shared.setAnonymousUsageAnalyticsEnabled(self.shareAnonymousUsageAnalytics)
         self.hotkeyMode = payload.hotkeyMode ?? (payload.pressAndHoldMode ? .hold : .toggle)
         self.holdSpaceToMute = payload.holdSpaceToMute ?? false
         self.enableStreamingPreview = payload.enableStreamingPreview

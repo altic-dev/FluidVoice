@@ -14,7 +14,13 @@ final class AnalyticsService {
     }
 
     func bootstrap() {
-        self.submit { core, context in
+        let analyticsEnabled = SettingsStore.shared.shareAnonymousUsageAnalytics
+        let context = Self.context(
+            analyticsEnabled: analyticsEnabled,
+            detailedAnalyticsEnabled: analyticsEnabled && SettingsStore.shared.shareDetailedAnalytics,
+            detailedConsentGeneration: self.detailedConsentGate.currentGeneration
+        )
+        Task.detached(priority: .background) { [core] in
             await core.bootstrap(context: context)
         }
     }

@@ -791,6 +791,7 @@ struct SettingsView: View {
     }
 
     private func syncLocalSettingsAfterBackupRestore() {
+        self.shareAnonymousUsageAnalytics = SettingsStore.shared.shareAnonymousUsageAnalytics
         self.shareDetailedAnalytics = SettingsStore.shared.shareDetailedAnalytics
         self.pendingDetailedAnalyticsValue = nil
         self.showDetailedAnalyticsConfirmation = false
