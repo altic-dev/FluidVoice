@@ -1413,6 +1413,39 @@ final class MeetingSessionCoordinator: ObservableObject {
         Task { @MainActor [weak self] in await self?.sweepExpiredAudio() }
     }
 
+    /// Lightweight startup retention sweep that purges expired `tracks/` directories without
+    /// materializing the full recording/ASR stack. Preserves transcripts, notes, and speakers.
+    static func sweepExpiredAudioOnStartup(
+        store: any MeetingSessionStoring = MeetingSessionStore.shared,
+        policy: MeetingAudioRetentionPolicy = SettingsStore.shared.meetingAudioRetentionPolicy,
+        now: Date = Date()
+    ) async {
+        guard let sessions = try? await store.loadHistory() else { return }
+        for var session in sessions {
+            if session.retention.audioDeletedAt != nil,
+               let directory = try? await store.existingSessionDirectory(for: session.id)
+            {
+                let tracksPath = directory.appendingPathComponent("tracks", isDirectory: true).path
+                if let contents = try? FileManager.default.contentsOfDirectory(atPath: tracksPath), !contents.isEmpty {
+                    try? await store.deleteAudioFiles(for: session.id)
+                }
+                continue
+            }
+            guard Self.isSweepEligible(session),
+                  let deadline = policy.deadline(endedAt: session.endedAt, startedAt: session.startedAt),
+                  deadline.timeIntervalSinceReferenceDate <= now.timeIntervalSinceReferenceDate
+            else { continue }
+            for index in session.audioTracks.indices {
+                session.audioTracks[index].chunks = []
+            }
+            session.retention.audioDeletedAt = now
+            session.updatedAt = now
+            if (try? await store.save(session)) != nil {
+                try? await store.deleteAudioFiles(for: session.id)
+            }
+        }
+    }
+
     /// Skips (pending) while another mutation holds the gate; the releasing op reschedules it.
     func sweepExpiredAudio() async {
         guard !self.isMutatingSession else {

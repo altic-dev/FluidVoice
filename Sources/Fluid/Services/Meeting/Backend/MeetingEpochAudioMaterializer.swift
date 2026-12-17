@@ -264,7 +264,7 @@ nonisolated struct MeetingEpochAudioMaterializer: MeetingEpochAudioMaterializing
         _ span: MeetingAnalysisSpan,
         sessionDirectory: URL
     ) throws -> SourceSlice {
-        if let encoding = span.chunk.analysisEncoding, encoding != .linearPCMFloat32CAFV1 {
+        if let encoding = span.chunk.analysisEncoding, !encoding.isLosslessCaptureAnalysis {
             throw MeetingEpochMaterializationError.unreadable(spanID: span.id)
         }
         let url: URL

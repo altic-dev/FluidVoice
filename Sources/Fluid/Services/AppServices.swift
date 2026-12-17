@@ -425,6 +425,7 @@ final class AppServices: ObservableObject {
     }
 
     private var cancellables = Set<AnyCancellable>()
+    private var hasScheduledStartupAudioSweep = false
 
     private init() {
         NotificationCenter.default.publisher(for: .fluidMeetEnabledChanged)
@@ -460,6 +461,11 @@ final class AppServices: ObservableObject {
         guard self.isUIReady else { return }
         if let coordinator = self._meetingSessionCoordinator {
             MeetingRecordingPillController.shared.activate(coordinator: coordinator)
+        } else if !self.hasScheduledStartupAudioSweep {
+            self.hasScheduledStartupAudioSweep = true
+            Task(priority: .utility) {
+                await MeetingSessionCoordinator.sweepExpiredAudioOnStartup()
+            }
         }
         _ = self.meetingAutoDetector
     }

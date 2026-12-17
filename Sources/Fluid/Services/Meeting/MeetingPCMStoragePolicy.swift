@@ -1,28 +1,28 @@
 import Foundation
 
-/// Storage budget for PCM-first meeting capture.
+/// Storage budget for compact lossless (16 kHz mono ALAC CAF) meeting capture.
 ///
-/// Meeting capture keeps the authoritative recording as native Float32 PCM until the
-/// transcript is published.  This policy deliberately budgets for a normal one-hour
-/// meeting plus analysis working space instead of using the old compressed-audio floor.
+/// Meeting capture downmixes and resamples tracks to 16 kHz mono 16-bit ALAC at write time
+/// (~35–75 MB/hr for two tracks vs ~5.3 GB/hr raw multi-channel Float32). This policy budgets
+/// conservatively using the uncompressed 16 kHz mono Int16 ceiling (32 KB/s per track) plus
+/// compact analysis headroom.
 nonisolated enum MeetingPCMStoragePolicy {
-    static let sampleRate: Int64 = 48_000
-    static let bytesPerSample: Int64 = 4 // Float32
+    static let sampleRate: Int64 = 16_000
+    static let bytesPerSample: Int64 = 2 // 16-bit mono ceiling (ALAC compresses further)
     static let defaultMeetingDuration: TimeInterval = 60 * 60
     static let safetyMultiplier: Double = 1.25
-    static let materializationHeadroomBytes: Int64 = 1 * 1024 * 1024 * 1024
-    static let stagingHeadroomBytes: Int64 = 512 * 1024 * 1024
+    static let materializationHeadroomBytes: Int64 = 192 * 1024 * 1024
+    static let stagingHeadroomBytes: Int64 = 128 * 1024 * 1024
 
     static func trackCount(for mode: MeetingCaptureMode) -> Int {
         mode.capturesComputerAudio ? 2 : 1
     }
 
-    /// Worst-case PCM bytes per second for the capture topology.
-    /// Online calls are application stereo + microphone mono; in-room meetings are microphone
-    /// mono.  The count is intentionally bounded to the supported topology.
+    /// Worst-case uncompressed ceiling in bytes per second for the capture topology.
+    /// Each track is stored as 16 kHz mono 16-bit ALAC (bounded above by 32 KB/s per track).
     static func pcmBytesPerSecond(trackCount: Int) -> Int64 {
-        let channels = trackCount >= 2 ? 3 : 1
-        return self.sampleRate * self.bytesPerSample * Int64(channels)
+        let clampedTracks = Int64(max(1, min(trackCount, 2)))
+        return self.sampleRate * self.bytesPerSample * clampedTracks
     }
 
     static func estimatedPCMBytes(
