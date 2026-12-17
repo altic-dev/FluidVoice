@@ -84,14 +84,28 @@ nonisolated struct AudioProcessActivitySnapshot: Equatable {
     var processes: [AudioProcessDescriptor]
     var owners: [MeetingProcessOwner]
     var queryState: QueryState
+    var frontmostProcessID: Int32? = nil
 }
 
 /// Maps HAL process objects to the registered application that owns them. Native meeting apps by
 /// default; browsers only when asked, to read whether a browser still holds the microphone. Bundle IDs from
 /// HAL are advisory: helpers frequently report their own (or stale) IDs. Ownership is accepted
-/// only when the live executable is contained in the owning app bundle after symlink resolution.
+/// only when the live executable is contained in the owning app bundle after symlink resolution,
+/// or when a trusted macOS system call daemon (`avconferenced` / `callservicesd`) is handling audio
+/// for a live FaceTime or Continuity Phone application.
 /// Ambiguous, missing, or malformed data is deliberately rejected.
 nonisolated enum MeetingAudioProcessResolver {
+    private static let systemCallDaemonBundleIdentifiers: Set<String> = [
+        "com.apple.avconferenced",
+        "com.apple.telephonyutilities.callservicesd",
+        "com.apple.callservices",
+    ]
+
+    private static let systemCallDaemonExecutables: Set<String> = [
+        "avconferenced",
+        "callservicesd",
+    ]
+
     // nil means unavailable; an empty result means available with no values.
     // swiftlint:disable discouraged_optional_collection
     static func activeOwnerInputByPID(
@@ -113,10 +127,55 @@ nonisolated enum MeetingAudioProcessResolver {
                 return owner.processID > 0
             }
             guard candidates.count <= 1 else { return nil }
-            guard let owner = candidates.first else { continue }
-            matches[owner.processID] = (matches[owner.processID] ?? false) || process.isInputRunning
+            if let owner = candidates.first {
+                matches[owner.processID] = (matches[owner.processID] ?? false) || process.isInputRunning
+                continue
+            }
+            if Self.isTrustedSystemCallAudioDaemon(process, canonicalPath: path),
+               let daemonOwner = Self.resolveSystemCallDaemonOwner(
+                   owners: snapshot.owners,
+                   frontmostProcessID: snapshot.frontmostProcessID,
+                   owning: isOwner
+               )
+            {
+                matches[daemonOwner.processID] = (matches[daemonOwner.processID] ?? false) || process.isInputRunning
+            }
         }
         return matches
+    }
+
+    private static func isTrustedSystemCallAudioDaemon(_ process: AudioProcessDescriptor, canonicalPath path: String) -> Bool {
+        let isSystemLocation = path.hasPrefix("/usr/libexec/") || path.hasPrefix("/System/")
+        guard isSystemLocation else { return false }
+        if let bundleID = process.bundleIdentifier?.lowercased(),
+           Self.systemCallDaemonBundleIdentifiers.contains(bundleID)
+        {
+            return true
+        }
+        let executableName = URL(fileURLWithPath: path).lastPathComponent.lowercased()
+        return Self.systemCallDaemonExecutables.contains(executableName)
+    }
+
+    private static func resolveSystemCallDaemonOwner(
+        owners: [MeetingProcessOwner],
+        frontmostProcessID: Int32?,
+        owning isOwner: (String) -> Bool
+    ) -> MeetingProcessOwner? {
+        let daemonOwners = owners.filter { owner in
+            owner.processID > 0
+                && isOwner(owner.bundleIdentifier)
+                && MeetingAppRegistry.usesSystemCallAudioDaemon(bundleIdentifier: owner.bundleIdentifier)
+        }
+        guard !daemonOwners.isEmpty else { return nil }
+        if daemonOwners.count == 1 { return daemonOwners[0] }
+        if let frontmostProcessID,
+           let front = daemonOwners.first(where: { $0.processID == frontmostProcessID })
+        {
+            return front
+        }
+        // When both FaceTime and Phone.app are running simultaneously and neither is frontmost,
+        // prefer FaceTime as the deterministic tie-break for avconferenced.
+        return daemonOwners.first(where: { $0.bundleIdentifier == "com.apple.FaceTime" }) ?? daemonOwners.first
     }
 
     private static func canonicalPath(_ path: String?) -> String? {
@@ -674,6 +733,7 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
     }
 
     func snapshot() async -> AudioProcessActivitySnapshot {
+        let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let readOwners = self.readOwners
         let owners = await withCheckedContinuation { continuation in
             Self.ownerQueue.async { continuation.resume(returning: readOwners()) }
@@ -682,7 +742,9 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
             return AudioProcessActivitySnapshot(processes: [], owners: [], queryState: .unknown)
         }
         let readActivity = self.readActivity
-        return await AudioTopologyListenerExecution.perform { readActivity(owners) }
+        var result = await AudioTopologyListenerExecution.perform { readActivity(owners) }
+        result.frontmostProcessID = frontmostPID
+        return result
     }
 
     private nonisolated static func runningOwners() -> [MeetingProcessOwner] {
@@ -942,11 +1004,11 @@ final class CGWindowSnapshotProvider: WindowSnapshotProviding {
 final class AXBrowserTabReader: BrowserTabReading {
     private static let messagingTimeoutSeconds: Float = 0.3
     /// Safari nests its web area about six levels below the window (split group, tab group,
-    /// groups, scroll area); Chrome and Edge sit shallower. Chrome-side subtrees are skipped by role.
-    private static let maxDepth = 9
+    /// groups, scroll area); Arc and Dia wrap Chromium inside additional SwiftUI/AppKit splits.
+    private static let maxDepth = 14
     private static let maxChildrenPerLevel = 24
     /// Upper bound on elements visited per read; keeps a sprawling window from stalling the poll loop.
-    private static let maxVisitedElements = 300
+    private static let maxVisitedElements = 450
     private nonisolated static let skippedRoles: Set<String> = ["AXToolbar", "AXMenuBar", "AXMenu", "AXPopUpButton", "AXButton", "AXTextField", "AXStaticText", "AXImage"]
     private static let circuitBreakerThreshold = 2
 
