@@ -217,7 +217,8 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// Seconds after recording starts to look again when no meeting was found: an invite made
     /// just before the call may not have synced to this Mac yet.
     private let calendarRetryDelays: [TimeInterval]
-    private let titleGenerator: MeetingTitleGenerator
+    private let titleGenerator: MeetingTitleGenerator?
+    private let titleContextGenerator: MeetingTitleContextGenerator
     private let titleTimeout: Duration
     /// One naming run per meeting. A newer transcript replaces the run for the older one.
     private var titleTasks: [MeetingSessionID: (id: UUID, task: Task<MeetingTitleGeneration.Outcome?, Never>)] = [:]
@@ -237,7 +238,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         readCallLink: @escaping @MainActor (MeetingApplicationIdentity) async -> MeetingCallLink? = { await MeetingCallLinkReader.read($0) },
         detectedCallApplication: @escaping @MainActor () -> MeetingApplicationIdentity? = { nil },
         calendarRetryDelays: [TimeInterval] = [20, 60, 180],
-        titleGenerator: @escaping MeetingTitleGenerator = AppleIntelligenceMeetingTitler.generate,
+        titleGenerator: MeetingTitleGenerator? = nil,
+        titleContextGenerator: @escaping MeetingTitleContextGenerator = AppleIntelligenceMeetingTitler.generateWithContext,
         titleTimeout: Duration = MeetingTitleGeneration.timeout
     ) {
         self.store = store
@@ -254,6 +256,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.detectedCallApplication = detectedCallApplication
         self.calendarRetryDelays = calendarRetryDelays
         self.titleGenerator = titleGenerator
+        self.titleContextGenerator = titleContextGenerator
         self.titleTimeout = titleTimeout
     }
 
@@ -1287,7 +1290,18 @@ final class MeetingSessionCoordinator: ObservableObject {
         // The user's request replaces an automatic run for the same meeting.
         self.titleTasks[sessionID]?.task.cancel()
         self.titleTasks[sessionID] = nil
-        let outcome = await MeetingTitleGeneration.title(for: session, generate: self.titleGenerator, timeout: self.titleTimeout)
+        let folders = await self.availableFolders()
+        let outcome: MeetingTitleGeneration.Outcome
+        if let customGenerator = self.titleGenerator {
+            outcome = await MeetingTitleGeneration.title(for: session, generate: customGenerator, timeout: self.titleTimeout)
+        } else {
+            outcome = await MeetingTitleGeneration.title(
+                for: session,
+                folders: folders,
+                generateContext: self.titleContextGenerator,
+                timeout: self.titleTimeout
+            )
+        }
         switch outcome {
         case let .titled(title):
             // A name typed while the model worked is newer than this one, so it stays.
@@ -1308,11 +1322,29 @@ final class MeetingSessionCoordinator: ObservableObject {
         guard session.state == .completed, session.canTakeGeneratedTitle else { return nil }
         let sessionID = session.id
         let runID = UUID()
-        let generate = self.titleGenerator
+        let customGenerator = self.titleGenerator
+        let contextGenerator = self.titleContextGenerator
         let timeout = self.titleTimeout
+        let store = self.store
         self.titleTasks[sessionID]?.task.cancel()
         let task = Task(priority: .utility) { @MainActor [weak self] () -> MeetingTitleGeneration.Outcome? in
-            let outcome = await MeetingTitleGeneration.title(for: session, generate: generate, timeout: timeout)
+            let folders: [MeetingFolder]
+            if let root = await store.storageRootDirectory() {
+                folders = MeetingFolderStore.load(from: root).folders
+            } else {
+                folders = MeetingFolderRegistry.defaultClientFolders
+            }
+            let outcome: MeetingTitleGeneration.Outcome
+            if let customGenerator {
+                outcome = await MeetingTitleGeneration.title(for: session, generate: customGenerator, timeout: timeout)
+            } else {
+                outcome = await MeetingTitleGeneration.title(
+                    for: session,
+                    folders: folders,
+                    generateContext: contextGenerator,
+                    timeout: timeout
+                )
+            }
             guard let self, !Task.isCancelled, self.titleTasks[sessionID]?.id == runID else { return nil }
             defer { if self.titleTasks[sessionID]?.id == runID { self.titleTasks[sessionID] = nil } }
             switch outcome {
@@ -1340,9 +1372,14 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
         guard self.titleTasks[sessionID]?.id == runID, !Task.isCancelled else { return }
         do {
+            let folders = await self.availableFolders()
             let saved = try await self.changeSavedTitle(sessionID: sessionID) { session in
                 guard session.state == .completed else { return false }
-                return session.applyGeneratedTitle(title)
+                let applied = session.applyGeneratedTitle(title)
+                if applied {
+                    session.autoAssignFoldersIfEmpty(from: folders)
+                }
+                return applied
             }
             guard saved.generatedTitle?.title == title, saved.title == title else {
                 DebugLogger.shared.log("Meeting \(sessionID): kept the title it was given while naming", source: "MeetingTitle")
@@ -2792,18 +2829,22 @@ extension MeetingSessionCoordinator {
     /// A link missed here is retried when processing finishes.
     private func saveCalendarContext(call: MeetingCallLink?, event: MeetingCalendarEvent?, sessionID: MeetingSessionID) async {
         guard call != nil || event != nil, self.canLinkCalendarEvent(to: sessionID) else { return }
+        let folders = await self.availableFolders()
         _ = try? await self.updateRecordingCalendarLink(sessionID: sessionID) {
             $0.callLink = call
             if let event, $0.calendarLink == nil, $0.calendarLinkDeclined != true {
                 $0.linkCalendarEvent(event, source: .automatic)
+                $0.autoAssignFoldersIfEmpty(from: folders)
             }
         }
     }
 
     @discardableResult
     func chooseCalendarEvent(_ event: MeetingCalendarEvent, sessionID: MeetingSessionID) async throws -> MeetingSession {
+        let folders = await self.availableFolders()
         let session = try await self.updateRecordingCalendarLink(sessionID: sessionID) {
             $0.linkCalendarEvent(event, source: .user)
+            $0.autoAssignFoldersIfEmpty(from: folders)
         }
         self.calendarChoices = []
         return session
@@ -2862,5 +2903,79 @@ extension MeetingSessionCoordinator {
             // Linked as it was about to start, but the recording ended first.
             session.unlinkCalendarEvent(declined: false)
         }
+        let folders = await self.availableFolders()
+        session.autoAssignFoldersIfEmpty(from: folders)
+    }
+
+    // MARK: - Folders & Summary Templates
+
+    func availableFolders() async -> [MeetingFolder] {
+        guard let root = await self.store.storageRootDirectory() else {
+            return MeetingFolderRegistry.defaultClientFolders
+        }
+        return MeetingFolderStore.load(from: root).folders
+    }
+
+    @discardableResult
+    func createFolder(
+        name: String,
+        description: String? = nil,
+        domainRules: [String] = [],
+        titleKeywords: [String] = []
+    ) async throws -> MeetingFolder {
+        guard let root = await self.store.storageRootDirectory() else {
+            return MeetingFolder(
+                id: "fol_\(UUID().uuidString.prefix(8).lowercased())",
+                name: name,
+                description: description,
+                domainRules: domainRules,
+                titleKeywords: titleKeywords
+            )
+        }
+        return try MeetingFolderStore.createFolder(
+            name: name,
+            description: description,
+            domainRules: domainRules,
+            titleKeywords: titleKeywords,
+            in: root
+        )
+    }
+
+    @discardableResult
+    func assignFolders(sessionID: MeetingSessionID, folderIDs: [String]) async throws -> MeetingSession {
+        guard !self.isMutatingSession else { throw MeetingCoordinatorError.activityInProgress }
+        self.isMutatingSession = true
+        defer { self.releaseMutationGate() }
+
+        await self.ensureRestored()
+        await self.flushQueuedPersistence()
+
+        var target = try await self.resolveSession(sessionID)
+        let registry = await self.availableFolders()
+        let selected = folderIDs.compactMap { id in registry.first(where: { $0.id == id }) }
+        target.assignFolders(selected)
+        try await self.store.save(target)
+        self.refreshSlots(with: target)
+        return target
+    }
+
+    @discardableResult
+    func setSummaryTemplate(sessionID: MeetingSessionID, templateID: String?) async throws -> MeetingSession {
+        guard !self.isMutatingSession else { throw MeetingCoordinatorError.activityInProgress }
+        self.isMutatingSession = true
+        defer { self.releaseMutationGate() }
+
+        await self.ensureRestored()
+        await self.flushQueuedPersistence()
+
+        var target = try await self.resolveSession(sessionID)
+        let normalized = templateID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        target.summaryTemplateID = (normalized?.isEmpty == false && normalized != MeetingSummaryTemplate.defaultAuto.id)
+            ? normalized
+            : nil
+        target.updatedAt = Date()
+        try await self.store.save(target)
+        self.refreshSlots(with: target)
+        return target
     }
 }

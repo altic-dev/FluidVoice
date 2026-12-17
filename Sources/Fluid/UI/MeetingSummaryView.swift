@@ -5,12 +5,14 @@ import SwiftUI
 struct MeetingSummaryView: View {
     let session: MeetingSession?
     let isQuiescent: Bool
+    var onSelectTemplate: ((MeetingSessionID, String?) -> Void)?
     @Environment(\.theme) private var theme
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var generation = AppServices.shared.meetingSummaryGeneration
     @StateObject private var preferences = MeetingSummaryPreferences()
     @StateObject private var controller = MeetingSummaryController()
     @State private var kind = MeetingSummaryKind.executive
+    @State private var selectedTemplateID = MeetingSummaryTemplate.defaultAuto.id
     @State private var catalog: [CommandModelOption] = []
     @State private var catalogLoaded = false
     @State private var route: MeetingSummaryRoute?
@@ -20,12 +22,22 @@ struct MeetingSummaryView: View {
     @State private var confirmDeletion = false
     @State private var showModelPicker = false
 
-    init(session: MeetingSession?, isQuiescent: Bool) {
+    init(
+        session: MeetingSession?,
+        isQuiescent: Bool,
+        onSelectTemplate: ((MeetingSessionID, String?) -> Void)? = nil
+    ) {
         self.session = session
         self.isQuiescent = isQuiescent
+        self.onSelectTemplate = onSelectTemplate
+        self._selectedTemplateID = State(initialValue: MeetingSummaryTemplate.resolve(session?.summaryTemplateID).id)
         if let request = AppServices.shared.meetingSummaryGeneration.request, request.sessionID == session?.id {
             self._kind = State(initialValue: request.kind)
         }
+    }
+
+    private var selectedTemplate: MeetingSummaryTemplate {
+        MeetingSummaryTemplate.resolve(self.selectedTemplateID)
     }
 
     private var promptHash: String? {
@@ -96,6 +108,7 @@ struct MeetingSummaryView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, self.theme.metrics.spacing.md)
         .task(id: self.refreshID) {
+            self.selectedTemplateID = MeetingSummaryTemplate.resolve(self.session?.summaryTemplateID).id
             await self.controller.refresh(session: self.session, kind: self.kind)
         }
         .task { self.reloadProviders() }
@@ -136,14 +149,16 @@ struct MeetingSummaryView: View {
                     self.setupPrompt
                 }
             } else {
-                // Two equal columns; stacked when the window is narrow.
+                // Equal columns; stacked when the window is narrow.
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: self.theme.metrics.spacing.md) {
-                        self.modelChooser.frame(minWidth: 240)
-                        self.kindPicker.frame(minWidth: 200)
+                        self.modelChooser.frame(minWidth: 220)
+                        self.templatePicker.frame(minWidth: 180)
+                        self.kindPicker.frame(minWidth: 180)
                     }
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
                         self.modelChooser
+                        self.templatePicker
                         self.kindPicker
                     }
                 }
@@ -278,6 +293,30 @@ struct MeetingSummaryView: View {
             recommendedMemoryGB: self.onDeviceModel?.recommendedMemoryGB,
             memoryGB: MeetingSummaryOnDevice.thisMacMemoryGB
         )
+    }
+
+    private var templatePicker: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Template").font(self.theme.typography.caption)
+            FluidDropdownPicker(
+                "Template",
+                selectedTitle: self.selectedTemplate.title,
+                selection: Binding(
+                    get: { self.selectedTemplateID },
+                    set: { newID in
+                        self.selectedTemplateID = newID
+                        if let sessionID = self.session?.id {
+                            self.onSelectTemplate?(sessionID, newID)
+                        }
+                    }
+                )
+            ) {
+                ForEach(MeetingSummaryTemplate.builtIn) { template in
+                    Text(template.title).tag(template.id)
+                }
+            }
+            .fluidDropdownStyle(fillsWidth: true)
+        }
     }
 
     private var kindPicker: some View {
@@ -415,7 +454,8 @@ struct MeetingSummaryView: View {
                 session: session,
                 kind: self.kind,
                 route: route,
-                customPrompt: self.preferences.customPrompt
+                customPrompt: self.preferences.customPrompt,
+                template: self.selectedTemplate
             )
         }
     }

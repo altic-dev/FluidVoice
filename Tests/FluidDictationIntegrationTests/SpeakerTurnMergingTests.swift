@@ -2869,7 +2869,7 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
             (.title("Launch budget review"), "Too short to name.", .tooShort),
             (.failure(MeetingTitleGeneration.Failure.unavailable), Self.spokenTranscript, .unavailable),
             (.failure(CocoaError(.featureUnsupported)), Self.spokenTranscript, .failed),
-            (.title("The team talked about many different things including the budget"), Self.spokenTranscript, .failed),
+            (.title("The team talked about many different things including the budget and hiring roadmap today"), Self.spokenTranscript, .failed),
         ]
         for (reply, transcript, expected) in cases {
             let model = TitleModelStub(reply: reply)

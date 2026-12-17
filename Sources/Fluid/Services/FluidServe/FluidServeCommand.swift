@@ -15,10 +15,11 @@ nonisolated enum FluidServeCommand {
     static let usage = """
     fluidvoice reads FluidVoice meetings. It is read-only.
 
-      fluidvoice meet list [--since 7d|24h|YYYY-MM-DD] [--limit N] [--json]
+      fluidvoice meet list [--since 7d|24h|YYYY-MM-DD] [--folder NAME|ID|unfiled] [--limit N] [--json]
+      fluidvoice meet folders [--json]
       fluidvoice meet show <id|latest> [--from MM:SS] [--to MM:SS] [--json]
       fluidvoice meet summary <id|latest> [--style NAME]
-      fluidvoice meet search [--since 7d|24h|YYYY-MM-DD] [--limit N] [--] text
+      fluidvoice meet search [--since 7d|24h|YYYY-MM-DD] [--folder NAME|ID|unfiled] [--limit N] [--] text
       fluidvoice status [--json]
       fluidvoice skill          (prints the skill file for a coding agent)
 
@@ -151,15 +152,37 @@ nonisolated enum FluidServeCommand {
 
         switch action {
         case "list":
-            let options = try self.parse(rest, valued: ["--since", "--limit"], flags: ["--json"])
+            let options = try self.parse(rest, valued: ["--since", "--limit", "--folder"], flags: ["--json"])
             let entries = try Array(
-                FluidServeMeetings.entries(root: root, since: since(options), fileManager: fileManager)
-                    .prefix(limit(options, default: 20))
+                FluidServeMeetings.entries(
+                    root: root,
+                    since: since(options),
+                    folder: options.values["--folder"],
+                    fileManager: fileManager
+                ).prefix(limit(options, default: 20))
             )
             if options.flags.contains("--json") {
                 return try Result(output: self.json(entries.map { self.summaryObject($0, fileManager: fileManager) }), exitCode: 0)
             }
             return Result(output: FluidServeMeetings.listing(entries, timeZone: timeZone, fileManager: fileManager), exitCode: 0)
+
+        case "folders":
+            let options = try self.parse(rest, valued: [], flags: ["--json"])
+            if options.flags.contains("--json") {
+                let (summaries, unfiled) = FluidServeMeetings.folders(root: root, fileManager: fileManager)
+                let foldersPayload: [[String: Any]] = summaries.map { item in
+                    [
+                        "id": item.folder.id,
+                        "name": item.folder.name,
+                        "diskFolderName": item.folder.diskFolderName,
+                        "domainRules": item.folder.domainRules,
+                        "titleKeywords": item.folder.titleKeywords,
+                        "meetingCount": item.meetingCount,
+                    ]
+                }
+                return try Result(output: self.json(["folders": foldersPayload, "unfiledCount": unfiled]), exitCode: 0)
+            }
+            return Result(output: FluidServeMeetings.foldersListing(root: root, fileManager: fileManager), exitCode: 0)
 
         case "show":
             let options = try self.parse(rest, valued: ["--from", "--to"], flags: ["--json"])
@@ -221,13 +244,18 @@ nonisolated enum FluidServeCommand {
             return Result(output: FluidServeMeetings.header(for: entry, timeZone: timeZone) + "\n----------\n" + body, exitCode: 0)
 
         case "search":
-            let options = try self.parse(rest, valued: ["--since", "--limit"], flags: [])
+            let options = try self.parse(rest, valued: ["--since", "--limit", "--folder"], flags: [])
             // Unquoted words are one phrase: `meet search budget review` looks for "budget review".
             let query = options.positional.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !query.isEmpty else { throw UsageError(message: "Say what to search for.") }
             let hits = try FluidServeMeetings.search(
                 query,
-                in: FluidServeMeetings.entries(root: root, since: since(options), fileManager: fileManager),
+                in: FluidServeMeetings.entries(
+                    root: root,
+                    since: since(options),
+                    folder: options.values["--folder"],
+                    fileManager: fileManager
+                ),
                 limit: limit(options, default: 30)
             )
             guard !hits.isEmpty else { return Result(output: "No transcript mentions \"\(query)\".", exitCode: 0) }
@@ -255,7 +283,7 @@ nonisolated enum FluidServeCommand {
         let meeting = entry.meeting
         let formatter = ISO8601DateFormatter()
         let summaries = FluidServeMeetings.savedSummaries(for: entry, fileManager: fileManager)
-        return [
+        var object: [String: Any] = [
             "id": meeting.id.uuidString,
             "title": meeting.title,
             "startedAt": formatter.string(from: meeting.startedAt),
@@ -266,6 +294,13 @@ nonisolated enum FluidServeCommand {
             "outdatedSummaries": summaries.filter(\.isOutdated).map(\.style),
             "hasNotes": FluidServeMeetings.notes(of: meeting) != nil,
         ]
+        if let folderIDs = meeting.folderIDs, !folderIDs.isEmpty {
+            object["folderIDs"] = folderIDs
+        }
+        if let folderNames = meeting.folderNames, !folderNames.isEmpty {
+            object["folderNames"] = folderNames
+        }
+        return object
     }
 
     private static func json(_ object: Any) throws -> String {

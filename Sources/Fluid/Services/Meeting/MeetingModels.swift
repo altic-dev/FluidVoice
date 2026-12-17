@@ -972,6 +972,48 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     /// Set when the transcript named a meeting that still had its automatic name.
     /// Optional so sessions saved before generated titles still decode.
     var generatedTitle: MeetingGeneratedTitle? = nil
+    /// Original calendar invite title, preserved separately if the meeting is later renamed.
+    /// Optional so earlier manifests decode cleanly.
+    var calendarTitle: String? = nil
+    /// Assigned client/project folder IDs matching `folders.json`.
+    /// Optional so earlier manifests decode cleanly.
+    var folderIDs: [String]? = nil // swiftlint:disable:this discouraged_optional_collection
+    /// Display names corresponding to `folderIDs` for fast rendering and offline/CLI reads.
+    /// Optional so earlier manifests decode cleanly.
+    var folderNames: [String]? = nil // swiftlint:disable:this discouraged_optional_collection
+    /// Selected structured summary template ID for this meeting (nil = Default / Auto).
+    var summaryTemplateID: String? = nil
+
+    /// Assigns explicit folders to this session, normalizing empty lists to nil.
+    mutating func assignFolders(_ folders: [MeetingFolder]) {
+        var seen = Set<String>()
+        let unique = folders.filter { seen.insert($0.id).inserted }
+        if unique.isEmpty {
+            self.folderIDs = nil
+            self.folderNames = nil
+        } else {
+            self.folderIDs = unique.map(\.id)
+            self.folderNames = unique.map(\.name)
+        }
+        self.updatedAt = Date()
+    }
+
+    /// Auto-assigns matching client folders from calendar attendee domains and titles if the user
+    /// has not already assigned folders to this session. Returns true if folders changed.
+    @discardableResult
+    mutating func autoAssignFoldersIfEmpty(from folders: [MeetingFolder]) -> Bool {
+        guard (self.folderIDs ?? []).isEmpty else { return false }
+        let attendeeDomains = self.calendarLink?.event.attendees.compactMap(\.emailDomain) ?? []
+        let matches = MeetingFolderMatcher.matchFolders(
+            title: self.displayTitle,
+            calendarTitle: self.calendarTitle ?? self.calendarLink?.event.title,
+            attendeeDomains: attendeeDomains,
+            in: folders
+        )
+        guard !matches.isEmpty else { return false }
+        self.assignFolders(matches)
+        return true
+    }
 
     /// What a default title adds after its base: the start date and time.
     static func defaultTitleStamp(_ startedAt: Date) -> String {
