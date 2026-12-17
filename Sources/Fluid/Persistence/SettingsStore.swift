@@ -2194,7 +2194,7 @@ final class SettingsStore: ObservableObject {
         get {
             guard let raw = self.defaults.string(forKey: Keys.meetingAudioRetentionPolicy),
                   let policy = MeetingAudioRetentionPolicy(rawValue: raw)
-            else { return .days7 }
+            else { return .afterTranscription }
             return policy
         }
         set {
