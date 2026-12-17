@@ -13,8 +13,9 @@ nonisolated enum FluidServeCommand {
     }
 
     static let usage = """
-    fluidvoice reads FluidVoice meetings. It is read-only.
+    fluidvoice reads FluidVoice meetings and transcribes local audio/video files.
 
+      fluidvoice transcribe <file> [--format text|json|srt] [--timestamps] [--out PATH]
       fluidvoice meet list [--since 7d|24h|YYYY-MM-DD] [--limit N] [--json]
       fluidvoice meet show <id|latest> [--from MM:SS] [--to MM:SS] [--json]
       fluidvoice meet summary <id|latest> [--style NAME]

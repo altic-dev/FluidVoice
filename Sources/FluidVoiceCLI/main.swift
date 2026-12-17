@@ -26,9 +26,51 @@ func enclosingAppBundleIdentifier() -> String {
     return FluidServeMeetings.releaseBundleIdentifier
 }
 
+let arguments = Array(CommandLine.arguments.dropFirst())
+if arguments.first == "transcribe" {
+    let subArgs = Array(arguments.dropFirst())
+    let options: FluidServeTranscribe.Options
+    do {
+        options = try FluidServeTranscribe.parse(arguments: subArgs)
+    } catch let error as FluidServeTranscribe.TranscribeError {
+        let message = error.localizedDescription + "\n"
+        if case let .usage(text) = error, text == FluidServeTranscribe.usage {
+            FileHandle.standardOutput.write(Data(message.utf8))
+            exit(0)
+        }
+        FileHandle.standardError.write(Data(message.utf8))
+        exit(2)
+    } catch {
+        FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+        exit(1)
+    }
+
+    let semaphore = DispatchSemaphore(value: 0)
+    var exitStatus: Int32 = 0
+    Task {
+        do {
+            let document = try await FluidServeTranscribe.transcribe(options: options)
+            let formatted = try FluidServeTranscribe.format(document, options: options)
+            if let outPath = options.outputPath {
+                let expanded = (outPath as NSString).expandingTildeInPath
+                try formatted.write(toFile: expanded, atomically: true, encoding: .utf8)
+            } else {
+                FileHandle.standardOutput.write(Data((formatted + "\n").utf8))
+            }
+            exitStatus = 0
+        } catch {
+            FileHandle.standardError.write(Data("Error: \(error.localizedDescription)\n".utf8))
+            exitStatus = 1
+        }
+        semaphore.signal()
+    }
+    semaphore.wait()
+    exit(exitStatus)
+}
+
 let bundleIdentifier = enclosingAppBundleIdentifier()
 let result = FluidServeCommand.run(
-    arguments: Array(CommandLine.arguments.dropFirst()),
+    arguments: arguments,
     root: FluidServeMeetings.defaultRoot(),
     accessEnabled: FluidServeMeetings.isAccessEnabled(bundleIdentifier: bundleIdentifier),
     toolPath: executable.path
