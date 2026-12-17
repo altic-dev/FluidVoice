@@ -54,8 +54,8 @@ struct AnalyticsPrivacyView: View {
                     self.bullet("Beta timing summaries help us compare ASR and Fluid Intelligence speed across Mac hardware and macOS versions.")
 
                     self.sectionTitle("Control")
-                    self.bullet("You can disable detailed analytics anytime in Settings → Share Detailed Anonymous Analytics.")
-                    self.bullet("Disabling detailed analytics securely removes its queued and aggregated data from this Mac. Daily activity and beta timing summaries remain enabled.")
+                    self.bullet("You can disable all outbound analytics anytime in Settings → Share anonymous usage analytics. Turning it off clears locally buffered events and stops all outbound uploads.")
+                    self.bullet("You can also disable only detailed metrics in Settings → Share Detailed Anonymous Analytics while keeping the anonymous daily activity signal enabled.")
                 }
                 .padding(.vertical, 6)
             }

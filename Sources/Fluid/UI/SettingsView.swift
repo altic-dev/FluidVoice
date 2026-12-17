@@ -53,7 +53,8 @@ struct SettingsView: View {
     @State private var cachedDefaultInputUID: String = ""
     @State private var cachedDefaultOutputName: String = ""
 
-    // Detailed analytics consent UI state (default ON; daily activity remains enabled)
+    // Anonymous usage analytics consent UI state (both default ON to preserve upstream behavior)
+    @State private var shareAnonymousUsageAnalytics: Bool = SettingsStore.shared.shareAnonymousUsageAnalytics
     @State private var shareDetailedAnalytics: Bool = SettingsStore.shared.shareDetailedAnalytics
     @State private var showAnalyticsPrivacy: Bool = false
     @State private var pendingDetailedAnalyticsValue: Bool? = nil
@@ -2448,10 +2449,24 @@ private extension SettingsView {
         }
 
         FluidSettingsGroup(title: "Privacy") {
+            self.switchRow(
+                title: "Share anonymous usage analytics",
+                description: "Send anonymous daily activity and optional detailed metrics to help improve FluidVoice. Turn off to disable all outbound analytics and clear locally buffered events.",
+                isOn: Binding(
+                    get: { self.shareAnonymousUsageAnalytics },
+                    set: { newValue in
+                        self.shareAnonymousUsageAnalytics = newValue
+                        SettingsStore.shared.shareAnonymousUsageAnalytics = newValue
+                        AnalyticsService.shared.setAnonymousUsageAnalyticsEnabled(newValue)
+                    }
+                )
+            )
+            .settingsSearchTarget(.analyticsPrivacy)
+
             FluidSettingsRow(
                 title: "Share Detailed Anonymous Analytics",
                 description: "Share anonymous daily feature, insertion performance, onboarding, and model metrics. " +
-                    "When off, FluidVoice still records the anonymous daily activity signal and, in beta builds, daily ASR and Fluid Intelligence timing summaries. " +
+                    "Requires \"Share anonymous usage analytics\" to be enabled. " +
                     "Never includes transcription text or prompts."
             ) {
                 HStack(spacing: self.theme.metrics.spacing.md) {
@@ -2459,10 +2474,11 @@ private extension SettingsView {
                         .fluidAction()
                     Toggle("Share Detailed Anonymous Analytics", isOn: self.detailedAnalyticsToggleBinding)
                         .fluidSettingsSwitch()
+                        .disabled(!self.shareAnonymousUsageAnalytics)
                 }
                 .fixedSize()
             }
-            .settingsSearchTarget(.analyticsPrivacy)
+            .opacity(self.shareAnonymousUsageAnalytics ? 1 : 0.55)
         }
     }
 

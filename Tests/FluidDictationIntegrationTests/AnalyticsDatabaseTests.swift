@@ -929,3 +929,165 @@ final class AnalyticsDatabaseTests: XCTestCase {
         }
     }
 }
+
+final class AnalyticsOptOutTests: XCTestCase {
+    private var temporaryDirectory: URL!
+
+    override func setUpWithError() throws {
+        self.temporaryDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AnalyticsOptOutTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: self.temporaryDirectory, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        if let temporaryDirectory = self.temporaryDirectory {
+            try? FileManager.default.removeItem(at: temporaryDirectory)
+        }
+    }
+
+    func testOptOutSettingDefaultsToEnabled() {
+        let key = "ShareAnonymousUsageAnalytics"
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: key)
+        defer {
+            if let previous {
+                defaults.set(previous, forKey: key)
+            } else {
+                defaults.removeObject(forKey: key)
+            }
+        }
+
+        defaults.removeObject(forKey: key)
+        XCTAssertTrue(SettingsStore.shared.shareAnonymousUsageAnalytics)
+
+        SettingsStore.shared.shareAnonymousUsageAnalytics = false
+        XCTAssertFalse(SettingsStore.shared.shareAnonymousUsageAnalytics)
+    }
+
+    func testOptOutSuppressesRecordingAndOutboundUploads() async throws {
+        let dbURL = self.temporaryDirectory.appendingPathComponent("analytics.sqlite3")
+        let gate = DetailedAnalyticsConsentGate()
+        let sendCounter = SendCounter()
+        let core = AnalyticsCore(
+            detailedConsentGate: gate,
+            databaseURLProvider: { dbURL },
+            transport: { items, _ in
+                await sendCounter.record(count: items.count)
+                return 200
+            }
+        )
+
+        let config = AnalyticsConfig(postHogApiKey: "phc_test_key", postHogHost: "https://example.invalid")
+        let disabledContext = AnalyticsContext(
+            analyticsEnabled: false,
+            detailedAnalyticsEnabled: false,
+            detailedConsentGeneration: gate.currentGeneration,
+            config: config,
+            distinctID: "test-install",
+            appVersion: "1.6.15-beta.1",
+            collectsBetaPerformance: true
+        )
+
+        await core.bootstrap(context: disabledContext)
+        await core.recordActivity(.app, context: disabledContext)
+        await core.recordUsage(mode: .dictation, transcriptionModel: nil, aiModel: nil, context: disabledContext)
+        await core.recordBetaDictationPerformance(fluidModel: nil, tokensPerSecond: 42.0, context: disabledContext)
+        await core.flushIfNeeded(at: .distantFuture)
+
+        let uploadsWhileDisabled = await sendCounter.batchCount
+        XCTAssertEqual(uploadsWhileDisabled, 0, "Opting out must suppress all outbound analytics uploads")
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: dbURL.path),
+            "Opting out from a clean state should not create or populate an analytics outbox database"
+        )
+    }
+
+    func testTogglingOptOutPurgesBufferedEventsAndPreventsUpload() async throws {
+        let dbURL = self.temporaryDirectory.appendingPathComponent("analytics.sqlite3")
+        let gate = DetailedAnalyticsConsentGate()
+        let sendCounter = SendCounter()
+        let core = AnalyticsCore(
+            detailedConsentGate: gate,
+            databaseURLProvider: { dbURL },
+            transport: { items, _ in
+                await sendCounter.record(count: items.count)
+                return 200
+            }
+        )
+
+        let config = AnalyticsConfig(postHogApiKey: "phc_test_key", postHogHost: "https://example.invalid")
+        let enabledContext = AnalyticsContext(
+            analyticsEnabled: true,
+            detailedAnalyticsEnabled: true,
+            detailedConsentGeneration: gate.currentGeneration,
+            config: config,
+            distinctID: "test-install",
+            appVersion: "1.6.15",
+            collectsBetaPerformance: false
+        )
+
+        await core.recordActivity(.app, context: enabledContext)
+        await core.recordUsage(mode: .dictation, transcriptionModel: nil, aiModel: nil, context: enabledContext)
+
+        let optOutGeneration = gate.advance()
+        let disabledContext = AnalyticsContext(
+            analyticsEnabled: false,
+            detailedAnalyticsEnabled: false,
+            detailedConsentGeneration: optOutGeneration,
+            config: config,
+            distinctID: "test-install",
+            appVersion: "1.6.15",
+            collectsBetaPerformance: false
+        )
+        await core.setAnonymousUsageAnalyticsEnabled(context: disabledContext)
+        await core.flushIfNeeded(at: .distantFuture)
+
+        let uploadsAfterOptOut = await sendCounter.batchCount
+        XCTAssertEqual(uploadsAfterOptOut, 0, "Disabling analytics must purge buffered events and send nothing")
+
+        // Verify the database outbox is completely empty after opt-out.
+        let database = try AnalyticsDatabase(url: dbURL, distinctID: "test-install", appVersion: "1.6.15")
+        XCTAssertTrue(try database.readyOutbox(limit: 100, at: .distantFuture).isEmpty)
+    }
+
+    func testEnabledAnalyticsStillFlushesEventsNormally() async throws {
+        let dbURL = self.temporaryDirectory.appendingPathComponent("analytics.sqlite3")
+        let gate = DetailedAnalyticsConsentGate()
+        let sendCounter = SendCounter()
+        let core = AnalyticsCore(
+            detailedConsentGate: gate,
+            databaseURLProvider: { dbURL },
+            transport: { items, _ in
+                await sendCounter.record(count: items.count)
+                return 200
+            }
+        )
+
+        let config = AnalyticsConfig(postHogApiKey: "phc_test_key", postHogHost: "https://example.invalid")
+        let enabledContext = AnalyticsContext(
+            analyticsEnabled: true,
+            detailedAnalyticsEnabled: true,
+            detailedConsentGeneration: gate.currentGeneration,
+            config: config,
+            distinctID: "test-install",
+            appVersion: "1.6.15",
+            collectsBetaPerformance: false
+        )
+
+        await core.recordActivity(.app, context: enabledContext)
+        await core.flushIfNeeded(at: .distantFuture)
+
+        let uploadsWhileEnabled = await sendCounter.batchCount
+        XCTAssertGreaterThan(uploadsWhileEnabled, 0, "Enabled analytics should continue uploading finalized events")
+    }
+}
+
+private actor SendCounter {
+    private(set) var batchCount = 0
+    private(set) var eventCount = 0
+
+    func record(count: Int) {
+        self.batchCount += 1
+        self.eventCount += count
+    }
+}
