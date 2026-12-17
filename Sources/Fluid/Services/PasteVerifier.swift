@@ -15,11 +15,14 @@ enum PasteVerifier {
         let value: String?
         let characterCount: Int?
         let caret: CFRange?
+        /// xterm.js keyboard proxy: the paste goes to the terminal, never into this field.
+        var isTerminalInputProxy = false
 
         var summary: String {
             "role=\(self.role) valueLen=\(self.value.map { String($0.count) } ?? "nil") " +
                 "chars=\(self.characterCount.map(String.init) ?? "nil") " +
-                "caret=\(self.caret.map { "\($0.location)+\($0.length)" } ?? "nil")"
+                "caret=\(self.caret.map { "\($0.location)+\($0.length)" } ?? "nil")" +
+                (self.isTerminalInputProxy ? " terminalProxy=true" : "")
         }
     }
 
@@ -146,9 +149,11 @@ enum PasteVerifier {
         let subrole: String?
         let characterCount: Int?
         let caret: CFRange?
+        var isTerminalInputProxy = false
 
         nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.role == rhs.role
+            lhs.isTerminalInputProxy == rhs.isTerminalInputProxy
+                && lhs.role == rhs.role
                 && lhs.subrole == rhs.subrole
                 && lhs.characterCount == rhs.characterCount
                 && lhs.caret?.location == rhs.caret?.location
@@ -182,6 +187,16 @@ enum PasteVerifier {
         )
     }
 
+    /// xterm.js (Orca, VS Code, Cursor, Hyper, Tabby) focuses a hidden helper
+    /// textarea that forwards input to the PTY and is cleared immediately, so its
+    /// value, count and caret never reflect a paste. Chromium exposes its DOM class.
+    nonisolated static let terminalInputProxyClass = "xterm-helper-textarea"
+    private nonisolated static let domClassListAttribute = "AXDOMClassList" as CFString
+
+    nonisolated static func isTerminalInputProxy(domClassList raw: Any?) -> Bool {
+        (raw as? [String])?.contains(self.terminalInputProxyClass) == true
+    }
+
     private nonisolated static func readBatchedMetadata(
         _ element: AXUIElement,
         includesRole: Bool,
@@ -194,11 +209,13 @@ enum PasteVerifier {
                 kAXSubroleAttribute as CFString,
                 kAXNumberOfCharactersAttribute as CFString,
                 kAXSelectedTextRangeAttribute as CFString,
+                self.domClassListAttribute,
             ]
             : [
                 kAXSubroleAttribute as CFString,
                 kAXNumberOfCharactersAttribute as CFString,
                 kAXSelectedTextRangeAttribute as CFString,
+                self.domClassListAttribute,
             ]
         var valuesRef: CFArray?
         let status = AXUIElementCopyMultipleAttributeValues(
@@ -207,17 +224,24 @@ enum PasteVerifier {
             AXCopyMultipleAttributeOptions(rawValue: 0),
             &valuesRef
         )
+        // The class list rides in the same IPC round trip; apps without it
+        // return an error placeholder in that slot, which is not a [String].
         if status == .success,
            let rawValues = valuesRef as? [Any],
-           let decoded = self.decodeBatchedMetadata(from: rawValues, includesRole: includesRole)
+           rawValues.count == attributes.count,
+           var decoded = self.decodeBatchedMetadata(from: Array(rawValues.dropLast()), includesRole: includesRole)
         {
+            decoded.isTerminalInputProxy = self.isTerminalInputProxy(domClassList: rawValues.last)
             return decoded
         }
+        var classList: CFTypeRef?
+        _ = AXUIElementCopyAttributeValue(element, self.domClassListAttribute, &classList)
         return BatchedTextMetadata(
             role: includesRole ? self.string(element, kAXRoleAttribute as CFString) : nil,
             subrole: self.string(element, kAXSubroleAttribute as CFString),
             characterCount: self.number(element, kAXNumberOfCharactersAttribute as CFString),
-            caret: self.range(element, kAXSelectedTextRangeAttribute as CFString)
+            caret: self.range(element, kAXSelectedTextRangeAttribute as CFString),
+            isTerminalInputProxy: self.isTerminalInputProxy(domClassList: classList)
         )
     }
 
@@ -239,7 +263,8 @@ enum PasteVerifier {
             role: role,
             value: value,
             characterCount: count,
-            caret: metadata.caret
+            caret: metadata.caret,
+            isTerminalInputProxy: metadata.isTerminalInputProxy
         )
     }
 
@@ -305,7 +330,8 @@ enum PasteVerifier {
             role: role,
             value: value,
             characterCount: count,
-            caret: metadata.caret
+            caret: metadata.caret,
+            isTerminalInputProxy: metadata.isTerminalInputProxy
         )
     }
 
@@ -369,6 +395,7 @@ enum PasteVerifier {
         }
 
         guard Self.isTextRole(before.role) else { return .unknown(reason: "before_not_text_editor") }
+        guard !before.isTerminalInputProxy else { return .unknown(reason: "terminal_input_proxy") }
         var unreadable = false
         for (index, delay) in [self.firstCheckDelay, self.secondCheckDelay, self.finalCheckDelay].enumerated() {
             guard await wait(delay) else { return .unknown(reason: "cancelled") }
