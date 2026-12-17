@@ -23,8 +23,9 @@ final class MeetingAutoDetector {
     static let endSignalGraceSeconds: TimeInterval = 20
     /// A positive post-call page does not need the reconnect grace used for ambiguous audio loss.
     static let browserPostCallGraceSeconds: TimeInterval = 2
-    /// Call controls that vanish from a native app's windows. Covers one more read, so a single
-    /// read caught mid-redraw (a view switch, screen sharing starting) cannot end the call.
+    /// Call controls that vanish from a native app's windows. An end also needs two complete reads
+    /// in a row without them, so a single read caught mid-redraw (a view switch, screen sharing
+    /// starting) cannot end the call.
     static let nativeCallControlsGoneGraceSeconds: TimeInterval = 5
     /// People still talking means the meeting is not over for them, whatever the app did. The
     /// question waits until nobody has said anything for this long.
@@ -135,7 +136,9 @@ final class MeetingAutoDetector {
         var browserCallEndedAt: Date?
         /// Native apps that expose call controls (new Teams): the controls were seen during this recording.
         var nativeCallControlsSeen = false
-        /// When a complete read of the app's windows first found the call controls gone.
+        /// A complete read found the call controls gone; the next read decides.
+        var nativeCallGoneSince: Date?
+        /// Two complete reads in a row found the call controls gone: when the first one did.
         var nativeCallEndedAt: Date?
         var asked = false
         /// The user waved the question away. It stays away for the rest of this recording.
@@ -346,6 +349,7 @@ final class MeetingAutoDetector {
                 DebugLogger.shared.log("native-call-state=in-call bundle=\(bundleIdentifier)", source: "MeetingAutoDetector")
             }
             watched.nativeCallControlsSeen = true
+            watched.nativeCallGoneSince = nil
             if watched.nativeCallEndedAt != nil {
                 // Rejoined, or the controls were only redrawn: the end it was waiting on did not happen.
                 watched.nativeCallEndedAt = nil
@@ -354,12 +358,16 @@ final class MeetingAutoDetector {
             }
         case .noCallControls:
             // A pre-join screen has no controls either: only controls seen and then gone are an end.
-            if watched.nativeCallControlsSeen, watched.nativeCallEndedAt == nil {
-                watched.nativeCallEndedAt = now
+            guard watched.nativeCallControlsSeen, watched.nativeCallEndedAt == nil else { break }
+            if let goneSince = watched.nativeCallGoneSince {
+                watched.nativeCallEndedAt = goneSince
                 DebugLogger.shared.log("native-call-state=ended evidence=call-controls-gone bundle=\(bundleIdentifier)", source: "MeetingAutoDetector")
+            } else {
+                watched.nativeCallGoneSince = now
             }
         case .unknown:
-            break // An unreadable window cannot undo, or invent, an end.
+            // An unreadable window cannot invent an end, or undo one, but it breaks a confirmation.
+            watched.nativeCallGoneSince = nil
         }
         self.watchedRecording = watched
         if shouldWithdraw { self.onStillRecordingNudgeWithdrawn?() }
@@ -608,11 +616,13 @@ final class MeetingAutoDetector {
     /// app is ever adopted.
     private func follow(_ watched: inout WatchedRecording, to relaunched: [CandidateRecord]) {
         guard relaunched.count == 1, let record = relaunched.first else { return }
+        self.nativeCallReader?.watchEnded(processID: watched.pid)
         watched.pid = record.pid
         watched.incarnation = record.incarnation
         watched.sawProcessAudio = true
         watched.appGoneAt = nil
         watched.nativeCallControlsSeen = false
+        watched.nativeCallGoneSince = nil
         watched.nativeCallEndedAt = nil
         DebugLogger.shared.log("end-of-meeting-watch-followed bundle=\(record.bundleIdentifier)", source: "MeetingAutoDetector")
     }
@@ -1019,6 +1029,7 @@ final class MeetingAutoDetector {
             if self.watchedRecording?.asked == true, self.watchedRecording?.silenced == false {
                 self.onStillRecordingNudgeWithdrawn?()
             }
+            if let previous = self.watchedRecording { self.nativeCallReader?.watchEnded(processID: previous.pid) }
             self.watchedRecording = WatchedRecording(
                 sessionID: sessionID,
                 pid: pid,
@@ -1038,6 +1049,7 @@ final class MeetingAutoDetector {
         let shouldWithdraw = self.watchedRecording?.asked == true && self.watchedRecording?.silenced == false
         if let watched = self.watchedRecording {
             DebugLogger.shared.log("end-of-meeting-watch-stopped reason=\(reason) bundle=\(watched.bundleIdentifier)", source: "MeetingAutoDetector")
+            self.nativeCallReader?.watchEnded(processID: watched.pid)
         }
         self.watchedRecording = nil
         self.recordingAwaitingCall = nil
