@@ -236,10 +236,11 @@ final class MeetingGeneratedTitleTests: XCTestCase {
         XCTAssertNil(clean("   \n  "))
         XCTAssertNil(clean("The team talked about many different things including the budget and hiring today"))
         XCTAssertEqual(clean("Budget and hiring plan for next quarter"), "Budget and hiring plan for next quarter")
-        XCTAssertNil(clean("Budget and hiring plan for the next quarter"), "Eight words is a sentence")
-        let long = clean("Quarterly infrastructure modernization and observability consolidation roadmap") ?? ""
+        XCTAssertEqual(clean("Budget and hiring plan for the next quarter"), "Budget and hiring plan for the next quarter")
+        XCTAssertNil(clean("One two three four five six seven eight nine ten eleven"), "Eleven words is a sentence")
+        let long = clean("Quarterly infrastructure modernization observability consolidation architecture roadmap review") ?? ""
         XCTAssertLessThanOrEqual(long.count, MeetingTitleGeneration.maximumCharacters)
-        XCTAssertEqual(long, "Quarterly infrastructure modernization and observability")
+        XCTAssertEqual(long, "Quarterly infrastructure modernization observability consolidation architecture")
     }
 
     func testShortTranscriptsAreSkipped() {

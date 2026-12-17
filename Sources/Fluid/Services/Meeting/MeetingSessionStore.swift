@@ -16,6 +16,8 @@ nonisolated protocol MeetingSessionStoring: Sendable {
     /// Removes the `tracks/` directory and any processing checkpoint, leaving the manifest and
     /// transcript untouched. Idempotent — missing paths are not an error.
     func deleteAudioFiles(for id: MeetingSessionID) async throws
+    /// Root directory where meetings and `folders.json` live, when backed by disk.
+    func storageRootDirectory() async -> URL?
 }
 
 /// Test/custom stores retain their existing behavior unless they provide the lighter reads.
@@ -26,6 +28,10 @@ nonisolated extension MeetingSessionStoring {
 
     func loadTranscript(id: MeetingSessionID) async throws -> MeetingSession? {
         try await self.load(id: id)
+    }
+
+    func storageRootDirectory() async -> URL? {
+        nil
     }
 }
 
@@ -271,6 +277,19 @@ actor MeetingSessionStore: MeetingSessionStoring {
         if self.fileSystem.manager.fileExists(atPath: checkpointURL.path) {
             try self.fileSystem.manager.removeItem(at: checkpointURL)
         }
+    }
+
+    func storageRootDirectory() -> URL? {
+        self.rootDirectory
+    }
+
+    func loadFolderRegistry() -> MeetingFolderRegistry {
+        MeetingFolderStore.load(from: self.rootDirectory, fileManager: self.fileSystem.manager)
+    }
+
+    func saveFolderRegistry(_ registry: MeetingFolderRegistry) throws {
+        try self.prepareRootDirectory()
+        try MeetingFolderStore.save(registry, to: self.rootDirectory, fileManager: self.fileSystem.manager)
     }
 
     private func writeSession(_ session: MeetingSession) throws {

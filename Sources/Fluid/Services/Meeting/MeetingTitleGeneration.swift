@@ -11,10 +11,28 @@ nonisolated struct MeetingGeneratedTitle: Codable, Equatable {
     var replacedTitleBase: String
 }
 
+/// Rich meeting metadata passed to title generation so ad-hoc or generically titled calls receive
+/// Granola-quality titles with client, folder, and participant context.
+nonisolated struct MeetingTitleContext: Equatable {
+    var attendees: [String]
+    var domains: [String]
+    var folderNames: [String]
+    var calendarTitle: String?
+    var transcriptLines: [String]
+}
+
 extension MeetingSession {
-    /// Nobody has named this meeting yet: not the user, a calendar event, or an earlier generated title.
+    /// Nobody has named this meeting yet: not the user, a non-generic calendar event, or an earlier generated title.
+    /// Generic calendar placeholders like "Meeting" or "Zoom Meeting" still qualify for AI naming while preserving `calendarTitle`.
     nonisolated var canTakeGeneratedTitle: Bool {
-        self.defaultTitleBase != nil && self.calendarLink == nil && self.generatedTitle == nil
+        guard self.generatedTitle == nil else { return false }
+        if let link = self.calendarLink {
+            guard self.title == link.event.title,
+                  MeetingTitleGeneration.isGenericCalendarTitle(link.event.title)
+            else { return false }
+            return true
+        }
+        return self.defaultTitleBase != nil
     }
 
     /// A calendar event may still replace this title, as it replaces an automatic one.
@@ -27,10 +45,25 @@ extension MeetingSession {
         self.defaultTitleBase ?? (self.isShowingGeneratedTitle ? self.generatedTitle?.replacedTitleBase : nil)
     }
 
-    /// Swaps the name the way a calendar link does, keeping the automatic name so it can come back.
+    /// Swaps the name the way a calendar link does, keeping the automatic or generic calendar name so it can come back.
     @discardableResult
     nonisolated mutating func applyGeneratedTitle(_ title: String) -> Bool {
-        guard self.canTakeGeneratedTitle, let base = self.defaultTitleBase else { return false }
+        guard self.canTakeGeneratedTitle else { return false }
+        if let link = self.calendarLink {
+            if self.calendarTitle == nil {
+                self.calendarTitle = link.event.title
+            }
+            self.generatedTitle = MeetingGeneratedTitle(
+                title: title,
+                replacedTitle: self.title,
+                replacedTitleBase: link.event.title
+            )
+            self.title = title
+            self.defaultTitleBase = nil
+            self.updatedAt = Date()
+            return true
+        }
+        guard let base = self.defaultTitleBase else { return false }
         self.generatedTitle = MeetingGeneratedTitle(title: title, replacedTitle: self.title, replacedTitleBase: base)
         self.title = title
         self.defaultTitleBase = nil
@@ -41,6 +74,9 @@ extension MeetingSession {
 
 /// Returns the model's raw reply for these transcript lines, or throws when it cannot make one.
 typealias MeetingTitleGenerator = @Sendable (_ transcriptLines: [String]) async throws -> String
+
+/// Returns the model's raw reply given full participant/client/folder + transcript context.
+typealias MeetingTitleContextGenerator = @Sendable (_ context: MeetingTitleContext) async throws -> String
 
 nonisolated enum MeetingTitleGeneration {
     enum Failure: Error {
@@ -59,12 +95,153 @@ nonisolated enum MeetingTitleGeneration {
 
     /// Fewer words than this give the model nothing to name.
     static let minimumWords = 40
-    /// The prompt asks for 3 to 6 words. A longer reply is a sentence, not a title.
-    static let maximumWords = 7
-    static let maximumCharacters = 60
+    /// Granola-style descriptive titles allow up to 10 substantive words and 80 characters.
+    static let maximumWords = 10
+    static let maximumCharacters = 80
     static let timeout: Duration = .seconds(30)
 
-    /// Runs off the main actor. Any failure is a skip, so the meeting keeps its automatic name.
+    /// Generic calendar invite titles that should be upgraded from transcript + attendee context.
+    private static let genericCalendarTitles: Set<String> = [
+        "meeting",
+        "new meeting",
+        "untitled",
+        "untitled meeting",
+        "call",
+        "quick call",
+        "phone call",
+        "video call",
+        "zoom meeting",
+        "google meet",
+        "teams meeting",
+        "microsoft teams meeting",
+        "webex meeting",
+        "sync",
+        "quick sync",
+        "catch up",
+        "catchup",
+        "chat",
+        "quick chat",
+        "check in",
+        "checkin",
+        "audio recording",
+        "recording",
+        "busy",
+        "hold",
+    ]
+
+    /// Generic speaker placeholder names excluded when building attendee context.
+    private static let genericSpeakerPrefixes: [String] = [
+        "speaker ", "unknown", "system audio", "microphone", "you", "me", "participant ", "caller ",
+    ]
+
+    private static let minorTitleCaseWords: Set<String> = [
+        "a", "an", "and", "as", "at", "but", "by", "for", "from", "in", "nor",
+        "of", "on", "or", "per", "the", "to", "vs", "via", "with",
+    ]
+
+    private static let preservedAcronyms: Set<String> = [
+        "ai", "api", "aws", "b2b", "b2c", "ceo", "cfo", "cli", "crm", "cto", "erp",
+        "gpu", "hipaa", "hr", "id", "ip", "it", "kpi", "llm", "mcp", "msa", "mvp",
+        "nda", "ocr", "pdf", "poc", "pr", "qa", "qc", "rag", "roi", "rvt",
+        "sdk", "sla", "sow", "sql", "sso", "svg", "ui", "url", "ux", "vc", "vp",
+        "q1", "q2", "q3", "q4",
+    ]
+
+    /// True for placeholder invite titles like "Meeting" or "Zoom Meeting" that lack real topic context.
+    static func isGenericCalendarTitle(_ title: String) -> Bool {
+        let normalized = title
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .replacingOccurrences(of: "-", with: " ")
+            .replacingOccurrences(of: "_", with: " ")
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        guard !normalized.isEmpty else { return true }
+        return Self.genericCalendarTitles.contains(normalized)
+    }
+
+    /// Builds rich attendee, domain, client/folder, and transcript context for Granola-style naming.
+    static func promptContext(for session: MeetingSession, folders: [MeetingFolder] = []) -> MeetingTitleContext {
+        var attendeeNames: [String] = []
+        var seenNames = Set<String>()
+
+        func appendAttendee(_ raw: String) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            let lower = trimmed.lowercased()
+            guard !Self.genericSpeakerPrefixes.contains(where: { lower == $0.trimmingCharacters(in: .whitespaces) || lower.hasPrefix($0) }) else {
+                return
+            }
+            if seenNames.insert(lower).inserted {
+                attendeeNames.append(trimmed)
+            }
+        }
+
+        if let event = session.calendarLink?.event {
+            for attendee in event.attendees where attendee.response != .declined {
+                appendAttendee(attendee.displayName)
+            }
+        }
+        for speaker in session.activeSpeakers {
+            appendAttendee(speaker.displayName)
+        }
+
+        var domains: [String] = []
+        var seenDomains = Set<String>()
+        if let event = session.calendarLink?.event {
+            for domain in event.attendees.compactMap(\.emailDomain) {
+                let lower = domain.lowercased()
+                if !MeetingFolderMatcher.ignoredEmailDomains.contains(lower), seenDomains.insert(lower).inserted {
+                    domains.append(lower)
+                }
+            }
+        }
+
+        var folderNames: [String] = session.folderNames ?? []
+        if folderNames.isEmpty, !folders.isEmpty {
+            let matched = MeetingFolderMatcher.matchFolders(
+                title: session.displayTitle,
+                calendarTitle: session.calendarTitle ?? session.calendarLink?.event.title,
+                attendeeDomains: domains,
+                in: folders
+            )
+            folderNames = matched.map(\.name)
+        }
+
+        return MeetingTitleContext(
+            attendees: attendeeNames,
+            domains: domains,
+            folderNames: folderNames,
+            calendarTitle: session.calendarTitle ?? session.calendarLink?.event.title,
+            transcriptLines: Self.transcriptLines(of: session)
+        )
+    }
+
+    /// Formats the structured user prompt combining people, company domains, client/folder, and transcript excerpt.
+    static func formatPrompt(context: MeetingTitleContext, excerptCharacterBudget: Int) -> String {
+        var headerLines: [String] = []
+        if !context.folderNames.isEmpty {
+            headerLines.append("Client / Folder: \(context.folderNames.joined(separator: ", "))")
+        }
+        if !context.attendees.isEmpty {
+            headerLines.append("Attendees / Speakers: \(context.attendees.joined(separator: ", "))")
+        }
+        if !context.domains.isEmpty {
+            headerLines.append("Company Domains: \(context.domains.joined(separator: ", "))")
+        }
+        if let calendarTitle = context.calendarTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !calendarTitle.isEmpty,
+           !Self.isGenericCalendarTitle(calendarTitle)
+        {
+            headerLines.append("Calendar Title: \(calendarTitle)")
+        }
+        let headerBlock = headerLines.isEmpty ? "" : (headerLines.joined(separator: "\n") + "\n\n")
+        let excerptBudget = max(200, excerptCharacterBudget - headerBlock.count)
+        let excerpt = Self.excerpt(context.transcriptLines, characterBudget: excerptBudget)
+        return headerBlock + "Transcript excerpt:\n" + excerpt
+    }
+
+    /// Runs off the main actor using a simple transcript-lines generator (kept for tests & backward compatibility).
     @concurrent static func title(
         for session: MeetingSession,
         generate: @escaping MeetingTitleGenerator,
@@ -72,9 +249,33 @@ nonisolated enum MeetingTitleGeneration {
     ) async -> Outcome {
         let lines = self.transcriptLines(of: session)
         guard self.hasEnoughWords(lines) else { return .tooShort }
+        let replacing = session.defaultTitleBase ?? session.calendarLink?.event.title
         do {
             let reply = try await self.withDeadline(timeout) { try await generate(lines) }
-            guard let title = self.cleaned(reply, replacing: session.defaultTitleBase) else {
+            guard let title = self.cleaned(reply, replacing: replacing) else {
+                return .failed("unusable reply")
+            }
+            return .titled(title)
+        } catch Failure.unavailable {
+            return .unavailable
+        } catch {
+            return .failed(String(describing: error).prefix { $0 != "(" }.description)
+        }
+    }
+
+    /// Runs off the main actor using full Granola-style attendee, domain, folder, and transcript context.
+    @concurrent static func title(
+        for session: MeetingSession,
+        folders: [MeetingFolder] = [],
+        generateContext: @escaping MeetingTitleContextGenerator,
+        timeout: Duration = Self.timeout
+    ) async -> Outcome {
+        let context = Self.promptContext(for: session, folders: folders)
+        guard self.hasEnoughWords(context.transcriptLines) else { return .tooShort }
+        let replacing = session.defaultTitleBase ?? session.calendarLink?.event.title
+        do {
+            let reply = try await self.withDeadline(timeout) { try await generateContext(context) }
+            guard let title = self.cleaned(reply, replacing: replacing, normalizeTitleCase: true) else {
                 return .failed("unusable reply")
             }
             return .titled(title)
@@ -163,8 +364,83 @@ nonisolated enum MeetingTitleGeneration {
         return (taken.joined(separator: "\n"), index)
     }
 
-    /// One line, no label, quotes or trailing period, at most `maximumCharacters` cut at a word.
-    static func cleaned(_ reply: String, replacing defaultTitle: String?) -> String? {
+    /// Converts lowercase or sentence-case titles into clean Granola-style Title Case while
+    /// preserving brand camelCase (`FluidVoice`, `SwiftUI`) and acronyms (`SOW`, `API`, `QA`).
+    static func toTitleCase(_ raw: String) -> String {
+        let tokens = raw.split(separator: " ").map(String.init)
+        guard !tokens.isEmpty else { return raw }
+
+        let separatorTokens: Set = ["—", "–", "-", ":", "|", "/", "&"]
+        var result: [String] = []
+        result.reserveCapacity(tokens.count)
+
+        for (index, token) in tokens.enumerated() {
+            if separatorTokens.contains(token) {
+                result.append(token)
+                continue
+            }
+            let isEdge = index == 0
+                || index == tokens.count - 1
+                || (index > 0 && ["—", "–", "-", ":", "|", "/"].contains(tokens[index - 1]))
+            result.append(Self.titleCaseToken(token, forceCapitalize: isEdge))
+        }
+        return result.joined(separator: " ")
+    }
+
+    private static func titleCaseToken(_ token: String, forceCapitalize: Bool) -> String {
+        // Handle hyphenated compounds like "follow-up" or "check-in" part by part.
+        if token.contains("-"), !token.hasPrefix("-"), !token.hasSuffix("-") {
+            let parts = token.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+            return parts.enumerated().map { idx, part in
+                Self.titleCaseSingleWord(part, forceCapitalize: forceCapitalize || idx == 0)
+            }.joined(separator: "-")
+        }
+        return self.titleCaseSingleWord(token, forceCapitalize: forceCapitalize)
+    }
+
+    private static func titleCaseSingleWord(_ token: String, forceCapitalize: Bool) -> String {
+        guard !token.isEmpty else { return token }
+        let scalars = Array(token.unicodeScalars)
+        guard let firstLetterIdx = scalars.firstIndex(where: { CharacterSet.alphanumerics.contains($0) }),
+              let lastLetterIdx = scalars.lastIndex(where: { CharacterSet.alphanumerics.contains($0) })
+        else {
+            return token
+        }
+
+        let leading = String(String.UnicodeScalarView(scalars[..<firstLetterIdx]))
+        let core = String(String.UnicodeScalarView(scalars[firstLetterIdx...lastLetterIdx]))
+        let trailing = String(String.UnicodeScalarView(scalars[(lastLetterIdx + 1)...]))
+        let lowerCore = core.lowercased()
+
+        // Preserve known acronyms (e.g., SOW, API, QC, Q3).
+        if Self.preservedAcronyms.contains(lowerCore) {
+            return leading + lowerCore.uppercased() + trailing
+        }
+        // Preserve already-uppercase short acronyms (2–5 chars) like "API" or "SwiftUI"-style camelCase.
+        let hasInteriorUppercase = core.dropFirst().contains { $0.isUppercase }
+        if hasInteriorUppercase {
+            return token
+        }
+        if !forceCapitalize, Self.minorTitleCaseWords.contains(lowerCore) {
+            return leading + lowerCore + trailing
+        }
+        let capitalized = core.prefix(1).uppercased() + core.dropFirst().lowercased()
+        return leading + capitalized + trailing
+    }
+
+    /// Counts substantive words (ignoring standalone connectors like `—`, `&`, `–`, `-`, `/`, `|`).
+    static func substantiveWordCount(_ text: String) -> Int {
+        text.split(separator: " ").filter { token in
+            token.unicodeScalars.contains { CharacterSet.alphanumerics.contains($0) }
+        }.count
+    }
+
+    /// One line, no label, quotes or trailing period, at most `maximumWords` words and `maximumCharacters` chars.
+    static func cleaned(
+        _ reply: String,
+        replacing defaultTitle: String?,
+        normalizeTitleCase: Bool = false
+    ) -> String? {
         var line = reply.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .first { !$0.isEmpty } ?? ""
@@ -192,7 +468,7 @@ nonisolated enum MeetingTitleGeneration {
             }
         }
         line = line.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        guard !line.isEmpty, line.split(separator: " ").count <= self.maximumWords else { return nil }
+        guard !line.isEmpty, Self.substantiveWordCount(line) <= self.maximumWords else { return nil }
         if line.count > self.maximumCharacters {
             let limit = line.index(line.startIndex, offsetBy: self.maximumCharacters)
             let cut = line[..<limit].lastIndex(of: " ").map { line[..<$0] } ?? line[..<limit]
@@ -201,7 +477,13 @@ nonisolated enum MeetingTitleGeneration {
         if let defaultTitle, line.compare(defaultTitle, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame {
             return nil
         }
-        return line.isEmpty ? nil : line
+        guard !line.isEmpty else { return nil }
+        // Automatically upgrade all-lowercase replies (e.g., "portal migration tasks") or whenever Title Case is requested.
+        let hasAnyUppercase = line.contains { $0.isUppercase }
+        if normalizeTitleCase || !hasAnyUppercase {
+            line = Self.toTitleCase(line)
+        }
+        return line
     }
 
     /// Cancels the work at the deadline. Like the app's other deadlines, it joins the work before returning.
@@ -249,9 +531,20 @@ nonisolated enum AppleIntelligenceMeetingTitler {
     }
 
     static let generate: MeetingTitleGenerator = { lines in
+        let context = MeetingTitleContext(
+            attendees: [],
+            domains: [],
+            folderNames: [],
+            calendarTitle: nil,
+            transcriptLines: lines
+        )
+        return try await Self.generateWithContext(context)
+    }
+
+    static let generateWithContext: MeetingTitleContextGenerator = { context in
         #if canImport(FoundationModels)
         if #available(macOS 26.0, *) {
-            return try await Self.respond(to: lines)
+            return try await Self.respond(to: context)
         }
         #endif
         throw MeetingTitleGeneration.Failure.unavailable
@@ -262,18 +555,20 @@ nonisolated enum AppleIntelligenceMeetingTitler {
 @available(macOS 26.0, *)
 extension AppleIntelligenceMeetingTitler {
     private nonisolated static let instructions = """
-    You name recordings in a list of meetings. Read the transcript excerpt and reply with a title of 3 to 6 words \
-    that names the main topic discussed. Ignore greetings and small talk. Use sentence case and the language \
-    of the transcript. Do not start with the word "Meeting". Reply with the title only: no quotes, no period.
+    You name recordings in a list of meetings like Granola. Read the context (client/folder, attendees, company domains) \
+    and transcript excerpt, then reply with one crisp, descriptive title in Title Case (up to 10 words, max 80 characters). \
+    When a client, project, or key pair of participants is clear, include them before an em-dash, e.g. \
+    "Acme Corp — Q4 Portal Migration & API Rollout" or "Alex & Jordan — Weekly Engineering Sync". \
+    Ignore greetings and small talk. Do not start with "Meeting" or "Call". Reply with the title only: no quotes, no period.
     """
 
     /// About 2,000 tokens covers the opening and several passages. More context adds latency, not a better title.
     private nonisolated static let excerptTokenLimit = 2000
-    private nonisolated static let replyTokenLimit = 32
+    private nonisolated static let replyTokenLimit = 40
     /// Room for the prompt's own wrapping that the excerpt count does not include.
-    private nonisolated static let promptOverheadTokens = 64
+    private nonisolated static let promptOverheadTokens = 96
 
-    private nonisolated static func respond(to lines: [String]) async throws -> String {
+    private nonisolated static func respond(to context: MeetingTitleContext) async throws -> String {
         let model = SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)
         guard case .available = model.availability else { throw MeetingTitleGeneration.Failure.unavailable }
         let instructions = Instructions(self.instructions)
@@ -284,8 +579,10 @@ extension AppleIntelligenceMeetingTitler {
             let limit = min(self.excerptTokenLimit, room)
             guard limit > 0 else { throw MeetingTitleGeneration.Failure.transcriptTooLong }
             for charactersPerToken in [4, 1] {
-                let prompt = "Transcript excerpt:\n"
-                    + MeetingTitleGeneration.excerpt(lines, characterBudget: limit * charactersPerToken)
+                let prompt = MeetingTitleGeneration.formatPrompt(
+                    context: context,
+                    excerptCharacterBudget: limit * charactersPerToken
+                )
                 do {
                     return try await self.reply(to: prompt, model: model, instructions: instructions)
                 } catch LanguageModelSession.GenerationError.exceededContextWindowSize where charactersPerToken > 1 {
@@ -298,13 +595,15 @@ extension AppleIntelligenceMeetingTitler {
         let room = model.contextSize - instructionTokens - self.replyTokenLimit - self.promptOverheadTokens
         let limit = min(self.excerptTokenLimit, room)
         guard limit > 0 else { throw MeetingTitleGeneration.Failure.transcriptTooLong }
-        // Start near four characters a token, then shrink to the measured count for other languages.
-        var characterBudget = limit * 4
-        for _ in 0..<4 {
-            let prompt = "Transcript excerpt:\n" + MeetingTitleGeneration.excerpt(lines, characterBudget: characterBudget)
+        var budget = limit * 4
+        while budget > 0 {
+            let prompt = MeetingTitleGeneration.formatPrompt(context: context, excerptCharacterBudget: budget)
             let tokens = try await model.tokenCount(for: prompt)
-            guard tokens > limit else { return try await self.reply(to: prompt, model: model, instructions: instructions) }
-            characterBudget = characterBudget * limit / tokens * 9 / 10
+            if tokens <= limit {
+                return try await self.reply(to: prompt, model: model, instructions: instructions)
+            }
+            let next = budget * limit / max(tokens + 1, 1)
+            budget = next < budget ? next : budget - 1
         }
         throw MeetingTitleGeneration.Failure.transcriptTooLong
     }
@@ -315,8 +614,11 @@ extension AppleIntelligenceMeetingTitler {
         instructions: Instructions
     ) async throws -> String {
         let session = LanguageModelSession(model: model, instructions: instructions)
-        let options = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: self.replyTokenLimit)
-        return try await session.respond(to: prompt, options: options).content
+        let response = try await session.respond(
+            to: prompt,
+            options: GenerationOptions(sampling: .greedy, maximumResponseTokens: self.replyTokenLimit)
+        )
+        return response.content
     }
 }
 #endif

@@ -39,6 +39,7 @@ nonisolated enum FluidServeMeetings {
     struct Meeting: Decodable, Equatable {
         var id: UUID
         var title: String
+        var calendarTitle: String?
         var languageCode: String
         var startedAt: Date
         var endedAt: Date?
@@ -46,6 +47,8 @@ nonisolated enum FluidServeMeetings {
         var speakers: [Speaker]
         var transcriptSegments: [Segment]
         var notes: String?
+        var folderIDs: [String]? // swiftlint:disable:this discouraged_optional_collection
+        var folderNames: [String]? // swiftlint:disable:this discouraged_optional_collection
 
         /// Turns the reader prints: echoes of the other side dropped, oldest first.
         var turns: [Segment] {
@@ -67,6 +70,24 @@ nonisolated enum FluidServeMeetings {
         /// A meeting that is still being recorded or processed is not served.
         var isFinished: Bool {
             ["completed", "interrupted", "failed"].contains(self.state)
+        }
+
+        /// Matches a folder filter by ID, case-insensitive name, or `"unfiled"`.
+        func matchesFolderFilter(_ filter: String, registry: MeetingFolderRegistry? = nil) -> Bool {
+            let trimmed = filter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !trimmed.isEmpty else { return true }
+            let ids = (self.folderIDs ?? []).map { $0.lowercased() }
+            let names = (self.folderNames ?? []).map { $0.lowercased() }
+            if trimmed == "unfiled" {
+                return ids.isEmpty && names.isEmpty
+            }
+            if ids.contains(trimmed) || names.contains(trimmed) {
+                return true
+            }
+            if let resolved = registry?.folder(matching: trimmed) {
+                return ids.contains(resolved.id.lowercased()) || names.contains(resolved.name.lowercased())
+            }
+            return false
         }
     }
 
@@ -188,12 +209,18 @@ nonisolated enum FluidServeMeetings {
 
     /// Finished meetings that have a transcript, newest first. Reads one small file per meeting and
     /// skips any it cannot decode instead of failing the whole listing.
-    static func entries(root: URL, since: Date? = nil, fileManager: FileManager = .default) -> [Entry] {
+    static func entries(
+        root: URL,
+        since: Date? = nil,
+        folder: String? = nil,
+        fileManager: FileManager = .default
+    ) -> [Entry] {
         let directories = (try? fileManager.contentsOfDirectory(
             at: root,
             includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles]
         )) ?? []
+        let registry = folder.map { _ in MeetingFolderStore.load(from: root, fileManager: fileManager) }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         var entries: [Entry] = []
@@ -204,9 +231,81 @@ nonisolated enum FluidServeMeetings {
                   meeting.isFinished, !meeting.turns.isEmpty
             else { continue }
             if let since, meeting.startedAt < since { continue }
+            if let folder, !folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                guard meeting.matchesFolderFilter(folder, registry: registry) else { continue }
+            }
             entries.append(Entry(meeting: meeting, directory: directory))
         }
         return entries.sorted { $0.meeting.startedAt > $1.meeting.startedAt }
+    }
+
+    struct FolderSummary: Equatable {
+        var folder: MeetingFolder
+        var meetingCount: Int
+    }
+
+    /// Lists configured client folders along with meeting counts (including any ad-hoc folder tags found on sessions).
+    static func folders(
+        root: URL,
+        fileManager: FileManager = .default
+    ) -> (folders: [FolderSummary], unfiledCount: Int) {
+        let registry = MeetingFolderStore.load(from: root, fileManager: fileManager)
+        let allEntries = Self.entries(root: root, fileManager: fileManager)
+        var countsByID: [String: Int] = [:]
+        var extraFoldersByID: [String: MeetingFolder] = [:]
+        var unfiled = 0
+
+        for entry in allEntries {
+            let ids = entry.meeting.folderIDs ?? []
+            let names = entry.meeting.folderNames ?? []
+            if ids.isEmpty {
+                unfiled += 1
+                continue
+            }
+            for (idx, fid) in ids.enumerated() {
+                countsByID[fid, default: 0] += 1
+                if registry.folder(matching: fid) == nil, extraFoldersByID[fid] == nil {
+                    let name = idx < names.count ? names[idx] : fid
+                    extraFoldersByID[fid] = MeetingFolder(id: fid, name: name)
+                }
+            }
+        }
+
+        let allFolders = registry.folders + extraFoldersByID.values.sorted {
+            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
+        let summaries = allFolders.map { folder in
+            FolderSummary(folder: folder, meetingCount: countsByID[folder.id] ?? 0)
+        }
+        return (summaries, unfiled)
+    }
+
+    static func foldersListing(
+        root: URL,
+        fileManager: FileManager = .default
+    ) -> String {
+        let (summaries, unfiled) = Self.folders(root: root, fileManager: fileManager)
+        var rows: [[String]] = [["ID", "NAME", "MEETINGS", "DOMAIN RULES"]]
+        for summary in summaries {
+            rows.append([
+                summary.folder.id,
+                summary.folder.name,
+                String(summary.meetingCount),
+                summary.folder.domainRules.isEmpty ? "—" : summary.folder.domainRules.joined(separator: ", "),
+            ])
+        }
+        rows.append(["unfiled", "Unfiled", String(unfiled), "—"])
+        var widths = Array(repeating: 0, count: 4)
+        for row in rows {
+            for idx in 0..<4 {
+                widths[idx] = max(widths[idx], row[idx].count)
+            }
+        }
+        return rows.map { row in
+            row.enumerated().map { idx, cell in
+                idx == 3 ? cell : cell.padding(toLength: widths[idx], withPad: " ", startingAt: 0)
+            }.joined(separator: "  ")
+        }.joined(separator: "\n")
     }
 
     /// `reference` is `latest`, a full id, or the first characters of one.

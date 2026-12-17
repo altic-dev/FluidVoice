@@ -289,6 +289,7 @@ struct MeetingTranscriptionView: View {
     /// Held without observing: only the editor and Copy button re-render as notes change, not this page.
     @State private var notes: MeetingNotesModel
     @State private var notesTabSessionID: MeetingSessionID?
+    @State private var availableFolders: [MeetingFolder] = MeetingFolderRegistry.defaultClientFolders
 
     init(
         coordinator: MeetingSessionCoordinator,
@@ -507,8 +508,12 @@ struct MeetingTranscriptionView: View {
                 isSummaryRunning: self.summaryActivity.selectionLock != nil
             ).canStartRecording,
             actions: self.homeActions,
-            titlesBeingGenerated: self.coordinator.titlesBeingGenerated
+            titlesBeingGenerated: self.coordinator.titlesBeingGenerated,
+            folders: self.availableFolders
         )
+        .task {
+            self.availableFolders = await self.coordinator.availableFolders()
+        }
     }
 
     private var homeActions: MeetingHomeActions {
@@ -531,7 +536,27 @@ struct MeetingTranscriptionView: View {
             recordAgain: self.recordAgain,
             openIntegrations: self.openMeetingIntegrations,
             openSettings: self.openMeetingSettings,
-            autoGenerateTitle: self.autoGenerateTitleAction
+            autoGenerateTitle: self.autoGenerateTitleAction,
+            assignFolders: { sessionID, folderIDs in
+                Task { @MainActor in
+                    do {
+                        let updated = try await self.coordinator.assignFolders(sessionID: sessionID, folderIDs: folderIDs)
+                        self.historySnapshot.applySavedSession(updated)
+                    } catch {
+                        self.actionErrorMessage = error.localizedDescription
+                    }
+                }
+            },
+            createFolder: { name, domains in
+                Task { @MainActor in
+                    do {
+                        _ = try await self.coordinator.createFolder(name: name, domainRules: domains)
+                        self.availableFolders = await self.coordinator.availableFolders()
+                    } catch {
+                        self.actionErrorMessage = error.localizedDescription
+                    }
+                }
+            }
         )
     }
 

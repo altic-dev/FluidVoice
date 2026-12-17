@@ -60,6 +60,51 @@ nonisolated enum MeetingSummaryInput {
         source.title = ""
         return self.fingerprint(self.transcript(for: source))
     }
+
+    /// Structured attendee, organization/domain, and folder context supplied to Granola-style prompts
+    /// without altering `transcript(for:)` or `contentFingerprint(for:)`.
+    static func peopleContext(for session: MeetingSession) -> String {
+        var people: [String] = []
+        var seen = Set<String>()
+
+        if let event = session.calendarLink?.event {
+            for attendee in event.attendees where attendee.response != .declined {
+                let key = attendee.displayName.lowercased()
+                guard seen.insert(key).inserted else { continue }
+                var entry = attendee.displayName
+                var tags: [String] = []
+                if let domain = attendee.emailDomain, !domain.isEmpty {
+                    tags.append(domain)
+                }
+                if attendee.isOrganizer {
+                    tags.append("organizer")
+                }
+                if !tags.isEmpty {
+                    entry += " (\(tags.joined(separator: ", ")))"
+                }
+                people.append(entry)
+            }
+        }
+        for speaker in session.activeSpeakers {
+            let name = speaker.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, seen.insert(name.lowercased()).inserted else { continue }
+            people.append(name)
+        }
+
+        var lines: [String] = []
+        if !people.isEmpty {
+            lines.append("Attendees / People: \(people.joined(separator: ", "))")
+        }
+        if let folders = session.folderNames, !folders.isEmpty {
+            lines.append("Client / Folder: \(folders.joined(separator: ", "))")
+        }
+        if let calendarTitle = session.calendarTitle ?? session.calendarLink?.event.title,
+           !calendarTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            lines.append("Calendar Invite: \(calendarTitle)")
+        }
+        return lines.joined(separator: "\n")
+    }
 }
 
 /// Keeps summary admission separate from ordinary processing, including cloud calls that
@@ -200,6 +245,8 @@ final class MeetingSummaryController: ObservableObject {
         var modelName: String?
         /// Version 2 excludes the meeting title. A missing version uses the original full input.
         var transcriptHashVersion: Int?
+        /// Granola-compatible summary template ID used to generate this summary (nil = Default / Auto).
+        var templateID: String? = nil
 
         var provenance: String {
             "\(self.providerName ?? "Fluid Intelligence") · \(self.modelName ?? self.modelID)"
@@ -368,13 +415,26 @@ final class MeetingSummaryGeneration: ObservableObject {
         self.activity = activity
     }
 
-    func summarize(session: MeetingSession, kind: MeetingSummaryKind, route: MeetingSummaryRoute, customPrompt: String) {
+    func summarize(
+        session: MeetingSession,
+        kind: MeetingSummaryKind,
+        route: MeetingSummaryRoute,
+        customPrompt: String,
+        template: MeetingSummaryTemplate? = nil
+    ) {
+        let resolvedTemplate = template ?? MeetingSummaryTemplate.resolve(session.summaryTemplateID)
+        let peopleContext = MeetingSummaryInput.peopleContext(for: session)
         self.start(session: session, kind: kind, customPrompt: customPrompt) { instructions, promptHash in
             try await self.activity.withRemoteSummary {
                 let (transcript, contentHash) = try await Self.input(for: session)
                 try Task.checkCancellation()
                 let text = try await self.remoteService.generate(
-                    transcript: transcript, kind: kind, route: route, customInstructions: instructions
+                    transcript: transcript,
+                    kind: kind,
+                    route: route,
+                    customInstructions: instructions,
+                    template: resolvedTemplate,
+                    peopleContext: peopleContext
                 )
                 try await self.save(
                     .init(
@@ -384,10 +444,11 @@ final class MeetingSummaryGeneration: ObservableObject {
                         providerID: route.providerID,
                         providerName: route.providerName,
                         configurationHash: route.configurationHash,
-                        promptVersion: 1,
+                        promptVersion: 2,
                         generatedAt: Date(),
                         promptHash: promptHash,
-                        transcriptHashVersion: MeetingSummaryController.SavedSummary.currentTranscriptHashVersion
+                        transcriptHashVersion: MeetingSummaryController.SavedSummary.currentTranscriptHashVersion,
+                        templateID: resolvedTemplate.id
                     ),
                     sessionID: session.id,
                     kind: kind
