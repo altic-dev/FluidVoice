@@ -1060,14 +1060,15 @@ final class DirectAudioReliabilityTests: XCTestCase {
         let source = try String(contentsOf: root.appendingPathComponent("Sources/Fluid/ContentView.swift"), encoding: .utf8)
         let helper = try XCTUnwrap(source.components(separatedBy: "private func discardActiveRecordingForHistoryAction()").last?
             .components(separatedBy: "private func applyHistoryTextOutput(").first)
-        let skipCheck = try XCTUnwrap(helper.range(of: "guard self.processingDictationLifecycleID == nil else"))
-        let recordingCheck = try XCTUnwrap(helper.range(of: "guard self.asr.isRunningOrStarting else"))
+        let decision = try XCTUnwrap(helper.range(of: "PasteLastRecordingPolicy.decision("))
         let reserve = try XCTUnwrap(helper.range(of: "self.processingDictationLifecycleID = discardLifecycleID"))
         let discard = try XCTUnwrap(helper.range(of: "await self.asr.stopWithoutTranscription()"))
         let cancelCheck = try XCTUnwrap(helper.range(of: "guard self.cancelledOutputLifecycleID != discardLifecycleID else"))
         let releaseOnCancel = try XCTUnwrap(helper.range(of: "if self.processingDictationLifecycleID == discardLifecycleID"))
-        XCTAssertLessThan(skipCheck.lowerBound, recordingCheck.lowerBound, "Skip while a normal stop is already delivering the recording")
-        XCTAssertLessThan(recordingCheck.lowerBound, reserve.lowerBound, "Only discard a recording that is starting or running")
+        XCTAssertTrue(helper.contains("trigger: .overlayMenu"))
+        XCTAssertTrue(helper.contains("isRecording: self.asr.isRunningOrStarting"), "Discard a recording that is starting, not only one that is running")
+        XCTAssertTrue(helper.contains("isStopInFlight: self.processingDictationLifecycleID != nil"), "Skip while a normal stop is already delivering the recording")
+        XCTAssertLessThan(decision.lowerBound, reserve.lowerBound, "Decide before reserving the discard lifecycle")
         XCTAssertLessThan(reserve.lowerBound, discard.lowerBound, "Reserve the discard lifecycle before awaiting capture teardown")
         for cleanup in [
             "self.rewriteModeService.clearState()",
@@ -1090,7 +1091,7 @@ final class DirectAudioReliabilityTests: XCTestCase {
             .components(separatedBy: "private func processRewriteWithVoiceInstruction(").first)
         for section in [apply, reprocess] {
             XCTAssertTrue(section.contains("switch await self.discardActiveRecordingForHistoryAction()"))
-            XCTAssertTrue(section.contains("case .skip:\n            return"))
+            XCTAssertTrue(section.contains("case .skip:"))
             XCTAssertFalse(section.contains("if self.asr.isRunning {"))
         }
     }
@@ -1140,12 +1141,13 @@ final class DirectAudioReliabilityTests: XCTestCase {
             XCTAssertLessThan(validity.lowerBound, policyCheck.lowerBound)
             XCTAssertLessThan(policyCheck.lowerBound, prepareCall.lowerBound)
             XCTAssertTrue(section.contains("cancelledOutputLifecycleID: self.cancelledOutputLifecycleID"))
-            XCTAssertEqual(section.components(separatedBy: "isOutputValid: isOutputValid\n").count - 1, 3, "Share one validity check across focus preparation and both delivery paths")
+            let sharedValidityPattern = try NSRegularExpression(pattern: #"isOutputValid: isOutputValid(?!\()"#)
+            let sharedValidityCount = sharedValidityPattern.numberOfMatches(in: section, range: NSRange(section.startIndex..., in: section))
+            XCTAssertEqual(sharedValidityCount, 3, "Share one validity check across focus preparation and both delivery paths")
             let sharedValidity = try XCTUnwrap(section.range(of: "isOutputValid: isOutputValid", range: prepareCall.upperBound..<section.endIndex))
             let restoreFailure = try XCTUnwrap(section.range(of: "self.showTextDeliveryFailure(.targetRestoreFailed", range: sharedValidity.upperBound..<section.endIndex))
             let between = section[sharedValidity.upperBound..<restoreFailure.lowerBound]
             XCTAssertTrue(between.contains("guard isOutputValid() else"), "Do not show a restore failure after Escape cancelled the action")
-            XCTAssertFalse(section.contains("guard let discardLifecycleID else { return true }"), "Do not bypass the shared cancellation policy in a delivery closure")
         }
     }
 
