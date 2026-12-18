@@ -4412,11 +4412,20 @@ struct ContentView: View {
     /// actions leave no recording state behind. The caller owns releasing the
     /// reservation (with a defer) once its output has been delivered.
     private func discardActiveRecordingForHistoryAction() async -> HistoryActionRecordingOutcome {
-        guard self.processingDictationLifecycleID == nil else {
+        // The menu's history actions share Insert Last's overlay-menu decision.
+        switch PasteLastRecordingPolicy.decision(
+            trigger: .overlayMenu,
+            isRecording: self.asr.isRunningOrStarting,
+            isStopInFlight: self.processingDictationLifecycleID != nil
+        ) {
+        case .insert:
+            return .proceed(discardLifecycleID: nil)
+        case .stopRecordingThenInsert:
+            break
+        case .skip:
             DebugLogger.shared.info("Actions: history action skipped - recording already being processed", source: "ContentView")
             return .skip
         }
-        guard self.asr.isRunningOrStarting else { return .proceed(discardLifecycleID: nil) }
 
         // Reserve the stop lifecycle and run the Escape cleanup before awaiting
         // capture teardown, matching Insert Last. A hold-to-talk key-up landing
@@ -4538,7 +4547,7 @@ struct ContentView: View {
                 isOutputValid: isOutputValid
             )
             if HistoryActionOutputPolicy.isCancelledDelivery(result: result, isOutputValid: isOutputValid()) {
-                DebugLogger.shared.info("Actions: history action output skipped - recording cancelled while stopping", source: "ContentView")
+                DebugLogger.shared.info("Actions: history action output skipped - cancelled during delivery", source: "ContentView")
                 return
             }
             if case let .recoverableFailure(failure) = result {
@@ -4713,7 +4722,7 @@ struct ContentView: View {
                 isOutputValid: isOutputValid
             )
             if HistoryActionOutputPolicy.isCancelledDelivery(result: result, isOutputValid: isOutputValid()) {
-                DebugLogger.shared.info("Actions: Reprocess output skipped - recording cancelled while stopping", source: "ContentView")
+                DebugLogger.shared.info("Actions: Reprocess output skipped - cancelled during delivery", source: "ContentView")
                 return
             }
             if case let .recoverableFailure(failure) = result {
@@ -4729,7 +4738,7 @@ struct ContentView: View {
         }
 
         guard isOutputValid() else {
-            DebugLogger.shared.info("Actions: Reprocess skipped - recording cancelled while stopping", source: "ContentView")
+            DebugLogger.shared.info("Actions: Reprocess skipped - cancelled during delivery", source: "ContentView")
             return
         }
 
