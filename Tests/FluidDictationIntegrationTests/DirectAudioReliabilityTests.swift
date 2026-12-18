@@ -1055,6 +1055,126 @@ final class DirectAudioReliabilityTests: XCTestCase {
         XCTAssertTrue(paste.contains("await self.asr.typeOutputPlanToActiveField("))
     }
 
+    func testHistoryActionsDiscardRecordingWithEscapeCleanupAndSkipInFlightStop() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/Fluid/ContentView.swift"), encoding: .utf8)
+        let helper = try XCTUnwrap(source.components(separatedBy: "private func discardActiveRecordingForHistoryAction()").last?
+            .components(separatedBy: "private func applyHistoryTextOutput(").first)
+        let decision = try XCTUnwrap(helper.range(of: "PasteLastRecordingPolicy.decision("))
+        let reserve = try XCTUnwrap(helper.range(of: "self.processingDictationLifecycleID = discardLifecycleID"))
+        let discard = try XCTUnwrap(helper.range(of: "await self.asr.stopWithoutTranscription()"))
+        let cancelCheck = try XCTUnwrap(helper.range(of: "guard self.cancelledOutputLifecycleID != discardLifecycleID else"))
+        let releaseOnCancel = try XCTUnwrap(helper.range(of: "if self.processingDictationLifecycleID == discardLifecycleID"))
+        XCTAssertTrue(helper.contains("trigger: .overlayMenu"))
+        XCTAssertTrue(helper.contains("isRecording: self.asr.isRunningOrStarting"), "Discard a recording that is starting, not only one that is running")
+        XCTAssertTrue(helper.contains("isStopInFlight: self.processingDictationLifecycleID != nil"), "Skip while a normal stop is already delivering the recording")
+        XCTAssertLessThan(decision.lowerBound, reserve.lowerBound, "Decide before reserving the discard lifecycle")
+        XCTAssertLessThan(reserve.lowerBound, discard.lowerBound, "Reserve the discard lifecycle before awaiting capture teardown")
+        for cleanup in [
+            "self.rewriteModeService.clearState()",
+            "self.clearActiveRecordingMode()",
+            "self.cancelPrewarmDictationIfNeeded()",
+            "self.cancelDictationContextCapture()",
+            "self.spokenSendAutoStopTask?.cancel()",
+            "self.stopSpokenSendVoiceActivityMonitoring()",
+            "self.spokenSendCountdownStartedAt = nil",
+            "self.hotkeyManager?.resetModifierOnlyShortcutTracking(reason: .cancel)",
+        ] {
+            let cleanupRange = try XCTUnwrap(helper.range(of: cleanup), "Missing Escape cleanup: \(cleanup)")
+            XCTAssertLessThan(cleanupRange.lowerBound, discard.lowerBound, "\(cleanup) should run before awaiting capture teardown")
+        }
+        XCTAssertLessThan(discard.lowerBound, cancelCheck.lowerBound, "Check cancellation after capture teardown finishes")
+        XCTAssertLessThan(cancelCheck.lowerBound, releaseOnCancel.lowerBound, "Release our reservation when Escape cancels the discard")
+        let apply = try XCTUnwrap(source.components(separatedBy: "private func applyHistoryTextOutput(").last?
+            .components(separatedBy: "private func reprocessDictationText(").first)
+        let reprocess = try XCTUnwrap(source.components(separatedBy: "private func reprocessDictationText(").last?
+            .components(separatedBy: "private func processRewriteWithVoiceInstruction(").first)
+        for section in [apply, reprocess] {
+            XCTAssertTrue(section.contains("switch await self.discardActiveRecordingForHistoryAction()"))
+            XCTAssertTrue(section.contains("case .skip:"))
+            XCTAssertFalse(section.contains("if self.asr.isRunning {"))
+        }
+    }
+
+    func testHistoryActionsKeepDiscardReservationUntilDeliveryCompletes() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/Fluid/ContentView.swift"), encoding: .utf8)
+        let apply = try XCTUnwrap(source.components(separatedBy: "private func applyHistoryTextOutput(").last?
+            .components(separatedBy: "private func reprocessDictationText(").first)
+        let reprocess = try XCTUnwrap(source.components(separatedBy: "private func reprocessDictationText(").last?
+            .components(separatedBy: "private func processRewriteWithVoiceInstruction(").first)
+        for section in [apply, reprocess] {
+            let release = try XCTUnwrap(section.range(of: "if let discardLifecycleID, self.processingDictationLifecycleID == discardLifecycleID"))
+            let delivery = try XCTUnwrap(section.range(of: "await self.asr.typeOutputPlanToActiveField("))
+            XCTAssertLessThan(release.lowerBound, delivery.lowerBound, "Register the deferred release before delivering output")
+            XCTAssertTrue(section.contains("HistoryActionOutputPolicy.isOutputValid("))
+            XCTAssertTrue(section.contains("cancelledOutputLifecycleID: self.cancelledOutputLifecycleID"))
+            XCTAssertTrue(section.contains("isOutputValid: isOutputValid"))
+        }
+        let cancelDuringReprocess = try XCTUnwrap(reprocess.range(of: "guard isOutputValid() else {"))
+        let reprocessDelivery = try XCTUnwrap(reprocess.range(of: "await self.asr.typeOutputPlanToActiveField("))
+        XCTAssertLessThan(cancelDuringReprocess.lowerBound, reprocessDelivery.lowerBound, "Respect cancellation that lands during AI reprocessing before delivery")
+    }
+
+    func testHistoryActionOutputPolicyUsesOnlyItsDiscardLifecycleCancellation() {
+        XCTAssertTrue(HistoryActionOutputPolicy.isOutputValid(discardLifecycleID: nil, cancelledOutputLifecycleID: 7))
+        XCTAssertTrue(HistoryActionOutputPolicy.isOutputValid(discardLifecycleID: 7, cancelledOutputLifecycleID: nil))
+        XCTAssertTrue(HistoryActionOutputPolicy.isOutputValid(discardLifecycleID: 7, cancelledOutputLifecycleID: 6))
+        XCTAssertFalse(HistoryActionOutputPolicy.isOutputValid(discardLifecycleID: 7, cancelledOutputLifecycleID: 7))
+        XCTAssertTrue(HistoryActionOutputPolicy.isCancelledDelivery(result: .cancelled, isOutputValid: true))
+        XCTAssertTrue(HistoryActionOutputPolicy.isCancelledDelivery(result: .recoverableFailure(.targetRestoreFailed), isOutputValid: false))
+        XCTAssertFalse(HistoryActionOutputPolicy.isCancelledDelivery(result: .recoverableFailure(.targetRestoreFailed), isOutputValid: true))
+        XCTAssertFalse(HistoryActionOutputPolicy.isCancelledDelivery(result: .commandPosted, isOutputValid: true))
+    }
+
+    func testHistoryActionsPropagateCancellationThroughFocusPreparation() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/Fluid/ContentView.swift"), encoding: .utf8)
+        let apply = try XCTUnwrap(source.components(separatedBy: "private func applyHistoryTextOutput(").last?
+            .components(separatedBy: "private func reprocessDictationText(").first)
+        let reprocess = try XCTUnwrap(source.components(separatedBy: "private func reprocessDictationText(").last?
+            .components(separatedBy: "private func processRewriteWithVoiceInstruction(").first)
+        for section in [apply, reprocess] {
+            let validity = try XCTUnwrap(section.range(of: "let isOutputValid: @MainActor () -> Bool = {"))
+            let policyCheck = try XCTUnwrap(section.range(of: "HistoryActionOutputPolicy.isOutputValid("))
+            let prepareCall = try XCTUnwrap(section.range(of: "guard await self.prepareRecordingTargetForDelivery("))
+            XCTAssertLessThan(validity.lowerBound, policyCheck.lowerBound)
+            XCTAssertLessThan(policyCheck.lowerBound, prepareCall.lowerBound)
+            XCTAssertTrue(section.contains("cancelledOutputLifecycleID: self.cancelledOutputLifecycleID"))
+            let sharedValidityPattern = try NSRegularExpression(pattern: #"isOutputValid: isOutputValid(?!\()"#)
+            let sharedValidityCount = sharedValidityPattern.numberOfMatches(in: section, range: NSRange(section.startIndex..., in: section))
+            XCTAssertEqual(sharedValidityCount, 3, "Share one validity check across focus preparation and both delivery paths")
+            let sharedValidity = try XCTUnwrap(section.range(of: "isOutputValid: isOutputValid", range: prepareCall.upperBound..<section.endIndex))
+            let restoreFailure = try XCTUnwrap(section.range(of: "self.showTextDeliveryFailure(.targetRestoreFailed", range: sharedValidity.upperBound..<section.endIndex))
+            let between = section[sharedValidity.upperBound..<restoreFailure.lowerBound]
+            XCTAssertTrue(between.contains("guard isOutputValid() else"), "Do not show a restore failure after Escape cancelled the action")
+        }
+    }
+
+    func testCancelledReprocessDeliverySkipsFallbackUIAndClearsTemporaryMode() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/Fluid/ContentView.swift"), encoding: .utf8)
+        let reprocess = try XCTUnwrap(source.components(separatedBy: "private func reprocessDictationText(").last?
+            .components(separatedBy: "private func processRewriteWithVoiceInstruction(").first)
+        let setMode = try XCTUnwrap(reprocess.range(of: "self.setActiveRecordingMode(.dictate)"))
+        let clearDefer = try XCTUnwrap(reprocess.range(of: "defer { self.clearActiveRecordingMode() }"))
+        XCTAssertLessThan(setMode.lowerBound, clearDefer.lowerBound, "Register mode cleanup before any return after setting temporary mode")
+        XCTAssertEqual(reprocess.components(separatedBy: "self.clearActiveRecordingMode()").count - 1, 1, "Only the defer clears temporary mode on every exit")
+        let cancelledDelivery = try XCTUnwrap(reprocess.range(of: "HistoryActionOutputPolicy.isCancelledDelivery(result: result, isOutputValid: isOutputValid())"))
+        XCTAssertLessThan(clearDefer.lowerBound, cancelledDelivery.lowerBound)
+        let cancelledBranchReturn = try XCTUnwrap(reprocess.range(of: "return", range: cancelledDelivery.upperBound..<reprocess.endIndex))
+        let updateTranscription = try XCTUnwrap(reprocess.range(of: "NotchOverlayManager.shared.updateTranscriptionText(\"\")", range: cancelledBranchReturn.upperBound..<reprocess.endIndex))
+        let copyBranch = try XCTUnwrap(reprocess.range(of: "await PasteDeliveryCoordinator.shared.copyBackup("))
+        let postBackupGuard = try XCTUnwrap(reprocess.range(of: "guard isOutputValid() else {", range: copyBranch.upperBound..<updateTranscription.lowerBound))
+        let fallbackState = try XCTUnwrap(reprocess.range(of: "self.pendingAIReprocess = .init("))
+        let fallbackOverlay = try XCTUnwrap(reprocess.range(of: "NotchContentState.shared.showAIProcessingFailure()"))
+        let fallbackNotification = try XCTUnwrap(reprocess.range(of: "NotificationService.showAIProcessingFallback("))
+        for ui in [updateTranscription, fallbackState, fallbackOverlay, fallbackNotification] {
+            XCTAssertLessThan(postBackupGuard.lowerBound, ui.lowerBound, "Cancelled clipboard delivery must return before fallback UI or notifications")
+            XCTAssertLessThan(cancelledBranchReturn.lowerBound, ui.lowerBound, "Cancelled typing delivery must return before fallback UI or notifications")
+        }
+    }
+
     func testEscapeCancelsVoiceEditAndCommandWithoutAddingThemToDictationHistory() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let source = try String(contentsOf: root.appendingPathComponent("Sources/Fluid/ContentView.swift"), encoding: .utf8)
