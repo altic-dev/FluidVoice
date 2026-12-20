@@ -64,6 +64,10 @@ final class TinyASRProvider: TranscriptionProvider {
             ?? TinyASRSpeechModelCatalog.resolvedPack(forID: SettingsStore.shared.selectedTinyASRPackID)
     }
 
+    /// Note: upstream treats `langs` as a candidate filter for the file pass; in
+    /// local checks it did not force the decoder language (Russian could still be
+    /// detected as Ukrainian and vice versa). Kept as the documented API surface
+    /// until a session/`tinylid`-based language choice lands.
     private func resolvedLanguageRestriction(for pack: TinyASRSpeechModelCatalog.PackDescriptor) -> String? {
         let code = self.languageCodeOverride ?? SettingsStore.shared.selectedTinyASRLanguageCode
         guard let code, pack.contains(languageCode: code) else { return nil }
