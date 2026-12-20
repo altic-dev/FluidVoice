@@ -216,6 +216,7 @@ These are **speech-to-text models** available in the Mac app. Sizes are approxim
 | Cohere Transcribe | Multilingual dictation | [14 languages](#cohere-transcribe-languages) | 1.54 GiB | Apple Silicon |
 | Apple Speech | Native macOS speech recognition | [System-dependent](#apple-speech-languages) | Built-in; system language assets may be needed | Apple Silicon + Intel |
 | Whisper Tiny / Base / Small / Medium / Large Turbo / Large | Broad language coverage and Intel support | [Up to 99 languages](#whisper-language-support) | 44 MiB–1.55 GiB | Apple Silicon + Intel |
+| TinyASR (Telegram) | Lightweight multilingual dictation in your language pack (e.g. English + Russian + Ukrainian in one download) | 75 languages in 38 packs | ~35 MiB per pack | Apple Silicon + Intel |
 
 Fluid Speech Pro is a 0.63B-parameter model. At its November 2026 launch, it ranked first among open models under 1B parameters on the Open ASR Leaderboard. [Pro model card and benchmarks](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro)
 

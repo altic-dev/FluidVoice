@@ -22,6 +22,7 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
             case cohereV2(CohereV2SpeechModelCatalog.Descriptor, fastMode: Bool = false)
             case nemotron(folder: String)
             case whisper(file: String, expectedBytes: Int64)
+            case tinyASR(packID: String)
             case unavailable
         }
 
@@ -249,6 +250,8 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
                     kind = .nemotron(folder: "nemotron-3.5-asr-offline-6bit-CoreML")
                 case .nemotronStreaming, .nemotronStreaming320:
                     kind = .nemotron(folder: "nemotron-3.5-asr-streaming320-int8-CoreML")
+                case .tinyASR:
+                    kind = .tinyASR(packID: SettingsStore.shared.selectedTinyASRPackID)
                 default:
                     kind = .unavailable
                 }
@@ -328,6 +331,13 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
                 let url = caches?.appendingPathComponent("WhisperModels", isDirectory: true).appendingPathComponent(file)
                 let attributes = url.flatMap { try? fm.attributesOfItem(atPath: $0.path) }
                 exists = expectedBytes > 0 && (attributes?[.size] as? NSNumber)?.int64Value == expectedBytes
+            case let .tinyASR(packID):
+                exists = caches.map {
+                    TinyASRProvider.packArtifactsExist(
+                        packID: packID,
+                        modelsRoot: $0.appendingPathComponent("TinyASRModels", isDirectory: true)
+                    )
+                } ?? false
             case .unavailable:
                 exists = false
             }

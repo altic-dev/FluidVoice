@@ -5524,6 +5524,10 @@ final class SettingsStore: ObservableObject {
 
         case qwen3Asr17B = "qwen3-asr-1.7b"
 
+        // MARK: - TinyASR Models (Universal)
+
+        case tinyASR = "tinyasr"
+
         var canRemoveDownloadedFiles: Bool {
             !self.usesAppleLogo && self != .qwen3Asr
         }
@@ -5534,6 +5538,13 @@ final class SettingsStore: ObservableObject {
 
         var cohereV2Descriptor: CohereV2SpeechModelCatalog.Descriptor? {
             CohereV2SpeechModelCatalog.descriptor(forModelID: self.rawValue)
+        }
+
+        /// The currently selected TinyASR pack. TinyASR is one speech model whose
+        /// download varies with the user's language bundle, so display sizes and
+        /// language support resolve through the selected pack.
+        var tinyASRPackDescriptor: TinyASRSpeechModelCatalog.PackDescriptor {
+            TinyASRSpeechModelCatalog.resolvedPack(forID: SettingsStore.shared.selectedTinyASRPackID)
         }
 
         var isCohereV2Model: Bool {
@@ -5571,6 +5582,7 @@ final class SettingsStore: ObservableObject {
             case .whisperLargeTurbo: return "Whisper Large Turbo"
             case .whisperLarge: return "Whisper Large"
             case .qwen3Asr17B: return "Qwen3 ASR 1.7B"
+            case .tinyASR: return "TinyASR"
             }
         }
 
@@ -5586,6 +5598,8 @@ final class SettingsStore: ObservableObject {
             case .appleSpeechAnalyzer: return "EN, ES, FR, DE, IT, JA, KO, PT, ZH"
             case .whisperTiny, .whisperBase, .whisperSmall, .whisperMedium, .whisperLargeTurbo, .whisperLarge:
                 return "99 Languages"
+            case .tinyASR:
+                return "\(self.tinyASRPackDescriptor.languageSupport) (Auto-Switch)"
             }
         }
 
@@ -5608,6 +5622,11 @@ final class SettingsStore: ObservableObject {
             case .whisperLargeTurbo: return "~845.3 MiB"
             case .whisperLarge: return "~1.55 GiB"
             case .qwen3Asr17B: return "~2.03 GiB"
+            case .tinyASR:
+                return ByteCountFormatter.string(
+                    fromByteCount: TinyASRSpeechModelCatalog.totalDownloadBytes(for: self.tinyASRPackDescriptor),
+                    countStyle: .file
+                )
             }
         }
 
@@ -5627,6 +5646,7 @@ final class SettingsStore: ObservableObject {
             case .whisperLargeTurbo: return 886_381_728
             case .whisperLarge: return 1_668_741_440
             case .qwen3Asr17B: return 2_185_030_624
+            case .tinyASR: return TinyASRSpeechModelCatalog.totalDownloadBytes(for: self.tinyASRPackDescriptor)
             case .appleSpeech, .appleSpeechAnalyzer: return 0
             }
         }
@@ -5643,7 +5663,7 @@ final class SettingsStore: ObservableObject {
             switch self {
             case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro, .parakeetRealtime, .qwen3Asr, .qwen3Asr17B, .cohereTranscribeSixBit,
                  .cohereV2, .cohereV2Nano, .nemotronOffline, .nemotronStreaming, .nemotronStreaming320, .appleSpeech,
-                 .appleSpeechAnalyzer: return false
+                 .appleSpeechAnalyzer, .tinyASR: return false
             default: return true
             }
         }
@@ -5776,6 +5796,7 @@ final class SettingsStore: ObservableObject {
             case .whisperLargeTurbo: return "Higher Quality but Faster"
             case .whisperLarge: return "Maximum Accuracy"
             case .qwen3Asr17B: return "Qwen3 - Multilingual 1.7B"
+            case .tinyASR: return "TinyASR - Telegram On-Device"
             }
         }
 
@@ -5816,6 +5837,8 @@ final class SettingsStore: ObservableObject {
                 return "Best possible accuracy. Large download and memory usage."
             case .qwen3Asr17B:
                 return "Automatically detects 30 languages. Transcribes on your Mac after you stop recording."
+            case .tinyASR:
+                return "Telegram's on-device TinyASR in your language pack (for example English + Russian + Ukrainian in one ~35 MB download), with automatic language switching, punctuation, and capitalization. Runs on any Mac."
             }
         }
 
@@ -5848,6 +5871,8 @@ final class SettingsStore: ObservableObject {
                 return 8.0
             case .qwen3Asr17B:
                 return 6.0
+            case .tinyASR:
+                return 2.0
             }
         }
 
@@ -5886,6 +5911,7 @@ final class SettingsStore: ObservableObject {
             case .whisperLargeTurbo: return 3
             case .whisperLarge: return 1
             case .qwen3Asr17B: return 3
+            case .tinyASR: return 5
             }
         }
 
@@ -5908,6 +5934,7 @@ final class SettingsStore: ObservableObject {
             case .whisperLargeTurbo: return 5
             case .whisperLarge: return 5
             case .qwen3Asr17B: return 5
+            case .tinyASR: return 4
             }
         }
 
@@ -5930,6 +5957,7 @@ final class SettingsStore: ObservableObject {
             case .whisperLargeTurbo: return 0.65
             case .whisperLarge: return 0.20
             case .qwen3Asr17B: return 0.50
+            case .tinyASR: return 1.0
             }
         }
 
@@ -5952,6 +5980,7 @@ final class SettingsStore: ObservableObject {
             case .whisperLargeTurbo: return 0.95
             case .whisperLarge: return 1.00
             case .qwen3Asr17B: return 1.00
+            case .tinyASR: return 0.85
             }
         }
 
@@ -5964,7 +5993,7 @@ final class SettingsStore: ObservableObject {
         var badgeText: String? {
             switch self {
             case .parakeetTDT, .parakeetTDTv2: return "FluidVoice Pick"
-            case .parakeetRealtime, .qwen3Asr: return "Beta"
+            case .parakeetRealtime, .qwen3Asr, .tinyASR: return "Beta"
             case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320: return "Beta"
             default: return self.isNew ? "New" : nil
             }
@@ -5974,7 +6003,7 @@ final class SettingsStore: ObservableObject {
         var appleSiliconOptimized: Bool {
             switch self {
             case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro, .parakeetRealtime, .qwen3Asr, .cohereTranscribeSixBit,
-                 .cohereV2, .cohereV2Nano, .nemotronOffline, .nemotronStreaming, .nemotronStreaming320, .appleSpeechAnalyzer:
+                 .cohereV2, .cohereV2Nano, .nemotronOffline, .nemotronStreaming, .nemotronStreaming320, .appleSpeechAnalyzer, .tinyASR:
                 return true
             default:
                 return false
@@ -6017,6 +6046,8 @@ final class SettingsStore: ObservableObject {
                 return 1.0
             case .cohereV2, .cohereV2Nano:
                 return self.cohereV2Descriptor?.streamingPreviewIntervalSeconds ?? 1.0
+            case .tinyASR:
+                return 0.4
             default:
                 return 0.6
             }
@@ -6034,6 +6065,8 @@ final class SettingsStore: ObservableObject {
                 return 1.5
             case .cohereV2, .cohereV2Nano:
                 return self.cohereV2Descriptor?.minimumStreamingPreviewSeconds ?? 1.0
+            case .tinyASR:
+                return 0.5
             default:
                 return 1.0
             }
@@ -6046,6 +6079,7 @@ final class SettingsStore: ObservableObject {
             case openai = "OpenAI"
             case qwen = "Qwen"
             case cohere = "Cohere"
+            case telegram = "Telegram"
         }
 
         /// Which provider this model belongs to
@@ -6061,6 +6095,8 @@ final class SettingsStore: ObservableObject {
                 return .cohere
             case .whisperTiny, .whisperBase, .whisperSmall, .whisperMedium, .whisperLargeTurbo, .whisperLarge:
                 return .openai
+            case .tinyASR:
+                return .telegram
             }
         }
 
@@ -6126,6 +6162,16 @@ final class SettingsStore: ObservableObject {
                 #else
                 return false
                 #endif
+            case .tinyASR:
+                guard
+                    let cachesDirectory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+                else {
+                    return false
+                }
+                return TinyASRProvider.packArtifactsExist(
+                    packID: self.tinyASRPackDescriptor.id,
+                    modelsRoot: cachesDirectory.appendingPathComponent("TinyASRModels", isDirectory: true)
+                )
             default:
                 // Whisper models
                 guard let whisperFile = self.whisperModelFile else { return false }
@@ -6182,6 +6228,8 @@ final class SettingsStore: ObservableObject {
                 return "Apple"
             case .whisperTiny, .whisperBase, .whisperSmall, .whisperMedium, .whisperLargeTurbo, .whisperLarge:
                 return "OpenAI"
+            case .tinyASR:
+                return "Telegram"
             }
         }
 
@@ -6208,6 +6256,8 @@ final class SettingsStore: ObservableObject {
                 return "#A2AAAD" // Apple Gray
             case .whisperTiny, .whisperBase, .whisperSmall, .whisperMedium, .whisperLargeTurbo, .whisperLarge:
                 return "#10A37F" // OpenAI Teal
+            case .tinyASR:
+                return "#229ED9" // Telegram Blue
             }
         }
     }
@@ -6447,6 +6497,8 @@ private extension SettingsStore {
         static let selectedCohereV2Language = "SelectedCohereV2Language"
         static let cohereV2FastModeModelIDs = "CohereV2FastModeModelIDs"
         static let selectedNemotronLanguage = "SelectedNemotronLanguage"
+        static let selectedTinyASRPackID = "SelectedTinyASRPackID"
+        static let selectedTinyASRLanguageCode = "SelectedTinyASRLanguageCode"
         static let selectedAppleSpeechLocaleIdentifier = "SelectedAppleSpeechLocaleIdentifier"
         static let externalCoreMLArtifactsDirectories = "ExternalCoreMLArtifactsDirectories"
 
@@ -6923,6 +6975,48 @@ extension SettingsStore {
         set {
             objectWillChange.send()
             self.defaults.set(newValue.rawValue, forKey: Keys.selectedNemotronLanguage)
+        }
+    }
+
+    /// The selected TinyASR language pack (the bundle of languages downloaded as one
+    /// model, e.g. `en-ru-uk`). Falls back to the catalog's featured pack.
+    var selectedTinyASRPackID: String {
+        get {
+            if let rawValue = self.defaults.string(forKey: Keys.selectedTinyASRPackID),
+               TinyASRSpeechModelCatalog.pack(forID: rawValue) != nil
+            {
+                return rawValue
+            }
+            return TinyASRSpeechModelCatalog.defaultPackID
+        }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue, forKey: Keys.selectedTinyASRPackID)
+        }
+    }
+
+    /// Optional single-language restriction inside the selected TinyASR pack.
+    /// `nil` means automatic language switching across the pack, as Telegram does.
+    var selectedTinyASRLanguageCode: String? {
+        get {
+            self.defaults.string(forKey: Keys.selectedTinyASRLanguageCode)
+        }
+        set {
+            objectWillChange.send()
+            if let newValue {
+                self.defaults.set(newValue, forKey: Keys.selectedTinyASRLanguageCode)
+            } else {
+                self.defaults.removeObject(forKey: Keys.selectedTinyASRLanguageCode)
+            }
+        }
+    }
+
+    /// Selects a TinyASR pack, clearing a pinned language the new pack does not contain.
+    func selectTinyASRPack(id: String) {
+        guard let pack = TinyASRSpeechModelCatalog.pack(forID: id) else { return }
+        self.selectedTinyASRPackID = pack.id
+        if let code = self.selectedTinyASRLanguageCode, !pack.contains(languageCode: code) {
+            self.selectedTinyASRLanguageCode = nil
         }
     }
 

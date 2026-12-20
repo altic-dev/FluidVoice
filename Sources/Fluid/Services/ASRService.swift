@@ -1103,6 +1103,7 @@ final class ASRService: ObservableObject {
     private var cohereV2Providers: [SettingsStore.SpeechModel: CohereV2Provider] = [:]
     private var nemotronProviders: [NemotronProvider.Mode: NemotronProvider] = [:]
     private var whisperProvider: WhisperProvider?
+    private var tinyASRProvider: TinyASRProvider?
     private var appleSpeechProvider: AppleSpeechProvider?
     /// Stored as Any? because @available cannot be applied to stored properties
     private var _appleSpeechAnalyzerProvider: Any?
@@ -1218,6 +1219,7 @@ final class ASRService: ObservableObject {
         self.cohereV2Providers.removeAll()
         self.nemotronProviders.removeAll()
         self.whisperProvider = nil
+        self.tinyASRProvider = nil
         self.appleSpeechProvider = nil
         self._appleSpeechAnalyzerProvider = nil
         self.isAsrReady = false
@@ -1256,6 +1258,8 @@ final class ASRService: ObservableObject {
             return self.getNemotronProvider(mode: model.nemotronProviderMode)
         case .qwen3Asr:
             return self.getFluidAudioProvider()
+        case .tinyASR:
+            return self.getTinyASRProvider()
         default:
             return self.getWhisperProvider()
         }
@@ -1321,6 +1325,16 @@ final class ASRService: ObservableObject {
         let provider = WhisperProvider()
         self.whisperProvider = provider
         DebugLogger.shared.info("ASRService: Created Whisper provider", source: "ASRService")
+        return provider
+    }
+
+    private func getTinyASRProvider() -> TinyASRProvider {
+        if let existing = tinyASRProvider {
+            return existing
+        }
+        let provider = TinyASRProvider()
+        self.tinyASRProvider = provider
+        DebugLogger.shared.info("ASRService: Created TinyASR provider", source: "ASRService")
         return provider
     }
 
@@ -1402,6 +1416,8 @@ final class ASRService: ObservableObject {
         case .qwen3Asr:
             // Qwen support removed; route legacy requests to Parakeet v3.
             return FluidAudioProvider(modelOverride: .parakeetTDT, configureWordBoosting: false)
+        case .tinyASR:
+            return TinyASRProvider()
         default:
             // Whisper models - create provider with specific model override
             return WhisperProvider(modelOverride: model)
@@ -1615,6 +1631,7 @@ final class ASRService: ObservableObject {
         self.cohereV2Providers.removeAll()
         self.nemotronProviders.removeAll()
         self.whisperProvider = nil
+        self.tinyASRProvider = nil
         self.appleSpeechProvider = nil
         self._appleSpeechAnalyzerProvider = nil
 
@@ -4322,6 +4339,7 @@ final class ASRService: ObservableObject {
         self.cohereV2Providers.removeAll()
         self.nemotronProviders.removeAll()
         self.whisperProvider = nil
+        self.tinyASRProvider = nil
         self.appleSpeechProvider = nil
         self._appleSpeechAnalyzerProvider = nil
         self.residentDictationModelID = nil

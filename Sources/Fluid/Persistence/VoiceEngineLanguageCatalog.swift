@@ -22,14 +22,16 @@ struct VoiceEngineLanguageRoute: Identifiable, Equatable {
         case cohereV2(SettingsStore.CohereV2Language)
         case nemotron(SettingsStore.NemotronLanguage)
         case whisper(languageCode: String?)
+        case tinyASR(languageCode: String?)
 
         var title: String {
             switch self {
-            case .automatic, .cohereV2(.auto), .nemotron(.auto), .whisper(nil): return "Detect automatically"
+            case .automatic, .cohereV2(.auto), .nemotron(.auto), .whisper(nil), .tinyASR(nil): return "Detect automatically"
             case let .cohere(language): return language.displayName
             case let .cohereV2(language): return language.displayName
             case let .nemotron(language): return language.compactDisplayName
             case let .whisper(code?): return VoiceEngineLanguageCatalog.displayName(forLanguageID: code)
+            case let .tinyASR(code?): return VoiceEngineLanguageCatalog.displayName(forLanguageID: code)
             case let .appleSpeech(identifier): return Locale.current.localizedString(forIdentifier: identifier) ?? identifier
             }
         }
@@ -48,6 +50,8 @@ struct VoiceEngineLanguageRoute: Identifiable, Equatable {
                 return "nemotron-\(language.rawValue)"
             case let .whisper(languageCode):
                 return "whisper-\(languageCode ?? "auto")"
+            case let .tinyASR(languageCode):
+                return "tinyasr-\(languageCode ?? "auto")"
             }
         }
     }
@@ -156,6 +160,7 @@ enum VoiceEngineLanguageCatalog {
         case .cohereTranscribeSixBit: return .cohere(settings.selectedCohereLanguage)
         case .cohereV2, .cohereV2Nano: return .cohereV2(settings.selectedCohereV2Language)
         case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320: return .nemotron(settings.selectedNemotronLanguage)
+        case .tinyASR: return .tinyASR(languageCode: settings.selectedTinyASRLanguageCode)
         default: return .automatic
         }
     }
@@ -169,6 +174,9 @@ enum VoiceEngineLanguageCatalog {
         case .cohereTranscribeSixBit: return SettingsStore.CohereLanguage.allCases.map(Binding.cohere)
         case .cohereV2, .cohereV2Nano: return SettingsStore.CohereV2Language.allCases.map(Binding.cohereV2)
         case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320: return SettingsStore.NemotronLanguage.allCases.map(Binding.nemotron)
+        case .tinyASR:
+            let pack = TinyASRSpeechModelCatalog.resolvedPack(forID: SettingsStore.shared.selectedTinyASRPackID)
+            return [.tinyASR(languageCode: nil)] + pack.languageCodes.map { Binding.tinyASR(languageCode: $0) }
         case .appleSpeech, .appleSpeechAnalyzer:
             let identifiers: [String]
             if model == .appleSpeechAnalyzer, #available(macOS 26, *) {
@@ -184,8 +192,9 @@ enum VoiceEngineLanguageCatalog {
     /// The language the selected model's own setting fixes, or nil when the model detects it.
     static func boundLanguageID(settings: SettingsStore) -> String? {
         switch self.binding(for: settings.selectedSpeechModel, settings: settings) {
-        case .automatic, .cohereV2(.auto), .nemotron(.auto): return nil
+        case .automatic, .cohereV2(.auto), .nemotron(.auto), .tinyASR(nil): return nil
         case let .whisper(code): return code
+        case let .tinyASR(code): return code
         case let .appleSpeech(identifier): return Locale(identifier: identifier).language.languageCode?.identifier
         case let .cohere(language): return language.rawValue
         case let .cohereV2(language): return language.rawValue
@@ -253,6 +262,14 @@ enum VoiceEngineLanguageCatalog {
             settings.selectedCohereV2Language = language
         case let .nemotron(language):
             settings.selectedNemotronLanguage = language
+        case let .tinyASR(languageCode):
+            if let languageCode,
+               !TinyASRSpeechModelCatalog.resolvedPack(forID: settings.selectedTinyASRPackID).contains(languageCode: languageCode),
+               let pack = TinyASRSpeechModelCatalog.recommendedPack(containingLanguageCode: languageCode)
+            {
+                settings.selectTinyASRPack(id: pack.id)
+            }
+            settings.selectedTinyASRLanguageCode = languageCode
         }
     }
 
@@ -283,6 +300,10 @@ enum VoiceEngineLanguageCatalog {
         if let nemotronLanguage = Self.nemotronLanguage(for: language.id) {
             routes.append(Self.route(language, .nemotronStreaming, .nemotron(nemotronLanguage)))
             routes.append(Self.route(language, .nemotronOffline, .nemotron(nemotronLanguage)))
+        }
+
+        for pack in TinyASRSpeechModelCatalog.packs where pack.contains(languageCode: language.id) {
+            routes.append(Self.route(language, .tinyASR, .tinyASR(languageCode: language.id)))
         }
 
         if let whisperLanguageCode = Self.whisperLanguageCode(for: language.id) {

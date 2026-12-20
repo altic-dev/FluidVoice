@@ -2139,6 +2139,7 @@ struct OnboardingFlowView: View {
             return self.settings.selectedCohereV2Language == language
         case let .nemotron(language):
             return self.settings.selectedNemotronLanguage == language
+        case let .tinyASR(languageCode): return self.settings.selectedTinyASRLanguageCode == languageCode
         }
     }
 
@@ -2148,6 +2149,7 @@ struct OnboardingFlowView: View {
         let oldCohereLanguage = self.settings.selectedCohereLanguage
         let oldCohereV2Language = self.settings.selectedCohereV2Language
         let oldNemotronLanguage = self.settings.selectedNemotronLanguage
+        let oldTinyASRLanguageCode = self.settings.selectedTinyASRLanguageCode
 
         self.selectedModelRouteID = route.id
         VoiceEngineLanguageCatalog.apply(route, to: self.settings)
@@ -2164,6 +2166,7 @@ struct OnboardingFlowView: View {
             languageChanged = oldCohereV2Language != self.settings.selectedCohereV2Language
         case .nemotron:
             languageChanged = oldNemotronLanguage != self.settings.selectedNemotronLanguage
+        case .tinyASR: languageChanged = oldTinyASRLanguageCode != self.settings.selectedTinyASRLanguageCode
         }
 
         if oldModel != self.settings.selectedSpeechModel || languageChanged {
@@ -2386,6 +2389,7 @@ private extension OnboardingFlowView {
             return self.settings.selectedCohereV2Language == language
         case let .nemotron(language):
             return self.settings.selectedNemotronLanguage == language
+        case let .tinyASR(languageCode): return self.settings.selectedTinyASRLanguageCode == languageCode
         }
     }
 
