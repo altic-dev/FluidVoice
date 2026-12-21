@@ -1484,7 +1484,7 @@ private extension SettingsView {
         switch self.selectedSection {
         case .general:
             self.refreshRollbackState()
-            self.settings.refreshLaunchAtStartupStatus(clearError: true, logMismatch: false)
+            await self.settings.refreshLaunchAtStartupStatusInBackground()
             await self.loadRollbackVersions()
         case .audio:
             await self.prepareAudioSettings()

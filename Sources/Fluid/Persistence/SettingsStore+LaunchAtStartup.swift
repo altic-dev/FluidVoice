@@ -8,10 +8,37 @@ extension SettingsStore {
         UserDefaults.standard
     }
 
+    /// Asks macOS off the main thread, where the answer can take 25 ms or more.
+    func refreshLaunchAtStartupStatusInBackground() async {
+        #if os(macOS)
+        let state = await Task.detached(priority: .userInitiated) { Self.currentLaunchAtStartupSystemState() }.value
+        guard !Task.isCancelled else { return }
+        self.applyLaunchAtStartupSystemState(state, clearError: true, logMismatch: false)
+        #endif
+    }
+
     func refreshLaunchAtStartupStatus(clearError: Bool = false, logMismatch: Bool = true) {
         #if os(macOS)
+        self.applyLaunchAtStartupSystemState(Self.currentLaunchAtStartupSystemState(), clearError: clearError, logMismatch: logMismatch)
+        #else
+        let unavailableMessage = "Launch at startup is only available on macOS."
+        let nextErrorMessage = clearError ? nil : self.launchAtStartupErrorMessage
+        if self.launchAtStartupEnabled ||
+            self.launchAtStartupStatusMessage != unavailableMessage ||
+            self.launchAtStartupErrorMessage != nextErrorMessage
+        {
+            self.applyLaunchAtStartupStatus(
+                enabled: false,
+                statusMessage: unavailableMessage,
+                errorMessage: nextErrorMessage
+            )
+        }
+        #endif
+    }
+
+    #if os(macOS)
+    private func applyLaunchAtStartupSystemState(_ systemState: LaunchAtStartupSystemState, clearError: Bool, logMismatch: Bool) {
         let storedValue = Self.launchAtStartupDefaults.bool(forKey: LaunchAtStartupKeys.preference)
-        let systemState = self.currentLaunchAtStartupSystemState()
         let systemEnabled = systemState.isEnabled
 
         if logMismatch, storedValue != systemEnabled {
@@ -35,26 +62,13 @@ extension SettingsStore {
                 errorMessage: nextErrorMessage
             )
         }
-        #else
-        let unavailableMessage = "Launch at startup is only available on macOS."
-        let nextErrorMessage = clearError ? nil : self.launchAtStartupErrorMessage
-        if self.launchAtStartupEnabled ||
-            self.launchAtStartupStatusMessage != unavailableMessage ||
-            self.launchAtStartupErrorMessage != nextErrorMessage
-        {
-            self.applyLaunchAtStartupStatus(
-                enabled: false,
-                statusMessage: unavailableMessage,
-                errorMessage: nextErrorMessage
-            )
-        }
-        #endif
     }
+    #endif
 
     func setLaunchAtStartup(_ enabled: Bool) {
         #if os(macOS)
         let service = SMAppService.mainApp
-        let statusBeforeChange = self.currentLaunchAtStartupSystemState()
+        let statusBeforeChange = Self.currentLaunchAtStartupSystemState()
 
         if statusBeforeChange.isEnabled == enabled {
             if enabled == false {
@@ -101,7 +115,7 @@ extension SettingsStore {
     }
 
     #if os(macOS)
-    private func currentLaunchAtStartupSystemState() -> LaunchAtStartupSystemState {
+    private nonisolated static func currentLaunchAtStartupSystemState() -> LaunchAtStartupSystemState {
         let service = SMAppService.mainApp
         switch service.status {
         case .enabled:

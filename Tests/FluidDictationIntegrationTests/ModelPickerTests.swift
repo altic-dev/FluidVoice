@@ -1,4 +1,5 @@
 @testable import FluidVoice_Debug
+import SwiftUI
 import XCTest
 
 @MainActor
@@ -6,6 +7,73 @@ final class ModelPickerTests: XCTestCase {
     private let gib: UInt64 = 1024 * 1024 * 1024
 
     // MARK: - Size contract
+
+    func testPopupWindowSitsInsideItsParentAndLeavesNothingBehind() throws {
+        let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        parent.isReleasedWhenClosed = false
+        let anchor = NSView()
+        parent.contentView?.addSubview(anchor)
+        let frameView = try XCTUnwrap(parent.contentView?.superview)
+
+        let controller = FluidPopupController()
+        controller.anchor = anchor
+        var dismissals = 0
+        controller.onDismiss = { dismissals += 1 }
+        controller.show(AnyView(Color.black))
+        let popup = try XCTUnwrap(controller.window)
+        XCTAssertTrue(popup.parent === parent)
+        XCTAssertTrue(popup.canBecomeKey)
+        XCTAssertFalse(popup is NSPanel, "Dictation ignores the app while a panel has focus")
+        XCTAssertTrue(parent.frame.contains(popup.frame))
+
+        parent.setContentSize(FluidPopupLayout.minimumWindowContentSize)
+        XCTAssertTrue(parent.frame.contains(popup.frame), "The pop-up follows a smaller window")
+
+        XCTAssertEqual(parent.contentView?.isAccessibilityHidden(), true)
+
+        let scrim = try XCTUnwrap(frameView.subviews.last)
+        let click = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: NSPoint(x: 5, y: 5), modifierFlags: [], timestamp: 0,
+            windowNumber: parent.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+        controller.dismissesOnOutsideClick = false
+        scrim.mouseDown(with: click)
+        XCTAssertEqual(dismissals, 0)
+        controller.dismissesOnOutsideClick = true
+        scrim.mouseDown(with: click)
+        XCTAssertEqual(dismissals, 1)
+
+        controller.close()
+        XCTAssertNil(controller.window)
+        XCTAssertEqual(parent.contentView?.isAccessibilityHidden(), false)
+        XCTAssertEqual(parent.childWindows?.count ?? 0, 0)
+        XCTAssertNil(scrim.superview)
+    }
+
+    func testPopupWaitsForItsPageAndClosesWhenThePageLeaves() async throws {
+        let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled], backing: .buffered, defer: false)
+        parent.isReleasedWhenClosed = false
+        let anchor = NSView()
+        let controller = FluidPopupController()
+        controller.anchor = anchor
+        var dismissals = 0
+        controller.onDismiss = { dismissals += 1 }
+
+        controller.show(AnyView(Color.black))
+        XCTAssertNil(controller.window)
+
+        parent.contentView?.addSubview(anchor)
+        controller.anchorMoved()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNotNil(controller.window)
+        XCTAssertEqual(dismissals, 0)
+
+        anchor.removeFromSuperview()
+        controller.anchorMoved()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNil(controller.window)
+        XCTAssertEqual(dismissals, 1)
+    }
 
     func testModelPopupsFitTheSharedPopupSize() {
         // The model pop-ups fill the shared pop-up size; at its smallest the detail panel keeps room beside the list.

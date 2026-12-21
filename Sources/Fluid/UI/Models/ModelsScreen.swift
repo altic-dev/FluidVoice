@@ -119,23 +119,26 @@ struct ModelsScreen: View {
             self.selectedCleanupFiles = files[selected.id]
         }
         .fluidPopup(item: self.$openPicker) { picker in
-            switch picker {
-            case .speech:
-                SpeechModelPicker(viewModel: self.speech, settings: self.settings, memoryBytes: self.memoryBytes) {
-                    self.openPicker = nil
-                }
-            case let .cleanup(content, managing):
-                CleanupModelPicker(
-                    controller: self.cleanup,
-                    content: content,
-                    memoryBytes: self.memoryBytes,
-                    showsManagement: managing,
-                    close: { self.openPicker = nil },
-                    sendFeedback: { model in self.sendCleanupFeedback(model, content: content) }
-                ) {
-                    self.enhancementContent(.cleanupManagement)
+            Group {
+                switch picker {
+                case .speech:
+                    SpeechModelPicker(viewModel: self.speech, settings: self.settings, memoryBytes: self.memoryBytes) {
+                        self.openPicker = nil
+                    }
+                case let .cleanup(content, managing):
+                    CleanupModelPicker(
+                        controller: self.cleanup,
+                        content: content,
+                        memoryBytes: self.memoryBytes,
+                        showsManagement: managing,
+                        close: { self.openPicker = nil },
+                        sendFeedback: { model in self.sendCleanupFeedback(model, content: content) }
+                    ) {
+                        self.enhancementContent(.cleanupManagement)
+                    }
                 }
             }
+            .appTheme(self.theme)
         }
     }
 

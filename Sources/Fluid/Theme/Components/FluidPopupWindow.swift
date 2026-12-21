@@ -1,0 +1,266 @@
+import AppKit
+import SwiftUI
+
+/// Shows a pop-up in its own window over the main one instead of a sheet. macOS blocks the app for
+/// about 270 ms while a sheet slides in and has no setting for it; this opens as soon as it is built.
+struct FluidPopupPresenter: NSViewRepresentable {
+    @Binding var isPresented: Bool
+    let dismissesOnOutsideClick: Bool
+    /// Gets none of the presenter's environment, so it must bring its own theme and objects.
+    let content: () -> AnyView
+
+    func makeCoordinator() -> FluidPopupController {
+        FluidPopupController()
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = FluidPopupAnchor()
+        let controller = context.coordinator
+        view.onWindowChange = { [weak controller] in controller?.anchorMoved() }
+        controller.anchor = view
+        return view
+    }
+
+    func updateNSView(_: NSView, context: Context) {
+        let controller = context.coordinator
+        let isPresented = self.$isPresented
+        controller.dismissesOnOutsideClick = self.dismissesOnOutsideClick
+        controller.onDismiss = { isPresented.wrappedValue = false }
+        if self.isPresented {
+            controller.show(self.content())
+        } else {
+            controller.close()
+        }
+    }
+
+    static func dismantleNSView(_: NSView, coordinator: FluidPopupController) {
+        coordinator.close()
+    }
+}
+
+@MainActor
+final class FluidPopupController {
+    weak var anchor: NSView?
+    var dismissesOnOutsideClick = true
+    var onDismiss: (() -> Void)?
+    private(set) var window: NSWindow?
+
+    /// Asked to open before its page was in a window; opens once it is.
+    private var pendingContent: AnyView?
+    private var host: NSHostingView<AnyView>?
+    private var scrim: FluidPopupScrim?
+    private var observers: [NSObjectProtocol] = []
+    private var appearanceObservation: NSKeyValueObservation?
+
+    func show(_ content: AnyView) {
+        if let host {
+            host.rootView = content
+            return
+        }
+        guard let parent = self.anchor?.window else {
+            self.pendingContent = content
+            return
+        }
+
+        let host = NSHostingView(rootView: content)
+        // The pop-up has a set size; measuring the content would lay every page out twice.
+        host.sizingOptions = []
+        host.wantsLayer = true
+        host.layer?.cornerRadius = FluidPopupLayout.cornerRadius
+        host.layer?.cornerCurve = .continuous
+        host.layer?.masksToBounds = true
+
+        let window = FluidPopupWindow(contentRect: Self.frame(over: parent), styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = true
+        window.animationBehavior = .none
+        window.collectionBehavior = .fullScreenAuxiliary
+        window.appearance = parent.effectiveAppearance
+        window.setAccessibilitySubrole(.dialog)
+        window.setAccessibilityModal(true)
+        window.contentView = host
+        self.host = host
+        self.window = window
+
+        self.addScrim(to: parent)
+        parent.addChildWindow(window, ordered: .above)
+        window.makeKeyAndOrderFront(nil)
+        self.watch(parent)
+    }
+
+    /// Pages are kept outside the window while another one shows, so one can open its pop-up before
+    /// it arrives, or leave with one open.
+    func anchorMoved() {
+        // Not during AppKit's own view move.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if self.anchor?.window != nil {
+                guard let content = self.pendingContent else { return }
+                self.pendingContent = nil
+                self.show(content)
+            } else if self.window != nil {
+                self.close()
+                self.onDismiss?()
+            }
+        }
+    }
+
+    func close() {
+        self.pendingContent = nil
+        guard let window else { return }
+        self.observers.forEach(NotificationCenter.default.removeObserver)
+        self.observers = []
+        self.appearanceObservation = nil
+        self.scrim?.removeFromSuperview()
+        self.scrim = nil
+        self.host = nil
+        self.window = nil
+
+        let parent = window.parent
+        parent?.contentView?.setAccessibilityHidden(false)
+        let wasKey = window.isKeyWindow
+        parent?.removeChildWindow(window)
+        window.orderOut(nil)
+        if wasKey, let parent, parent.isVisible, !parent.isMiniaturized { parent.makeKey() }
+        // The click or key that closed it may still be running inside this window.
+        DispatchQueue.main.async { withExtendedLifetime(window) {} }
+    }
+
+    /// Centered in the page area, at the shared pop-up size.
+    private static func frame(over parent: NSWindow) -> NSRect {
+        let page = parent.convertToScreen(parent.contentLayoutRect)
+        let layout = FluidPopupLayout(windowContentSize: page.size)
+        return NSRect(
+            x: (page.midX - layout.width / 2).rounded(),
+            y: (page.midY - layout.height / 2).rounded(),
+            width: layout.width,
+            height: layout.height
+        )
+    }
+
+    /// Covers the whole window, title bar included, as a sheet's dimming does.
+    private func addScrim(to parent: NSWindow) {
+        guard let frameView = parent.contentView?.superview else { return }
+        let scrim = FluidPopupScrim(frame: frameView.bounds)
+        scrim.autoresizingMask = [.width, .height]
+        scrim.onClick = { [weak self] in
+            guard let self, self.dismissesOnOutsideClick, self.window?.attachedSheet == nil else { return }
+            self.onDismiss?()
+        }
+        frameView.addSubview(scrim, positioned: .above, relativeTo: nil)
+        self.scrim = scrim
+        // Clicks stop at the scrim; this keeps VoiceOver off the page behind it too.
+        parent.contentView?.setAccessibilityHidden(true)
+    }
+
+    private func watch(_ parent: NSWindow) {
+        self.appearanceObservation = parent.observe(\.effectiveAppearance) { [weak self] parent, _ in
+            MainActor.assumeIsolated { self?.window?.appearance = parent.effectiveAppearance }
+        }
+        self.observe(NSWindow.didResizeNotification, of: parent) { $0.follow($1) }
+        self.observe(NSWindow.didEndLiveResizeNotification, of: parent) { $0.follow($1) }
+        self.observe(NSWindow.willCloseNotification, of: parent) { controller, _ in controller.onDismiss?() }
+        // Coming back to the app makes the main window key; typing belongs in the pop-up.
+        self.observe(NSWindow.didBecomeKeyNotification, of: parent) { controller, _ in
+            DispatchQueue.main.async { [weak controller] in
+                guard let window = controller?.window else { return }
+                (window.attachedSheet ?? window).makeKey()
+            }
+        }
+    }
+
+    private func observe(_ name: Notification.Name, of parent: NSWindow, _ action: @escaping @MainActor (FluidPopupController, NSWindow) -> Void) {
+        self.observers.append(NotificationCenter.default.addObserver(forName: name, object: parent, queue: .main) { [weak self, weak parent] _ in
+            MainActor.assumeIsolated {
+                guard let self, let parent else { return }
+                action(self, parent)
+            }
+        })
+    }
+
+    /// Shrinks with the window at once so it never hangs outside; grows only when the drag ends.
+    private func follow(_ parent: NSWindow) {
+        guard let window else { return }
+        var frame = Self.frame(over: parent)
+        if parent.inLiveResize {
+            let size = NSSize(width: min(frame.width, window.frame.width), height: min(frame.height, window.frame.height))
+            frame = NSRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2, width: size.width, height: size.height)
+        }
+        window.setFrame(frame, display: true)
+    }
+}
+
+private final class FluidPopupAnchor: NSView {
+    var onWindowChange: (() -> Void)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        self.onWindowChange?()
+    }
+}
+
+/// A plain window, not a panel: dictation treats a focused panel as one of the app's overlays.
+private final class FluidPopupWindow: NSWindow {
+    override var canBecomeKey: Bool {
+        true
+    }
+
+    /// Stops ⌘ shortcuts here, so they can't press a button on the page behind.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        super.performKeyEquivalent(with: event)
+            || NSApp.mainMenu?.performKeyEquivalent(with: event) == true
+            || event.modifierFlags.contains(.command)
+    }
+}
+
+/// Dims the window behind the pop-up and takes its clicks. The top bar still moves the window.
+private final class FluidPopupScrim: NSView {
+    var onClick: (() -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        self.wantsLayer = true
+        self.setAccessibilityElement(true)
+        self.setAccessibilityRole(.button)
+        self.setAccessibilityLabel("Close")
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        nil
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        self.onClick?()
+        return true
+    }
+
+    override var wantsUpdateLayer: Bool {
+        true
+    }
+
+    override func updateLayer() {
+        let isDark = self.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        self.layer?.backgroundColor = NSColor.black.withAlphaComponent(isDark ? 0.55 : 0.25).cgColor
+    }
+
+    override func acceptsFirstMouse(for _: NSEvent?) -> Bool {
+        true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if let window, event.locationInWindow.y > window.contentLayoutRect.maxY {
+            window.performDrag(with: event)
+        } else {
+            self.onClick?()
+        }
+    }
+
+    override func rightMouseDown(with _: NSEvent) {
+        self.onClick?()
+    }
+
+    override func scrollWheel(with _: NSEvent) {}
+}
