@@ -194,7 +194,7 @@ https://github.com/user-attachments/assets/c57ef6d5-f0a1-4a3f-a121-637533442c24
 - **Global Search** — find dictations, meeting transcripts, dictionary entries, cleanup styles, and settings from one place
 - **File Transcription** — turn saved audio files and voice notes into text locally
 - **Configurable Overlay** — choose from pill-shaped to large overlay sizes to show live preview, or keep it minimal. Everything is optional
-- **Everything is Optional** — AI enhancement, Fluid Intelligence, audio history, detailed analytics, and beta builds are optional. The core dictation experience works out of the box with zero configuration beyond permissions and a hotkey
+- **Everything is Optional** — AI enhancement, Fluid Intelligence, audio history, analytics, and beta builds are optional. The core dictation experience works out of the box with zero configuration beyond permissions and a hotkey
 
 ---
 
@@ -340,26 +340,16 @@ xcodebuild test -project Fluid.xcodeproj -scheme Fluid -destination 'platform=ma
 
 FluidVoice is **local-first**. Your voice, audio, and transcribed text never leave your machine unless you explicitly opt in to a cloud AI provider.
 
-### What's Collected
+### Analytics
 
-FluidVoice records one anonymous activity signal per local day and uploads the week's buffered signals together after the week ends. Detailed anonymous analytics are enabled by default and can be disabled at any time from `Settings → Share Detailed Anonymous Analytics`; when enabled, a day's activity signal is sent the next day together with that day's detailed totals. When disabled, only the weekly activity batch is sent.
+In **Settings → Dictation → Privacy**, you can control two reports sent to PostHog. Both are on by default. Turn off both to stop all analytics.
 
-**Daily activity:**
+- **Share daily usage** helps us count daily users. One ping tells us which days you use FluidVoice. We use the same random ID across days to count each installation once per week.
+- **Share detailed analytics** sends a separate installation ID, app version, platform, feature and model usage, setup progress, model downloads, text insertion speed and hardware details. Beta builds also share performance stats and macOS version.
 
-- A random installation ID, activity date, app version, and macOS platform label
+Turning off either switch clears its unsent reports and local ID. Turning it back on creates a new ID.
 
-**With detailed analytics enabled:**
-
-- Daily feature and model usage totals
-- Onboarding progress
-- Model download outcomes and durations
-
-**Not Collected:**
-
-- Voice, raw audio, or transcribed text
-- Selected text, prompts, or AI responses
-- Terminal commands, window titles, file paths, clipboard, or typed content
-- Any personal or private information
+Analytics never include audio, transcripts, prompts, AI responses, commands or clipboard contents.
 
 ---
 

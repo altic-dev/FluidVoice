@@ -4,36 +4,34 @@ import Foundation
 final class AnalyticsService {
     static let shared = AnalyticsService()
 
-    private let detailedConsentGate: DetailedAnalyticsConsentGate
-    private let core: AnalyticsCore
+    private let core = AnalyticsCore()
+    private let daily = AnalyticsCore(identity: .daily, session: URLSession(configuration: .ephemeral))
 
-    private init() {
-        let detailedConsentGate = DetailedAnalyticsConsentGate()
-        self.detailedConsentGate = detailedConsentGate
-        self.core = AnalyticsCore(detailedConsentGate: detailedConsentGate)
-    }
+    private init() {}
 
     func bootstrap() {
-        self.submit { core, context in
+        self.bootstrap(.daily)
+        self.bootstrap(.detailed)
+    }
+
+    private func bootstrap(_ report: AnalyticsReport) {
+        let core = report == .daily ? self.daily : self.core
+        let context = report.store.installID.map { Self.context(installID: $0) }
+        Task.detached(priority: .background) {
             await core.bootstrap(context: context)
         }
     }
 
-    func setDetailedAnalyticsEnabled(_ enabled: Bool) {
-        let consentGeneration = self.detailedConsentGate.advance()
-        let context = Self.context(
-            detailedAnalyticsEnabled: enabled,
-            detailedConsentGeneration: consentGeneration
-        )
-        Task.detached(priority: .background) { [core] in
-            await core.setDetailedAnalyticsEnabled(context: context)
-        }
+    func setEnabled(_ enabled: Bool, for report: AnalyticsReport) {
+        report.store.setEnabled(enabled)
+        self.bootstrap(report)
     }
 
-    /// Marks the local day active; it is reported in that day's `daily_summary`.
     func recordAppActivity() {
-        self.submit { core, context in
-            await core.recordActivity(.app, context: context)
+        guard let id = AnalyticsIdentityStore.daily.installID else { return }
+        let context = Self.context(installID: id)
+        Task.detached(priority: .background) { [daily] in
+            await daily.recordActivity(context: context)
         }
     }
 
@@ -43,6 +41,7 @@ final class AnalyticsService {
         transcriptionModel: AnalyticsModelDescriptor? = nil,
         aiModel: AnalyticsModelDescriptor? = nil
     ) {
+        self.recordAppActivity()
         self.submit { core, context in
             await core.recordUsage(
                 mode: mode,
@@ -58,6 +57,7 @@ final class AnalyticsService {
         mode: AnalyticsUsageMode,
         descriptor: AnalyticsModelDescriptor
     ) {
+        self.recordAppActivity()
         self.submit { core, context in
             await core.recordModelUsage(role: role, mode: mode, descriptor: descriptor, context: context)
         }
@@ -97,6 +97,7 @@ final class AnalyticsService {
     }
 
     func recordOnboardingStarted(origin: AnalyticsOnboardingOrigin) {
+        self.recordAppActivity()
         self.submit { core, context in
             await core.recordOnboardingStarted(origin: origin, context: context)
         }
@@ -177,6 +178,7 @@ final class AnalyticsService {
         descriptor: AnalyticsModelDescriptor,
         source: AnalyticsModelDownloadSource
     ) {
+        self.recordAppActivity()
         self.submit { core, context in
             await core.recordModelDownloadStarted(
                 id: id.uuidString.lowercased(),
@@ -209,25 +211,18 @@ final class AnalyticsService {
     private func submit(
         _ operation: @escaping @Sendable (AnalyticsCore, AnalyticsContext) async -> Void
     ) {
-        let context = Self.context(
-            detailedAnalyticsEnabled: SettingsStore.shared.shareDetailedAnalytics,
-            detailedConsentGeneration: self.detailedConsentGate.currentGeneration
-        )
+        guard let id = AnalyticsIdentityStore.shared.installID else { return }
+        let context = Self.context(installID: id)
         Task.detached(priority: .background) { [core] in
             await operation(core, context)
         }
     }
 
-    private static func context(
-        detailedAnalyticsEnabled: Bool,
-        detailedConsentGeneration: UInt64
-    ) -> AnalyticsContext {
+    private static func context(installID: String) -> AnalyticsContext {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
         return AnalyticsContext(
-            detailedAnalyticsEnabled: detailedAnalyticsEnabled,
-            detailedConsentGeneration: detailedConsentGeneration,
             config: AnalyticsConfig.fromBundle(),
-            distinctID: AnalyticsIdentityStore.shared.anonymousInstallID,
+            distinctID: installID,
             appVersion: version,
             collectsBetaPerformance: AnalyticsBuildPolicy
                 .automaticallyCollectsDictationPerformance(appVersion: version)
@@ -235,38 +230,18 @@ final class AnalyticsService {
     }
 }
 
-private struct AnalyticsContext {
-    let detailedAnalyticsEnabled: Bool
-    let detailedConsentGeneration: UInt64
+nonisolated struct AnalyticsContext {
     let config: AnalyticsConfig
     let distinctID: String
     let appVersion: String
     let collectsBetaPerformance: Bool
 }
 
-final nonisolated class DetailedAnalyticsConsentGate: @unchecked Sendable {
-    private let lock = NSLock()
-    private var generation: UInt64 = 0
-
-    var currentGeneration: UInt64 {
-        self.lock.withLock { self.generation }
-    }
-
-    func advance() -> UInt64 {
-        self.lock.withLock {
-            self.generation &+= 1
-            return self.generation
-        }
-    }
-
-    func accepts(_ generation: UInt64) -> Bool {
-        self.lock.withLock { generation == self.generation }
-    }
-}
-
-private actor AnalyticsCore {
+actor AnalyticsCore {
     private var context: AnalyticsContext?
-    private let detailedConsentGate: DetailedAnalyticsConsentGate
+    private let identity: AnalyticsIdentityStore
+    private let storageURL: URL?
+    private let session: URLSession
     private var database: AnalyticsDatabase?
     private var flushTask: Task<Void, Never>?
     private var activeUploadTask: Task<Int, Error>?
@@ -274,39 +249,36 @@ private actor AnalyticsCore {
 
     private let batchSize = 50
 
-    init(detailedConsentGate: DetailedAnalyticsConsentGate) {
-        self.detailedConsentGate = detailedConsentGate
+    init(identity: AnalyticsIdentityStore = .shared, storageURL: URL? = nil, session: URLSession = .shared) {
+        self.session = session
+        self.identity = identity
+        self.storageURL = storageURL
     }
 
-    func bootstrap(context: AnalyticsContext) async {
-        guard self.apply(context) else { return }
+    func bootstrap(context: AnalyticsContext?) async {
+        guard self.apply(context), let context else { return }
         do {
-            if !context.detailedAnalyticsEnabled {
-                try self.purgeStoredDetailedAnalyticsIfPresent(context: context)
-            }
-            guard context.config.isConfigured else { return }
             let database = try self.database(for: context)
-            try database.finalizeDays(before: Date())
-            if context.detailedAnalyticsEnabled {
+            if self.identity.report == .detailed {
+                try database.finalizeDays(before: Date())
                 try database.recoverInterruptedModelDownloads(at: Date())
+                self.startFlushLoopIfNeeded()
             }
-            self.startFlushLoopIfNeeded()
             await self.flushIfNeeded()
         } catch {
             self.stopFlushLoop()
         }
     }
 
-    func setDetailedAnalyticsEnabled(context: AnalyticsContext) async {
-        guard self.apply(context) else { return }
-        self.activeUploadTask?.cancel()
-        self.stopFlushLoop()
-        await self.bootstrap(context: context)
-    }
-
-    func recordActivity(_ kind: AnalyticsActivityKind, context: AnalyticsContext) async {
-        await self.writeActivity(context: context) { database, date in
-            try database.recordActivity(kind, at: date)
+    // No second polling timer. Retry pending days on launch or the next activity.
+    func recordActivity(context: AnalyticsContext) async {
+        guard self.identity.report == .daily, self.apply(context) else { return }
+        do {
+            let database = try self.database(for: context)
+            try database.recordActivity(at: Date())
+            await self.flushIfNeeded()
+        } catch {
+            return
         }
     }
 
@@ -316,7 +288,7 @@ private actor AnalyticsCore {
         aiModel: AnalyticsModelDescriptor?,
         context: AnalyticsContext
     ) async {
-        await self.writeDetailed(context: context, fallbackActivity: .coreAction) { database, date in
+        await self.write(context: context) { database, date in
             try database.recordUsage(
                 mode: mode,
                 transcriptionModel: transcriptionModel,
@@ -332,7 +304,7 @@ private actor AnalyticsCore {
         descriptor: AnalyticsModelDescriptor,
         context: AnalyticsContext
     ) async {
-        await self.writeDetailed(context: context, fallbackActivity: .coreAction) { database, date in
+        await self.write(context: context) { database, date in
             try database.recordModelUsage(role: role, mode: mode, descriptor: descriptor, at: date)
         }
     }
@@ -342,20 +314,14 @@ private actor AnalyticsCore {
         tokensPerSecond: Double?,
         context: AnalyticsContext
     ) async {
-        guard context.collectsBetaPerformance,
-              context.config.isConfigured
-        else { return }
-        do {
-            let database = try self.database(for: context)
+        guard context.collectsBetaPerformance else { return }
+        await self.write(context: context) { database, date in
             try database.recordDictationPerformance(
                 fluidModel: fluidModel,
                 tokensPerSecond: tokensPerSecond,
                 measuredAppVersion: context.appVersion,
-                at: Date()
+                at: date
             )
-            self.startFlushLoopIfNeeded()
-        } catch {
-            return
         }
     }
 
@@ -367,7 +333,7 @@ private actor AnalyticsCore {
         toggleStopMilliseconds: Int?,
         context: AnalyticsContext
     ) async {
-        await self.writeDetailed(context: context) { database, date in
+        await self.write(context: context) { database, date in
             try database.recordInsertionLatency(
                 path: path,
                 outcome: outcome,
@@ -380,7 +346,7 @@ private actor AnalyticsCore {
     }
 
     func recordOnboardingStarted(origin: AnalyticsOnboardingOrigin, context: AnalyticsContext) async {
-        await self.writeDetailed(context: context, fallbackActivity: .app) { database, date in
+        await self.write(context: context) { database, date in
             try database.recordOnboardingStarted(origin: origin, at: date)
         }
     }
@@ -390,7 +356,7 @@ private actor AnalyticsCore {
         origin: AnalyticsOnboardingOrigin,
         context: AnalyticsContext
     ) async {
-        await self.writeDetailed(context: context) { database, date in
+        await self.write(context: context) { database, date in
             try database.recordOnboardingStepViewed(step, origin: origin, at: date)
         }
     }
@@ -402,7 +368,7 @@ private actor AnalyticsCore {
         completesFlow: Bool,
         context: AnalyticsContext
     ) async {
-        await self.writeDetailed(context: context) { database, date in
+        await self.write(context: context) { database, date in
             try database.recordOnboardingStepCompleted(
                 step,
                 outcome: outcome,
@@ -418,7 +384,7 @@ private actor AnalyticsCore {
         origin: AnalyticsOnboardingOrigin,
         context: AnalyticsContext
     ) async {
-        await self.writeDetailed(context: context) { database, date in
+        await self.write(context: context) { database, date in
             try database.recordOnboardingTryoutAttemptStarted(
                 startMethod: startMethod,
                 origin: origin,
@@ -433,7 +399,7 @@ private actor AnalyticsCore {
         origin: AnalyticsOnboardingOrigin,
         context: AnalyticsContext
     ) async {
-        await self.writeDetailed(context: context) { database, date in
+        await self.write(context: context) { database, date in
             try database.recordOnboardingTryoutAttemptResult(
                 outcome: outcome,
                 failureStage: failureStage,
@@ -449,7 +415,7 @@ private actor AnalyticsCore {
         origin: AnalyticsOnboardingOrigin,
         context: AnalyticsContext
     ) async {
-        await self.writeDetailed(context: context) { database, date in
+        await self.write(context: context) { database, date in
             try database.finishOnboardingTryout(
                 outcome: outcome,
                 failureStage: failureStage,
@@ -460,7 +426,7 @@ private actor AnalyticsCore {
     }
 
     func skipOnboardingTryout(origin: AnalyticsOnboardingOrigin, context: AnalyticsContext) async {
-        await self.writeDetailed(context: context) { database, date in
+        await self.write(context: context) { database, date in
             try database.skipOnboardingTryout(origin: origin, at: date)
         }
     }
@@ -471,7 +437,7 @@ private actor AnalyticsCore {
         source: AnalyticsModelDownloadSource,
         context: AnalyticsContext
     ) async {
-        await self.writeDetailed(context: context, fallbackActivity: .coreAction) { database, date in
+        await self.write(context: context) { database, date in
             try database.recordModelDownloadStarted(id: id, descriptor: descriptor, source: source, at: date)
         }
     }
@@ -484,7 +450,7 @@ private actor AnalyticsCore {
         duration: TimeInterval?,
         context: AnalyticsContext
     ) async {
-        await self.writeDetailed(context: context) { database, date in
+        await self.write(context: context) { database, date in
             try database.recordModelDownloadFinished(
                 id: id,
                 descriptor: descriptor,
@@ -496,11 +462,11 @@ private actor AnalyticsCore {
         }
     }
 
-    private func writeActivity(
+    private func write(
         context: AnalyticsContext,
         operation: (AnalyticsDatabase, Date) throws -> Void
     ) async {
-        guard context.config.isConfigured else { return }
+        guard self.identity.report == .detailed, self.apply(context) else { return }
         do {
             let database = try self.database(for: context)
             try operation(database, Date())
@@ -510,30 +476,24 @@ private actor AnalyticsCore {
         }
     }
 
-    private func writeDetailed(
-        context: AnalyticsContext,
-        fallbackActivity: AnalyticsActivityKind? = nil,
-        operation: (AnalyticsDatabase, Date) throws -> Void
-    ) async {
-        let mayRecordDetails = self.apply(context) && context.detailedAnalyticsEnabled
-        guard context.config.isConfigured else { return }
-        guard mayRecordDetails || fallbackActivity != nil else { return }
-        do {
-            let database = try self.database(for: context)
-            let date = Date()
-            if mayRecordDetails {
-                try operation(database, date)
-            } else if let fallbackActivity {
-                try database.recordActivity(fallbackActivity, at: date)
+    // All event types pass through here, including activity, beta reports and retries on launch.
+    private func apply(_ context: AnalyticsContext?) -> Bool {
+        let id = context?.distinctID
+        guard self.identity.installID == id else { return false }
+        if self.identity.needsPurge {
+            self.activeUploadTask?.cancel()
+            self.stopFlushLoop()
+            self.context = nil
+            do {
+                try self.purgeStoredAnalyticsIfPresent()
+                self.database = nil
+                self.identity.didPurge(for: id)
+            } catch {
+                // Keep the durable purge request. No new work can run until cleanup succeeds.
+                return false
             }
-            self.startFlushLoopIfNeeded()
-        } catch {
-            return
         }
-    }
-
-    private func apply(_ context: AnalyticsContext) -> Bool {
-        guard self.detailedConsentGate.accepts(context.detailedConsentGeneration) else { return false }
+        guard let context, context.config.isConfigured, self.identity.installID == id else { return false }
         self.context = context
         return true
     }
@@ -551,6 +511,7 @@ private actor AnalyticsCore {
     }
 
     private func databaseURL() throws -> URL {
+        if let storageURL { return storageURL }
         let applicationSupport = try FileManager.default.url(
             for: .applicationSupportDirectory,
             in: .userDomainMask,
@@ -561,28 +522,29 @@ private actor AnalyticsCore {
         return applicationSupport
             .appendingPathComponent(directoryName, isDirectory: true)
             .appendingPathComponent("Analytics", isDirectory: true)
-            .appendingPathComponent("analytics-v2.sqlite3")
+            .appendingPathComponent(self.identity.report.databaseName)
     }
 
-    private func purgeStoredDetailedAnalyticsIfPresent(context: AnalyticsContext) throws {
+    private func purgeStoredAnalyticsIfPresent() throws {
         if let database {
-            try database.purgeDetailedAnalytics()
+            try database.purgeAll()
             return
         }
         let url = try self.databaseURL()
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
-        let existingDatabase = try AnalyticsDatabase(
-            url: url,
-            distinctID: context.distinctID,
-            appVersion: context.appVersion
-        )
-        try existingDatabase.purgeDetailedAnalytics()
+        // fileExists also returns false when access fails. Only a missing file is safe to skip.
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: url.path)
+        } catch CocoaError.fileReadNoSuchFile {
+            return
+        }
+        // Opening for cleanup must never create an installation ID.
+        try AnalyticsDatabase(url: url, distinctID: "", appVersion: "").purgeAll()
     }
 
     private func startFlushLoopIfNeeded() {
         guard self.flushTask == nil,
               let context,
-              self.detailedConsentGate.accepts(context.detailedConsentGeneration),
+              self.identity.installID == context.distinctID,
               context.config.isConfigured
         else { return }
         self.flushTask = Task { [weak self] in
@@ -602,7 +564,7 @@ private actor AnalyticsCore {
     private func flushIfNeeded() async {
         guard !self.isFlushing,
               let context,
-              self.detailedConsentGate.accepts(context.detailedConsentGeneration),
+              self.identity.installID == context.distinctID,
               context.config.isConfigured,
               let database
         else { return }
@@ -615,20 +577,20 @@ private actor AnalyticsCore {
 
         let items: [AnalyticsOutboxItem]
         do {
-            try database.finalizeDays(before: Date())
+            if self.identity.report == .detailed { try database.finalizeDays(before: Date()) }
             items = try database.readyOutbox(limit: self.batchSize, at: Date())
         } catch {
             return
         }
         guard !items.isEmpty else { return }
-        guard self.detailedConsentGate.accepts(context.detailedConsentGeneration) else { return }
+        guard self.identity.installID == context.distinctID else { return }
 
         let ids = items.map(\.id)
         let uploadTask = Task {
-            guard self.detailedConsentGate.accepts(context.detailedConsentGeneration) else {
+            guard self.identity.installID == context.distinctID else {
                 throw CancellationError()
             }
-            return try await self.send(items: items, config: context.config)
+            return try await self.send(items: items, context: context)
         }
         self.activeUploadTask = uploadTask
 
@@ -636,11 +598,11 @@ private actor AnalyticsCore {
         do {
             status = try await uploadTask.value
         } catch {
-            guard self.detailedConsentGate.accepts(context.detailedConsentGeneration) else { return }
+            guard self.identity.installID == context.distinctID else { return }
             try? database.retry(ids: ids, at: Date())
             return
         }
-        guard self.detailedConsentGate.accepts(context.detailedConsentGeneration) else { return }
+        guard self.identity.installID == context.distinctID else { return }
 
         switch status {
         case 200..<300:
@@ -652,12 +614,13 @@ private actor AnalyticsCore {
         }
     }
 
-    private func send(items: [AnalyticsOutboxItem], config: AnalyticsConfig) async throws -> Int {
+    private func send(items: [AnalyticsOutboxItem], context: AnalyticsContext) async throws -> Int {
+        let config = context.config
         guard let url = URL(string: config.postHogHost)?.appendingPathComponent("batch") else {
             throw URLError(.badURL)
         }
-        let batch = try items.map { item -> Any in
-            try JSONSerialization.jsonObject(with: item.payload)
+        let batch = try items.map { item in
+            try item.eventForUpload()
         }
         let body: [String: Any] = ["api_key": config.postHogApiKey, "batch": batch]
         let data = try JSONSerialization.data(withJSONObject: body)
@@ -668,7 +631,9 @@ private actor AnalyticsCore {
         request.timeoutInterval = 10
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
-        let (_, response) = try await URLSession.shared.data(for: request)
+        try Task.checkCancellation()
+        guard self.identity.installID == context.distinctID else { throw CancellationError() }
+        let (_, response) = try await self.session.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw URLError(.badServerResponse)
         }

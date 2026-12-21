@@ -1,9 +1,65 @@
 import Foundation
 import SQLite3
 
-struct AnalyticsOutboxItem {
+nonisolated struct AnalyticsOutboxItem {
     let id: String
     let payload: Data
+
+    static let dailySummaryDetailKeys: Set<String> = [
+        "dictation_count", "command_count", "edit_count", "meeting_count",
+        "model_usage", "transcription_models", "ai_models", "insertion_latency",
+    ]
+
+    /// Only enrich feature reports. Activity and beta reports never need hardware or location.
+    func eventForUpload(
+        hardware: @autoclosure () -> AnalyticsSystemConfiguration = .current
+    ) throws -> [String: Any] {
+        guard var event = try JSONSerialization.jsonObject(with: self.payload) as? [String: Any],
+              let name = event["event"] as? String,
+              var properties = event["properties"] as? [String: Any]
+        else { throw AnalyticsDatabaseError.invalidPayload }
+
+        // Construct the daily ping from an allowlist, even when retrying a stored event.
+        if name == AnalyticsEvent.activeUser.rawValue {
+            guard let id = properties["distinct_id"] as? String, let day = properties["activity_date"] as? String else {
+                throw AnalyticsDatabaseError.invalidPayload
+            }
+            return [
+                "uuid": self.id, "event": name, "timestamp": day + "T00:00:00Z",
+                "properties": [
+                    "distinct_id": id, "activity_date": day,
+                    "$geoip_disable": true, "$process_person_profile": false,
+                ] as [String: Any],
+            ]
+        }
+
+        let isDetailed: Bool
+        switch AnalyticsEvent(rawValue: name) {
+        case .dailySummary:
+            properties.removeValue(forKey: "activity_kind")
+            if let day = properties.removeValue(forKey: "activity_date") { properties["summary_date"] = day }
+            isDetailed = !Self.dailySummaryDetailKeys.isDisjoint(with: properties.keys)
+        case .onboardingStarted, .onboardingStepViewed, .onboardingStepCompleted, .onboardingCompleted,
+             .onboardingTryoutFinished, .modelDownloadFinished:
+            isDetailed = true
+        case .activeUser, .dictationPerformanceDailySummary, nil:
+            isDetailed = false
+        }
+
+        // Older clients also wrote hardware onto the persistent PostHog profile.
+        properties.removeValue(forKey: "$set")
+        if isDetailed {
+            let configuration = hardware()
+            properties["ram_gb"] = configuration.ramGB
+            properties["chip"] = configuration.chip
+        } else {
+            properties.removeValue(forKey: "ram_gb")
+            properties.removeValue(forKey: "chip")
+            properties["$geoip_disable"] = true
+        }
+        event["properties"] = properties
+        return event
+    }
 }
 
 enum AnalyticsDatabaseError: Error {
@@ -13,7 +69,7 @@ enum AnalyticsDatabaseError: Error {
 }
 
 /// SQLite aggregates and crash-safe upload outbox.
-final class AnalyticsDatabase {
+final nonisolated class AnalyticsDatabase {
     private static let performanceBucketUpperBounds = [
         25, 50, 75, 100, 150, 200, 300, 500, 750, 1000,
         1500, 2000, 3000, 5000, 7500, 10_000, 20_000, 60_000,
@@ -22,7 +78,7 @@ final class AnalyticsDatabase {
     private let connection: OpaquePointer
     private let distinctID: String
     private let appVersion: String
-    private let systemConfiguration: AnalyticsSystemConfiguration
+    private let osVersion: String
     private let calendar: Calendar
     private let iso8601 = ISO8601DateFormatter()
 
@@ -30,12 +86,12 @@ final class AnalyticsDatabase {
         url: URL,
         distinctID: String,
         appVersion: String,
-        systemConfiguration: AnalyticsSystemConfiguration = .current,
+        osVersion: String = ProcessInfo.processInfo.operatingSystemVersionString,
         calendar: Calendar = .current
     ) throws {
         self.distinctID = distinctID
         self.appVersion = appVersion
-        self.systemConfiguration = systemConfiguration
+        self.osVersion = osVersion
         self.calendar = calendar
 
         try FileManager.default.createDirectory(
@@ -64,6 +120,7 @@ final class AnalyticsDatabase {
             try self.execute("PRAGMA auto_vacuum=INCREMENTAL")
             try self.execute("PRAGMA busy_timeout=3000")
             try self.createSchema()
+            try self.migrateLegacyActivity()
         } catch {
             sqlite3_close(database)
             throw error
@@ -74,10 +131,13 @@ final class AnalyticsDatabase {
         sqlite3_close(self.connection)
     }
 
-    func recordActivity(_ kind: AnalyticsActivityKind, at date: Date) throws {
-        try self.finalizeDays(before: date)
+    func recordActivity(at date: Date) throws {
+        let day = self.dayString(date)
+        let key = "active_user:" + day
+        guard try !self.dedupeKeyExists(key) else { return }
         try self.transaction {
-            try self.recordActivityDay(kind, at: date)
+            guard try self.insertDedupeKey(key, date: date) else { return }
+            try self.enqueue(.activeUser, at: date, properties: ["activity_date": day])
         }
     }
 
@@ -107,7 +167,6 @@ final class AnalyticsDatabase {
                     descriptor: aiModel
                 )
             }
-            try self.recordActivityDay(.coreAction, at: date)
         }
     }
 
@@ -120,7 +179,6 @@ final class AnalyticsDatabase {
         try self.finalizeDays(before: date)
         try self.transaction {
             try self.upsertDailyModelUsage(day: self.dayString(date), role: role, mode: mode, descriptor: descriptor)
-            try self.recordActivityDay(.coreAction, at: date)
         }
     }
 
@@ -245,7 +303,6 @@ final class AnalyticsDatabase {
                     "origin": origin.rawValue,
                 ])
             }
-            try self.recordActivityDay(.app, at: date)
         }
     }
 
@@ -410,7 +467,6 @@ final class AnalyticsDatabase {
                     ]
                 )
             }
-            try self.recordActivityDay(.coreAction, at: date)
         }
     }
 
@@ -461,10 +517,6 @@ final class AnalyticsDatabase {
 
     func finalizeDays(before date: Date) throws {
         let today = self.dayString(date)
-        let activityRows = try self.query(
-            "SELECT day, activity_kind FROM daily_activity WHERE day < ? ORDER BY day",
-            bindings: [.text(today)]
-        )
         let usageRows = try self.query(
             "SELECT day, dictation_count, command_count, edit_count, meeting_count " +
                 "FROM daily_usage WHERE day < ? ORDER BY day",
@@ -494,28 +546,25 @@ final class AnalyticsDatabase {
             bindings: [.text(today)]
         )
 
-        guard !activityRows.isEmpty || !usageRows.isEmpty || !modelRows.isEmpty ||
+        guard !usageRows.isEmpty || !modelRows.isEmpty ||
             !performanceRows.isEmpty || !insertionRows.isEmpty || !clipboardToggleRows.isEmpty
         else { return }
         try self.transaction {
             let days = Set(
-                (activityRows + usageRows + modelRows + insertionRows).compactMap(\.first)
+                (usageRows + modelRows + insertionRows).compactMap(\.first)
             ).sorted()
             for day in days {
                 try self.enqueueDailySummary(
                     day: day,
-                    activityKind: activityRows.first { $0.count == 2 && $0[0] == day }?[1],
                     usageRow: usageRows.first { $0.count == 5 && $0[0] == day } ?? [],
                     modelRows: modelRows.filter { $0.count == 6 && $0[0] == day },
                     insertionRows: insertionRows.filter { $0.count == 11 && $0[0] == day },
-                    clipboardToggleRows: clipboardToggleRows.filter { $0.count == 6 && $0[0] == day },
-                    finalizedAt: date
+                    clipboardToggleRows: clipboardToggleRows.filter { $0.count == 6 && $0[0] == day }
                 )
             }
             for summary in self.performanceSummaries(from: performanceRows) {
                 try self.enqueue(.dictationPerformanceDailySummary, at: date, properties: summary.properties)
             }
-            try self.run("DELETE FROM daily_activity WHERE day < ?", bindings: [.text(today)])
             try self.run("DELETE FROM daily_usage WHERE day < ?", bindings: [.text(today)])
             try self.run("DELETE FROM daily_model_usage WHERE day < ?", bindings: [.text(today)])
             try self.run("DELETE FROM daily_insertion_latency WHERE day < ?", bindings: [.text(today)])
@@ -524,30 +573,14 @@ final class AnalyticsDatabase {
         }
     }
 
-    /// One event per active local day. Days without detailed data carry only the activity signal
-    /// and stay buffered until their week ends; days with detailed totals upload right away.
     private func enqueueDailySummary(
         day: String,
-        activityKind: String?,
         usageRow: [String],
         modelRows: [[String]],
         insertionRows: [[String]],
-        clipboardToggleRows: [[String]],
-        finalizedAt: Date
+        clipboardToggleRows: [[String]]
     ) throws {
-        let hasUsage = !usageRow.isEmpty || !modelRows.isEmpty
-        let hasDetails = hasUsage || !insertionRows.isEmpty
-        // A summarized day recurs if the clock moves back; send again only when it has new totals.
-        let isFirstSummary = try self.insertDedupeKey("daily_summary:\(day)", date: finalizedAt)
-        guard isFirstSummary || hasDetails else { return }
-        var properties: [String: Any] = [
-            "activity_date": day,
-            "activity_kind": activityKind ?? (
-                hasUsage
-                    ? AnalyticsActivityKind.coreAction.rawValue
-                    : AnalyticsActivityKind.app.rawValue
-            ),
-        ]
+        var properties: [String: Any] = ["summary_date": day]
 
         if !usageRow.isEmpty {
             properties["dictation_count"] = Int(usageRow[1]) ?? 0
@@ -580,14 +613,8 @@ final class AnalyticsDatabase {
             }
         }
 
-        let timestamp = self.middayDate(forDay: day) ?? finalizedAt
-        let weekEnd = self.calendar.dateInterval(of: .weekOfYear, for: timestamp)?.end
-        try self.enqueue(
-            .dailySummary,
-            at: timestamp,
-            properties: properties,
-            notBefore: hasDetails ? nil : weekEnd
-        )
+        guard let timestamp = self.middayDate(forDay: day) else { throw AnalyticsDatabaseError.invalidPayload }
+        try self.enqueue(.dailySummary, at: timestamp, properties: properties)
     }
 
     private static func insertionLatencyProperties(
@@ -628,27 +655,14 @@ final class AnalyticsDatabase {
         return properties
     }
 
-    /// `active_user` rows queued by older versions keep their week-end hold.
     func readyOutbox(limit: Int, at date: Date) throws -> [AnalyticsOutboxItem] {
-        let currentWeekStart = self.calendar.dateInterval(of: .weekOfYear, for: date)?.start ?? date
         var statement: OpaquePointer?
         try self.prepare(
-            "SELECT event_id, payload FROM outbox " +
-                "WHERE next_retry_at <= ? " +
-                "AND (event_name != ? OR created_at < ?) " +
-                "ORDER BY created_at LIMIT ?",
+            "SELECT event_id, payload FROM outbox WHERE next_retry_at <= ? ORDER BY created_at LIMIT ?",
             into: &statement
         )
         defer { sqlite3_finalize(statement) }
-        try self.bind(
-            [
-                .double(date.timeIntervalSince1970),
-                .text(AnalyticsEvent.activeUser.rawValue),
-                .double(currentWeekStart.timeIntervalSince1970),
-                .integer(limit),
-            ],
-            to: statement
-        )
+        try self.bind([.double(date.timeIntervalSince1970), .integer(limit)], to: statement)
 
         var items: [AnalyticsOutboxItem] = []
         while sqlite3_step(statement) == SQLITE_ROW {
@@ -702,7 +716,6 @@ final class AnalyticsDatabase {
     func purgeAll() throws {
         try self.transaction {
             try self.execute("DELETE FROM outbox")
-            try self.execute("DELETE FROM daily_activity")
             try self.execute("DELETE FROM daily_usage")
             try self.execute("DELETE FROM daily_model_usage")
             try self.execute("DELETE FROM daily_dictation_performance")
@@ -716,64 +729,23 @@ final class AnalyticsDatabase {
         try self.purgeDeletedPages()
     }
 
-    /// Removes detailed analytics while preserving the daily activity signal and its dedupe keys.
-    func purgeDetailedAnalytics() throws {
+    // Do not send activity from the old combined queue under either new preference.
+    private func migrateLegacyActivity() throws {
+        guard let version = try self.integer("PRAGMA user_version", bindings: []), version < 2 else { return }
+        let hasDetails = AnalyticsOutboxItem.dailySummaryDetailKeys.sorted().map {
+            "json_type(CAST(payload AS TEXT), '$.properties.\($0)') IS NOT NULL"
+        }.joined(separator: " OR ")
         try self.transaction {
-            try self.run(
-                "DELETE FROM outbox WHERE event_name NOT IN (?, ?, ?)",
-                bindings: [
-                    .text(AnalyticsEvent.activeUser.rawValue),
-                    .text(AnalyticsEvent.dailySummary.rawValue),
-                    .text(AnalyticsEvent.dictationPerformanceDailySummary.rawValue),
-                ]
-            )
-            try self.reduceQueuedDailySummariesToActivity()
-            try self.execute("DELETE FROM daily_usage")
-            try self.execute("DELETE FROM daily_model_usage")
-            try self.execute("DELETE FROM daily_insertion_latency")
-            try self.execute("DELETE FROM daily_clipboard_toggle_latency")
-            try self.run(
-                "DELETE FROM event_dedupe WHERE dedupe_key NOT LIKE ? AND dedupe_key NOT LIKE ?",
-                bindings: [.text("activity:%"), .text("daily_summary:%")]
-            )
-            try self.execute("DELETE FROM onboarding_flows")
-            try self.execute("DELETE FROM model_download_attempts")
-        }
-        try self.purgeDeletedPages()
-    }
-
-    /// Strips detailed totals from queued summaries and returns them to the weekly activity hold.
-    private func reduceQueuedDailySummariesToActivity() throws {
-        // Payloads are UTF-8 JSON, so reading them as text is lossless.
-        let rows = try self.query(
-            "SELECT event_id, created_at, payload FROM outbox WHERE event_name = ?",
-            bindings: [.text(AnalyticsEvent.dailySummary.rawValue)]
-        )
-        for row in rows where row.count == 3 {
-            guard var payload = try? JSONSerialization.jsonObject(with: Data(row[2].utf8)) as? [String: Any],
-                  let properties = payload["properties"] as? [String: Any]
-            else {
-                try self.run("DELETE FROM outbox WHERE event_id = ?", bindings: [.text(row[0])])
-                continue
-            }
-            payload["properties"] = properties.filter { !Self.dailySummaryDetailKeys.contains($0.key) }
-            let createdAt = Date(timeIntervalSince1970: Double(row[1]) ?? 0)
-            let weekEnd = self.calendar.dateInterval(of: .weekOfYear, for: createdAt)?.end ?? createdAt
-            try self.run(
-                "UPDATE outbox SET payload = ?, next_retry_at = MAX(next_retry_at, ?) WHERE event_id = ?",
-                bindings: [
-                    .blob(JSONSerialization.data(withJSONObject: payload)),
-                    .double(weekEnd.timeIntervalSince1970),
-                    .text(row[0]),
-                ]
-            )
+            try self.execute("""
+            DROP TABLE IF EXISTS daily_activity;
+            DELETE FROM outbox WHERE NOT json_valid(CAST(payload AS TEXT)) OR event_name = 'active_user';
+            DELETE FROM outbox WHERE event_name = 'daily_summary' AND NOT (\(hasDetails));
+            UPDATE outbox SET payload = CAST(json_remove(CAST(payload AS TEXT),
+                '$.properties.chip', '$.properties.ram_gb', '$.properties."$set"', '$.properties.activity_kind') AS BLOB);
+            PRAGMA user_version = 2;
+            """)
         }
     }
-
-    private static let dailySummaryDetailKeys: Set<String> = [
-        "dictation_count", "command_count", "edit_count", "meeting_count",
-        "model_usage", "transcription_models", "ai_models", "insertion_latency",
-    ]
 
     private func createSchema() throws {
         try self.execute("""
@@ -786,10 +758,6 @@ final class AnalyticsDatabase {
             created_at REAL NOT NULL
         );
         CREATE INDEX IF NOT EXISTS outbox_ready ON outbox(next_retry_at, created_at);
-        CREATE TABLE IF NOT EXISTS daily_activity (
-            day TEXT PRIMARY KEY,
-            activity_kind TEXT NOT NULL
-        );
         CREATE TABLE IF NOT EXISTS daily_usage (
             day TEXT PRIMARY KEY,
             dictation_count INTEGER NOT NULL DEFAULT 0,
@@ -869,22 +837,17 @@ final class AnalyticsDatabase {
     private func enqueue(
         _ event: AnalyticsEvent,
         at date: Date,
-        properties: [String: Any],
-        notBefore: Date? = nil
+        properties: [String: Any]
     ) throws {
         let eventID = UUID().uuidString.lowercased()
         var approvedProperties = properties
         approvedProperties["distinct_id"] = self.distinctID
-        approvedProperties["platform"] = "macos"
-        approvedProperties["$os"] = "macOS"
-        approvedProperties["app_version"] = self.appVersion
-        approvedProperties["ram_gb"] = self.systemConfiguration.ramGB
-        approvedProperties["chip"] = self.systemConfiguration.chip
-        approvedProperties["$set"] = [
-            "ram_gb": self.systemConfiguration.ramGB,
-            "chip": self.systemConfiguration.chip,
-        ]
-        approvedProperties["schema_version"] = 2
+        if event != .activeUser {
+            approvedProperties["platform"] = "macos"
+            approvedProperties["$os"] = "macOS"
+            approvedProperties["app_version"] = self.appVersion
+            approvedProperties["schema_version"] = 2
+        }
 
         let payload: [String: Any] = [
             "uuid": eventID,
@@ -900,20 +863,7 @@ final class AnalyticsDatabase {
             "INSERT INTO outbox (event_id, event_name, payload, next_retry_at, created_at) VALUES (?, ?, ?, ?, ?)",
             bindings: [
                 .text(eventID), .text(event.rawValue), .blob(data),
-                .double(notBefore?.timeIntervalSince1970 ?? 0), .double(date.timeIntervalSince1970),
-            ]
-        )
-    }
-
-    private func recordActivityDay(_ kind: AnalyticsActivityKind, at date: Date) throws {
-        try self.run(
-            "INSERT INTO daily_activity (day, activity_kind) VALUES (?, ?) " +
-                "ON CONFLICT(day) DO UPDATE SET activity_kind = CASE " +
-                "WHEN excluded.activity_kind = ? THEN excluded.activity_kind ELSE activity_kind END",
-            bindings: [
-                .text(self.dayString(date)),
-                .text(kind.rawValue),
-                .text(AnalyticsActivityKind.coreAction.rawValue),
+                .double(0), .double(date.timeIntervalSince1970),
             ]
         )
     }
@@ -966,7 +916,7 @@ final class AnalyticsDatabase {
                 "ON CONFLICT(day, measured_app_version, measured_os_version, metric, bucket_index) " +
                 "DO UPDATE SET sample_count = sample_count + 1",
             bindings: [
-                .text(day), .text(measuredAppVersion), .text(self.systemConfiguration.osVersion),
+                .text(day), .text(measuredAppVersion), .text(self.osVersion),
                 .text(metric), .integer(bucketIndex),
             ]
         )

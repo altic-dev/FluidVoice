@@ -53,11 +53,8 @@ struct SettingsView: View {
     @State private var cachedDefaultInputUID: String = ""
     @State private var cachedDefaultOutputName: String = ""
 
-    // Detailed analytics consent UI state (default ON; daily activity remains enabled)
-    @State private var shareDetailedAnalytics: Bool = SettingsStore.shared.shareDetailedAnalytics
     @State private var showAnalyticsPrivacy: Bool = false
-    @State private var pendingDetailedAnalyticsValue: Bool? = nil
-    @State private var showDetailedAnalyticsConfirmation: Bool = false
+    @State private var analyticsOptOut: AnalyticsReport?
     @State private var rollbackVersion: String = ""
     @State private var isRollingBack: Bool = false
     @State private var rollbackOptions: [SimpleUpdater.ReleaseBuildOption] = []
@@ -82,45 +79,6 @@ struct SettingsView: View {
 
     private func isRecording(_ target: ShortcutRecordingTarget) -> Bool {
         self.activeShortcutRecordingTarget == target
-    }
-
-    private var detailedAnalyticsToggleBinding: Binding<Bool> {
-        Binding(
-            get: {
-                self.pendingDetailedAnalyticsValue ?? self.shareDetailedAnalytics
-            },
-            set: { newValue in
-                // User is trying to turn OFF → ask first
-                if self.shareDetailedAnalytics, !newValue {
-                    self.pendingDetailedAnalyticsValue = false
-                    self.showDetailedAnalyticsConfirmation = true
-
-                    return
-                }
-
-                // Normal ON path
-                self.shareDetailedAnalytics = newValue
-                self.applyAnalyticsConsentChange(newValue)
-            }
-        )
-    }
-
-    private var detailedAnalyticsConfirmationBinding: Binding<Bool> {
-        Binding(
-            get: { self.showDetailedAnalyticsConfirmation },
-            set: { newValue in
-                // Only open modal if we have a pending value
-                if newValue {
-                    if self.pendingDetailedAnalyticsValue != nil {
-                        self.showDetailedAnalyticsConfirmation = true
-                    }
-                } else {
-                    // Closing the modal: reset pending state
-                    self.showDetailedAnalyticsConfirmation = false
-                    self.pendingDetailedAnalyticsValue = nil
-                }
-            }
-        )
     }
 
     private var currentAppVersion: String {
@@ -212,21 +170,8 @@ struct SettingsView: View {
                 .frame(minWidth: 520, minHeight: 520)
                 .appTheme(self.theme)
         }
-        .sheet(isPresented: self.detailedAnalyticsConfirmationBinding) {
-            AnalyticsConfirmationView(
-                onConfirm: {
-                    if let pending = pendingDetailedAnalyticsValue {
-                        self.shareDetailedAnalytics = pending
-                        self.applyAnalyticsConsentChange(pending)
-                    }
-                    self.pendingDetailedAnalyticsValue = nil
-                    self.showDetailedAnalyticsConfirmation = false
-                },
-                onCancel: {
-                    self.pendingDetailedAnalyticsValue = nil
-                    self.showDetailedAnalyticsConfirmation = false
-                }
-            )
+        .sheet(item: self.$analyticsOptOut) { report in
+            self.analyticsOptOutConfirmation(for: report).appTheme(self.theme)
         }
         .task(id: self.selectedSection) {
             await self.prepareSelectedSection()
@@ -234,6 +179,24 @@ struct SettingsView: View {
         .onChange(of: self.visualizerNoiseThreshold) { _, newValue in
             SettingsStore.shared.visualizerNoiseThreshold = newValue
         }
+    }
+
+    static func analyticsToggleBinding(
+        for report: AnalyticsReport,
+        sharing: Binding<Bool>,
+        confirmingOptOut: Binding<AnalyticsReport?>
+    ) -> Binding<Bool> {
+        Binding(
+            get: { sharing.wrappedValue },
+            set: { requested in
+                guard confirmingOptOut.wrappedValue == nil, requested != sharing.wrappedValue else { return }
+                if requested {
+                    sharing.wrappedValue = true
+                } else {
+                    confirmingOptOut.wrappedValue = report
+                }
+            }
+        )
     }
 
     private var fluidMeetPage: some View {
@@ -775,7 +738,7 @@ struct SettingsView: View {
             guard confirm.runModal() == .alertFirstButtonReturn else { return }
 
             try await BackupService.shared.restore(document)
-            self.syncLocalSettingsAfterBackupRestore()
+            self.refreshAudioHistoryUsage()
 
             self.presentInfoAlert(
                 title: "Backup Imported",
@@ -787,13 +750,6 @@ struct SettingsView: View {
                 message: error.localizedDescription
             )
         }
-    }
-
-    private func syncLocalSettingsAfterBackupRestore() {
-        self.shareDetailedAnalytics = SettingsStore.shared.shareDetailedAnalytics
-        self.pendingDetailedAnalyticsValue = nil
-        self.showDetailedAnalyticsConfirmation = false
-        self.refreshAudioHistoryUsage()
     }
 
     private func refreshAudioHistoryUsage() {
@@ -892,11 +848,6 @@ struct SettingsView: View {
         alert.alertStyle = .critical
         alert.addButton(withTitle: "OK")
         alert.runModal()
-    }
-
-    private func applyAnalyticsConsentChange(_ enabled: Bool) {
-        SettingsStore.shared.shareDetailedAnalytics = enabled
-        AnalyticsService.shared.setDetailedAnalyticsEnabled(enabled)
     }
 
     // MARK: - Helper Views
@@ -2005,79 +1956,6 @@ private struct DictionarySuggestionsSettingsRow: View {
     }
 }
 
-// MARK: - Analytics modal confirmation
-
-struct AnalyticsConfirmationView: View {
-    let onConfirm: () -> Void
-    let onCancel: () -> Void
-    @Environment(\.theme) private var theme
-
-    private var contactInfoText: AttributedString {
-        var text = AttributedString(
-            "If you have any concerns we would love to hear about it, please email alticdev@gmail.com or file an issue in our GitHub."
-        )
-
-        if let emailRange = text.range(of: "alticdev@gmail.com") {
-            text[emailRange].link = URL(string: "mailto:alticdev@gmail.com")
-            text[emailRange].foregroundColor = self.theme.look.text
-            text[emailRange].underlineStyle = .single
-        }
-
-        if let githubRange = text.range(of: "GitHub") {
-            text[githubRange].link = URL(string: "https://github.com/altic-dev/FluidVoice")
-            text[githubRange].foregroundColor = self.theme.look.text
-            text[githubRange].underlineStyle = .single
-        }
-
-        return text
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Stop sharing detailed anonymous analytics?")
-                .fluidText(.sheetTitle)
-
-            Text("We never collect audio, transcription text, prompts, or other personal information.")
-                .fluidText(.body)
-                .foregroundStyle(self.theme.look.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
-                .background(
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(self.theme.look.sheet)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(self.theme.look.edge.opacity(0.6), lineWidth: 1)
-                )
-
-            Text(self.contactInfoText)
-                .fluidText(.body)
-                .foregroundStyle(self.theme.look.secondaryText)
-                .textSelection(.enabled)
-
-            FluidHairline()
-
-            HStack {
-                Spacer()
-
-                Button("Cancel") {
-                    self.onCancel()
-                }
-                .fluidAction()
-
-                Button("Stop Detailed Analytics") {
-                    self.onConfirm()
-                }
-                .fluidAction(.primary)
-            }
-        }
-        .padding(20)
-        .frame(width: 420)
-    }
-}
-
 private extension SettingsView {
     var returnToStartingFieldToggle: some View {
         self.switchRow(
@@ -2222,6 +2100,7 @@ private extension SettingsView {
             } else {
                 self.accessibilityAccessGroup
             }
+            self.analyticsPrivacyGroup
         }
     }
 
@@ -2446,24 +2325,70 @@ private extension SettingsView {
         FluidSettingsGroup(title: "Dictionary") {
             DictionarySuggestionsSettingsRow()
         }
+    }
 
-        FluidSettingsGroup(title: "Privacy") {
+    private func analyticsToggle(for report: AnalyticsReport) -> Binding<Bool> {
+        Self.analyticsToggleBinding(
+            for: report,
+            sharing: Binding(
+                get: { self.settings.shares(report) },
+                set: { self.settings.setSharing($0, for: report) }
+            ),
+            confirmingOptOut: self.$analyticsOptOut
+        )
+    }
+
+    private func analyticsOptOutConfirmation(for report: AnalyticsReport) -> some View {
+        let other: AnalyticsReport = report == .daily ? .detailed : .daily
+        let remaining = other == .daily ? "Daily usage sharing will stay on." : "Detailed analytics will stay on."
+        let message = self.settings.shares(other) ? remaining : "This will stop all analytics."
+        let spacing = self.theme.metrics.spacing
+        return VStack(alignment: .leading, spacing: spacing.xl) {
+            Text(report == .daily ? "Turn off daily usage sharing?" : "Turn off detailed analytics?")
+                .fluidText(.sheetTitle)
+            Text("Unsent reports for this setting will be deleted. \(message)")
+                .fluidText(.body)
+                .foregroundStyle(self.theme.look.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: spacing.sm) {
+                Button("Cancel") { self.analyticsOptOut = nil }
+                    .buttonStyle(FluidActionStyle(size: .large, fillsWidth: true))
+                    .keyboardShortcut(.cancelAction)
+                Button("Turn Off") {
+                    self.settings.setSharing(false, for: report)
+                    self.analyticsOptOut = nil
+                }
+                .buttonStyle(FluidActionStyle(role: .primary, size: .large, fillsWidth: true))
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(spacing.xxl)
+        .frame(width: AppTheme.Look.confirmationWidth)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(self.theme.look.sheet)
+    }
+
+    private var analyticsPrivacyGroup: some View {
+        FluidSettingsGroup(title: "Privacy", footnote: "Turn off both switches to stop all analytics.") {
+            self.switchRow(
+                title: "Share daily usage",
+                description: "Send just one ping a day to help us count how many people use FluidVoice.",
+                isOn: self.analyticsToggle(for: .daily)
+            )
             FluidSettingsRow(
-                title: "Share Detailed Anonymous Analytics",
-                description: "Share anonymous daily feature, insertion performance, onboarding, and model metrics. " +
-                    "When off, FluidVoice still records the anonymous daily activity signal and, in beta builds, daily ASR and Fluid Intelligence timing summaries. " +
-                    "Never includes transcription text or prompts."
+                title: "Share detailed analytics",
+                description: "Share feature use, performance and device details."
             ) {
                 HStack(spacing: self.theme.metrics.spacing.md) {
                     Button("What we collect") { self.showAnalyticsPrivacy = true }
                         .fluidAction()
-                    Toggle("Share Detailed Anonymous Analytics", isOn: self.detailedAnalyticsToggleBinding)
+                    Toggle("Share detailed analytics", isOn: self.analyticsToggle(for: .detailed))
                         .fluidSettingsSwitch()
                 }
                 .fixedSize()
             }
-            .settingsSearchTarget(.analyticsPrivacy)
         }
+        .settingsSearchTarget(.analyticsPrivacy)
     }
 
     // MARK: - General page
