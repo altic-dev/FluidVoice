@@ -47,7 +47,7 @@ struct HistoryInlineAudioView: View {
                                 player.seek(to: CMTime(seconds: self.elapsed, preferredTimescale: 600))
                             }
                         }
-                        .tint(look.switchOn)
+                        .fluidSlider()
                         .accessibilityLabel("Recording position")
                         Text(Self.timeLabel(self.duration)).fluidMonospacedDigit().frame(width: 42)
                     }

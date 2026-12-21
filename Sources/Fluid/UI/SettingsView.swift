@@ -485,7 +485,7 @@ struct SettingsView: View {
                             FluidSettingsRow(title: "Bottom Offset", description: "Distance from the bottom of the screen.") {
                                 HStack(spacing: 6) {
                                     Slider(value: self.$settings.overlayBottomOffset, in: 20...500)
-                                        .tint(self.theme.look.switchOn)
+                                        .fluidSlider()
                                         .controlSize(.small)
                                         .frame(width: 110)
                                         .accessibilityLabel("Bottom offset")
@@ -879,7 +879,7 @@ struct SettingsView: View {
                 .foregroundStyle(self.theme.look.secondaryText)
                 ProgressView(value: self.audioHistoryUsageFraction())
                     .progressViewStyle(.linear)
-                    .tint(self.theme.look.switchOn)
+                    .tint(self.theme.look.data)
                     .frame(maxWidth: 220)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1992,7 +1992,7 @@ private extension SettingsView {
                 .foregroundStyle(self.theme.look.secondaryText)
                 .frame(width: 36, alignment: .leading)
             slider()
-                .tint(self.theme.look.switchOn)
+                .fluidSlider()
             Text(high)
                 .fluidText(.label)
                 .foregroundStyle(self.theme.look.secondaryText)
@@ -2214,7 +2214,7 @@ private extension SettingsView {
                             TranscriptionSoundPlayer.shared.playPreviewAtVolume(SettingsStore.shared.transcriptionSoundVolume)
                         }
                     }
-                    .tint(self.theme.look.switchOn)
+                    .fluidSlider()
                     .frame(width: 170)
                     .accessibilityLabel("Volume")
                 }

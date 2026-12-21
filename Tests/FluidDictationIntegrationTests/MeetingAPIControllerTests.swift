@@ -642,6 +642,8 @@ final class LocalAPIServerTests: XCTestCase {
                 _ = try await session.data(for: request)
             } catch let error as URLError where error.code == .cannotConnectToHost {
                 return
+            } catch let error as URLError where error.code == .networkConnectionLost {
+                // Shutdown is asynchronous and can drop an accepted connection.
             }
             try await Task.sleep(for: .milliseconds(50))
         }

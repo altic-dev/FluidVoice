@@ -68,6 +68,7 @@ struct DictionaryMatchDiagnosticsView: View {
                 Slider(value: self.$threshold, in: 0.4...0.95, step: 0.01) { editing in
                     if !editing { self.saveThreshold() }
                 }
+                .fluidSlider()
                 .accessibilityLabel("Match level for \(self.word)")
                 .disabled(self.profile == nil || self.saving || self.recordingBusy)
                 HStack {
