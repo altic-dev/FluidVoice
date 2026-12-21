@@ -57,6 +57,23 @@ final class ModelPickerTests: XCTestCase {
         XCTAssertNil(scrim.superview)
     }
 
+    func testPopupFollowsAHiddenParentThatMovesWhenShown() throws {
+        let screen = try XCTUnwrap(NSScreen.main).frame
+        let parent = NSWindow(contentRect: NSRect(x: 0, y: screen.maxY - 300, width: 1000, height: 640), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        parent.isReleasedWhenClosed = false
+        let anchor = NSView()
+        parent.contentView?.addSubview(anchor)
+        let hiddenFrame = parent.frame
+
+        let controller = FluidPopupController()
+        controller.anchor = anchor
+        controller.show(AnyView(Color.black))
+        defer { controller.close() }
+
+        XCTAssertNotEqual(parent.frame, hiddenFrame, "macOS should move the window onto the screen")
+        XCTAssertTrue(try parent.frame.contains(XCTUnwrap(controller.window).frame))
+    }
+
     func testPopupWaitsForItsPageAndClosesWhenThePageLeaves() async throws {
         let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled], backing: .buffered, defer: false)
         parent.isReleasedWhenClosed = false

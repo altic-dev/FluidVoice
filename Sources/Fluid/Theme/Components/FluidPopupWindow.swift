@@ -87,6 +87,8 @@ final class FluidPopupController {
         self.addScrim(to: parent)
         parent.addChildWindow(window, ordered: .above)
         window.makeKeyAndOrderFront(nil)
+        // This also shows a hidden parent, which macOS may then move or shrink to fit the screen.
+        window.setFrame(Self.frame(over: parent), display: true)
         self.watch(parent)
     }
 
