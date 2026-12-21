@@ -88,6 +88,15 @@ jobs:
       - name: Show Xcode version
         run: xcodebuild -version
 
+      # Some runner images ship an Xcode without it, and the app compiles a .metal file.
+      - name: Install Metal Toolchain if missing
+        run: |
+          set -euo pipefail
+          if ! xcrun metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+            xcrun metal --version
+          fi
+
       - name: Archive PR build
         env:
           ARCHIVE_PATH: ${{ runner.temp }}/FluidVoice-PR-${{ github.event.pull_request.number }}.xcarchive
