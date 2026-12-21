@@ -318,6 +318,52 @@ final class SettingsNavigationStateTests: XCTestCase {
         ).contains { $0.target == .bottomOffset })
     }
 
+    func testAnalyticsToggleWaitsForConfirmationAndEnablesImmediately() {
+        var writes: [Bool] = []
+        var sharing = true
+        var confirming: AnalyticsReport?
+        let toggle = SettingsView.analyticsToggleBinding(
+            for: .daily,
+            sharing: Binding(get: { sharing }, set: { sharing = $0; writes.append($0) }),
+            confirmingOptOut: Binding(get: { confirming }, set: { confirming = $0 })
+        )
+
+        toggle.wrappedValue = false
+        XCTAssertEqual(confirming, .daily)
+        XCTAssertTrue(toggle.wrappedValue)
+        toggle.wrappedValue = false
+        toggle.wrappedValue = true
+        confirming = nil
+        XCTAssertTrue(toggle.wrappedValue)
+        XCTAssertTrue(writes.isEmpty)
+
+        sharing = false
+        toggle.wrappedValue = true
+        XCTAssertTrue(sharing)
+        XCTAssertNil(confirming)
+        XCTAssertEqual(writes, [true])
+    }
+
+    func testAnalyticsPrivacyIsSearchableRegardlessOfAccessibilityPermission() {
+        for granted in [false, true] {
+            let availability = SettingsSearchAvailability(
+                microphoneAuthorized: false,
+                accessibilityEnabled: granted,
+                savesTranscriptionHistory: false,
+                savesAudioWithTranscriptionHistory: false,
+                overlayAtBottom: false,
+                privateAIAvailable: false
+            )
+            for query in ["Share daily usage", "Share Analytics", "Share Detailed Analytics", "detailed anonymous analytics", "GeoIP", "RAM", "approximate location"] {
+                XCTAssertTrue(
+                    SettingsSearchIndex.results(for: query, availability: availability)
+                        .contains { $0.target == .analyticsPrivacy },
+                    query
+                )
+            }
+        }
+    }
+
     func testSettingsSearchOmitsControlsHiddenWithoutAccessibility() {
         let availability = SettingsSearchAvailability(
             microphoneAuthorized: true,
@@ -345,7 +391,6 @@ final class SettingsNavigationStateTests: XCTestCase {
             (.skipSilentRecordings, "skip silent recordings"),
             (.pauseMedia, "pause media during transcription"),
             (.dictionarySuggestions, "dictionary suggestions"),
-            (.analyticsPrivacy, "detailed anonymous analytics"),
         ]
 
         for (target, query) in gatedTargets {

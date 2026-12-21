@@ -1542,18 +1542,14 @@ final class SettingsStore: ObservableObject {
         }
     }
 
-    /// Detailed anonymous analytics toggle (default: ON). The daily activity signal is always enabled.
-    /// Uses default-true semantics so existing installs upgrading to analytics do not default to OFF.
-    var shareDetailedAnalytics: Bool {
-        get {
-            let value = self.defaults.object(forKey: Keys.shareAnonymousAnalytics)
-            if value == nil { return true }
-            return self.defaults.bool(forKey: Keys.shareAnonymousAnalytics)
-        }
-        set {
-            objectWillChange.send()
-            self.defaults.set(newValue, forKey: Keys.shareAnonymousAnalytics)
-        }
+    func shares(_ report: AnalyticsReport) -> Bool {
+        report.store.installID != nil
+    }
+
+    func setSharing(_ enabled: Bool, for report: AnalyticsReport) {
+        guard enabled != self.shares(report) else { return }
+        self.objectWillChange.send()
+        AnalyticsService.shared.setEnabled(enabled, for: report)
     }
 
     var privateAIInterestCaptured: Bool {
@@ -3902,7 +3898,8 @@ final class SettingsStore: ObservableObject {
             showUpdatePopups: self.showUpdatePopups,
             betaReleasesEnabled: self.betaReleasesEnabled,
             enableDebugLogs: self.enableDebugLogs,
-            shareAnonymousAnalytics: self.shareDetailedAnalytics,
+            shareAnonymousAnalytics: self.shares(.detailed),
+            shareDailyUsage: self.shares(.daily),
             pressAndHoldMode: self.pressAndHoldMode,
             hotkeyMode: self.hotkeyMode,
             holdSpaceToMute: self.holdSpaceToMute,
@@ -4077,7 +4074,9 @@ final class SettingsStore: ObservableObject {
         }
         self.betaReleasesEnabled = payload.betaReleasesEnabled
         self.enableDebugLogs = payload.enableDebugLogs
-        self.shareDetailedAnalytics = payload.shareAnonymousAnalytics
+        // An older backup must never silently reverse a local opt-out.
+        if !(payload.shareDailyUsage ?? payload.shareAnonymousAnalytics) { self.setSharing(false, for: .daily) }
+        if !payload.shareAnonymousAnalytics { self.setSharing(false, for: .detailed) }
         self.hotkeyMode = payload.hotkeyMode ?? (payload.pressAndHoldMode ? .hold : .toggle)
         self.holdSpaceToMute = payload.holdSpaceToMute ?? false
         self.enableStreamingPreview = payload.enableStreamingPreview
@@ -6302,7 +6301,6 @@ private extension SettingsStore {
         static let savedProviders = "SavedProviders"
         static let verifiedProviderFingerprints = "VerifiedProviderFingerprints"
         static let verifiedPrivateAIModelFingerprints = "VerifiedPrivateAIModelFingerprints"
-        static let shareAnonymousAnalytics = "ShareAnonymousAnalytics"
         static let privateAIInterestCaptured = "PrivateAIProviderInterestCaptured"
         static let hotkeyShortcutKey = "HotkeyShortcutKey"
         static let primaryDictationShortcutsKey = "PrimaryDictationShortcuts"
