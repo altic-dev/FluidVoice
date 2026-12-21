@@ -223,7 +223,8 @@ struct OverlayAppearanceEditor: View {
     }
 }
 
-private struct OverlayAppearanceSample: View {
+/// The bottom overlay as it looks while recording, drawn at its real size.
+struct OverlayAppearanceSample: View {
     private static let appIcon = NSImage(named: "AppIcon") ?? NSApplication.shared.applicationIconImage ?? NSImage(size: NSSize(width: 32, height: 32))
     let size: SettingsStore.OverlaySize
     let appearance: BottomOverlayAppearance

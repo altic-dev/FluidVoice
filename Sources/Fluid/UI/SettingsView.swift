@@ -431,8 +431,16 @@ struct SettingsView: View {
                 }
                 .shownInSettingsSection(.audio, selectedSection: self.selectedSection)
 
-                // Overlay: its look (bottom overlay only), where and how it shows, and the visualizer.
+                // Overlay: where it shows first, since that decides the rows below; then its look (bottom
+                // overlay only), how it behaves, and the visualizer.
                 VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+                    FluidSettingsGroup {
+                        FluidSettingsRow(title: "Overlay Position", description: "Where the recording indicator appears on screen.") {
+                            OverlayPositionPicker()
+                        }
+                        .settingsSearchTarget(.overlayPosition)
+                    }
+
                     if self.settings.overlayPosition == .bottom {
                         FluidSettingsGroup(title: "Look") {
                             self.overlayMaterialSettings
@@ -440,20 +448,9 @@ struct SettingsView: View {
                     }
 
                     FluidSettingsGroup(
-                        title: "Placement & Behavior",
+                        title: "Behavior",
                         footnote: self.asr.isRunning ? "Settings are disabled during active recording." : nil
                     ) {
-                        FluidSettingsRow(title: "Overlay Position", description: "Where the recording indicator appears on screen.") {
-                            FluidDropdownPicker("Overlay position", selectedTitle: self.settings.overlayPosition.displayName, selection: self.$settings.overlayPosition) {
-                                ForEach(SettingsStore.OverlayPosition.allCases, id: \.self) { position in
-                                    Text(position.displayName).tag(position)
-                                }
-                            }
-                            .fluidDropdownStyle()
-                            .frame(width: 170, alignment: .trailing)
-                        }
-                        .settingsSearchTarget(.overlayPosition)
-
                         FluidSettingsRow(
                             title: self.settings.overlayPosition == .bottom ? "Dictation Overlay Size" : "Notch Style",
                             description: self.settings.overlayPosition == .bottom
