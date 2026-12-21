@@ -1,6 +1,6 @@
 import CoreGraphics
 
-/// The one size every pop-up uses: Settings, the model pickers and any new pop-up.
+/// The one size every pop-up uses: Settings and any new pop-up.
 ///
 /// A pop-up never gets smaller than `minimumSize`. In a bigger window it grows with the window up to
 /// `maximumSize`. While one is open the window may not shrink below `minimumWindowContentSize`, so

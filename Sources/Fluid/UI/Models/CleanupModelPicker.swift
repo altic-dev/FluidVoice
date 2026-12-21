@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// What the cleanup pop-up lists for one language. Pure so it can be tested without the UI.
+/// What the cleanup page lists for one language. Pure so it can be tested without the UI.
 struct CleanupModelPickerContent: Equatable {
     enum Support: Equatable {
         case yes
@@ -54,16 +54,14 @@ extension PrivateAIRegisteredModel {
     }
 }
 
-struct CleanupModelPicker<Management: View>: View {
+struct CleanupModelPicker<Back: View>: View {
     @Environment(\.theme) private var theme
     @ObservedObject var controller: PrivateAISettingsController
     let content: CleanupModelPickerContent
     let memoryBytes: UInt64?
-    @State var showsManagement: Bool
-    let close: () -> Void
     let sendFeedback: (PrivateAIRegisteredModel) -> Void
 
-    @ViewBuilder let management: () -> Management
+    @ViewBuilder let back: () -> Back
 
     @State private var selectedModelID: String?
     @State private var files: [String: PrivateAIModelFiles] = [:]
@@ -101,42 +99,12 @@ struct CleanupModelPicker<Management: View>: View {
     }
 
     var body: some View {
-        if self.showsManagement {
-            VStack(spacing: 0) {
-                HStack {
-                    Text("Manage cleanup models").fluidText(.sheetTitle)
-                    Spacer()
-                    Button("Back to models") { self.showsManagement = false }
-                        .fluidAction()
-                        .keyboardShortcut(.cancelAction)
-                }
-                .padding(.horizontal, self.theme.metrics.spacing.xl)
-                .padding(.vertical, self.theme.metrics.spacing.md)
-                FluidHairline()
-                FluidScrollView {
-                    self.management().fluidPageContent()
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(self.theme.look.sheet)
-            .tint(self.theme.look.text)
-            .appTheme(self.theme)
-        } else {
-            self.picker
-        }
-    }
-
-    private var picker: some View {
         let rows = self.sort.apply(self.rows)
         let best = ModelPickerColumns.bestValues(rows)
-        return ModelPickerSheet(title: "Cleanup model", close: self.close) {
+        ModelPickerPage(title: "Cleanup model", back: self.back) {
             if let memory = self.memoryText { Text("This Mac: \(memory) ·") }
             Text("Your language: \(self.content.languageName) · Sort by:")
             ModelPickerSortMenu(columns: Self.columns, sort: self.$sort)
-            Button("Manage") { self.showsManagement = true }
-                .fluidAction()
-                .padding(.leading, self.theme.metrics.spacing.sm)
-                .help("Manage cleanup models")
         } notice: {
             if self.content.hasNoListedMatch {
                 self.languageNotice
@@ -243,31 +211,20 @@ struct CleanupModelPicker<Management: View>: View {
         let installed = files?.installed == true && !needsDownload
         if state.isDownloading(model.id) {
             self.status(PrivateAIModelDownloadProgressText.detailText(for: state.downloadProgress(for: model.id)))
-            Spacer(minLength: 0)
-            Button("Close", action: self.close).fluidAction(size: .large).keyboardShortcut(.cancelAction)
         } else if state.isLoading(model.id) {
             self.status("Preparing…")
-            Spacer(minLength: 0)
-            Button("Close", action: self.close).fluidAction(size: .large).keyboardShortcut(.cancelAction)
         } else if self.controller.isActive(model, installed: files?.installed == true) {
-            Spacer(minLength: 0)
-            Button("Done", action: self.close)
-                .fluidAction(.primary, size: .large)
-                .keyboardShortcut(.cancelAction)
+            FluidStatusLabel(text: "In use")
         } else {
             if let failure = state.failureMessage(for: model.id) {
                 Text(failure).fluidText(.label).foregroundStyle(self.theme.palette.warning).lineLimit(1).help(failure)
             }
             Spacer(minLength: 0)
-            Button("Cancel", action: self.close)
-                .fluidAction(size: .large)
-                .keyboardShortcut(.cancelAction)
             Button(self.primaryTitle(installed: installed, needsDownload: needsDownload)) {
                 self.controller.previewModel(model.id)
                 self.controller.usePreviewModel(isInstalled: installed, onReady: {})
             }
             .fluidAction(.primary, size: .large)
-            .keyboardShortcut(.defaultAction)
             .disabled(self.controller.isBusy || files == nil || (!installed && !model.canDownload))
         }
     }

@@ -17,12 +17,12 @@ struct SpeechModelPickerContent {
     }
 }
 
-struct SpeechModelPicker: View {
+struct SpeechModelPicker<Back: View>: View {
     @Environment(\.theme) private var theme
     @ObservedObject var viewModel: VoiceEngineSettingsViewModel
     @ObservedObject var settings: SettingsStore
     let memoryBytes: UInt64?
-    let close: () -> Void
+    @ViewBuilder let back: () -> Back
     @State private var content: SpeechModelPickerContent?
     @State private var selectedModel: SettingsStore.SpeechModel
     @State private var drafts: [SettingsStore.SpeechModel: VoiceEngineLanguageRoute.LanguageBinding] = [:]
@@ -31,11 +31,11 @@ struct SpeechModelPicker: View {
     @State private var removalTarget: SettingsStore.SpeechModel?
     @State private var sort = ModelPickerSort.suggested
 
-    init(viewModel: VoiceEngineSettingsViewModel, settings: SettingsStore, memoryBytes: UInt64?, close: @escaping () -> Void) {
+    init(viewModel: VoiceEngineSettingsViewModel, settings: SettingsStore, memoryBytes: UInt64?, @ViewBuilder back: @escaping () -> Back) {
         self.viewModel = viewModel
         self.settings = settings
         self.memoryBytes = memoryBytes
-        self.close = close
+        self.back = back
         self._selectedModel = State(initialValue: settings.selectedSpeechModel)
     }
 
@@ -43,7 +43,9 @@ struct SpeechModelPicker: View {
         self.drafts[self.selectedModel] ?? VoiceEngineLanguageCatalog.binding(for: self.selectedModel, settings: self.settings)
     }
 
-    private static let columns = ModelPickerColumns(first: "Speed", second: "Accuracy")
+    private static var columns: ModelPickerColumns {
+        ModelPickerColumns(first: "Speed", second: "Accuracy")
+    }
 
     private var rows: [ModelPickerRow] {
         let allowed = self.viewModel.providerFilter == .all ? nil : Set(self.viewModel.filteredSpeechModels)
@@ -64,7 +66,7 @@ struct SpeechModelPicker: View {
     var body: some View {
         let rows = self.sort.apply(self.rows)
         let best = ModelPickerColumns.bestValues(rows)
-        ModelPickerSheet(title: "Speech model", close: self.close) {
+        ModelPickerPage(title: "Speech model", back: self.back) {
             if let memory = self.memoryText { Text("This Mac: \(memory) ·") }
             FluidDropdownPicker("Provider", selectedTitle: self.viewModel.providerFilter == .all ? "All providers" : self.viewModel.providerFilter.displayName, selection: self.$viewModel.providerFilter) {
                 ForEach(SpeechProviderFilter.allCases) { Text($0.displayName).tag($0) }
@@ -88,10 +90,7 @@ struct SpeechModelPicker: View {
                 self.detail(self.selectedModel)
             }
         } footer: {
-            if rows.isEmpty {
-                Spacer()
-                Button("Done", action: self.close).fluidAction(size: .large)
-            } else {
+            if !rows.isEmpty {
                 self.footer(self.selectedModel)
             }
         }
@@ -216,7 +215,9 @@ struct SpeechModelPicker: View {
         }
     }
 
-    private static let fastModeNote = "Up to \(CohereFastModeCopy.speedup) faster. Uses more battery."
+    private static var fastModeNote: String {
+        "Up to \(CohereFastModeCopy.speedup) faster. Uses more battery."
+    }
 
     /// The header already shows this Mac's memory, so the reason does not repeat it.
     private var recommendationReason: String {
@@ -271,15 +272,8 @@ struct SpeechModelPicker: View {
             Text("This model needs to be installed locally.")
                 .fluidText(.label)
                 .foregroundStyle(self.theme.look.secondaryText)
-            Spacer(minLength: 0)
-            Button("Done", action: self.close)
-                .fluidAction(size: .large)
-                .keyboardShortcut(.cancelAction)
         } else if active && installed && sameLanguage && self.viewModel.asr.isAsrReady {
-            Spacer(minLength: 0)
-            Button("Done", action: self.close)
-                .fluidAction(.primary, size: .large)
-                .keyboardShortcut(.cancelAction)
+            FluidStatusLabel(text: "In use")
         } else {
             if self.viewModel.areSpeechModelActionsBlocked {
                 Text("Another model is busy. Try again in a moment.")
@@ -288,13 +282,9 @@ struct SpeechModelPicker: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            Button("Cancel", action: self.close)
-                .fluidAction(size: .large)
-                .keyboardShortcut(.cancelAction)
             Button(installed ? (active && !sameLanguage ? "Apply language" : "Use this model") : "Download and use") {
                 if installed {
                     self.viewModel.activateSpeechModel(model, language: self.language)
-                    self.close()
                 } else if self.viewModel.installations.usesFastMode(for: model) {
                     self.fastModeOffer = self.viewModel.fastModeOffer(for: model)
                 } else {
@@ -302,7 +292,6 @@ struct SpeechModelPicker: View {
                 }
             }
             .fluidAction(.primary, size: .large)
-            .keyboardShortcut(.defaultAction)
             .disabled(self.viewModel.areSpeechModelActionsBlocked)
         }
     }

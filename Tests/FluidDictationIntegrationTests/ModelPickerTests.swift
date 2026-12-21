@@ -75,9 +75,8 @@ final class ModelPickerTests: XCTestCase {
         XCTAssertEqual(dismissals, 1)
     }
 
-    func testModelPopupsFitTheSharedPopupSize() {
-        // The model pop-ups fill the shared pop-up size; at its smallest the detail panel keeps room beside the list.
-        XCTAssertGreaterThanOrEqual(FluidPopupLayout.minimumSize.width - ModelPickerLayout.listWidth, 520)
+    func testDetailsHaveRoomBesideTheListOrGoUnderIt() {
+        XCTAssertGreaterThanOrEqual(ModelPickerLayout.sideBySideMinWidth - ModelPickerLayout.listWidth, 360)
     }
 
     func testPopupPresenceKeepsTheWindowRuleUntilEveryPopupCloses() {

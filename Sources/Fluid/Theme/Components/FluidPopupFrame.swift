@@ -16,21 +16,6 @@ extension View {
                 content: { AnyView(content()) }
             ))
     }
-
-    func fluidPopup<Item: Identifiable, Content: View>(
-        item: Binding<Item?>,
-        @ViewBuilder content: @escaping (Item) -> Content
-    ) -> some View {
-        let isPresented = Binding(
-            get: { item.wrappedValue != nil },
-            set: { if !$0 { item.wrappedValue = nil } }
-        )
-        return self.fluidPopup(isPresented: isPresented) {
-            if let value = item.wrappedValue {
-                content(value).id(value.id)
-            }
-        }
-    }
 }
 
 /// Counts the pop-ups that are open, so the main window can keep itself big enough for them.
