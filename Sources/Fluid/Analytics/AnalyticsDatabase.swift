@@ -729,7 +729,7 @@ final nonisolated class AnalyticsDatabase {
         try self.purgeDeletedPages()
     }
 
-    // Do not send activity from the old combined queue under either new preference.
+    /// Do not send activity from the old combined queue under either new preference.
     private func migrateLegacyActivity() throws {
         guard let version = try self.integer("PRAGMA user_version", bindings: []), version < 2 else { return }
         let hasDetails = AnalyticsOutboxItem.dailySummaryDetailKeys.sorted().map {

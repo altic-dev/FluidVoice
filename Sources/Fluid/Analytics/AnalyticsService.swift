@@ -270,7 +270,7 @@ actor AnalyticsCore {
         }
     }
 
-    // No second polling timer. Retry pending days on launch or the next activity.
+    /// No second polling timer. Retry pending days on launch or the next activity.
     func recordActivity(context: AnalyticsContext) async {
         guard self.identity.report == .daily, self.apply(context) else { return }
         do {
@@ -476,7 +476,7 @@ actor AnalyticsCore {
         }
     }
 
-    // All event types pass through here, including activity, beta reports and retries on launch.
+    /// All event types pass through here, including activity, beta reports and retries on launch.
     private func apply(_ context: AnalyticsContext?) -> Bool {
         let id = context?.distinctID
         guard self.identity.installID == id else { return false }

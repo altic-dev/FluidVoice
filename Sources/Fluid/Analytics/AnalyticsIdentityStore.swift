@@ -1,12 +1,20 @@
 import Foundation
 
-nonisolated enum AnalyticsReport: String, Identifiable, Sendable {
+nonisolated enum AnalyticsReport: String, Identifiable {
     case daily
     case detailed
 
-    var id: Self { self }
-    var store: AnalyticsIdentityStore { self == .daily ? .daily : .shared }
-    var databaseName: String { self == .daily ? "active-days.sqlite3" : "analytics-v2.sqlite3" }
+    var id: Self {
+        self
+    }
+
+    var store: AnalyticsIdentityStore {
+        self == .daily ? .daily : .shared
+    }
+
+    var databaseName: String {
+        self == .daily ? "active-days.sqlite3" : "analytics-v2.sqlite3"
+    }
 }
 
 /// Each report has its own choice, ID and pending cleanup, including across restarts.
@@ -56,7 +64,7 @@ final nonisolated class AnalyticsIdentityStore: @unchecked Sendable {
         return id
     }
 
-    // A fresh ID on re-enable also invalidates detached work from the previous session.
+    /// A fresh ID on re-enable also invalidates detached work from the previous session.
     var installID: String? {
         self.lock.withLock { self.currentID }
     }
