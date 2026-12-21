@@ -460,7 +460,7 @@ struct FileTranscriptionView: View {
                 onDelete: { self.pendingDeleteEntry = $0 }
             )
         }
-        .fluidPageColumn(.standard)
+        .fluidPageColumn()
     }
 
     private func exportTranscript(_ entry: FileTranscriptionEntry, format: ExportFormat) {

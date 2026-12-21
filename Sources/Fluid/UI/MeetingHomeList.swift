@@ -93,7 +93,7 @@ struct MeetingHomeList: View {
             self.header
             self.content
         }
-        .fluidPageColumn(.standard)
+        .fluidPageColumn()
         .background(self.theme.palette.windowBackground)
         .alert("Rename Meeting", isPresented: Binding(
             get: { self.renameSessionID != nil },
