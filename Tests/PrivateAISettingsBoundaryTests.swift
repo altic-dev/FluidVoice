@@ -143,9 +143,13 @@ struct PrivateAISettingsBoundaryTests {
         check(section.contains("if files?.installed == false, let bytes"), "Download size is visible before installation")
         let overview = try String(contentsOfFile: "Sources/Fluid/UI/Models/ModelsScreen.swift", encoding: .utf8)
         let picker = try String(contentsOfFile: "Sources/Fluid/UI/Models/CleanupModelPicker.swift", encoding: .utf8)
-        check(overview.contains("self.openCleanupPicker(managing: true)") && overview.contains("self.enhancementContent(.cleanupManagement)"), "The Speech & AI toolbar opens cleanup management")
-        check(picker.contains("Button(\"Manage\") { self.showsManagement = true }") && picker.contains("self.management().fluidPageContent()"), "The picker opens the same controls without activating a model")
-        check(picker.contains("Button(\"Back to models\") { self.showsManagement = false }"), "Returning from management preserves the selected model")
+        check(overview.contains("Button(\"Manage\") { self.section = .cleanupManagement }") && overview.contains("self.enhancementContent(.cleanupManagement)"), "The Speech & AI toolbar opens cleanup management")
+        check(overview.contains("self.section == .overview || self.section == .cleanupPicker"), "The cleanup model page offers the same Manage action")
+        check(overview.contains("self.modelsDetail(backTo: .cleanupPicker"), "Management goes back to the cleanup model page")
+        check(
+            overview.contains("selectedModelID: self.$highlightedCleanupModelID") && picker.contains("@Binding var selectedModelID: String?"),
+            "Returning from management preserves the selected model"
+        )
         let card = try String(contentsOfFile: "Sources/Fluid/UI/AISettings/FluidModelShowcaseCard.swift", encoding: .utf8)
         check(!card.contains(".popover("), "Model information stays inside its card")
         check(card.contains("Button { self.showsInfo.toggle() }"), "Information toggles only local presentation state")

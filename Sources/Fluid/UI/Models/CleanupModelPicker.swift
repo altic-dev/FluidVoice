@@ -59,11 +59,11 @@ struct CleanupModelPicker<Back: View>: View {
     @ObservedObject var controller: PrivateAISettingsController
     let content: CleanupModelPickerContent
     let memoryBytes: UInt64?
+    @Binding var selectedModelID: String?
     let sendFeedback: (PrivateAIRegisteredModel) -> Void
 
     @ViewBuilder let back: () -> Back
 
-    @State private var selectedModelID: String?
     @State private var files: [String: PrivateAIModelFiles] = [:]
     @State private var sort = ModelPickerSort.suggested
 

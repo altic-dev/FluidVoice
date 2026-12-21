@@ -16,6 +16,8 @@ struct ModelsScreen: View {
 
     @State private var memoryBytes: UInt64?
     @State private var recommendedCleanupModelID: String?
+    /// Kept here so the highlighted model survives a visit to Manage.
+    @State private var highlightedCleanupModelID: String?
     @State private var selectedCleanupFiles: PrivateAIModelFiles?
 
     init(
@@ -58,6 +60,7 @@ struct ModelsScreen: View {
                     controller: self.cleanup,
                     content: self.cleanupPickerContent,
                     memoryBytes: self.memoryBytes,
+                    selectedModelID: self.$highlightedCleanupModelID,
                     sendFeedback: self.sendCleanupFeedback
                 ) {
                     self.backButton()
@@ -83,6 +86,9 @@ struct ModelsScreen: View {
                     self.enhancementContent(.editMode)
                 }
             }
+        }
+        .onChange(of: self.section) { _, section in
+            if section == .overview { self.highlightedCleanupModelID = nil }
         }
         .fluidCanvas()
         .fluidPageActions(enabled: (self.section == .overview || self.section == .cleanupPicker) && self.isCleanupAvailable) {
