@@ -463,8 +463,15 @@ final class AppServices: ObservableObject {
             MeetingRecordingPillController.shared.activate(coordinator: coordinator)
         } else if !self.hasScheduledStartupAudioSweep {
             self.hasScheduledStartupAudioSweep = true
-            Task(priority: .utility) {
-                await MeetingSessionCoordinator.sweepExpiredAudioOnStartup()
+            Task(priority: .utility) { [weak self] in
+                guard await MeetingSessionCoordinator.hasExpiredAudioOnDisk() else { return }
+                await MainActor.run {
+                    guard let self,
+                          SettingsStore.shared.fluidMeetEnabled,
+                          self._meetingSessionCoordinator == nil
+                    else { return }
+                    _ = self.meetingSessionCoordinator
+                }
             }
         }
         _ = self.meetingAutoDetector
