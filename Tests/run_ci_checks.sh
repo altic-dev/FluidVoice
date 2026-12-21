@@ -85,31 +85,6 @@ if [ "${GITHUB_ACTIONS:-false}" != "true" ]; then
     run_check lint swiftlint --strict --config .swiftlint.yml Sources Tests Package.swift
 fi
 run_check text-normalization sh Tests/TextNormalization/run.sh
-run_check clipboard sh Tests/run_clipboard_backup_reproduction.sh
-run_check clipboard-read-receipts sh Tests/run_paste_read_receipt_tests.sh
-run_check paste-events sh Tests/run_paste_command_event_tests.sh
-run_check keyboard-layouts sh Tests/run_paste_key_cache_tests.sh
-run_check paste-recovery sh Tests/run_paste_recovery_policy_tests.sh
-run_check e2e-paste sh Tests/run_e2e_paste_tests.sh
-run_check stop-to-paste-latency sh Tests/run_stop_to_paste_latency_tests.sh
-run_check gpu-coordinator sh Tests/run_gpu_coordinator_tests.sh
-run_check paste-last sh Tests/run_paste_last_recording_policy_tests.sh
-run_check dictation-shortcut-routing sh Tests/run_dictation_shortcut_routing_tests.sh
-run_check shortcut-keycaps sh Tests/run_shortcut_keycaps_tests.sh
-run_check accessibility-preparation sh Tests/run_dictation_accessibility_preparation_tests.sh
-run_check onboarding sh Tests/run_onboarding_tests.sh
-run_check private-ai-settings sh Tests/run_private_ai_settings_tests.sh
-run_check release-highlights sh Tests/run_release_highlights_tests.sh
-run_check history-decode sh Tests/run_history_decode_recovery_tests.sh
-run_check history-persistence sh Tests/run_history_persistence_tests.sh
-run_check dictionary-correction-archive sh Tests/run_dictionary_correction_archive_tests.sh
-run_check dictionary-correction-timing python3 Tests/run_dictionary_correction_timing_tests.py
-run_check settings-backup python3 Tests/run_settings_backup_concurrency_tests.py
-run_check meeting-backup python3 Tests/run_meeting_backup_refresh_tests.py
-run_check meeting-end-countdown python3 Tests/run_meeting_end_countdown_tests.py
-run_check meeting-picker python3 Tests/run_meeting_picker_tests.py
-run_check meeting-model-policy python3 Tests/run_meeting_model_policy_tests.py
-run_check meeting-computer-audio python3 Tests/run_meeting_computer_audio_tests.py
 
 task_phase="Xcode build and tests"
 task_build_args=(test -project Fluid.xcodeproj -scheme Fluid

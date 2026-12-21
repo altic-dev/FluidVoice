@@ -1,9 +1,9 @@
 import AppKit
 import Combine
 import Foundation
-import PromiseKit
 
 enum SimpleUpdateError: Error, LocalizedError {
+    case alreadyUpToDate
     case invalidURL
     case invalidResponse
     case jsonDecoding
@@ -22,6 +22,7 @@ enum SimpleUpdateError: Error, LocalizedError {
 
     var errorDescription: String? {
         switch self {
+        case .alreadyUpToDate: return "You're already running the latest available version of FluidVoice."
         case .invalidURL: return "Invalid URL."
         case .invalidResponse: return "Invalid HTTP response from GitHub."
         case .jsonDecoding: return "The data couldn’t be read because it isn’t in the correct format."
@@ -573,12 +574,15 @@ final class SimpleUpdater: ObservableObject {
                 }
             } catch SimpleUpdateError.updateAlreadyInProgress {
                 return
-            } catch {
-                let cancelled = (error as? PMKError)?.isCancelled == true
+            } catch SimpleUpdateError.alreadyUpToDate {
                 self.showUpdateCheckResult(
-                    title: cancelled ? "No Updates" : "Update Failed",
-                    message: cancelled ? "You're already running the latest available version of FluidVoice."
-                        : "Unable to install the update. Please try again later.\n\nError: \(error.localizedDescription)"
+                    title: "No Updates",
+                    message: "You're already running the latest available version of FluidVoice."
+                )
+            } catch {
+                self.showUpdateCheckResult(
+                    title: "Update Failed",
+                    message: "Unable to install the update. Please try again later.\n\nError: \(error.localizedDescription)"
                 )
             }
         }
@@ -642,7 +646,7 @@ final class SimpleUpdater: ObservableObject {
         if !(latestVersion > current) {
             self.availableUpdateVersion = nil
             self.availableChannelRevision = nil
-            throw PMKError.cancelled // mimic AppUpdater semantics for up-to-date
+            throw SimpleUpdateError.alreadyUpToDate
         }
 
         if expectedVersion != nil, self.channelRevision != approvedChannelRevision {

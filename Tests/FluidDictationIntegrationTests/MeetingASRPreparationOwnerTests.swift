@@ -1,8 +1,4 @@
-#if FLUID_ASR_BASELINE_TESTS
-@testable import FluidASRBaselineHost
-#else
 @testable import FluidVoice_Debug
-#endif
 import Foundation
 import XCTest
 

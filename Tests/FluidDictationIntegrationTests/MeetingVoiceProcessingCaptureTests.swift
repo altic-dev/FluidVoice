@@ -76,16 +76,6 @@ final class MeetingVoiceProcessingCaptureTests: XCTestCase {
         XCTAssertTrue(reason.contains("C2 diagnostic"))
         XCTAssertTrue(reason.contains("not a production fallback"))
     }
-
-    func testC2GateIsOnlyEnabledByExplicitEnvironmentValue() {
-        XCTAssertFalse(MeetingSCKPairedDiagnosticGate.enabled(environment: [:]))
-        XCTAssertFalse(MeetingSCKPairedDiagnosticGate.enabled(environment: [
-            MeetingSCKPairedDiagnosticGate.environmentKey: "true",
-        ]))
-        XCTAssertTrue(MeetingSCKPairedDiagnosticGate.enabled(environment: [
-            MeetingSCKPairedDiagnosticGate.environmentKey: "1",
-        ]))
-    }
     #endif
 
     func testDecisionDeclinesForInRoomMode() {

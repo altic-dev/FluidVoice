@@ -54,17 +54,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         self.updateUISimulationObserver = UpdatePromptSimulation.register(self)
         #endif
         #if DEBUG
-        // Stage 0.5, Trial A, and C2 autoruns must return before Core Audio observers,
-        // logging, AppServices, and UI startup. Each owns one bounded diagnostic stream.
-        if MeetingStage05EvidenceAutorun.startIfRequested() {
-            return
-        }
-        if MeetingExternalReferenceTrialAAutorun.startIfRequested() {
-            return
-        }
-        if MeetingSCKPairedAutorun.startIfRequested() {
-            return
-        }
         // Must precede every Core Audio observer. Disabled unless explicitly
         // requested through the Phase 0 diagnostics environment.
         AudioTopologyDiagnostics.shared.startIfRequested()
