@@ -105,9 +105,8 @@ nonisolated enum MeetingAudioProcessResolver {
             guard let path = canonicalPath(process.executablePath), process.processID > 0 else { return nil }
             let candidates = snapshot.owners.filter { owner in
                 guard isOwner(owner.bundleIdentifier),
-                      let ownerPath = canonicalPath(owner.bundlePath), ownerPath.hasSuffix(".app")
-                else { return false }
-                guard path.hasPrefix(ownerPath + "/Contents/") else { return false }
+                      let ownerPath = canonicalPath(owner.bundlePath), ownerPath.hasSuffix(".app"),
+                      path.hasPrefix(ownerPath + "/Contents/") else { return false }
                 // The owner list is built from live NSRunningApplication instances; requiring a
                 // positive PID prevents stale/placeholder identities from matching.
                 return owner.processID > 0
@@ -120,8 +119,7 @@ nonisolated enum MeetingAudioProcessResolver {
     }
 
     private static func canonicalPath(_ path: String?) -> String? {
-        guard let path, !path.isEmpty else { return nil }
-        guard path.hasPrefix("/") else { return nil }
+        guard let path, !path.isEmpty, path.hasPrefix("/") else { return nil }
         let url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
         return url.path.hasPrefix("/") ? url.path : nil
     }
@@ -1002,15 +1000,6 @@ final class AXBrowserTabReader: BrowserTabReading {
         if windowStatus != .success, windowStatus != .cannotComplete {
             windowStatus = AXUIElementCopyAttributeValue(appElement, kAXMainWindowAttribute as CFString, &windowValue)
         }
-        if windowStatus != .success, windowStatus != .cannotComplete {
-            var windowsValue: CFTypeRef?
-            let listStatus = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsValue)
-            if listStatus == .cannotComplete { return .timedOut }
-            if listStatus == .success, let windows = windowsValue as? [AXUIElement], let first = windows.first {
-                windowValue = first
-                windowStatus = .success
-            }
-        }
         guard windowStatus != .cannotComplete else { return .timedOut }
         guard windowStatus == .success, let window = windowValue else { return .notFound("focused-window status=\(windowStatus.rawValue)") }
         // swiftlint:disable:next force_cast
@@ -1081,6 +1070,17 @@ final class AXBrowserTabReader: BrowserTabReading {
 /// is a lazy getter — forcing it here would defeat the point of a standalone detector).
 @MainActor
 final class LiveDetectionActivityGate: DetectionActivityGate {
+    private static let fallbackRefreshInterval: TimeInterval = 2.0
+    private var cachedFallbackHasInputDevice = false
+    private var lastFallbackRefreshAt: Date?
+    private var fallbackRefreshTask: Task<Void, Never>?
+
+    init() {
+        if !AppServices.shared.audioObserver.hasAvailableInputDevice {
+            self.scheduleFallbackInputRefreshIfNeeded()
+        }
+    }
+
     var isIdle: Bool {
         if AppServices.shared.isMeetingSessionCoordinatorMaterialized {
             guard !AppServices.shared.hasActiveMeetingSessionActivity else { return false }
@@ -1097,12 +1097,33 @@ final class LiveDetectionActivityGate: DetectionActivityGate {
         guard self.isIdle else { return .busy }
         guard CGPreflightScreenCaptureAccess() else { return .needsSetup(.screenRecording) }
         guard AVCaptureDeviceAuthorization.isMicrophoneAuthorized() else { return .needsSetup(.microphone) }
-        let hasInputDevice = AppServices.shared.audioObserver.hasAvailableInputDevice
-            || AudioDevice.getDefaultInputDevice() != nil
-            || !AudioDevice.listInputDevices().isEmpty
-        guard hasInputDevice else { return .needsSetup(.noInputDevice) }
+        let observerHasInput = AppServices.shared.audioObserver.hasAvailableInputDevice
+        if observerHasInput {
+            self.cachedFallbackHasInputDevice = true
+        } else {
+            self.scheduleFallbackInputRefreshIfNeeded()
+        }
+        guard observerHasInput || self.cachedFallbackHasInputDevice else { return .needsSetup(.noInputDevice) }
         guard MeetingStorageReadiness.hasSufficientFreeSpace() else { return .needsSetup(.storage) }
         return .ready
+    }
+
+    private func scheduleFallbackInputRefreshIfNeeded() {
+        guard self.fallbackRefreshTask == nil else { return }
+        if let last = self.lastFallbackRefreshAt,
+           Date().timeIntervalSince(last) < Self.fallbackRefreshInterval
+        {
+            return
+        }
+        self.lastFallbackRefreshAt = Date()
+        self.fallbackRefreshTask = Task.detached(priority: .utility) { [weak self] in
+            let available = AudioDevice.getDefaultInputDevice() != nil || !AudioDevice.listInputDevices().isEmpty
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.cachedFallbackHasInputDevice = available
+                self.fallbackRefreshTask = nil
+            }
+        }
     }
 }
 
@@ -1116,7 +1137,7 @@ nonisolated enum MeetingStorageReadiness {
     static func hasSufficientFreeSpace() -> Bool {
         guard let applicationSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
               let capacity = try? applicationSupport.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-              .volumeAvailableCapacityForImportantUsage
+                  .volumeAvailableCapacityForImportantUsage
         else { return false }
         // Auto-detection can arm an online-call capture, so budget for the largest supported
         // topology until the user chooses an explicit in-room mode.

@@ -14,7 +14,6 @@
 //  3. Combined with the 1.5s delay in ContentView for belt-and-suspenders approach
 //
 
-import AppKit
 import Combine
 import Foundation
 
@@ -370,16 +369,15 @@ final class AppServices: ObservableObject {
     }
 
     /// Builds a capture configuration for an auto-detected call.
-    /// - Matches `(bundleID, pid)` first, then falls back to an unambiguous case-insensitive `bundleID`
-    ///   or parent browser (for PWAs), and finally falls back to `.systemAudio` if ScreenCaptureKit
-    ///   cannot expose the process directly.
+    /// Matches `(bundleID, pid)` first, then falls back only to an unambiguous (`count == 1`)
+    /// case-insensitive `bundleID` or parent browser (for PWAs). Never silently widens capture
+    /// to system-wide audio or guesses between multiple running copies of the same bundle.
     nonisolated static func resolveAutoDetectedCaptureConfiguration(
         target: MeetingAutoDetector.ResolvedTarget,
         applications: [MeetingApplicationIdentity],
         microphone: MeetingMicrophoneIdentity,
-        languageCode: String = "en",
-        fallbackDisplayName: String? = nil
-    ) -> MeetingCaptureConfiguration {
+        languageCode: String = "en"
+    ) throws -> MeetingCaptureConfiguration {
         var resolvedMicrophone = microphone
         resolvedMicrophone.role = .unknown
 
@@ -394,9 +392,8 @@ final class AppServices: ObservableObject {
             let byBundle = applications.filter {
                 $0.bundleIdentifier.caseInsensitiveCompare(bundleIdentifier) == .orderedSame
             }
-            if byBundle.count == 1 { return byBundle[0] }
-            if let withDisplay = byBundle.first(where: { $0.displayID != nil }) { return withDisplay }
-            return byBundle.first
+            guard byBundle.count == 1 else { return nil }
+            return byBundle[0]
         }
 
         var resolvedApp = matchingApplication(bundleIdentifier: target.bundleIdentifier, processID: target.pid)
@@ -406,30 +403,20 @@ final class AppServices: ObservableObject {
             resolvedApp = matchingApplication(bundleIdentifier: parentBrowser, processID: nil)
         }
 
-        if var application = resolvedApp {
-            if let windowID = target.windowID,
-               application.bundleIdentifier.caseInsensitiveCompare(target.bundleIdentifier) == .orderedSame
-            {
-                application.windowID = windowID
-            }
-            return MeetingCaptureConfiguration(
-                mode: .onlineCall,
-                title: MeetingTranscriptionSetupDraft.defaultTitle(mode: .onlineCall, applicationDisplayName: application.displayName),
-                languageCode: languageCode,
-                platform: MeetingPlatformProfile(identifier: application.bundleIdentifier, displayName: application.displayName),
-                application: application,
-                microphone: resolvedMicrophone,
-                timestampDefaultTitle: true
-            )
+        guard var application = resolvedApp else {
+            throw MeetingCaptureError.applicationUnavailable(target.bundleIdentifier)
         }
-
-        let displayName = fallbackDisplayName ?? target.bundleIdentifier
+        if let windowID = target.windowID,
+           application.bundleIdentifier.caseInsensitiveCompare(target.bundleIdentifier) == .orderedSame
+        {
+            application.windowID = windowID
+        }
         return MeetingCaptureConfiguration(
-            mode: .systemAudio,
-            title: MeetingTranscriptionSetupDraft.defaultTitle(mode: .onlineCall, applicationDisplayName: displayName),
+            mode: .onlineCall,
+            title: MeetingTranscriptionSetupDraft.defaultTitle(mode: .onlineCall, applicationDisplayName: application.displayName),
             languageCode: languageCode,
-            platform: MeetingPlatformProfile(identifier: target.bundleIdentifier, displayName: displayName),
-            application: nil,
+            platform: MeetingPlatformProfile(identifier: application.bundleIdentifier, displayName: application.displayName),
+            application: application,
             microphone: resolvedMicrophone,
             timestampDefaultTitle: true
         )
@@ -454,15 +441,11 @@ final class AppServices: ObservableObject {
         else {
             throw MeetingAutoDetector.StartError.cannotStart
         }
-        let fallbackDisplayName = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target.bundleIdentifier).map {
-            FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "")
-        }
-        let configuration = Self.resolveAutoDetectedCaptureConfiguration(
+        let configuration = try Self.resolveAutoDetectedCaptureConfiguration(
             target: target,
             applications: applications,
             microphone: microphone,
-            languageCode: SettingsStore.shared.meetingRecordingDefaults.languageCode ?? "en",
-            fallbackDisplayName: fallbackDisplayName
+            languageCode: SettingsStore.shared.meetingRecordingDefaults.languageCode ?? "en"
         )
         _ = try await coordinator.startRecording(configuration: configuration)
         detector.adoptStartedEpisode(episodeID: episodeID)

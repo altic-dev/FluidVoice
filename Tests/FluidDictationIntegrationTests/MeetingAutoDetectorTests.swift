@@ -1741,7 +1741,7 @@ final class MeetingAutoDetectorTests: XCTestCase {
         XCTAssertEqual(h.withdrawals, 1, "An unreadable source cannot authorize automatic stop")
     }
 
-    func testQuittingTheBrowserStillAsks() async throws {
+    func testQuittingTheBrowserStillAsks() throws {
         let h = DetectorHarness()
         let episodeID = try XCTUnwrap(h.confirmChromeMeet())
         XCTAssertTrue(h.detector.startTapped(episodeID: episodeID))
@@ -2626,13 +2626,13 @@ extension MeetingManualRecordingEndTests {
 
 @MainActor
 final class MeetingAutoDetectStartReliabilityTests: XCTestCase {
-    func testAutoDetectedCaptureConfigurationHandlesPIDMismatchPWAAndMissingProcessFallback() {
+    func testAutoDetectedCaptureConfigurationHandlesPIDMismatchPWAAndFailsClosedOnAmbiguityOrAbsence() throws {
         let mic = MeetingMicrophoneIdentity(captureDeviceID: "mic-1", coreAudioUID: "mic-1", displayName: "Built-in Mic")
         let arc = MeetingApplicationIdentity(bundleIdentifier: "company.thebrowser.Browser", processID: 88, displayName: "Arc")
         let chrome = MeetingApplicationIdentity(bundleIdentifier: "com.google.Chrome", processID: 99, displayName: "Google Chrome")
 
         // Exact PID mismatch falls back to unambiguous bundle ID match.
-        let arcConfig = AppServices.resolveAutoDetectedCaptureConfiguration(
+        let arcConfig = try AppServices.resolveAutoDetectedCaptureConfiguration(
             target: .init(bundleIdentifier: "company.thebrowser.Browser", pid: 9999, windowID: nil),
             applications: [arc, chrome],
             microphone: mic
@@ -2640,8 +2640,8 @@ final class MeetingAutoDetectStartReliabilityTests: XCTestCase {
         XCTAssertEqual(arcConfig.mode, .onlineCall)
         XCTAssertEqual(arcConfig.application?.bundleIdentifier, "company.thebrowser.Browser")
 
-        // Chrome PWA falls back to parent Chrome browser when shim PID isn't in SCK list.
-        let pwaConfig = AppServices.resolveAutoDetectedCaptureConfiguration(
+        // Chrome PWA falls back to unambiguous parent Chrome browser when shim PID isn't in SCK list.
+        let pwaConfig = try AppServices.resolveAutoDetectedCaptureConfiguration(
             target: .init(bundleIdentifier: "com.google.Chrome.app.kjgfgldnnfoeklkmfkjfagphfepbbdan", pid: 4444, windowID: nil),
             applications: [chrome],
             microphone: mic
@@ -2649,16 +2649,28 @@ final class MeetingAutoDetectStartReliabilityTests: XCTestCase {
         XCTAssertEqual(pwaConfig.mode, .onlineCall)
         XCTAssertEqual(pwaConfig.application?.bundleIdentifier, "com.google.Chrome")
 
-        // Missing SCK app falls back to systemAudio instead of failing Record click.
-        let fallbackConfig = AppServices.resolveAutoDetectedCaptureConfiguration(
+        // Ambiguous multiple running copies of the same bundle ID must fail closed rather than guessing a PID.
+        let secondChrome = MeetingApplicationIdentity(bundleIdentifier: "com.google.Chrome", processID: 100, displayName: "Google Chrome")
+        XCTAssertThrowsError(try AppServices.resolveAutoDetectedCaptureConfiguration(
+            target: .init(bundleIdentifier: "com.google.Chrome", pid: 5555, windowID: nil),
+            applications: [chrome, secondChrome],
+            microphone: mic
+        )) { error in
+            guard case MeetingCaptureError.applicationUnavailable = error else {
+                return XCTFail("Expected applicationUnavailable for ambiguous bundle match, got \(error)")
+            }
+        }
+
+        // Missing SCK app must fail with applicationUnavailable instead of silently recording all system audio.
+        XCTAssertThrowsError(try AppServices.resolveAutoDetectedCaptureConfiguration(
             target: .init(bundleIdentifier: "us.zoom.xos", pid: 777, windowID: nil),
             applications: [chrome],
-            microphone: mic,
-            fallbackDisplayName: "Zoom"
-        )
-        XCTAssertEqual(fallbackConfig.mode, .systemAudio)
-        XCTAssertNil(fallbackConfig.application)
-        XCTAssertEqual(fallbackConfig.platform?.displayName, "Zoom")
+            microphone: mic
+        )) { error in
+            guard case MeetingCaptureError.applicationUnavailable = error else {
+                return XCTFail("Expected applicationUnavailable when target app is absent, got \(error)")
+            }
+        }
     }
 
     func testPromptPermissionErrorMapsToActionableSettingsDestination() {
