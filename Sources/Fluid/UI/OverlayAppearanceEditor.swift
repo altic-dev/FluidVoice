@@ -214,7 +214,7 @@ struct OverlayAppearanceEditor: View {
                 HStack {
                     Text(low).fluidText(.label).foregroundStyle(self.theme.look.secondaryText).frame(width: 48, alignment: .leading)
                     Slider(value: value, in: range, step: 0.05)
-                        .tint(self.theme.look.switchOn)
+                        .fluidSlider()
                         .accessibilityLabel(title)
                     Text(high).fluidText(.label).foregroundStyle(self.theme.look.secondaryText).frame(width: 48, alignment: .trailing)
                 }

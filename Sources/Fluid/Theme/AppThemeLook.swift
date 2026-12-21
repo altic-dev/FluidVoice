@@ -89,8 +89,12 @@ extension AppTheme {
         let tileGlyph: Color
         /// The selected row in a sidebar. Opaque, because the system list paints it as a solid fill.
         let selection: Color
-        /// A switch that is on.
+        /// The track of a switch that is on. Also the filled part of a slider.
         let switchOn: Color
+        /// The knob on that track. In dark mode it is dark, so "on" is the inverse of "off".
+        let switchOnKnob: Color
+        let switchOff: Color
+        let switchOffKnob: Color
         /// Words a cleanup removed and added, where History shows what changed. The one place
         /// besides the accent where color carries meaning.
         let removed: Color
@@ -124,7 +128,10 @@ extension AppTheme {
             data: Color.white.opacity(0.85),
             tileGlyph: Color.white.opacity(0.8),
             selection: Color(white: 0.2),
-            switchOn: Color(white: 0.55),
+            switchOn: Color(white: 0.92),
+            switchOnKnob: Color(white: 0.09),
+            switchOff: Color.white.opacity(0.16),
+            switchOffKnob: Color(white: 0.75),
             removed: Color.red,
             added: Color.green,
             primaryAction: Action(body: .flat(Color.white), label: Color.black),
@@ -175,6 +182,9 @@ extension AppTheme {
             tileGlyph: Color.black.opacity(0.7),
             selection: Color(rgb: 0xe1ded3),
             switchOn: Color(white: 0.2),
+            switchOnKnob: Color.white,
+            switchOff: Color.black.opacity(0.16),
+            switchOffKnob: Color.white,
             removed: Color.red,
             added: Color.green,
             primaryAction: Action(body: .flat(Color(rgb: 0x141413)), label: Color(rgb: 0xfaf9f5)),

@@ -96,6 +96,8 @@ Pages move onto the look one at a time (Models first). A page on the look uses:
   `.fluidFieldChrome(isFocused:)` for any other text field or editor: grey fill, hairline on focus.
 - `.fluidListRowFill(isSelected:)` for a list row that holds its own buttons; a row that is one
   button uses `.fluidSelectableRow(isSelected:)`.
+- `.fluidSettingsSwitch()` for a switch in a titled row, `.fluidSwitch()` for one that shows its own
+  label, and `.fluidSlider()` for sliders. Never tint a switch or slider in a screen.
 - `theme.look.data` for chart bars and lines, heatmap squares and progress fills, on a
   `quietFill` track. Lighter steps of it show less.
 - Warnings and errors use `exclamationmark.triangle` in `look.text`; the look has no red, orange

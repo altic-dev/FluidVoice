@@ -196,17 +196,6 @@ extension EnvironmentValues {
 extension View {
     /// The look's switch: small, labels hidden (the row says what it is), monochrome when on.
     func fluidSettingsSwitch() -> some View {
-        self.modifier(FluidSwitchStyle())
-    }
-}
-
-private struct FluidSwitchStyle: ViewModifier {
-    @Environment(\.theme) private var theme
-
-    func body(content: Content) -> some View {
-        content
-            .fluidSwitch()
-            .labelsHidden()
-            .tint(self.theme.look.switchOn)
+        self.fluidSwitch().labelsHidden()
     }
 }

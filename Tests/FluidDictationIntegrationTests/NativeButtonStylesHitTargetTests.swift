@@ -210,6 +210,40 @@ final class NativeButtonStylesHitTargetTests: XCTestCase {
         XCTAssertEqual(actions, 1)
     }
 
+    func testSwitchTogglesOncePerClickAcrossItsTrack() throws {
+        for scheme in [ColorScheme.dark, .light] {
+            var isOn = false
+            var writes = 0
+            let view = Toggle("Setting", isOn: Binding(get: { isOn }, set: { isOn = $0; writes += 1 }))
+                .fluidSettingsSwitch()
+                .appTheme(.adaptive(accent: .blue, colorScheme: scheme))
+            let harness = self.makeHarness(view)
+            defer { harness.tearDown() }
+            XCTAssertEqual(harness.targetSize, CGSize(width: 32, height: 18), "A hidden label must take no space")
+            try self.simulateClick(in: harness.window, at: harness.hostPoint(4, 9), in: harness.hostingView)
+            XCTAssertTrue(isOn)
+            XCTAssertEqual(writes, 1)
+        }
+    }
+
+    func testSwitchShowsItsLabelUnlessHidden() {
+        let labelled = self.makeHarness(Toggle("Label speakers", isOn: .constant(true)).fluidSwitch().appTheme(.dark))
+        defer { labelled.tearDown() }
+        XCTAssertGreaterThan(labelled.targetSize.width, 80)
+    }
+
+    func testDisabledSwitchIgnoresClicks() throws {
+        var writes = 0
+        let view = Toggle("Setting", isOn: Binding(get: { false }, set: { _ in writes += 1 }))
+            .fluidSettingsSwitch()
+            .appTheme(.dark)
+            .disabled(true)
+        let harness = self.makeHarness(view)
+        defer { harness.tearDown() }
+        try self.simulateClick(in: harness.window, at: harness.hostPoint(16, 9), in: harness.hostingView)
+        XCTAssertEqual(writes, 0)
+    }
+
     func testButtonStylesAcceptClicksAcrossTheirShape() throws {
         for style in self.styleCases {
             var clicks = 0

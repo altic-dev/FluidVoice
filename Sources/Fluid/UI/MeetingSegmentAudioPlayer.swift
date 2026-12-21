@@ -65,7 +65,7 @@ struct MeetingSegmentAudioPlayer: View {
                     }
                 }
             )
-            .tint(self.theme.look.switchOn)
+            .fluidSlider()
             .disabled(self.isLoading || self.progress.duration <= 0)
             .accessibilityLabel("Audio chunk position")
             .accessibilityValue(Self.time(self.isScrubbing ? self.scrubPosition : self.progress.elapsed))

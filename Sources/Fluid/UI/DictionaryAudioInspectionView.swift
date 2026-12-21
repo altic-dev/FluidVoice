@@ -325,6 +325,7 @@ private struct DictionaryAudioCutView: View {
         HStack(spacing: self.theme.metrics.spacing.sm) {
             Text(title).frame(width: 34, alignment: .leading)
             Slider(value: value, in: 0...max(0.08, self.audio.duration), step: 0.08)
+                .fluidSlider()
                 .accessibilityLabel("\(self.title) \(title.lowercased())")
             Text(String(format: "%.2f s", value.wrappedValue)).fluidMonospacedDigit().frame(width: 56, alignment: .trailing)
         }
