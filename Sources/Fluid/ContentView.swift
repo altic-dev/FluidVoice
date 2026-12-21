@@ -442,7 +442,7 @@ struct ContentView: View {
                     .fluidPopup(isPresented: Binding(
                         get: { self.settingsNavigation.isPresented },
                         set: { presented in if !presented, self.settingsNavigation.isPresented { self.closeSettings() } }
-                    )) {
+                    ), dismissesOnOutsideClick: self.activeShortcutRecordingTarget == nil) {
                         self.settingsPopup
                     }
                 }

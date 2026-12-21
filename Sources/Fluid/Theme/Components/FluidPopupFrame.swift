@@ -15,9 +15,69 @@ extension View {
 
     /// Shows `content` as a pop-up at the shared pop-up size (`FluidPopupLayout`). While it is
     /// open the main window keeps itself big enough for it.
-    func fluidPopup<Content: View>(isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> Content) -> some View {
+    func fluidPopup<Content: View>(
+        isPresented: Binding<Bool>,
+        dismissesOnOutsideClick: Bool = false,
+        @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
         self.modifier(FluidPopupRegistration(isOpen: isPresented.wrappedValue))
-            .sheet(isPresented: isPresented) { FluidPopupFrame(content: content) }
+            .sheet(isPresented: isPresented) {
+                FluidPopupFrame(content: content)
+                    .background {
+                        if dismissesOnOutsideClick {
+                            FluidPopupOutsideClickMonitor { isPresented.wrappedValue = false }
+                        }
+                    }
+            }
+    }
+}
+
+/// Closes a pop-up when a click lands on the window behind it, which a sheet otherwise blocks with a beep.
+private struct FluidPopupOutsideClickMonitor: NSViewRepresentable {
+    let onOutsideClick: () -> Void
+
+    func makeNSView(context _: Context) -> FluidPopupOutsideClickView {
+        FluidPopupOutsideClickView(onOutsideClick: self.onOutsideClick)
+    }
+
+    func updateNSView(_ nsView: FluidPopupOutsideClickView, context _: Context) {
+        nsView.onOutsideClick = self.onOutsideClick
+    }
+}
+
+final class FluidPopupOutsideClickView: NSView {
+    var onOutsideClick: () -> Void
+    private var monitor: Any?
+
+    init(onOutsideClick: @escaping () -> Void) {
+        self.onOutsideClick = onOutsideClick
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        nil
+    }
+
+    deinit {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+        guard self.window != nil else { return }
+        self.monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, let sheet = self.window, let parent = sheet.sheetParent, event.window === parent else { return event }
+            // Synthetic clicks can carry a point outside both windows; only a click on the parent's visible area counts.
+            let point = parent.convertPoint(toScreen: event.locationInWindow)
+            guard parent.frame.contains(point), !sheet.frame.contains(point) else { return event }
+            self.onOutsideClick()
+            return nil
+        }
     }
 }
 
