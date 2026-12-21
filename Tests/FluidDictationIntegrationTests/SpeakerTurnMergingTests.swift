@@ -3166,15 +3166,29 @@ final class MeetingCalendarConnectionTests: XCTestCase {
         XCTAssertEqual(provider.readCount, 0)
     }
 
-    func testUpcomingMeetingsFitInNarrowAndWidePanes() throws {
-        let start = Date(timeIntervalSince1970: 1_800_000_000)
-        let titles = ["Design review", "A longer meeting title that needs to wrap on a narrow screen", "Friday planning"]
-        let invites = titles.enumerated().map { index, title in
-            MeetingInviteSummary(id: String(index), title: title, start: start, end: start.addingTimeInterval(3600))
+    func testNextMeetingNamesNearbyDays() {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date(timeIntervalSince1970: 1_800_000_000))
+        let label = { (days: Int) in
+            let date = calendar.date(byAdding: DateComponents(day: days, hour: 17), to: today) ?? today
+            return MeetingNextMeetingContent.dayLabel(for: date, today: today)
         }
-        for (width, scheme) in [(CGFloat(340), ColorScheme.dark), (CGFloat(780), ColorScheme.light)] {
-            for items in [invites, []] {
-                let card = MeetingUpcomingMeetingsContent(invites: items, isLoading: false)
+        XCTAssertEqual(label(0), "Today")
+        XCTAssertEqual(label(1), "Tomorrow")
+        XCTAssertFalse(["Today", "Tomorrow"].contains(label(2)))
+    }
+
+    func testNextMeetingFitsInNarrowAndWidePanes() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let invite = MeetingInviteSummary(
+            id: "next",
+            title: "A longer meeting title that needs to wrap on a narrow screen",
+            start: start,
+            end: start.addingTimeInterval(3600)
+        )
+        for (width, scheme) in [(CGFloat(340), ColorScheme.dark), (CGFloat(780), ColorScheme.light), (CGFloat(2400), ColorScheme.dark)] {
+            for item in [invite, nil] {
+                let card = MeetingNextMeetingContent(invite: item, today: start, isLoading: false)
                     .environment(\.theme, scheme == .dark ? .dark : .light)
                     .environment(\.colorScheme, scheme)
                     .frame(width: width)
@@ -3182,9 +3196,9 @@ final class MeetingCalendarConnectionTests: XCTestCase {
                 renderer.scale = 2
                 let image = try XCTUnwrap(renderer.nsImage)
                 XCTAssertEqual(image.size.width, width)
-                XCTAssertLessThan(image.size.height, 240)
+                XCTAssertLessThan(image.size.height, 140)
                 let attachment = XCTAttachment(image: image)
-                attachment.name = "Upcoming-\(scheme)-\(items.count)"
+                attachment.name = "Next-\(Int(width))-\(item == nil ? "empty" : "meeting")"
                 attachment.lifetime = .keepAlways
                 add(attachment)
             }
