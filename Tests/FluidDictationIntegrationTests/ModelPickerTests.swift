@@ -33,8 +33,15 @@ final class ModelPickerTests: XCTestCase {
 
         let scrim = try XCTUnwrap(frameView.subviews.last)
         let click = try XCTUnwrap(NSEvent.mouseEvent(
-            with: .leftMouseDown, location: NSPoint(x: 5, y: 5), modifierFlags: [], timestamp: 0,
-            windowNumber: parent.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            with: .leftMouseDown,
+            location: NSPoint(x: 5, y: 5),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: parent.windowNumber,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 1,
+            pressure: 1
         ))
         controller.dismissesOnOutsideClick = false
         scrim.mouseDown(with: click)

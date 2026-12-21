@@ -28,15 +28,15 @@ struct OverlayPositionPicker: View {
                     size: self.settings.overlaySize,
                     appearance: self.settings.bottomOverlayAppearance
                 )
-                    .aspectRatio(16 / 10, contentMode: .fit)
-                    .clipShape(shape)
-                    .overlay(shape.strokeBorder(look.edge, lineWidth: 1))
-                    .padding(3)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .strokeBorder(self.theme.palette.accent, lineWidth: 2)
-                            .opacity(isSelected ? 1 : 0)
-                    }
+                .aspectRatio(16 / 10, contentMode: .fit)
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(look.edge, lineWidth: 1))
+                .padding(3)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(self.theme.palette.accent, lineWidth: 2)
+                        .opacity(isSelected ? 1 : 0)
+                }
                 Text(title)
                     .fluidText(.label)
                     .fontWeight(isSelected ? .semibold : .regular)
