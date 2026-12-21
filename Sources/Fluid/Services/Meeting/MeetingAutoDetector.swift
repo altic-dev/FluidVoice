@@ -383,6 +383,11 @@ final class MeetingAutoDetector {
         let frontmostPID = self.workspaceEvents.frontmostProcessID
         for pid in self.records.keys {
             guard var record = self.records[pid] else { continue }
+            // System-daemon call apps (FaceTime, Continuity Phone) require verified daemon audio
+            // so unrelated background mic opens never trigger prompts against an idle window.
+            if MeetingAppRegistry.usesSystemCallAudioDaemon(bundleIdentifier: record.bundleIdentifier) {
+                continue
+            }
             // A browser the user has been sitting in for minutes (Calendar → Meet) never re-activates;
             // being in front at the moment the mic opens is equally strong evidence because the tab
             // URL still gates confirmation. Native apps keep the activation rule: Teams and Webex

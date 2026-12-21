@@ -7,10 +7,13 @@ nonisolated enum MeetingDetectionTier: Equatable {
     case browserTier2
 }
 
-/// Static, data-driven table of the apps the auto-detector watches.
+/// Static, data-driven table of the apps the auto-detector watches. Every ambiguity resolves to
+/// "not in the registry" — desktop Slack, Discord, WhatsApp, and generic browsers-without-a-known-meeting-URL
+/// remain absent because they lack a call-only Tier 1 signal.
 nonisolated enum MeetingAppRegistry {
     /// Bundle identifiers for native meeting & call apps (Tier 1). Includes legacy Teams alongside
-    /// the current "new Teams" bundle, plus FaceTime, macOS Continuity Phone, Slack, Discord, and WhatsApp.
+    /// the current "new Teams" bundle, plus FaceTime and macOS Continuity Phone (verified via
+    /// system call audio daemons).
     static let nativeBundleIdentifiers: Set<String> = [
         "us.zoom.xos",
         "com.microsoft.teams2",
@@ -20,9 +23,6 @@ nonisolated enum MeetingAppRegistry {
         "com.apple.FaceTime",
         "com.apple.Phone",
         "com.apple.mobilephone",
-        "com.tinyspeck.slackmacgap",
-        "com.hnc.Discord",
-        "net.whatsapp.WhatsApp",
     ]
 
     /// Call apps whose real-time audio is routed through macOS system daemons (`avconferenced` /
@@ -92,6 +92,9 @@ nonisolated enum MeetingAppRegistry {
     static let otherCallAppBundleIdentifiers: [String] = [
         "com.apple.MobileSMS",
         "com.apple.iChat",
+        "com.tinyspeck.slackmacgap",
+        "com.hnc.Discord",
+        "net.whatsapp.WhatsApp",
         "ru.keepcoder.Telegram",
         "org.whispersystems.signal-desktop",
         "com.skype.skype",
@@ -106,9 +109,6 @@ nonisolated enum MeetingAppRegistry {
         "com.apple.FaceTime",
         "com.apple.Phone",
         "com.apple.mobilephone",
-        "com.tinyspeck.slackmacgap",
-        "com.hnc.Discord",
-        "net.whatsapp.WhatsApp",
     ]
 
     private static let pickerBrowserOrder: [String] = [

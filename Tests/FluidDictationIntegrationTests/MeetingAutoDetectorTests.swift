@@ -1741,7 +1741,7 @@ final class MeetingAutoDetectorTests: XCTestCase {
         XCTAssertEqual(h.withdrawals, 1, "An unreadable source cannot authorize automatic stop")
     }
 
-    func testQuittingTheBrowserStillAsks() async throws {
+    func testQuittingTheBrowserStillAsks() throws {
         let h = DetectorHarness()
         let episodeID = try XCTUnwrap(h.confirmChromeMeet())
         XCTAssertTrue(h.detector.startTapped(episodeID: episodeID))
@@ -2043,7 +2043,7 @@ final class MeetingAutoDetectorTests: XCTestCase {
         let sections = MeetingAppRegistry.pickerSections(apps, bundleIdentifier: \.bundle, name: \.name, isBackgroundItem: \.background)
         XCTAssertEqual(
             sections.usual.map(\.name),
-            ["Google Chrome", "Safari", "zoom.us", "Microsoft Teams", "FaceTime", "Slack", "Google Meet"]
+            ["Google Chrome", "Safari", "zoom.us", "Microsoft Teams", "FaceTime", "Google Meet", "Slack"]
         )
         XCTAssertEqual(sections.others.map(\.name), ["Finder", "Music", "AirPlayUIAgent", "Control Center"])
         XCTAssertEqual(sections.usual.count + sections.others.count, apps.count, "nothing is dropped from the list")
@@ -2087,9 +2087,9 @@ final class MeetingAutoDetectorTests: XCTestCase {
         XCTAssertEqual(MeetingAppRegistry.tier(forBundleIdentifier: "company.thebrowser.dia"), .browserTier2)
         XCTAssertEqual(MeetingAppRegistry.tier(forBundleIdentifier: "net.imput.helium"), .browserTier2)
         XCTAssertEqual(MeetingAppRegistry.tier(forBundleIdentifier: "com.google.Chrome.app.abcdef"), .browserTier2)
-        XCTAssertEqual(MeetingAppRegistry.tier(forBundleIdentifier: "com.tinyspeck.slackmacgap"), .nativeTier1)
-        XCTAssertEqual(MeetingAppRegistry.tier(forBundleIdentifier: "com.hnc.Discord"), .nativeTier1)
-        XCTAssertEqual(MeetingAppRegistry.tier(forBundleIdentifier: "net.whatsapp.WhatsApp"), .nativeTier1)
+        XCTAssertNil(MeetingAppRegistry.tier(forBundleIdentifier: "com.tinyspeck.slackmacgap"))
+        XCTAssertNil(MeetingAppRegistry.tier(forBundleIdentifier: "com.hnc.Discord"))
+        XCTAssertNil(MeetingAppRegistry.tier(forBundleIdentifier: "net.whatsapp.WhatsApp"))
         XCTAssertEqual(MeetingAppRegistry.tier(forBundleIdentifier: "com.apple.FaceTime"), .nativeTier1)
         XCTAssertEqual(MeetingAppRegistry.tier(forBundleIdentifier: "com.apple.Phone"), .nativeTier1)
         XCTAssertEqual(MeetingAppRegistry.tier(forBundleIdentifier: "com.apple.mobilephone"), .nativeTier1)
@@ -2684,18 +2684,18 @@ final class MeetingAutoDetectExtendedCoverageTests: XCTestCase {
         )
         XCTAssertEqual(ftOnly, [501: true])
 
-        // Both running: frontmost Phone.app wins.
-        let bothPhoneFront = MeetingAudioProcessResolver.activeOwnerInputByPID(
+        // Both FaceTime and Phone running: ownership is ambiguous and must return nil (never guess
+        // FaceTime or flip ownership across focus changes and cause a false audio release).
+        let ambiguousBoth = MeetingAudioProcessResolver.activeOwnerInputByPID(
             snapshot: AudioProcessActivitySnapshot(
                 processes: [avconferenced],
                 owners: [faceTimeOwner, phoneOwner],
-                queryState: .valid,
-                frontmostProcessID: 502
+                queryState: .valid
             )
         )
-        XCTAssertEqual(bothPhoneFront, [502: true])
+        XCTAssertNil(ambiguousBoth)
 
-        // Spoofed binary outside /usr or /System is rejected.
+        // Spoofed binary outside /usr/libexec or /System is rejected.
         let spoofed = AudioProcessDescriptor(
             processID: 100,
             bundleIdentifier: "com.apple.avconferenced",
@@ -2722,44 +2722,22 @@ final class MeetingAutoDetectExtendedCoverageTests: XCTestCase {
         XCTAssertEqual(h.prompts.first?.bundleIdentifier, "com.apple.FaceTime")
     }
 
-    func testSlackDiscordWhatsAppRequireMicInputToAvoidIdleNotificationFalsePositives() async {
-        for (bundle, appPath) in [
-            ("com.tinyspeck.slackmacgap", "/Applications/Slack.app"),
-            ("com.hnc.Discord", "/Applications/Discord.app"),
-            ("net.whatsapp.WhatsApp", "/Applications/WhatsApp.app"),
-        ] {
-            let h = DetectorHarness()
-            let pid: Int32 = 700
-            h.detector.handleWorkspaceEvent(.init(kind: .activated, bundleIdentifier: bundle, processID: pid), at: h.clock.now())
-            h.detector.handleWindowSnapshot([.init(processID: pid, windowID: 777, title: nil, layer: 0)], at: h.clock.now())
-
-            let owner = MeetingProcessOwner(processID: pid, bundleIdentifier: bundle, bundlePath: appPath)
-            let outputOnly = AudioProcessDescriptor(
-                processID: 701,
-                bundleIdentifier: bundle,
-                executablePath: "\(appPath)/Contents/MacOS/Helper",
-                isInputRunning: false,
-                isOutputRunning: true
-            )
-            h.audioProcessActivity.snapshotOverride = AudioProcessActivitySnapshot(
-                processes: [outputOnly], owners: [owner], queryState: .valid
-            )
-            await h.detector.pollAudioProcessActivity(at: h.clock.now())
-            XCTAssertTrue(h.prompts.isEmpty, "output-only notification sound for \(bundle) must not prompt")
-
-            let activeCall = AudioProcessDescriptor(
-                processID: 701,
-                bundleIdentifier: bundle,
-                executablePath: "\(appPath)/Contents/MacOS/Helper",
-                isInputRunning: true,
-                isOutputRunning: true
-            )
-            h.audioProcessActivity.snapshotOverride = AudioProcessActivitySnapshot(
-                processes: [activeCall], owners: [owner], queryState: .valid
-            )
-            await h.detector.pollAudioProcessActivity(at: h.clock.now())
-            XCTAssertEqual(h.prompts.count, 1, "active mic input for \(bundle) must prompt")
+    func testChatAppsStayOutOfTier1AndFaceTimeIgnoresUnrelatedDeviceMicEdges() {
+        for bundle in ["com.tinyspeck.slackmacgap", "com.hnc.Discord", "net.whatsapp.WhatsApp"] {
+            XCTAssertNil(MeetingAppRegistry.tier(forBundleIdentifier: bundle))
+            XCTAssertTrue(MeetingAppRegistry.otherCallAppBundleIdentifiers.contains(bundle))
         }
+
+        let h = DetectorHarness()
+        let faceTimePID: Int32 = 700
+        h.workspace.frontmostProcessID = faceTimePID
+        h.detector.handleWorkspaceEvent(
+            .init(kind: .activated, bundleIdentifier: "com.apple.FaceTime", processID: faceTimePID),
+            at: h.clock.now()
+        )
+        h.detector.handleWindowSnapshot([.init(processID: faceTimePID, windowID: 777, title: "FaceTime", layer: 0)], at: h.clock.now())
+        h.detector.handleMicEdge(.init(isActive: true), at: h.clock.now())
+        XCTAssertTrue(h.prompts.isEmpty, "FaceTime must not confirm on device-wide mic edges without verified daemon audio")
     }
 
     func testSystemCallDaemonAppsRouteCaptureToSystemAudio() {
@@ -2767,9 +2745,7 @@ final class MeetingAutoDetectExtendedCoverageTests: XCTestCase {
         XCTAssertEqual(AppServices.autoDetectedCaptureMode(forBundleIdentifier: "com.apple.Phone"), .systemAudio)
         XCTAssertEqual(AppServices.autoDetectedCaptureMode(forBundleIdentifier: "com.apple.mobilephone"), .systemAudio)
         XCTAssertEqual(AppServices.autoDetectedCaptureMode(forBundleIdentifier: "company.thebrowser.dia"), .onlineCall)
-        XCTAssertEqual(AppServices.autoDetectedCaptureMode(forBundleIdentifier: "com.tinyspeck.slackmacgap"), .onlineCall)
-        XCTAssertEqual(AppServices.autoDetectedCaptureMode(forBundleIdentifier: "com.hnc.Discord"), .onlineCall)
-        XCTAssertEqual(AppServices.autoDetectedCaptureMode(forBundleIdentifier: "net.whatsapp.WhatsApp"), .onlineCall)
+        XCTAssertEqual(AppServices.autoDetectedCaptureMode(forBundleIdentifier: "us.zoom.xos"), .onlineCall)
     }
 
     func testSpoofedDaemonUnderUsrLocalIsIgnoredForFaceTime() async {
@@ -2779,6 +2755,7 @@ final class MeetingAutoDetectExtendedCoverageTests: XCTestCase {
             .init(kind: .launched, bundleIdentifier: "com.apple.FaceTime", processID: faceTimePID),
             at: h.clock.now()
         )
+        h.detector.handleWindowSnapshot([.init(processID: faceTimePID, windowID: 812, title: "FaceTime", layer: 0)], at: h.clock.now())
         let faceTimeOwner = MeetingProcessOwner(
             processID: faceTimePID,
             bundleIdentifier: "com.apple.FaceTime",
@@ -2791,11 +2768,17 @@ final class MeetingAutoDetectExtendedCoverageTests: XCTestCase {
             isInputRunning: true,
             isOutputRunning: true
         )
-        h.audioProcessActivity.snapshotOverride = AudioProcessActivitySnapshot(
+        let snapshot = AudioProcessActivitySnapshot(
             processes: [spoofedDaemon],
             owners: [faceTimeOwner],
             queryState: .valid
         )
+        XCTAssertEqual(
+            MeetingAudioProcessResolver.activeOwnerInputByPID(snapshot: snapshot),
+            [:],
+            "user-writable /usr/local/bin/avconferenced must be rejected directly by resolver"
+        )
+        h.audioProcessActivity.snapshotOverride = snapshot
         await h.detector.pollAudioProcessActivity(at: h.clock.now())
         XCTAssertTrue(h.prompts.isEmpty, "user-writable /usr/local/bin/avconferenced must not trigger FaceTime detection")
     }

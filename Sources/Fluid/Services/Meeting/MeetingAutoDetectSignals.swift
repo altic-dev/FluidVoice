@@ -84,7 +84,6 @@ nonisolated struct AudioProcessActivitySnapshot: Equatable {
     var processes: [AudioProcessDescriptor]
     var owners: [MeetingProcessOwner]
     var queryState: QueryState
-    var frontmostProcessID: Int32? = nil
 }
 
 /// Maps HAL process objects to the registered application that owns them. Native meeting apps by
@@ -119,9 +118,8 @@ nonisolated enum MeetingAudioProcessResolver {
             guard let path = canonicalPath(process.executablePath), process.processID > 0 else { return nil }
             let candidates = snapshot.owners.filter { owner in
                 guard isOwner(owner.bundleIdentifier),
-                      let ownerPath = canonicalPath(owner.bundlePath), ownerPath.hasSuffix(".app")
-                else { return false }
-                guard path.hasPrefix(ownerPath + "/Contents/") else { return false }
+                      let ownerPath = canonicalPath(owner.bundlePath), ownerPath.hasSuffix(".app"),
+                      path.hasPrefix(ownerPath + "/Contents/") else { return false }
                 // The owner list is built from live NSRunningApplication instances; requiring a
                 // positive PID prevents stale/placeholder identities from matching.
                 return owner.processID > 0
@@ -131,14 +129,16 @@ nonisolated enum MeetingAudioProcessResolver {
                 matches[owner.processID] = (matches[owner.processID] ?? false) || process.isInputRunning
                 continue
             }
-            if Self.isTrustedSystemCallAudioDaemon(process, canonicalPath: path),
-               let daemonOwner = Self.resolveSystemCallDaemonOwner(
-                   owners: snapshot.owners,
-                   frontmostProcessID: snapshot.frontmostProcessID,
-                   owning: isOwner
-               )
-            {
-                matches[daemonOwner.processID] = (matches[daemonOwner.processID] ?? false) || process.isInputRunning
+            if Self.isTrustedSystemCallAudioDaemon(process, canonicalPath: path) {
+                let daemonOwners = snapshot.owners.filter { owner in
+                    owner.processID > 0
+                        && isOwner(owner.bundleIdentifier)
+                        && MeetingAppRegistry.usesSystemCallAudioDaemon(bundleIdentifier: owner.bundleIdentifier)
+                }
+                guard daemonOwners.count <= 1 else { return nil }
+                if let daemonOwner = daemonOwners.first {
+                    matches[daemonOwner.processID] = (matches[daemonOwner.processID] ?? false) || process.isInputRunning
+                }
             }
         }
         return matches
@@ -156,31 +156,8 @@ nonisolated enum MeetingAudioProcessResolver {
         return Self.systemCallDaemonExecutables.contains(executableName)
     }
 
-    private static func resolveSystemCallDaemonOwner(
-        owners: [MeetingProcessOwner],
-        frontmostProcessID: Int32?,
-        owning isOwner: (String) -> Bool
-    ) -> MeetingProcessOwner? {
-        let daemonOwners = owners.filter { owner in
-            owner.processID > 0
-                && isOwner(owner.bundleIdentifier)
-                && MeetingAppRegistry.usesSystemCallAudioDaemon(bundleIdentifier: owner.bundleIdentifier)
-        }
-        guard !daemonOwners.isEmpty else { return nil }
-        if daemonOwners.count == 1 { return daemonOwners[0] }
-        if let frontmostProcessID,
-           let front = daemonOwners.first(where: { $0.processID == frontmostProcessID })
-        {
-            return front
-        }
-        // When both FaceTime and Phone.app are running simultaneously and neither is frontmost,
-        // prefer FaceTime as the deterministic tie-break for avconferenced.
-        return daemonOwners.first(where: { $0.bundleIdentifier == "com.apple.FaceTime" }) ?? daemonOwners.first
-    }
-
     private static func canonicalPath(_ path: String?) -> String? {
-        guard let path, !path.isEmpty else { return nil }
-        guard path.hasPrefix("/") else { return nil }
+        guard let path, !path.isEmpty, path.hasPrefix("/") else { return nil }
         let url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
         return url.path.hasPrefix("/") ? url.path : nil
     }
@@ -733,7 +710,6 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
     }
 
     func snapshot() async -> AudioProcessActivitySnapshot {
-        let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let readOwners = self.readOwners
         let owners = await withCheckedContinuation { continuation in
             Self.ownerQueue.async { continuation.resume(returning: readOwners()) }
@@ -742,9 +718,7 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
             return AudioProcessActivitySnapshot(processes: [], owners: [], queryState: .unknown)
         }
         let readActivity = self.readActivity
-        var result = await AudioTopologyListenerExecution.perform { readActivity(owners) }
-        result.frontmostProcessID = frontmostPID
-        return result
+        return await AudioTopologyListenerExecution.perform { readActivity(owners) }
     }
 
     private nonisolated static func runningOwners() -> [MeetingProcessOwner] {
@@ -1163,7 +1137,7 @@ nonisolated enum MeetingStorageReadiness {
     static func hasSufficientFreeSpace() -> Bool {
         guard let applicationSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
               let capacity = try? applicationSupport.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-              .volumeAvailableCapacityForImportantUsage
+                  .volumeAvailableCapacityForImportantUsage
         else { return false }
         // Auto-detection can arm an online-call capture, so budget for the largest supported
         // topology until the user chooses an explicit in-room mode.
