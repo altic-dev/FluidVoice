@@ -1,8 +1,11 @@
 import SwiftUI
 
-/// The model pop-ups fill the shared pop-up size (`FluidPopupLayout`); only the list column is theirs.
 enum ModelPickerLayout {
     static let listWidth: CGFloat = 360
+    /// Below this the details go under the list instead of beside it.
+    static let sideBySideMinWidth: CGFloat = 720
+    /// Keeps labels near their values in a very wide window.
+    static let detailMaxWidth: CGFloat = 880
     static let rowLogoSize: CGFloat = 28
     static let detailLogoSize: CGFloat = 36
 }
@@ -42,7 +45,7 @@ struct ModelPickerRow: Identifiable, Equatable {
     let tag: ModelPickerTag?
 }
 
-/// How the list is ordered, chosen from the "Sort by" menu. `suggested` is the order the pop-up
+/// How the list is ordered, chosen from the "Sort by" menu. `suggested` is the order the page
 /// builds, recommended first.
 enum ModelPickerSort: Hashable {
     case suggested
@@ -109,11 +112,11 @@ struct ModelPickerColumns: Equatable {
 
 // MARK: - Frame
 
-struct ModelPickerSheet<Header: View, Notice: View, List: View, Detail: View, Footer: View>: View {
+/// A page with the models in a list and the selected one's details next to it.
+struct ModelPickerPage<Back: View, Header: View, Notice: View, List: View, Detail: View, Footer: View>: View {
     @Environment(\.theme) private var theme
     let title: String
-    /// Escape closes the pop-up whichever control has keyboard focus.
-    let close: () -> Void
+    @ViewBuilder let back: () -> Back
     @ViewBuilder let header: () -> Header
     @ViewBuilder let notice: () -> Notice
     @ViewBuilder let list: () -> List
@@ -122,48 +125,76 @@ struct ModelPickerSheet<Header: View, Notice: View, List: View, Detail: View, Fo
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .center) {
-                Text(self.title).fluidText(.sheetTitle).foregroundStyle(self.theme.look.text)
-                Spacer(minLength: self.theme.metrics.spacing.md)
-                // Room for the focus ring around a selector in this line.
-                HStack(spacing: self.theme.metrics.spacing.xs, content: self.header)
-                    .fluidText(.label)
-                    .foregroundStyle(self.theme.look.tertiaryText)
-                    .lineLimit(1)
+            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+                self.back()
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: self.theme.metrics.spacing.md) {
+                        self.heading
+                        Spacer(minLength: self.theme.metrics.spacing.md)
+                        self.controls
+                    }
+                    VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                        self.heading
+                        self.controls
+                    }
+                }
             }
-            .padding(.horizontal, self.theme.metrics.spacing.xl)
-            .padding(.vertical, self.theme.metrics.spacing.md)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, FluidPageLayout.inset)
+            .padding(.top, FluidPageLayout.inset)
+            .padding(.bottom, self.theme.metrics.spacing.md)
             FluidHairline()
             self.notice()
-            HStack(spacing: 0) {
-                ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 0, content: self.list)
-                }
-                .frame(width: ModelPickerLayout.listWidth)
-                FluidHairline(axis: .vertical)
-                VStack(spacing: 0) {
-                    ScrollView(.vertical) {
-                        VStack(alignment: .leading, spacing: 0, content: self.detail)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, self.theme.metrics.spacing.xl)
-                            .padding(.top, self.theme.metrics.spacing.lg)
-                            .padding(.bottom, self.theme.metrics.spacing.xxl)
+            GeometryReader { proxy in
+                let isStacked = proxy.size.width < ModelPickerLayout.sideBySideMinWidth
+                let layout = isStacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+                layout {
+                    FluidScrollView {
+                        VStack(alignment: .leading, spacing: 0, content: self.list)
                     }
-                    .mask(ModelPickerBottomFade())
-                    FluidHairline()
-                    HStack(spacing: self.theme.metrics.spacing.sm, content: self.footer)
-                        .padding(.horizontal, self.theme.metrics.spacing.xl)
-                        .padding(.top, self.theme.metrics.spacing.md)
-                        .padding(.bottom, self.theme.metrics.spacing.lg)
+                    .frame(width: isStacked ? nil : ModelPickerLayout.listWidth, height: isStacked ? proxy.size.height * 0.45 : nil)
+                    FluidHairline(axis: isStacked ? .horizontal : .vertical)
+                    self.detailColumn
                 }
             }
-            .frame(maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(self.theme.look.sheet)
-        .onExitCommand(perform: self.close)
         .tint(self.theme.look.text)
-        .appTheme(self.theme)
+    }
+
+    private var heading: some View {
+        Text(self.title)
+            .fluidText(.detailTitle)
+            .foregroundStyle(self.theme.look.text)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var controls: some View {
+        HStack(spacing: self.theme.metrics.spacing.xs, content: self.header)
+            .fluidText(.label)
+            .foregroundStyle(self.theme.look.tertiaryText)
+            .lineLimit(1)
+    }
+
+    private var detailColumn: some View {
+        VStack(spacing: 0) {
+            FluidScrollView {
+                VStack(alignment: .leading, spacing: 0, content: self.detail)
+                    .frame(maxWidth: ModelPickerLayout.detailMaxWidth, alignment: .leading)
+                    .padding(.horizontal, self.theme.metrics.spacing.xl)
+                    .padding(.top, self.theme.metrics.spacing.lg)
+                    .padding(.bottom, self.theme.metrics.spacing.xxl)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .mask(ModelPickerBottomFade())
+            FluidHairline()
+            // One height for every state, so the bar doesn't jump between models.
+            HStack(spacing: self.theme.metrics.spacing.sm, content: self.footer)
+                .frame(maxWidth: ModelPickerLayout.detailMaxWidth, minHeight: FluidButtonSize.large.controlHeight, alignment: .leading)
+                .padding(.horizontal, self.theme.metrics.spacing.xl)
+                .padding(.vertical, self.theme.metrics.spacing.md)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 
@@ -179,7 +210,7 @@ private struct ModelPickerBottomFade: View {
 
 // MARK: - List
 
-/// The "Sort by" menu for the pop-up header, in the same in-text style as the language menu.
+/// The "Sort by" menu for the page header, in the same in-text style as the language menu.
 struct ModelPickerSortMenu: View {
     @Environment(\.theme) private var theme
     let columns: ModelPickerColumns

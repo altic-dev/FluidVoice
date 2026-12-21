@@ -2,19 +2,6 @@ import SwiftUI
 
 /// One page for model selection, provider setup and modes.
 struct ModelsScreen: View {
-    /// The open pop-up carries its own data, so a sheet can never open before its content exists.
-    private enum Picker: Identifiable {
-        case speech
-        case cleanup(CleanupModelPickerContent, managing: Bool)
-
-        var id: String {
-            switch self {
-            case .speech: "speech"
-            case .cleanup: "cleanup"
-            }
-        }
-    }
-
     @Environment(\.theme) private var theme
     @Binding var section: ModelsSection
     @Binding var cleanupStyleToReveal: String?
@@ -27,9 +14,10 @@ struct ModelsScreen: View {
     @StateObject private var cleanup: PrivateAISettingsController
     @ObservedObject private var settings = SettingsStore.shared
 
-    @State private var openPicker: Picker?
     @State private var memoryBytes: UInt64?
     @State private var recommendedCleanupModelID: String?
+    /// Kept here so the highlighted model survives a visit to Manage.
+    @State private var highlightedCleanupModelID: String?
     @State private var selectedCleanupFiles: PrivateAIModelFiles?
 
     init(
@@ -63,7 +51,29 @@ struct ModelsScreen: View {
     var body: some View {
         Group {
             switch self.section {
-            case .overview, .speechPicker, .cleanupPicker:
+            case .speechPicker:
+                SpeechModelPicker(viewModel: self.speech, settings: self.settings, memoryBytes: self.memoryBytes) {
+                    self.backButton()
+                }
+            case .cleanupPicker where self.isCleanupAvailable:
+                CleanupModelPicker(
+                    controller: self.cleanup,
+                    content: self.cleanupPickerContent,
+                    memoryBytes: self.memoryBytes,
+                    selectedModelID: self.$highlightedCleanupModelID,
+                    sendFeedback: self.sendCleanupFeedback
+                ) {
+                    self.backButton()
+                }
+            case .cleanupManagement where self.isCleanupAvailable:
+                self.modelsDetail(backTo: .cleanupPicker, title: "cleanup models") {
+                    Text("Manage cleanup models")
+                        .fluidText(.detailTitle)
+                        .foregroundStyle(self.theme.look.text)
+                        .accessibilityAddTraits(.isHeader)
+                    self.enhancementContent(.cleanupManagement)
+                }
+            case .overview, .cleanupPicker, .cleanupManagement:
                 self.cardsPage
             case .cloudProviders:
                 self.modelsDetail {
@@ -77,26 +87,14 @@ struct ModelsScreen: View {
                 }
             }
         }
-        .onChange(of: self.section, initial: true) { _, section in
-            switch section {
-            case .speechPicker:
-                self.section = .overview
-                self.openPicker = .speech
-            case .cleanupPicker:
-                self.section = .overview
-                self.openCleanupPicker()
-            default:
-                break
-            }
+        .onChange(of: self.section) { _, section in
+            if section == .overview { self.highlightedCleanupModelID = nil }
         }
         .fluidCanvas()
-        .fluidPageActions(enabled: self.section == .overview && self.isCleanupAvailable) {
-            Button("Manage") { self.openCleanupPicker(managing: true) }
+        .fluidPageActions(enabled: (self.section == .overview || self.section == .cleanupPicker) && self.isCleanupAvailable) {
+            Button("Manage") { self.section = .cleanupManagement }
                 .help("Manage cleanup models")
                 .accessibilityLabel("Manage cleanup models")
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .openScreenContextSettings)) { _ in
-            self.openPicker = nil
         }
         .onAppear {
             self.speech.onAppear()
@@ -117,25 +115,6 @@ struct ModelsScreen: View {
             let files = await PrivateAISettingsController.readModelFiles([selected])
             guard !Task.isCancelled else { return }
             self.selectedCleanupFiles = files[selected.id]
-        }
-        .fluidPopup(item: self.$openPicker) { picker in
-            switch picker {
-            case .speech:
-                SpeechModelPicker(viewModel: self.speech, settings: self.settings, memoryBytes: self.memoryBytes) {
-                    self.openPicker = nil
-                }
-            case let .cleanup(content, managing):
-                CleanupModelPicker(
-                    controller: self.cleanup,
-                    content: content,
-                    memoryBytes: self.memoryBytes,
-                    showsManagement: managing,
-                    close: { self.openPicker = nil },
-                    sendFeedback: { model in self.sendCleanupFeedback(model, content: content) }
-                ) {
-                    self.enhancementContent(.cleanupManagement)
-                }
-            }
         }
     }
 
@@ -185,15 +164,20 @@ struct ModelsScreen: View {
         )
     }
 
-    private func modelsDetail<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+    private func backButton(to section: ModelsSection = .overview, title: String = SidebarItem.models.title) -> some View {
+        Button("Back to \(title)", systemImage: "chevron.left") { self.section = section }
+            .fluidAction()
+    }
+
+    private func modelsDetail<Content: View>(
+        backTo section: ModelsSection = .overview,
+        title: String = SidebarItem.models.title,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
         let page = content()
         return FluidScrollView {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-                Button("Back to \(SidebarItem.models.title)", systemImage: "chevron.left") {
-                    self.section = .overview
-                }
-                .fluidAction()
-
+                self.backButton(to: section, title: title)
                 page
             }
             .fluidPageContent()
@@ -211,7 +195,7 @@ struct ModelsScreen: View {
             actionTitle: "Change",
             info: self.speechInfo
         ) {
-            self.openPicker = .speech
+            self.section = .speechPicker
         }
         if self.isCleanupAvailable {
             ModelsCard(
@@ -223,7 +207,7 @@ struct ModelsScreen: View {
                 status: self.cleanupStatus,
                 actionTitle: "Change",
                 info: Self.cleanupInfo,
-                onActivate: { self.openCleanupPicker() }
+                onActivate: { self.section = .cleanupPicker }
             )
         } else {
             ModelsCard(
@@ -353,28 +337,26 @@ struct ModelsScreen: View {
         return self.cleanup.routesDictationThroughPrivateAI ? "Not set up yet" : "Off for dictation"
     }
 
-    private func openCleanupPicker(managing: Bool = false) {
+    private var cleanupPickerContent: CleanupModelPickerContent {
         let languageID = VoiceEngineLanguageCatalog.preferredLanguageID(settings: self.settings)
-        let content = CleanupModelPickerContent(
+        return CleanupModelPickerContent(
             languageID: languageID,
             languageName: VoiceEngineLanguageCatalog.displayName(forLanguageID: languageID),
             models: PrivateAIModelRegistry.modelIDs().compactMap { PrivateAIModelRegistry.model(id: $0) },
             recommendedModelID: self.recommendedCleanupModelID
         )
-        self.openPicker = .cleanup(content, managing: managing)
     }
 
-    private func sendCleanupFeedback(_ model: PrivateAIRegisteredModel, content: CleanupModelPickerContent) {
+    private func sendCleanupFeedback(_ model: PrivateAIRegisteredModel) {
         let draft = FeedbackDraft(
             category: .issue,
             message: """
-            I’d like better cleanup for \(content.languageName).
+            I’d like better cleanup for \(self.cleanupPickerContent.languageName).
             Cleanup model: \(model.displayName)
             Speech model: \(self.settings.selectedSpeechModel.humanReadableName)
             """,
             includeDetails: true
         )
-        self.openPicker = nil
         self.openFeedback(draft)
     }
 }

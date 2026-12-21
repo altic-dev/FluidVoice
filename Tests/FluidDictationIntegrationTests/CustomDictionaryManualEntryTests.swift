@@ -125,7 +125,7 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
         XCTAssertTrue(invalid.accepted.isEmpty)
     }
 
-    func testDictionaryColumnStaysCenteredWhenResizing() throws {
+    func testDictionaryListFillsThePageWhenResizing() throws {
         let unexpected = { XCTFail("Resizing the dictionary triggered an action") }
         let page = DictionaryHomeList(
             entries: [.init(triggers: ["long alternative spelling", "another alternate spelling", "alternative"], replacement: "Example correction", caseSensitive: true)],
@@ -158,9 +158,7 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
             host.layoutSubtreeIfNeeded()
             let list = try XCTUnwrap(scrollView(in: host))
             let bounds = list.convert(list.bounds, to: host)
-            // The list sits on a card with the page margin around it, capped at the reading width.
-            let expected = min(width - 2 * FluidPageLayout.inset, FluidPageLayout.Width.reading.maximum)
-            XCTAssertEqual(bounds.width, expected, accuracy: 1)
+            XCTAssertEqual(bounds.width, width, accuracy: 1)
             XCTAssertEqual(bounds.midX, width / 2, accuracy: 1)
         }
     }

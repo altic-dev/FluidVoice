@@ -61,7 +61,7 @@ struct DictionaryHomeList<CustomWords: View>: View {
             self.header
             self.content
         }
-        .fluidPageColumn(.reading)
+        .fluidPageColumn()
         .fluidCanvas()
         .alert("Remove word?", isPresented: Binding(
             get: { self.pendingDeletion != nil },

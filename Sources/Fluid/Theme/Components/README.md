@@ -107,9 +107,10 @@ older palette roles are removed.
 ## Pop-ups
 
 Every pop-up has one size: `FluidPopupLayout` (smallest 880 x 540, grows with the window up
-to 960 x 820). Present a pop-up with `.fluidPopup(item:)` or `.fluidPopup(isPresented:)`,
-never a bare `.sheet`. That sizes it with `FluidPopupFrame` and reports it to
-`FluidPopupPresence`, so the main window grows and stays big enough while it is open.
+to 960 x 820). Present a pop-up with `.fluidPopup(isPresented:)`,
+never a bare `.sheet`. It opens its own window at once (`FluidPopupPresenter`), so pass its
+theme and objects in, and reports to `FluidPopupPresence`, so the main window grows and stays big
+enough while it is open. A click outside closes it.
 Inside, fill the frame (`.frame(maxWidth: .infinity, maxHeight: .infinity)`); never set
 a fixed pop-up size in a screen.
 

@@ -182,12 +182,9 @@ nonisolated struct MeetingInviteSummary: Equatable, Identifiable {
         self.end = end
     }
 
-    static func upcoming(_ invites: [Self], at now: Date) -> [Self] {
-        var seen = Set<String>()
-        return Array(
-            invites.filter { $0.end > now && $0.end > $0.start }
-                .sorted { ($0.start, $0.title, $0.id) < ($1.start, $1.title, $1.id) }
-                .filter { seen.insert($0.id).inserted }.prefix(3)
-        )
+    /// The soonest meeting that hasn't started, so a long one in progress never hides it.
+    static func next(in invites: [Self], after now: Date) -> Self? {
+        invites.filter { $0.start > now && $0.end > $0.start }
+            .min { ($0.start, $0.title, $0.id) < ($1.start, $1.title, $1.id) }
     }
 }

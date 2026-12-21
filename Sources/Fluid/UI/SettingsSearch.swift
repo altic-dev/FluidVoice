@@ -405,7 +405,7 @@ enum SettingsSearchIndex {
         .init(
             target: .overlayPosition,
             title: "Overlay Position",
-            terms: ["recording indicator screen notch pill bottom location"]
+            terms: ["recording indicator screen notch panel pill top bottom location"]
         ),
         .init(
             target: .transcriptionPreviewLength,
