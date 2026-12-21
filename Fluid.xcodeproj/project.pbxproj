@@ -35,6 +35,8 @@
 		B1016A0000000000000000A2 /* LLMClientIdleConnectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1016A0000000000000000A1 /* LLMClientIdleConnectionTests.swift */; };
 		AEC300000000000000000003 /* FluidAEC3Bridge in Frameworks */ = {isa = PBXBuildFile; productRef = AEC300000000000000000002 /* FluidAEC3Bridge */; };
 		AEC300000000000000000004 /* FluidAEC3Bridge in Frameworks */ = {isa = PBXBuildFile; productRef = AEC300000000000000000002 /* FluidAEC3Bridge */; };
+		71A5C0000000000000000003 /* TinyASRBridge in Frameworks */ = {isa = PBXBuildFile; productRef = 71A5C0000000000000000002 /* TinyASRBridge */; };
+		71A5C0000000000000000004 /* TinyASRBridge in Frameworks */ = {isa = PBXBuildFile; productRef = 71A5C0000000000000000002 /* TinyASRBridge */; };
 		AEC3B0000000000000000002 /* MeetingAEC3Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEC3B0000000000000000001 /* MeetingAEC3Tests.swift */; };
 		AEC3C0000000000000000002 /* WebRTCAEC3Notices in Resources */ = {isa = PBXBuildFile; fileRef = AEC3C0000000000000000001 /* WebRTCAEC3Notices */; };
 		7C078DA52E3B386A00FB7CAC /* FluidAudio in Frameworks */ = {isa = PBXBuildFile; productRef = 7C078DA42E3B386A00FB7CAC /* FluidAudio */; };
@@ -45,6 +47,7 @@
 		7C91B0012F42AA0100C0DEF0 /* HotkeyShortcutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C91B0022F42AA0100C0DEF0 /* HotkeyShortcutTests.swift */; };
 		DAB600000000000000000001 /* DashboardLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAB600000000000000000002 /* DashboardLayoutTests.swift */; };
 		B0DE1E00000000000000A001 /* ModelPickerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0DE1E00000000000000A002 /* ModelPickerTests.swift */; };
+		71A5C1000000000000000001 /* TinyASRTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71A5C1000000000000000002 /* TinyASRTests.swift */; };
 		C02E2E00000000000000A001 /* CohereV2SpeechModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02E2E00000000000000A002 /* CohereV2SpeechModelTests.swift */; };
 		FEB700000000000000000001 /* FeedbackClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEB700000000000000000002 /* FeedbackClientTests.swift */; };
 		7C91B0A12F42AA0100C0DEF0 /* DeliveryTargetAssessmentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C91B0A22F42AA0100C0DEF0 /* DeliveryTargetAssessmentTests.swift */; };
@@ -313,6 +316,7 @@
 		7C91B0022F42AA0100C0DEF0 /* HotkeyShortcutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotkeyShortcutTests.swift; sourceTree = "<group>"; };
 		DAB600000000000000000002 /* DashboardLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardLayoutTests.swift; sourceTree = "<group>"; };
 		B0DE1E00000000000000A002 /* ModelPickerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelPickerTests.swift; sourceTree = "<group>"; };
+		71A5C1000000000000000002 /* TinyASRTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TinyASRTests.swift; sourceTree = "<group>"; };
 		C02E2E00000000000000A002 /* CohereV2SpeechModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CohereV2SpeechModelTests.swift; sourceTree = "<group>"; };
 		FEB700000000000000000002 /* FeedbackClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedbackClientTests.swift; sourceTree = "<group>"; };
 		7C91B0A22F42AA0100C0DEF0 /* DeliveryTargetAssessmentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeliveryTargetAssessmentTests.swift; sourceTree = "<group>"; };
@@ -408,6 +412,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AEC300000000000000000003 /* FluidAEC3Bridge in Frameworks */,
+				71A5C0000000000000000003 /* TinyASRBridge in Frameworks */,
 				7C3697892ED70F9C005874CE /* DynamicNotchKit in Frameworks */,
 				7C5AF14B2F15041600DE21B0 /* MediaRemoteAdapter in Frameworks */,
 				7C9A71022F58B00000FB7CAF /* TranscribeCpp in Frameworks */,
@@ -431,6 +436,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AEC300000000000000000004 /* FluidAEC3Bridge in Frameworks */,
+				71A5C0000000000000000004 /* TinyASRBridge in Frameworks */,
 				A5B000000000000000000014 /* DynamicNotchKit in Frameworks */,
 				A5B000000000000000000015 /* MediaRemoteAdapter in Frameworks */,
 				A5B000000000000000000016 /* TranscribeCpp in Frameworks */,
@@ -521,6 +527,7 @@
 				7E5C000000000000000000B1 /* LLMClientStreamingToolCallTests.swift */,
 				DAB600000000000000000002 /* DashboardLayoutTests.swift */,
 				B0DE1E00000000000000A002 /* ModelPickerTests.swift */,
+				71A5C1000000000000000002 /* TinyASRTests.swift */,
 				C02E2E00000000000000A002 /* CohereV2SpeechModelTests.swift */,
 				FEB700000000000000000002 /* FeedbackClientTests.swift */,
 				7C91B0A22F42AA0100C0DEF0 /* DeliveryTargetAssessmentTests.swift */,
@@ -693,6 +700,7 @@
 			name = fluid;
 			packageProductDependencies = (
 				AEC300000000000000000002 /* FluidAEC3Bridge */,
+				71A5C0000000000000000002 /* TinyASRBridge */,
 				7C078DA42E3B386A00FB7CAC /* FluidAudio */,
 				7C3697882ED70F9C005874CE /* DynamicNotchKit */,
 				7CE006BC2E80EBE600DDCCD6 /* AppUpdater */,
@@ -747,6 +755,7 @@
 			name = FluidASRBaselineHost;
 			packageProductDependencies = (
 				AEC300000000000000000002 /* FluidAEC3Bridge */,
+				71A5C0000000000000000002 /* TinyASRBridge */,
 				7C078DA42E3B386A00FB7CAC /* FluidAudio */,
 				7C3697882ED70F9C005874CE /* DynamicNotchKit */,
 				7CE006BC2E80EBE600DDCCD6 /* AppUpdater */,
@@ -837,6 +846,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				AEC300000000000000000001 /* XCLocalSwiftPackageReference "WebRTCAudioProcessing" */,
+				71A5C0000000000000000001 /* XCLocalSwiftPackageReference "TinyASR" */,
 				7C078DA32E3B386A00FB7CAC /* XCRemoteSwiftPackageReference "FluidAudio" */,
 				7CE006BB2E80EBE600DDCCD6 /* XCRemoteSwiftPackageReference "AppUpdater" */,
 				4F1300000000000000000003 /* XCRemoteSwiftPackageReference "hummingbird" */,
@@ -968,6 +978,7 @@
 				7E5C000000000000000000B2 /* LLMClientStreamingToolCallTests.swift in Sources */,
 				DAB600000000000000000001 /* DashboardLayoutTests.swift in Sources */,
 				B0DE1E00000000000000A001 /* ModelPickerTests.swift in Sources */,
+				71A5C1000000000000000001 /* TinyASRTests.swift in Sources */,
 				C02E2E00000000000000A001 /* CohereV2SpeechModelTests.swift in Sources */,
 				FEB700000000000000000001 /* FeedbackClientTests.swift in Sources */,
 				7C91B0A12F42AA0100C0DEF0 /* DeliveryTargetAssessmentTests.swift in Sources */,
@@ -1630,6 +1641,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Vendor/WebRTCAudioProcessing;
 		};
+		71A5C0000000000000000001 /* XCLocalSwiftPackageReference "TinyASR" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Vendor/TinyASR;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
@@ -1696,6 +1711,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = AEC300000000000000000001 /* XCLocalSwiftPackageReference "WebRTCAudioProcessing" */;
 			productName = FluidAEC3Bridge;
+		};
+		71A5C0000000000000000002 /* TinyASRBridge */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 71A5C0000000000000000001 /* XCLocalSwiftPackageReference "TinyASR" */;
+			productName = TinyASRBridge;
 		};
 		7C078DA42E3B386A00FB7CAC /* FluidAudio */ = {
 			isa = XCSwiftPackageProductDependency;

@@ -578,6 +578,7 @@ private final class MeetingProviderLanguagePin {
         case cohere(SettingsStore.CohereLanguage)
         case cohereV2(SettingsStore.CohereV2Language)
         case nemotron(SettingsStore.NemotronLanguage)
+        case tinyASR(String?)
     }
 
     private enum Restoration {
@@ -586,6 +587,7 @@ private final class MeetingProviderLanguagePin {
         case cohere(SettingsStore.CohereLanguage)
         case cohereV2(SettingsStore.CohereV2Language)
         case nemotron(SettingsStore.NemotronLanguage)
+        case tinyASR(String?)
     }
 
     let languageCode: String
@@ -616,6 +618,9 @@ private final class MeetingProviderLanguagePin {
         case let .nemotron(language):
             self.desired = .nemotron(language)
             self.restoration = .nemotron(settings.selectedNemotronLanguage)
+        case let .tinyASR(languageCode):
+            self.desired = .tinyASR(languageCode)
+            self.restoration = .tinyASR(settings.selectedTinyASRLanguageCode)
         }
         self.apply()
     }
@@ -627,6 +632,7 @@ private final class MeetingProviderLanguagePin {
         case let .cohere(language): self.settings.selectedCohereLanguage = language
         case let .cohereV2(language): self.settings.selectedCohereV2Language = language
         case let .nemotron(language): self.settings.selectedNemotronLanguage = language
+        case let .tinyASR(languageCode): self.settings.selectedTinyASRLanguageCode = languageCode
         }
     }
 
@@ -642,6 +648,8 @@ private final class MeetingProviderLanguagePin {
             self.settings.selectedCohereV2Language = language
         case let .nemotron(language):
             self.settings.selectedNemotronLanguage = language
+        case let .tinyASR(languageCode):
+            self.settings.selectedTinyASRLanguageCode = languageCode
         }
     }
 }

@@ -340,6 +340,30 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
         }
     }
 
+    /// A pack switch changes the downloaded model files, so an active TinyASR
+    /// provider reloads (downloading the new pack when needed), like a locale change.
+    func selectTinyASRPack(_ packID: String) {
+        guard !self.areSpeechModelActionsBlocked,
+              packID != self.settings.selectedTinyASRPackID
+        else { return }
+        self.settings.selectTinyASRPack(id: packID)
+        self.installations.refresh()
+        guard self.settings.selectedSpeechModel == .tinyASR else { return }
+        self.asr.resetTranscriptionProvider()
+        Task {
+            do {
+                try await self.asr.ensureAsrReady(source: .settings)
+            } catch is CancellationError {
+                DebugLogger.shared.info("TinyASR pack change cancelled: \(packID)", source: "AISettingsView")
+            } catch {
+                DebugLogger.shared.error("Failed to prepare TinyASR pack after change: \(error)", source: "AISettingsView")
+                self.asr.errorTitle = "Language Pack Change Failed"
+                self.asr.errorMessage = error.localizedDescription
+                self.asr.showError = true
+            }
+        }
+    }
+
     func downloadSpeechModel(_ model: SettingsStore.SpeechModel, updateWeights: Bool = false) {
         guard !self.areSpeechModelActionsBlocked else { return }
         Task { [weak self] in
@@ -421,6 +445,8 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
             return "Nemotron 3.5 Multilingual is slower but more accurate. Supports around 40 languages with auto or manual language selection. Best on Apple Silicon with 8GB+ RAM."
         case .nemotronStreaming, .nemotronStreaming320:
             return "Nemotron Speech 3.5 Streaming Capable uses NVIDIA's streaming CoreML pipeline. Supports around 40 languages with auto or manual language selection."
+        case .tinyASR:
+            return "TinyASR by Telegram is a lightweight INT4 model downloaded as a language pack (a ~35 MB bundle of your languages). It switches languages automatically, adds punctuation and capitalization, and runs on any Mac."
         default:
             return "Whisper models support 99 languages and work on any Mac."
         }

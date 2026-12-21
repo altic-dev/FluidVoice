@@ -489,18 +489,24 @@ extension VoiceEngineSettingsView {
                             .foregroundStyle(self.voiceEngineTertiaryText)
                             .opacity(isSelected ? 0 : 1)
 
-                        Button("Download") {
-                            self.viewModel.previewSpeechModel = model
-                            self.viewModel.downloadSpeechModel(model)
+                        HStack(spacing: 8) {
+                            if model == .tinyASR {
+                                self.tinyASRLanguagePackPicker
+                                    .disabled(self.viewModel.areSpeechModelActionsBlocked)
+                            }
+                            Button("Download") {
+                                self.viewModel.previewSpeechModel = model
+                                self.viewModel.downloadSpeechModel(model)
+                            }
+                            .fluidGlassAction(prominent: true)
+                            .disabled(self.viewModel.areSpeechModelActionsBlocked)
                         }
-                        .fluidGlassAction(prominent: true)
-                        .disabled(self.viewModel.areSpeechModelActionsBlocked)
                         .opacity(isSelected ? 1 : 0)
                         .allowsHitTesting(isSelected)
                         .accessibilityHidden(!isSelected)
                     }
                 }
-                .frame(width: model.requiresExternalArtifacts ? 150 : 120, alignment: .trailing)
+                .frame(width: model == .tinyASR && isSelected ? 280 : (model.requiresExternalArtifacts ? 150 : 120), alignment: .trailing)
             }
         }
         .padding(.horizontal, 12)
@@ -566,9 +572,63 @@ extension VoiceEngineSettingsView {
                 .fluidDropdownStyle()
         } else if model == .nemotronOffline || model == .nemotronStreaming || model == .nemotronStreaming320 {
             self.nemotronLanguagePickerButton
+        } else if model == .tinyASR {
+            self.tinyASRLanguagePackPicker
         } else if model == .appleSpeechAnalyzer {
             self.appleSpeechLocalePickerButton
         }
+    }
+
+    /// TinyASR downloads one language pack (a bundle such as English + Russian +
+    /// Ukrainian) and auto-switches inside it. The picker chooses the pack to
+    /// download and, optionally, pins recognition to one language inside it.
+    private var tinyASRLanguagePackPicker: some View {
+        let pack = TinyASRSpeechModelCatalog.resolvedPack(forID: self.settings.selectedTinyASRPackID)
+        let pinnedCode = self.settings.selectedTinyASRLanguageCode.flatMap { pack.contains(languageCode: $0) ? $0 : nil }
+        let title = pinnedCode.map { VoiceEngineLanguageCatalog.displayName(forLanguageID: $0) } ?? "Auto"
+        return Menu {
+            Section("Language pack") {
+                ForEach(TinyASRSpeechModelCatalog.packs) { candidate in
+                    Button {
+                        self.viewModel.selectTinyASRPack(candidate.id)
+                    } label: {
+                        HStack {
+                            Text("\(candidate.languageSupport) \u{00B7} \(candidate.downloadSize)")
+                            if candidate.id == pack.id {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            }
+            Section("Language") {
+                Button {
+                    self.settings.selectedTinyASRLanguageCode = nil
+                } label: {
+                    HStack {
+                        Text("Detect automatically")
+                        if pinnedCode == nil {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+                ForEach(pack.languageCodes, id: \.self) { code in
+                    Button {
+                        self.settings.selectedTinyASRLanguageCode = code
+                    } label: {
+                        HStack {
+                            Text(VoiceEngineLanguageCatalog.displayName(forLanguageID: code))
+                            if pinnedCode == code {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            }
+        } label: {
+            Label(title, systemImage: "globe")
+        }
+        .fluidDropdownStyle()
     }
 
     private var appleSpeechLocalePickerButton: some View {
@@ -755,7 +815,7 @@ extension VoiceEngineSettingsView {
     }
 
     private func speechModelSubtitle(for model: SettingsStore.SpeechModel) -> String {
-        if [.fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro].contains(model) || model.isCohereV2Model {
+        if [.fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro].contains(model) || model.isCohereV2Model || model == .tinyASR {
             return model.languageSupport
         }
         switch model {
