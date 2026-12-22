@@ -110,7 +110,6 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
                 mode: configuration.mode,
                 microphone: configuration.microphone,
                 outputRoute: outputRoute,
-                forcePairedScreenCaptureKit: false,
                 preferDirectAEC3: preferDirectAEC3
             )
             switch decision {
@@ -123,11 +122,8 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
                     )
                     #endif
                 } else {
-                    let captureDecisionMessage = reason == MeetingCapturePathDecider.diagnosticForceScreenCaptureKitReason
-                        ? "C2 diagnostic forced paired ScreenCaptureKit; this is not a production fallback."
-                        : "Meeting voice-processing capture declined: \(reason)"
                     DebugLogger.shared.log(
-                        captureDecisionMessage,
+                        "Meeting voice-processing capture declined: \(reason)",
                         source: "MeetingCaptureEngine"
                     )
                     eventHandler(.interrupted(kind: .voiceProcessingDeclined, trackID: nil, detail: reason))
@@ -3117,8 +3113,6 @@ final nonisolated class MeetingAsyncTaskChain: @unchecked Sendable {
 
 /// Pure decision table. Capture safety is independent of semantic speaker ownership.
 nonisolated enum MeetingCapturePathDecider {
-    static let diagnosticForceScreenCaptureKitReason =
-        "DEBUG C2 diagnostic forced paired ScreenCaptureKit; not a production fallback."
     static let directAEC3DefaultReason =
         "DEBUG direct AEC3 selected for the built-in-speaker pre-production path."
 
@@ -3126,7 +3120,6 @@ nonisolated enum MeetingCapturePathDecider {
         mode: MeetingCaptureMode,
         microphone: MeetingMicrophoneIdentity,
         outputRoute: MeetingOutputRouteSnapshot,
-        forcePairedScreenCaptureKit: Bool = false,
         preferDirectAEC3: Bool = false
     ) -> MeetingCapturePathDecision {
         guard mode.capturesComputerAudio else {
@@ -3138,11 +3131,6 @@ nonisolated enum MeetingCapturePathDecider {
         if let reason = Self.outputRouteDeclineReason(outputRoute) {
             return .screenCaptureKit(reason: reason)
         }
-        #if DEBUG
-        if forcePairedScreenCaptureKit {
-            return .screenCaptureKit(reason: Self.diagnosticForceScreenCaptureKitReason)
-        }
-        #endif
         if preferDirectAEC3 {
             return .screenCaptureKit(reason: Self.directAEC3DefaultReason)
         }

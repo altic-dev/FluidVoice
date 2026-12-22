@@ -111,6 +111,30 @@ else
     xcodebuild "${task_build_args[@]}" 2>&1 | tee "$task_result_dir/xcodebuild.log"
 fi
 
+task_phase="macOS 27.2 beta Date operator guard"
+task_show_args=(-showBuildSettings -project Fluid.xcodeproj -scheme Fluid -configuration Debug
+    -destination "platform=macOS,arch=$(uname -m)")
+if [ -n "${CI_XCODE_CACHE_ROOT:-}" ]; then
+    task_show_args+=(-derivedDataPath "$CI_XCODE_CACHE_ROOT" -disableAutomaticPackageResolution)
+fi
+task_obj_dir="$(xcodebuild "${task_show_args[@]}" 2>/dev/null \
+    | awk -F ' = ' '/^[[:space:]]*OBJECT_FILE_DIR_normal = / { print $2; exit }')/$(uname -m)"
+for task_obj in TranscriptionHistoryStore.o TranscriptionHistoryDatabase.o HistorySearchRevision.o SearchIndexRecord.o; do
+    task_obj_path="$task_obj_dir/$task_obj"
+    if [ ! -f "$task_obj_path" ]; then
+        echo "FAIL: missing compiled history object $task_obj_path" >&2
+        exit 1
+    fi
+    # These weak imports resolve to null on early macOS 27.2 betas even though
+    # their OS version passes the SDK's availability check.
+    task_imports="$(xcrun nm -u "$task_obj_path")"
+    if printf '%s\n' "$task_imports" | grep -Eq '\$s10Foundation4DateV2(ge|le)oiy'; then
+        echo "FAIL: $task_obj imports Foundation Date >= / <= symbols missing on early macOS 27.2 betas" >&2
+        exit 1
+    fi
+done
+echo "PASS: history does not import unavailable Foundation Date >= / <= symbols"
+
 task_phase="source tree verification"
 if [ "$task_start_tree" != "$(task_tree_fingerprint)" ]; then
     echo "Source tree changed during validation. Rerun the gate on the final tree." >&2

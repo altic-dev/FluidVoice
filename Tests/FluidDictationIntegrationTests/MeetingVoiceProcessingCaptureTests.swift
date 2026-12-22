@@ -55,29 +55,6 @@ final class MeetingVoiceProcessingCaptureTests: XCTestCase {
         ]))
     }
 
-    #if DEBUG
-    func testExplicitC2GateCanForcePairedScreenCaptureKitWithoutChangingDefault() {
-        let defaultDecision = MeetingCapturePathDecider.decide(
-            mode: .onlineCall, microphone: self.mic(), outputRoute: self.viableRoute()
-        )
-        let forcedDecision = MeetingCapturePathDecider.decide(
-            mode: .onlineCall,
-            microphone: self.mic(),
-            outputRoute: self.viableRoute(),
-            forcePairedScreenCaptureKit: true,
-            preferDirectAEC3: true
-        )
-        XCTAssertEqual(defaultDecision, .voiceProcessing)
-        XCTAssertEqual(
-            forcedDecision,
-            .screenCaptureKit(reason: MeetingCapturePathDecider.diagnosticForceScreenCaptureKitReason)
-        )
-        guard case let .screenCaptureKit(reason) = forcedDecision else { return }
-        XCTAssertTrue(reason.contains("C2 diagnostic"))
-        XCTAssertTrue(reason.contains("not a production fallback"))
-    }
-    #endif
-
     func testDecisionDeclinesForInRoomMode() {
         let decision = MeetingCapturePathDecider.decide(mode: .inRoom, microphone: self.mic(), outputRoute: self.viableRoute())
         guard case .screenCaptureKit = decision else { return XCTFail("expected decline") }

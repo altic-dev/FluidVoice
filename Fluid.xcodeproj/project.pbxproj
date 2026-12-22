@@ -143,6 +143,7 @@
 		F01D00000000000000000018 /* ReleaseHighlightsPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01D00000000000000000017 /* ReleaseHighlightsPolicyTests.swift */; };
 		F01D0000000000000000001A /* StopToPasteLatencyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01D00000000000000000019 /* StopToPasteLatencyTests.swift */; };
 		F01D0000000000000000001C /* MeetingTimelineMigrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01D0000000000000000001B /* MeetingTimelineMigrationTests.swift */; };
+		F01D0000000000000000001E /* PrivateAISettingsControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01D0000000000000000001D /* PrivateAISettingsControllerTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -314,6 +315,7 @@
 		F01D00000000000000000017 /* ReleaseHighlightsPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReleaseHighlightsPolicyTests.swift; sourceTree = "<group>"; };
 		F01D00000000000000000019 /* StopToPasteLatencyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StopToPasteLatencyTests.swift; sourceTree = "<group>"; };
 		F01D0000000000000000001B /* MeetingTimelineMigrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingTimelineMigrationTests.swift; sourceTree = "<group>"; };
+		F01D0000000000000000001D /* PrivateAISettingsControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivateAISettingsControllerTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -530,6 +532,7 @@
 				F01D00000000000000000017 /* ReleaseHighlightsPolicyTests.swift */,
 				F01D00000000000000000019 /* StopToPasteLatencyTests.swift */,
 				F01D0000000000000000001B /* MeetingTimelineMigrationTests.swift */,
+				F01D0000000000000000001D /* PrivateAISettingsControllerTests.swift */,
 			);
 			path = FluidDictationIntegrationTests;
 			sourceTree = "<group>";
@@ -860,6 +863,7 @@
 				F01D00000000000000000018 /* ReleaseHighlightsPolicyTests.swift in Sources */,
 				F01D0000000000000000001A /* StopToPasteLatencyTests.swift in Sources */,
 				F01D0000000000000000001C /* MeetingTimelineMigrationTests.swift in Sources */,
+				F01D0000000000000000001E /* PrivateAISettingsControllerTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
