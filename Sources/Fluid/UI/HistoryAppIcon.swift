@@ -75,6 +75,8 @@ private final class AppIconCache {
 struct HistoryAppIcon: View {
     let appName: String
     let size: CGFloat
+    /// An HDR icon turns a whole ImageRenderer export into a dim HDR image, so exported views opt out.
+    let standardRange: Bool
     @State private var image: NSImage?
 
     /// A synchronous ImageRenderer pass cannot wait for the row's .task.
@@ -82,17 +84,38 @@ struct HistoryAppIcon: View {
         _ = await AppIconCache.shared.icon(for: .name(appName))
     }
 
+    private static func flatten(_ image: NSImage) -> CGImage? {
+        var rect = CGRect(x: 0, y: 0, width: 256, height: 256)
+        guard let source = image.cgImage(forProposedRect: &rect, context: nil, hints: nil),
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                  data: nil,
+                  width: source.width,
+                  height: source.height,
+                  bitsPerComponent: 8,
+                  bytesPerRow: 0,
+                  space: space,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              )
+        else { return nil }
+        context.draw(source, in: CGRect(x: 0, y: 0, width: source.width, height: source.height))
+        return context.makeImage()
+    }
+
     /// Starts from the cached icon, so a row scrolling into view draws once instead of drawing a
     /// placeholder and then the icon a moment later.
-    init(appName: String, size: CGFloat = 22) {
+    init(appName: String, size: CGFloat = 22, standardRange: Bool = false) {
         self.size = size
+        self.standardRange = standardRange
         self.appName = appName
         self._image = State(initialValue: AppIconCache.shared.cachedIcon(for: .name(appName)) ?? nil)
     }
 
     var body: some View {
         Group {
-            if let image {
+            if let image, self.standardRange, let flat = Self.flatten(image) {
+                Image(decorative: flat, scale: 1).resizable().scaledToFit()
+            } else if let image {
                 Image(nsImage: image).resizable().scaledToFit()
             } else {
                 Image(systemName: "app").resizable().scaledToFit().foregroundStyle(.secondary)

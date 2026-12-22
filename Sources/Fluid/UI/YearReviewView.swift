@@ -23,7 +23,7 @@ struct YearReviewView: View {
     }
 
     private var intro: some View {
-        let cover = self.review.cover
+        let cover = self.review.cover(.saved(year: self.review.period.year))
         let look = self.theme.look
         return FluidSurfaceCard(padding: self.theme.metrics.spacing.xxl) {
             VStack(spacing: 12) {
@@ -33,16 +33,7 @@ struct YearReviewView: View {
                     Button("Close", systemImage: "xmark", action: self.close)
                         .labelStyle(.iconOnly).fluidAction().help("Close")
                 }.foregroundStyle(look.secondaryText)
-                ZStack {
-                    ReviewCoverWave()
-                    VStack(spacing: 10) {
-                        Text(cover.title).font(.fluidSystem(size: 61, weight: .semibold))
-                            .tracking(-2.2).lineLimit(2).minimumScaleFactor(0.55)
-                        Text(cover.caption).fluidText(.subtitle).foregroundStyle(look.secondaryText)
-                    }
-                    .multilineTextAlignment(.center)
-                    .containerRelativeFrame(.horizontal) { width, _ in min(340, max(215, width * 0.45)) }
-                }
+                ReviewCover(scene: cover)
                 Text(self.review.period.scope)
                     .fluidText(.label).foregroundStyle(look.secondaryText)
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -169,7 +160,8 @@ private struct ReviewPlayer: View {
         let scenes = self.review.scenes(
             typingWPM: settings.userTypingWPM,
             weekdays: settings.weekendsDontBreakStreak,
-            extras: extras
+            extras: extras,
+            lines: .saved(year: self.review.period.year)
         )
         let index = scenes.firstIndex { $0.id == self.selection } ?? 0
         let scene = scenes[index]
@@ -210,7 +202,7 @@ private struct ReviewStage: View {
     @Environment(\.controlActiveState) private var active
     @State private var clock = ReviewPlayback()
     @State private var paused = false
-    @State private var export: ReviewExport?
+    @State private var export: ReviewSlide?
     @FocusState private var focused: Bool
 
     private var last: Bool {
@@ -249,7 +241,7 @@ private struct ReviewStage: View {
         .onChange(of: self.active) { _, _ in self.updatePlayback() }
         .onChange(of: self.export?.id) { _, _ in self.updatePlayback() }
         .sheet(item: self.$export, onDismiss: { self.focused = true }) { export in
-            YearReviewShareSheet(export: export)
+            YearReviewShareSheet(slide: export)
         }
         .onKeyPress(.leftArrow) { self.navigate(-1); return .handled }
         .onKeyPress(.rightArrow) { self.navigate(1); return .handled }
@@ -312,11 +304,10 @@ private struct ReviewStage: View {
             Text("\(self.position + 1) / \(self.total)").monospacedDigit()
                 .foregroundStyle(self.theme.look.secondaryText)
             Spacer()
-            Button("Share", systemImage: "square.and.arrow.up") {
-                self.export = .slide(ReviewSlide(
-                    scene: self.scene, review: self.review, typingWPM: self.typingWPM, weekdays: self.weekdays
-                ))
-            }.fluidAction().help("Preview and share this slide")
+            if !self.last {
+                Button("Share", systemImage: "square.and.arrow.up", action: self.share)
+                    .fluidAction().help("Preview and share this slide")
+            }
             let label = self.clock.finished ? "Replay highlight" : (self.paused ? "Resume" : "Pause")
             let icon = self.clock.finished ? "arrow.counterclockwise" : (self.paused ? "play.fill" : "pause.fill")
             Button(label, systemImage: icon, action: self.toggle)
@@ -339,9 +330,8 @@ private struct ReviewStage: View {
                 if self.last {
                     Button("Replay my year", systemImage: "arrow.counterclockwise") { self.navigate(-self.position) }
                         .fluidAction(size: .large)
-                    Button("Share my year", systemImage: "square.and.arrow.up") {
-                        self.export = .summary(ReviewCardContent(review: self.review, typingWPM: self.typingWPM))
-                    }.fluidAction(.primary, size: .large).help("Share a summary of your totals")
+                    Button("Share my year", systemImage: "square.and.arrow.up", action: self.share)
+                        .fluidAction(.primary, size: .large).help("Preview and share this slide")
                 } else {
                     Button { self.navigate(1) } label: {
                         HStack(spacing: 10) {
@@ -356,6 +346,12 @@ private struct ReviewStage: View {
                 }
             }
         }
+    }
+
+    private func share() {
+        self.export = ReviewSlide(
+            scene: self.scene, review: self.review, typingWPM: self.typingWPM, weekdays: self.weekdays
+        )
     }
 
     private func toggle() {
@@ -389,7 +385,11 @@ struct ReviewSceneBody: View {
             } else if self.portrait {
                 VStack(spacing: 42) {
                     self.headline
-                    self.art.frame(height: 300).scaleEffect(1.5)
+                    if self.scene.id.illustrated {
+                        self.art.frame(height: 380)
+                    } else {
+                        self.art.frame(height: 300).scaleEffect(1.5)
+                    }
                     self.caption
                 }.multilineTextAlignment(.center)
             } else {
@@ -400,11 +400,15 @@ struct ReviewSceneBody: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .combine)
-                    self.art
-                        .scaleEffect(1.16)
-                        .frame(width: 296, height: 230)
-                        .offset(y: 22 * (1 - self.motion.spring(0.15)))
-                        .opacity(self.motion.ramp(0.08, 0.45))
+                    if self.scene.id.illustrated {
+                        self.art.frame(width: 400)
+                    } else {
+                        self.art
+                            .scaleEffect(1.16)
+                            .frame(width: 296, height: 230)
+                            .offset(y: 22 * (1 - self.motion.spring(0.15)))
+                            .opacity(self.motion.ramp(0.08, 0.45))
+                    }
                 }
             }
         }
@@ -417,19 +421,22 @@ struct ReviewSceneBody: View {
 
     private var headline: some View {
         let numeric = self.scene.title.first?.isNumber == true
+        // "42 meetings" reads better on two lines beside the wider art. Durations stay on one.
+        let stacked = numeric && self.scene.id.illustrated && !self.portrait && ![.time, .peak].contains(self.scene.id)
+            && self.scene.title.contains(" ")
+        let size: CGFloat = numeric ? (stacked ? 66 : (self.scene.id == .finale ? 60 : 80)) : 49
         return VStack(alignment: self.scene.id == .finale || self.portrait ? .center : .leading, spacing: 6) {
             Group {
                 if self.scene.id == .words {
                     Text(Int((Double(self.review.words) * self.motion.ramp(0.1, 1.35)).rounded()).formatted())
-                        .monospacedDigit()
                         .accessibilityLabel(self.scene.title)
                 } else {
                     Text(self.scene.title)
                 }
             }
-            .font(.fluidSystem(size: numeric ? 80 : 49, weight: .semibold))
+            .font(.fluidSystem(size: size, weight: .semibold))
             .tracking(numeric ? -3 : -1.6)
-            .lineLimit(numeric ? 1 : 2).minimumScaleFactor(0.38)
+            .lineLimit(numeric && !stacked ? 1 : 2).minimumScaleFactor(0.38)
             Text(self.scene.detail).font(.fluidSystem(size: self.portrait ? 24 : 19, weight: .medium))
                 .opacity(self.motion.ramp(0.3, 0.72))
         }
@@ -445,17 +452,13 @@ struct ReviewSceneBody: View {
     }
 
     private var finale: some View {
-        let card = ReviewCardContent(review: self.review, typingWPM: self.typingWPM)
-        return VStack(spacing: 24) {
-            ZStack {
-                ReviewLightWave(ink: self.theme.look.text, phase: self.motion.ramp(0.1, 2.3))
-                    .frame(height: 142)
-                    .mask(LinearGradient(colors: [.white, .clear, .clear, .clear, .white], startPoint: .leading, endPoint: .trailing))
-                self.headline
-            }
+        let totals = ReviewTotals(review: self.review, typingWPM: self.typingWPM)
+        return VStack(spacing: self.portrait ? 24 : 8) {
+            self.headline.layoutPriority(1)
+            self.caption
             let layout = self.portrait ? AnyLayout(VStackLayout(spacing: 26)) : AnyLayout(HStackLayout(spacing: 0))
             layout {
-                ForEach(Array(card.metrics.enumerated()), id: \.offset) { index, metric in
+                ForEach(Array(totals.metrics.enumerated()), id: \.offset) { index, metric in
                     let delay = 0.55 + 0.16 * Double(index)
                     VStack(spacing: 3) {
                         Text(metric.1).font(.fluidSystem(size: 28, weight: .medium))
@@ -468,7 +471,8 @@ struct ReviewSceneBody: View {
                     .accessibilityElement(children: .combine)
                 }
             }
-            self.caption
+            ReviewCurtainCall(cast: self.scene.cast, peakHour: self.review.peakHour, motion: self.motion)
+                .frame(minHeight: 48, maxHeight: self.portrait ? 130 : 108)
         }.multilineTextAlignment(.center)
     }
 }

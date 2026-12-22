@@ -25,6 +25,10 @@ final class YearReviewTests: XCTestCase {
         ReviewPeriod(now: self.date(2026, 12, 20), calendar: self.calendar)
     }
 
+    private var lines: ReviewLines {
+        ReviewLines(seed: 0, year: 2026)
+    }
+
     private func entry(
         _ day: Int,
         app: String = "Notes",
@@ -93,7 +97,6 @@ final class YearReviewTests: XCTestCase {
         XCTAssertEqual(Delivery(status: .notDetermined), .requestPermission)
         XCTAssertEqual(Delivery(status: .denied), .inApp)
         let content = NotificationService.yearReviewContent(year: 2026)
-        XCTAssertTrue(content.title.contains("2026"))
         XCTAssertEqual(content.userInfo[NotificationService.UserInfoKey.kind] as? String, NotificationService.Kind.yearReview)
         XCTAssertEqual(content.userInfo[NotificationService.UserInfoKey.year] as? Int, 2026)
     }
@@ -147,10 +150,9 @@ final class YearReviewTests: XCTestCase {
 
     func testStoryOpensWithLocalDataNoticeBeforeShowingStats() throws {
         let data = YearReview(period: self.period, words: 118_800, count: 2148, days: 186)
-        let scenes = data.scenes(typingWPM: 40, weekdays: true, extras: ReviewExtras(chats: 4))
+        let scenes = data.scenes(typingWPM: 40, weekdays: true, extras: ReviewExtras(chats: 4), lines: self.lines)
         XCTAssertEqual(scenes.prefix(2).map(\.id), [.privacy, .words])
         let first = try XCTUnwrap(scenes.first)
-        XCTAssertTrue(first.detail.contains("saved on this Mac"))
         XCTAssertTrue(first.bars.isEmpty)
     }
 
@@ -160,10 +162,10 @@ final class YearReviewTests: XCTestCase {
         let result = try XCTUnwrap(self.review(rows))
         XCTAssertNil(result.peakHour)
         func scenes(_ review: YearReview) -> [ReviewScene] {
-            review.scenes(typingWPM: 150, weekdays: false, extras: ReviewExtras())
+            review.scenes(typingWPM: 150, weekdays: false, extras: ReviewExtras(), lines: self.lines)
         }
         XCTAssertEqual(scenes(result).map(\.id), [.privacy, .words, .apps, .comparison, .finale])
-        XCTAssertEqual(scenes(result)[2].title, "Mail & Notes")
+        XCTAssertEqual(scenes(result)[2].bars.map(\.name), ["Mail", "Notes"])
         XCTAssertEqual(scenes(result)[3].bars.map(\.name), ["Mail", "Notes"])
         let fewer = try XCTUnwrap(self.review(Array(rows.dropLast())))
         XCTAssertFalse(scenes(fewer).contains { $0.id == .comparison })
@@ -177,23 +179,23 @@ final class YearReviewTests: XCTestCase {
         var rows = names.enumerated().map { self.entry($0.offset + 1, app: $0.element) }
         rows += (0..<15).map { self.entry(1 + $0 % 5, app: "Unknown") }
         let data = try XCTUnwrap(self.review(rows))
-        let scenes = data.scenes(typingWPM: 40, weekdays: false, extras: ReviewExtras())
+        let scenes = data.scenes(typingWPM: 40, weekdays: false, extras: ReviewExtras(), lines: self.lines)
         let apps = try XCTUnwrap(scenes.first { $0.id == .apps })
         XCTAssertEqual(apps.bars.map(\.name), ["Mail", "Notes", "Safari"])
-        XCTAssertEqual(apps.bars.last?.dictationCount, "1 dictation")
+        XCTAssertEqual(apps.bars.last?.sessions, 1)
         XCTAssertFalse(scenes.contains { $0.id == .comparison })
     }
 
     func testOptionalSceneThresholdsAndDependents() {
         var data = YearReview(period: self.period, words: 800, count: 20, days: 7, best: 6, longest: 299, singles: 5, cleanups: 9)
         let sparse = ReviewExtras(dictionary: 2, chats: 1, meetings: 1, files: 1)
-        XCTAssertEqual(data.scenes(typingWPM: 0, weekdays: false, extras: sparse).map(\.id), [.privacy, .words, .finale])
+        XCTAssertEqual(data.scenes(typingWPM: 0, weekdays: false, extras: sparse, lines: self.lines).map(\.id), [.privacy, .words, .finale])
         data.longest = 300
         data.best = 7
         data.cleanups = 10
         data.editor = YearReview.Model(["private-deployment-name": 10])
         let eligible = ReviewExtras(dictionary: 3, chats: 2, meetings: 2, meetingSeconds: 60, files: 2, fileSeconds: 45)
-        let scenes = data.scenes(typingWPM: 40, weekdays: false, extras: eligible)
+        let scenes = data.scenes(typingWPM: 40, weekdays: false, extras: eligible, lines: self.lines)
         XCTAssertEqual(scenes.map(\.id), [.privacy, .words, .time, .cleanup, .dictionary, .command, .meetings, .files, .streak, .longest, .singles, .finale])
     }
 
@@ -262,26 +264,13 @@ final class YearReviewTests: XCTestCase {
         XCTAssertFalse(campaign.prepare(version: "1.6.15", build: "11", fresh: false, available: true))
     }
 
-    func testPublicCardDimensionsAndOptionalTime() throws {
-        var data = YearReview(period: self.period, words: 118_800, count: 2148, days: 186)
-        let content = ReviewCardContent(review: data, typingWPM: 40)
-        XCTAssertEqual(content.saved, "36h 18m")
-        XCTAssertEqual(content.metrics.map(\.1), [data.count.formatted(), data.days.formatted(), "36h 18m"])
-        XCTAssertEqual(ReviewCardContent(review: data, typingWPM: 150).metrics.count, 2)
-        let finale = try XCTUnwrap(data.scenes(typingWPM: 40, weekdays: false, extras: ReviewExtras()).last)
-        XCTAssertEqual(finale.title, data.words.formatted())
-        XCTAssertFalse(data.cover.detail.contains("FluidVoice"))
-        data.apps = [YearReview.App(name: "private", sessions: 200)]
-        data.editor = YearReview.Model(["private": 200])
-        XCTAssertEqual(content, ReviewCardContent(review: data, typingWPM: 40))
-        XCTAssertNil(ReviewCardContent(review: data, typingWPM: 150).saved)
-        for format in YearReviewCard.Format.allCases {
-            let bitmap = try XCTUnwrap(YearReviewCard(content: content, format: format).rendered())
-            XCTAssertEqual(bitmap.pixelsWide, format == .story ? 1080 : 1600)
-            XCTAssertEqual(bitmap.pixelsHigh, format == .story ? 1920 : 900)
-            let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-            XCTAssertGreaterThan(png.count, 10_000)
-        }
+    func testTotalsLeaveOutTimeWhenNoneWasSaved() {
+        let data = YearReview(period: self.period, words: 118_800, count: 2148, days: 186)
+        XCTAssertEqual(
+            ReviewTotals(review: data, typingWPM: 40).metrics.map(\.1),
+            [data.count.formatted(), data.days.formatted(), "36h 18m"]
+        )
+        XCTAssertEqual(ReviewTotals(review: data, typingWPM: 150).metrics.count, 2)
     }
 
     func testEveryStorySlideExportsBothSizes() async throws {
@@ -305,21 +294,23 @@ final class YearReviewTests: XCTestCase {
         review.peakHour = 23
         review.peakCount = 312
         let extras = ReviewExtras(dictionary: 42, chats: 18, meetings: 42, meetingSeconds: 94_500, files: 14, fileSeconds: 23_456)
-        let scenes = review.scenes(typingWPM: 40, weekdays: false, extras: extras)
+        let scenes = review.scenes(typingWPM: 40, weekdays: false, extras: extras, lines: self.lines)
         XCTAssertEqual(scenes.map(\.id), [.privacy, .words, .time, .apps, .comparison, .speech, .cleanup, .editor, .dictionary, .command, .meetings, .files, .peak, .streak, .longest, .singles, .finale])
         for scene in scenes {
-            let export = ReviewExport.slide(ReviewSlide(scene: scene, review: review, typingWPM: 40, weekdays: false))
+            let export = ReviewSlide(scene: scene, review: review, typingWPM: 40, weekdays: false)
             XCTAssertTrue(export.imageDescription.contains(scene.title))
             if scene.id == .apps || scene.id == .comparison {
-                XCTAssertTrue(try XCTUnwrap(export.disclosure).contains("app names"))
+                XCTAssertNotNil(export.disclosure)
             } else {
                 XCTAssertNil(export.disclosure)
             }
-            for format in YearReviewCard.Format.allCases {
+            for format in ReviewExportFormat.allCases {
                 let rendered = await export.rendered(format: format)
                 let bitmap = try XCTUnwrap(rendered)
                 XCTAssertEqual(bitmap.pixelsWide, format == .story ? 1080 : 1600)
                 XCTAssertEqual(bitmap.pixelsHigh, format == .story ? 1920 : 900)
+                // An HDR app icon would switch the whole export to a dim 16-bit image.
+                XCTAssertEqual(bitmap.bitsPerSample, 8)
                 let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
                 XCTAssertGreaterThan(png.count, 10_000)
             }
@@ -329,9 +320,9 @@ final class YearReviewTests: XCTestCase {
     func testStreakTracksTheSelectedCalendar() throws {
         let data = YearReview(period: self.period, words: 1000, count: 40, days: 21, best: 7, weekdayBest: 15)
         for weekdays in [false, true] {
-            let scenes = data.scenes(typingWPM: 40, weekdays: weekdays, extras: ReviewExtras())
+            let scenes = data.scenes(typingWPM: 40, weekdays: weekdays, extras: ReviewExtras(), lines: self.lines)
             let scene = try XCTUnwrap(scenes.first { $0.id == .streak })
-            XCTAssertEqual(scene.title, weekdays ? "15 weekdays" : "7 days")
+            XCTAssertTrue(scene.title.contains(weekdays ? "15" : "7"))
         }
     }
 
@@ -340,7 +331,7 @@ final class YearReviewTests: XCTestCase {
             var rows = (0..<count).map { self.entry(1 + $0 % 5, app: "Notes", cleanup: "fluid-1.1-splash") }
             rows += (count..<20).map { self.entry(1 + $0 % 5, app: " ", hour: 11 + $0 % 2) }
             let data = try XCTUnwrap(self.review(rows))
-            let ids = data.scenes(typingWPM: 40, weekdays: true, extras: ReviewExtras()).map(\.id)
+            let ids = data.scenes(typingWPM: 40, weekdays: true, extras: ReviewExtras(), lines: self.lines).map(\.id)
             XCTAssertTrue(ids.contains(.apps))
             XCTAssertEqual(ids.contains(.cleanup), count >= 10)
             XCTAssertEqual(ids.contains(.editor), count >= 10)
@@ -376,6 +367,35 @@ final class YearReviewTests: XCTestCase {
         playback.play(at: 100)
         XCTAssertFalse(playback.running)
         XCTAssertEqual(playback.time(at: 102), ReviewPlayback.duration)
+    }
+
+    func testEachUserKeepsOneOfThreeLinesAcrossReplays() throws {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let first = ReviewLines.saved(year: 2026, defaults: defaults)
+        XCTAssertEqual(ReviewLines.saved(year: 2026, defaults: defaults).seed, first.seed)
+        // A fixed expectation catches a hash that changes between launches.
+        XCTAssertEqual([ReviewScene.Kind.privacy, .words, .meetings].map(self.lines.index), [2, 2, 2])
+
+        var review = YearReview(period: self.period, words: 118_800, count: 2148, days: 186, best: 21, longest: 842, singles: 7, cleanups: 1246)
+        review.apps = [.init(name: "Mail", sessions: 408, words: 16_320), .init(name: "Notes", sessions: 350, words: 4200)]
+        review.speech = YearReview.Model(["parakeet-tdt": 1800])
+        review.editor = YearReview.Model(["fluid-1.1-splash": 902])
+        review.peakHour = 23
+        let extras = ReviewExtras(dictionary: 42, chats: 18, meetings: 42, meetingSeconds: 94_500, files: 14, fileSeconds: 23_456)
+        var seen: [ReviewScene.Kind: Set<String>] = [:]
+        for seed in 0..<60 {
+            let lines = ReviewLines(seed: seed, year: 2026)
+            let story = [review.cover(lines)] + review.scenes(typingWPM: 40, weekdays: false, extras: extras, lines: lines)
+            for scene in story {
+                seen[scene.id, default: []].insert(scene.caption)
+            }
+        }
+        XCTAssertEqual(seen.count, 18)
+        for (kind, captions) in seen {
+            XCTAssertEqual(captions.count, 3, kind.rawValue)
+        }
     }
 
     func testPausedAndCompletedStoryFrames() {

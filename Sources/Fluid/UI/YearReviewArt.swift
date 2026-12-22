@@ -5,6 +5,8 @@ import SwiftUI
 struct ReviewLightWave: View, Animatable {
     let ink: Color
     var phase: Double = 1
+    /// When set, each word of the cover title strikes the strip instead of one passing pulse.
+    var beats: ReviewMotion?
     var animatableData: Double {
         get { self.phase }
         set { self.phase = newValue }
@@ -14,6 +16,13 @@ struct ReviewLightWave: View, Animatable {
         guard phase < 1 else { return 1 }
         let t = max(0, phase * 1.6 - position * 0.46)
         return 1 - exp(-6 * t) * (cos(12 * t) + 0.5 * sin(12 * t))
+    }
+
+    nonisolated static func struck(_ motion: ReviewMotion, position: Double) -> Double {
+        let delay = abs(position - 0.5) * 0.9
+        return zip(ReviewCover.beats, [0.12, 0.17, 0.25, 0.46]).reduce(0) { total, beat in
+            total + beat.1 * motion.spring(beat.0 + delay, damping: 0.32)
+        }
     }
 
     var body: some View {
@@ -31,7 +40,7 @@ struct ReviewLightWave: View, Animatable {
             ])
             for i in 0..<count {
                 let u = (Double(i) + 0.5) / Double(count)
-                let response = Self.response(phase: self.phase, position: u)
+                let response = self.beats.map { Self.struck($0, position: u) } ?? Self.response(phase: self.phase, position: u)
                 let x = size.width * u
                 let bend = 0.17 * sin(2.3 * .pi * u - 0.95) + 0.09 - 0.18 * u
                 let center = size.height * (0.5 + bend * response)
@@ -53,30 +62,89 @@ struct ReviewLightWave: View, Animatable {
     }
 }
 
-struct ReviewCoverWave: View {
+/// Each word of the title lands on the strip of light, harder every time.
+struct ReviewCover: View {
+    let scene: ReviewScene
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.theme) private var theme
-    @State private var revealed = false
+    @State private var clock = ReviewPlayback()
+
+    nonisolated static let beats = [0.25, 0.7, 1.15, 1.7]
+    /// The last word lands at 2.1 s and its ripple takes 1.6 s plus the travel time to settle.
+    private static let settled = 4.2
 
     var body: some View {
-        ReviewLightWave(ink: self.theme.look.text, phase: self.reduceMotion || self.revealed ? 1 : 0)
-            .frame(height: 210)
-            .mask {
-                LinearGradient(
-                    stops: [
-                        .init(color: .white, location: 0.1),
-                        .init(color: .clear, location: 0.26),
-                        .init(color: .clear, location: 0.74),
-                        .init(color: .white, location: 0.9),
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
+        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !self.clock.running)) { _ in
+            let time = self.clock.time(at: ProcessInfo.processInfo.systemUptime)
+            let motion = ReviewMotion(time: self.reduceMotion ? ReviewPlayback.duration : time)
+            ZStack {
+                ReviewLightWave(ink: self.theme.look.text, beats: motion)
+                    .frame(height: 210)
+                    .mask {
+                        LinearGradient(
+                            stops: [
+                                .init(color: .white, location: 0.1),
+                                .init(color: .clear, location: 0.26),
+                                .init(color: .clear, location: 0.74),
+                                .init(color: .white, location: 0.9),
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    }
+                    .padding(.horizontal, -self.theme.metrics.spacing.xxl)
+                VStack(spacing: 10) {
+                    self.title(motion)
+                    Text(self.scene.caption).fluidText(.subtitle).foregroundStyle(self.theme.look.secondaryText)
+                        .opacity(motion.ramp(2.3, 2.8))
+                }
+                .multilineTextAlignment(.center)
+                .containerRelativeFrame(.horizontal) { width, _ in min(340, max(215, width * 0.45)) }
             }
-            .padding(.horizontal, -self.theme.metrics.spacing.xxl)
-            .onAppear {
-                withAnimation(self.reduceMotion ? nil : .linear(duration: 1.6)) { self.revealed = true }
+            .onChange(of: time >= Self.settled) { _, done in
+                if done { self.clock.pause(at: ProcessInfo.processInfo.systemUptime) }
             }
+        }
+        .onAppear { self.clock.play(at: ProcessInfo.processInfo.systemUptime) }
+        .onDisappear { self.clock.pause(at: ProcessInfo.processInfo.systemUptime) }
+    }
+
+    /// The hidden text sets the size, so words never move the layout as they land.
+    private func title(_ motion: ReviewMotion) -> some View {
+        self.titleText { _ in 1 }.hidden()
+            .overlay {
+                self.titleText { index in
+                    let beat = index < Self.beats.count ? Self.beats[index] : 2.1
+                    return motion.ramp(beat, beat + 0.15)
+                }
+                .offset(y: self.impact(motion))
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(self.scene.title.replacingOccurrences(of: "\n", with: " "))
+    }
+
+    private func impact(_ motion: ReviewMotion) -> Double {
+        Self.beats.enumerated().reduce(0) { total, beat in
+            let since = motion.time - beat.element
+            guard since > 0, since < 1 else { return total }
+            return total + Double(beat.offset + 1) * 1.6 * exp(-7 * since) * cos(24 * since)
+        }
+    }
+
+    private func titleText(_ opacity: (Int) -> Double) -> some View {
+        var index = 0
+        var text = AttributedString()
+        for (row, line) in self.scene.title.split(separator: "\n").enumerated() {
+            for (column, word) in line.split(separator: " ").enumerated() {
+                let gap = column > 0 ? " " : (row > 0 ? "\n" : "")
+                var piece = AttributedString(gap + word)
+                piece.foregroundColor = self.theme.look.text.opacity(opacity(index))
+                text += piece
+                index += 1
+            }
+        }
+        return Text(text).font(.fluidSystem(size: 61, weight: .semibold))
+            .tracking(-2.2).lineLimit(2).minimumScaleFactor(0.55)
     }
 }
 
@@ -207,12 +275,28 @@ struct YearReviewArt: View {
 
     private var canTilt: Bool {
         switch self.scene.id {
-        case .words, .dictionary, .command, .files: !self.reduceMotion
+        case .command, .files: !self.reduceMotion
         default: false
         }
     }
 
     var body: some View {
+        Group {
+            if self.scene.id.illustrated {
+                ReviewIllustration(scene: self.scene, review: self.review, typingWPM: self.typingWPM, weekdays: self.weekdays, motion: self.motion)
+            } else {
+                self.tiltingMark
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(self.scene.bars.map { app in
+            let amount = self.scene.id == .apps ? app.dictationCount : "\(Int(app.average.rounded())) words per dictation"
+            return "\(app.name), \(amount)"
+        }.joined(separator: ". "))
+        .accessibilityHidden(self.scene.bars.isEmpty)
+    }
+
+    private var tiltingMark: some View {
         self.mark
             .font(.fluidSystem(size: 16, weight: .bold))
             .frame(width: 252, height: 190)
@@ -229,57 +313,15 @@ struct YearReviewArt: View {
                     self.tilt = .zero
                 }
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(self.scene.bars.map { app in
-                let amount = self.scene.id == .apps ? app.dictationCount : "\(Int(app.average.rounded())) words per dictation"
-                return "\(app.name), \(amount)"
-            }.joined(separator: ". "))
-            .accessibilityHidden(self.scene.bars.isEmpty)
     }
 
     @ViewBuilder private var mark: some View {
         switch self.scene.id {
-        case .cover, .finale:
-            EmptyView()
-        case .privacy:
-            self.localReview
-        case .words:
-            ZStack {
-                ForEach(0..<6) { index in
-                    RoundedRectangle(cornerRadius: 9)
-                        .fill(index == 5 ? self.look.primaryAction.body.top : self.look.sheet)
-                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(self.look.text.opacity(0.15)))
-                        .overlay {
-                            if index == 5 {
-                                VStack {
-                                    if self.review.words >= 550 {
-                                        Text("ABOUT").font(.caption.bold())
-                                        Text((self.review.words / 275).formatted()).font(.fluidSystem(size: 32, weight: .bold)).minimumScaleFactor(0.6)
-                                        Text("pages")
-                                    } else {
-                                        Text("Chapter 1")
-                                    }
-                                }.foregroundStyle(self.look.primaryAction.label).padding(6)
-                            }
-                        }
-                        .shadow(color: .black.opacity(0.12), radius: 3, y: 4)
-                        .rotationEffect(.degrees(Double(20 - 5 * index) * self.motion.spring(0.2 + Double(index) * 0.09)), anchor: .bottomLeading)
-                }
-            }.frame(width: 120, height: 154).offset(x: -16, y: -7)
-        case .time:
-            VStack(spacing: 22) {
-                self.bar("Typing", StatsSnapshot.formatMinutes(self.review.words / self.typingWPM), 1)
-                self.bar("Speaking", StatsSnapshot.formatMinutes(self.review.words / 150), Double(self.typingWPM) / 150)
-            }
-        case .apps, .comparison:
+        case .comparison:
             VStack(spacing: 12) {
                 ForEach(self.scene.bars) { app in
-                    let rank = self.scene.id == .apps
-                    let value = rank ? Double(app.sessions) : app.average
-                    let maximum = rank ? Double(self.scene.bars.first?.sessions ?? 1) : self.scene.bars.last?.average ?? 1
-                    let suffix = rank ? "" : (value.rounded() == 1 ? " word" : " words")
-                    let position = rank ? self.scene.bars.firstIndex(where: { $0.sessions == app.sessions }).map { $0 + 1 } : nil
-                    self.bar(app.name, Int(value.rounded()).formatted() + suffix, value / maximum, icon: true, rank: position)
+                    let words = Int(app.average.rounded())
+                    self.bar(app.name, "\(words.formatted()) \(words == 1 ? "word" : "words")", app.average / (self.scene.bars.last?.average ?? 1))
                 }
             }
         case .speech:
@@ -291,15 +333,6 @@ struct YearReviewArt: View {
                     Text(YearReview.percent(model.count, of: model.known)).font(.fluidSystem(size: 35, weight: .bold))
                 }.frame(width: 156, height: 156)
             }
-        case .cleanup:
-            VStack(spacing: 10) {
-                Text("EXAMPLE").font(.caption.bold())
-                Text(self.motion.time < 1.15 ? "lets eat grandma" : "Let’s eat, Grandma.")
-                    .font(.title2.bold()).padding().background(self.look.highlightFill, in: RoundedRectangle(cornerRadius: 12))
-                    .rotationEffect(.degrees(-5 * (1 - self.motion.spring(0.4))))
-                    .offset(y: 10 * (1 - self.motion.spring(0.4)))
-                Text(YearReview.percent(self.review.cleanups, of: self.review.count) + " of dictations")
-            }
         case .editor:
             VStack(spacing: 10) {
                 if let id = self.review.speech?.id, let name = SettingsStore.SpeechModel(rawValue: id)?.displayName {
@@ -309,125 +342,12 @@ struct YearReviewArt: View {
                 Text(self.scene.title).lineLimit(1).minimumScaleFactor(0.6)
                 Capsule().fill(self.look.data).frame(width: 124, height: 3).scaleEffect(x: self.motion.spring(1.1), anchor: .leading)
             }
-        case .dictionary:
-            VStack(spacing: 5) {
-                ForEach(Array(["fluid voice", "Fluid Voice", "FluidVoice"].enumerated()), id: \.offset) { index, spelling in
-                    let fan = self.motion.spring(0.25 + 0.18 * Double(index))
-                    HStack {
-                        Text(spelling)
-                        Spacer()
-                        if spelling == "FluidVoice" { Image(systemName: "checkmark").foregroundStyle(self.look.data).scaleEffect(self.motion.spring(1.35, damping: 0.57)) }
-                    }
-                    .padding(11).background(self.look.sheet, in: RoundedRectangle(cornerRadius: 9))
-                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(self.look.edge))
-                    .rotationEffect(.degrees(Double(index - 1) * 3 * fan))
-                    .offset(y: CGFloat(1 - index) * 40 * (1 - fan))
-                }
-                Text("Example spellings").font(.caption).padding(.top, 7)
-            }.frame(width: 200)
         case .command:
             self.commandAssistant
-        case .meetings:
-            self.conversation
         case .files:
             self.documents
-        case .peak:
-            let hour = self.review.peakHour ?? 0
-            ZStack {
-                Circle().stroke(self.look.data)
-                ForEach(0..<12) { tick in
-                    Capsule().fill(self.look.data).frame(width: 3, height: 9).offset(y: -76).rotationEffect(.degrees(Double(tick * 30)))
-                }
-                Image(systemName: (6..<18).contains(hour) ? "sun.max" : "moon").offset(y: 42)
-                Capsule().frame(width: 4, height: 62).offset(y: -31)
-                Capsule().frame(width: 5, height: 43).offset(y: -21)
-                    .rotationEffect(.degrees(-90 + Double(hour % 12 * 30 + 90) * self.motion.spring(0.32, damping: 0.83)))
-            }.frame(width: 176, height: 176)
-        case .streak:
-            let run = self.weekdays ? self.review.weekdayBest : self.review.best
-            let week = self.weekdays ? 5 : 7
-            Grid(horizontalSpacing: 5, verticalSpacing: 8) {
-                ForEach(0..<min(3, (run + week - 1) / week), id: \.self) { row in
-                    GridRow {
-                        ForEach(0..<min(week, run - row * week), id: \.self) { column in
-                            let day = row * week + column
-                            Text(String(day + 1)).font(.callout.bold()).frame(width: 31, height: 31)
-                                .foregroundStyle(self.look.primaryAction.label).background(self.look.primaryAction.body.top, in: RoundedRectangle(cornerRadius: 7))
-                                .scaleEffect(self.motion.spring(0.28 + Double(day) * 0.087, damping: 0.68))
-                        }
-                    }
-                }
-            }
-        case .longest:
-            ZStack {
-                VStack { ForEach(0..<6) { row in self.wave(row * 4) } }.opacity(0.35)
-                self.badge("trophy.fill", delay: 1.2).scaleEffect(1.48)
-            }
-        case .singles:
-            HStack {
-                Circle().frame(width: 18, height: 18)
-                Capsule().frame(width: 18, height: 108).scaleEffect(y: self.motion.spring(0.42, damping: 0.62))
-                Circle().frame(width: 18, height: 18)
-            }.foregroundStyle(self.look.data)
-        }
-    }
-
-    /// The Mac counts while the cloud naps. These bars are decorative.
-    private var localReview: some View {
-        let ink = self.look.text
-        let screen = self.look.canvas
-        let breath = sin(self.motion.time * .pi)
-        return ZStack {
-            VStack(spacing: 2) {
-                HStack(alignment: .bottom, spacing: 7) {
-                    ForEach(0..<7) { index in
-                        let height = [19.0, 34, 26, 50, 42, 60, 72][index]
-                        RoundedRectangle(cornerRadius: 4)
-                            .fill(ink)
-                            .frame(width: 11, height: height)
-                            .scaleEffect(y: self.motion.spring(0.44 + Double(index) * 0.15), anchor: .bottom)
-                    }
-                }
-                .frame(width: 166, height: 106)
-                .background(screen, in: RoundedRectangle(cornerRadius: 9))
-                .padding(5)
-                .background(ink, in: RoundedRectangle(cornerRadius: 14))
-                UnevenRoundedRectangle(bottomLeadingRadius: 9, bottomTrailingRadius: 9)
-                    .fill(ink).frame(width: 210, height: 10)
-                    .overlay(alignment: .top) {
-                        Capsule().fill(screen).frame(width: 34, height: 4)
-                    }
-            }
-            .scaleEffect(self.motion.spring(0.08), anchor: .bottom)
-            .offset(x: -13, y: 23)
-
-            Image(systemName: "cloud.fill")
-                .font(.system(size: 83))
-                .foregroundStyle(ink)
-                .shadow(color: screen, radius: 3, y: 3)
-                .overlay {
-                    HStack(spacing: 9) {
-                        ForEach(0..<2) { _ in
-                            Path { eye in
-                                eye.move(to: .zero)
-                                eye.addQuadCurve(to: CGPoint(x: 10, y: 0), control: CGPoint(x: 5, y: 5))
-                            }
-                            .stroke(screen, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                            .frame(width: 10, height: 3)
-                        }
-                    }.offset(y: 9)
-                }
-                .rotationEffect(.degrees(8))
-                .scaleEffect(self.motion.spring(1.17, damping: 0.68))
-                .offset(x: 54, y: -46 + 2 * breath)
-            ForEach(0..<3) { index in
-                let step = Double(index)
-                Text("z").font(.fluidSystem(size: 14 + 4 * step, weight: .bold))
-                    .rotationEffect(.degrees(-15 + 10 * step))
-                    .scaleEffect(self.motion.spring(1.72 + step * 0.32))
-                    .offset(x: 90 + 13 * step, y: -66 - 10 * step + 2 * breath)
-            }
-            self.sparkles(delay: 1.55).offset(x: -103, y: -53)
+        default:
+            EmptyView()
         }
     }
 
@@ -510,45 +430,6 @@ struct YearReviewArt: View {
         }.foregroundStyle(self.look.text)
     }
 
-    /// Two talkers trade the floor. Synthetic pulses keep the artwork independent of recordings.
-    private var conversation: some View {
-        ZStack {
-            self.bubble(left: true, delay: 0.18).offset(x: -34, y: -41)
-            self.bubble(left: false, delay: 0.83).offset(x: 34, y: 40)
-            Image(systemName: "mic.slash.fill")
-                .font(.system(size: 17, weight: .bold))
-                .frame(width: 41, height: 41)
-                .background(self.look.quietFill, in: Circle())
-                .rotationEffect(.degrees(-12))
-                .scaleEffect(self.motion.spring(2.2, damping: 0.56))
-                .offset(x: -96, y: 37)
-            self.sparkles(delay: 1.55).offset(x: 91, y: -38)
-        }
-    }
-
-    private func bubble(left: Bool, delay: Double) -> some View {
-        let fill = left ? self.look.primaryAction.body.top : self.look.sheet
-        let ink = left ? self.look.primaryAction.label : self.look.text
-        let speaking = sin(3.5 * self.motion.time) * (left ? 1 : -1)
-        let bounce = self.motion.spring(delay, damping: 0.65)
-        return HStack(spacing: 11) {
-            Image(systemName: left ? "person.fill" : "person.crop.circle.fill")
-                .font(.system(size: 22))
-            self.wave(left ? 0 : 8, count: 17, level: 0.35 + 0.65 * max(0, speaking), ink: ink)
-                .frame(width: 100, height: 40)
-        }
-        .foregroundStyle(ink)
-        .padding(.horizontal, 15).padding(.vertical, 11)
-        .background(fill, in: RoundedRectangle(cornerRadius: 23))
-        .overlay(RoundedRectangle(cornerRadius: 23).stroke(self.look.edge))
-        .background(alignment: left ? .bottomLeading : .bottomTrailing) {
-            Circle().fill(ink.opacity(0.25)).frame(width: 9, height: 9).offset(y: 8)
-        }
-        .shadow(color: .black.opacity(0.12), radius: 6, y: 4)
-        .rotationEffect(.degrees(left ? -5 : 5))
-        .scaleEffect(bounce, anchor: left ? .bottomLeading : .bottomTrailing)
-    }
-
     private var documents: some View {
         ZStack {
             ForEach(0..<3) { sheet in
@@ -615,20 +496,17 @@ struct YearReviewArt: View {
         }
     }
 
-    private func bar(_ title: String, _ value: String, _ fraction: Double, icon: Bool = false, rank: Int? = nil) -> some View {
+    private func bar(_ title: String, _ value: String, _ fraction: Double) -> some View {
         VStack(spacing: 4) {
             HStack {
-                if let rank {
-                    Text(String(rank)).monospacedDigit().foregroundStyle(self.look.secondaryText)
-                }
-                if icon { HistoryAppIcon(appName: title, size: 34) }
+                HistoryAppIcon(appName: title, size: 34, standardRange: true)
                 Text(title).lineLimit(1)
                 Spacer()
                 Text(value).monospacedDigit().fixedSize()
             }
             Capsule().fill(self.look.quietFill).frame(height: 8)
                 .overlay(alignment: .leading) {
-                    Capsule().fill(self.look.data).scaleEffect(x: fraction * self.motion.ramp(0.22 + 0.14 * Double(rank ?? 0), 1.45 + 0.14 * Double(rank ?? 0)), y: 1, anchor: .leading)
+                    Capsule().fill(self.look.data).scaleEffect(x: fraction * self.motion.ramp(0.22, 1.45), y: 1, anchor: .leading)
                 }
         }
     }
