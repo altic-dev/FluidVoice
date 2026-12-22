@@ -2,56 +2,64 @@ import Foundation
 import UserNotifications
 
 enum NotificationService {
-    enum UserInfoKey {
-        static let kind = "kind"
-        static let year = "year"
-    }
+    /// What a notification is about, stored in its `userInfo` so a click can be routed.
+    enum Payload: Equatable {
+        case yearReview(year: Int)
+        case aiProcessingFallback
+        case commandModeFailure
 
-    enum Kind {
-        static let yearReview = "yearReview"
-        static let aiProcessingFallback = "aiProcessingFallback"
-        static let commandModeFailure = "commandModeFailure"
-    }
+        init?(userInfo: [AnyHashable: Any]) {
+            switch userInfo["kind"] as? String {
+            case "yearReview":
+                guard let year = userInfo["year"] as? Int else { return nil }
+                self = .yearReview(year: year)
+            case "aiProcessingFallback": self = .aiProcessingFallback
+            case "commandModeFailure": self = .commandModeFailure
+            default: return nil
+            }
+        }
 
-    enum ReviewDelivery: Equatable {
-        case system, requestPermission, inApp
-
-        init(status: UNAuthorizationStatus) {
-            switch status {
-            case .authorized, .provisional, .ephemeral: self = .system
-            case .notDetermined: self = .requestPermission
-            default: self = .inApp
+        var userInfo: [AnyHashable: Any] {
+            switch self {
+            case let .yearReview(year): ["kind": "yearReview", "year": year]
+            case .aiProcessingFallback: ["kind": "aiProcessingFallback"]
+            case .commandModeFailure: ["kind": "commandModeFailure"]
             }
         }
     }
 
-    static func yearReviewDelivery() async -> ReviewDelivery {
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        return ReviewDelivery(status: settings.authorizationStatus)
+    enum Permission: Equatable {
+        case granted, undetermined, denied
+
+        init(status: UNAuthorizationStatus) {
+            switch status {
+            case .authorized, .provisional, .ephemeral: self = .granted
+            case .notDetermined: self = .undetermined
+            default: self = .denied
+            }
+        }
     }
 
-    static func requestYearReviewPermission() async -> Bool {
-        (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])) == true
+    static func permission() async -> Permission {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        return Permission(status: settings.authorizationStatus)
+    }
+
+    static func requestPermission(options: UNAuthorizationOptions) async -> Bool {
+        do {
+            return try await UNUserNotificationCenter.current().requestAuthorization(options: options)
+        } catch {
+            DebugLogger.shared.warning("Notification permission request failed: \(error.localizedDescription)", source: "NotificationService")
+            return false
+        }
     }
 
     static func yearReviewContent(year: Int) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
         content.title = "Your \(year) in FluidVoice is ready"
         content.body = "What made the cut? Play your year out loud."
-        content.userInfo = [UserInfoKey.kind: Kind.yearReview, UserInfoKey.year: year]
+        content.userInfo = Payload.yearReview(year: year).userInfo
         return content
-    }
-
-    static func sendYearReview(year: Int, identifier: String) async -> Bool {
-        let center = UNUserNotificationCenter.current()
-        do {
-            let request = UNNotificationRequest(identifier: identifier, content: self.yearReviewContent(year: year), trigger: nil)
-            try await center.add(request)
-            return true
-        } catch {
-            DebugLogger.shared.warning("Year in Review notification failed: \(error.localizedDescription)", source: "NotificationService")
-            return false
-        }
     }
 
     static func removeYearReview(identifier: String) {
@@ -61,109 +69,54 @@ enum NotificationService {
     }
 
     static func showAIProcessingFallback(error: String) {
-        guard SettingsStore.shared.notifyAIProcessingFailures else { return }
-
-        let center = UNUserNotificationCenter.current()
-        center.getNotificationSettings { settings in
-            switch settings.authorizationStatus {
-            case .authorized, .provisional, .ephemeral:
-                self.deliverAIProcessingFallback(error: error, using: center)
-            case .notDetermined:
-                center.requestAuthorization(options: [.alert, .sound]) { granted, requestError in
-                    if let requestError {
-                        DebugLogger.shared.warning(
-                            "Notification permission request failed: \(requestError.localizedDescription)",
-                            source: "NotificationService"
-                        )
-                    }
-                    guard granted else { return }
-                    self.deliverAIProcessingFallback(error: error, using: center)
-                }
-            case .denied:
-                DebugLogger.shared.debug(
-                    "Skipping AI fallback notification because notification permission is denied",
-                    source: "NotificationService"
-                )
-            @unknown default:
-                break
-            }
-        }
+        self.showFailure(
+            .aiProcessingFallback,
+            title: "AI Enhancement failed",
+            subtitle: error,
+            body: "Typed raw transcription instead.",
+            identifierPrefix: "ai-cleanup-fallback"
+        )
     }
 
     static func showCommandModeFailure(error: String) {
+        self.showFailure(
+            .commandModeFailure,
+            title: "Command Mode needs setup",
+            body: error,
+            identifierPrefix: "command-mode-failure"
+        )
+    }
+
+    private static func showFailure(_ payload: Payload, title: String, subtitle: String = "", body: String, identifierPrefix: String) {
         guard SettingsStore.shared.notifyAIProcessingFailures else { return }
 
-        let center = UNUserNotificationCenter.current()
-        center.getNotificationSettings { settings in
-            switch settings.authorizationStatus {
-            case .authorized, .provisional, .ephemeral:
-                self.deliverCommandModeFailure(error: error, using: center)
-            case .notDetermined:
-                center.requestAuthorization(options: [.alert, .sound]) { granted, requestError in
-                    if let requestError {
-                        DebugLogger.shared.warning(
-                            "Notification permission request failed: \(requestError.localizedDescription)",
-                            source: "NotificationService"
-                        )
-                    }
-                    guard granted else { return }
-                    self.deliverCommandModeFailure(error: error, using: center)
-                }
+        Task {
+            switch await self.permission() {
+            case .granted: break
+            case .undetermined:
+                guard await self.requestPermission(options: [.alert, .sound]) else { return }
             case .denied:
-                DebugLogger.shared.debug(
-                    "Skipping Command Mode notification because notification permission is denied",
-                    source: "NotificationService"
-                )
-            @unknown default:
-                break
+                DebugLogger.shared.debug("Skipping \(identifierPrefix) notification because permission is denied", source: "NotificationService")
+                return
             }
+
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.subtitle = subtitle
+            content.body = body
+            content.userInfo = payload.userInfo
+            _ = await self.send(content, identifier: "\(identifierPrefix)-\(UUID().uuidString)")
         }
     }
 
-    private static func deliverAIProcessingFallback(error: String, using center: UNUserNotificationCenter) {
-        let content = UNMutableNotificationContent()
-        content.title = "AI Enhancement failed"
-        content.body = "Typed raw transcription instead."
-        content.subtitle = error
-        content.sound = nil
-        content.userInfo = [UserInfoKey.kind: Kind.aiProcessingFallback]
-
-        let request = UNNotificationRequest(
-            identifier: "ai-cleanup-fallback-\(UUID().uuidString)",
-            content: content,
-            trigger: nil
-        )
-
-        center.add(request) { addError in
-            if let addError {
-                DebugLogger.shared.warning(
-                    "Failed to show AI fallback notification: \(addError.localizedDescription)",
-                    source: "NotificationService"
-                )
-            }
-        }
-    }
-
-    private static func deliverCommandModeFailure(error: String, using center: UNUserNotificationCenter) {
-        let content = UNMutableNotificationContent()
-        content.title = "Command Mode needs setup"
-        content.body = error
-        content.sound = nil
-        content.userInfo = [UserInfoKey.kind: Kind.commandModeFailure]
-
-        let request = UNNotificationRequest(
-            identifier: "command-mode-failure-\(UUID().uuidString)",
-            content: content,
-            trigger: nil
-        )
-
-        center.add(request) { addError in
-            if let addError {
-                DebugLogger.shared.warning(
-                    "Failed to show Command Mode notification: \(addError.localizedDescription)",
-                    source: "NotificationService"
-                )
-            }
+    static func send(_ content: UNNotificationContent, identifier: String) async -> Bool {
+        do {
+            let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
+            try await UNUserNotificationCenter.current().add(request)
+            return true
+        } catch {
+            DebugLogger.shared.warning("Failed to show notification \(identifier): \(error.localizedDescription)", source: "NotificationService")
+            return false
         }
     }
 }

@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import UserNotifications
 
 /// Keep the pending upgrade across interrupted launches. A terminal decision precedes delivery.
 struct YearReviewCampaign {
@@ -85,12 +86,12 @@ final class YearReviewInvitation: ObservableObject {
             // Authorized users get the system notification even on a menu-bar-only launch.
             // Only a permission prompt needs to wait for a free, active app window.
             self.delivery = Task {
-                let route = await NotificationService.yearReviewDelivery()
+                let permission = await NotificationService.permission()
                 guard !Task.isCancelled else { return }
-                if route == .requestPermission {
+                if permission == .undetermined {
                     self.permissionYear = period.year
                 } else {
-                    await self.offer(year: period.year, route: route)
+                    await self.offer(year: period.year, permission: permission)
                 }
             }
         }
@@ -103,10 +104,10 @@ final class YearReviewInvitation: ObservableObject {
         guard self.permissionYear == year else { return }
         self.permissionYear = nil
         // The system dialog can deactivate the window and cancel its SwiftUI task.
-        self.delivery = Task { await self.offer(year: year, route: .requestPermission) }
+        self.delivery = Task { await self.offer(year: year, permission: .undetermined) }
     }
 
-    private func offer(year: Int, route: NotificationService.ReviewDelivery) async {
+    private func offer(year: Int, permission: NotificationService.Permission) async {
         // The initial empty array is not authoritative until disk history finishes loading.
         for await _ in TranscriptionHistoryStore.shared.loadedEntriesPublisher.values {
             break
@@ -123,11 +124,12 @@ final class YearReviewInvitation: ObservableObject {
                 self.consume(year: year)
                 return
             }
-            let permitted = route == .requestPermission ? await NotificationService.requestYearReviewPermission() : route == .system
+            let permitted = permission == .undetermined ? await NotificationService.requestPermission(options: [.alert]) : permission == .granted
             guard !Task.isCancelled, ReviewPeriod.currentYear == year else { return }
             let campaign = YearReviewCampaign(defaults: .standard, year: year)
             guard campaign.finish() else { return }
-            let delivered = permitted ? await NotificationService.sendYearReview(year: year, identifier: campaign.key) : false
+            let content = NotificationService.yearReviewContent(year: year)
+            let delivered = permitted ? await NotificationService.send(content, identifier: campaign.key) : false
             if Task.isCancelled || ReviewPeriod.currentYear != year {
                 NotificationService.removeYearReview(identifier: campaign.key)
             } else if !delivered {

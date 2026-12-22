@@ -297,18 +297,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let userInfo = response.notification.request.content.userInfo
-        let kind = userInfo[NotificationService.UserInfoKey.kind] as? String
-        if kind == NotificationService.Kind.yearReview,
+        let payload = NotificationService.Payload(userInfo: response.notification.request.content.userInfo)
+        if case let .yearReview(year) = payload,
            response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-           let year = userInfo[NotificationService.UserInfoKey.year] as? Int,
            year == ReviewPeriod.currentYear
         {
             DispatchQueue.main.async {
                 AppNavigationRouter.shared.request(.yearReview(year))
                 self.bringMainWindowToFront()
             }
-        } else if kind == NotificationService.Kind.aiProcessingFallback {
+        } else if payload == .aiProcessingFallback {
             DispatchQueue.main.async {
                 AppNavigationRouter.shared.request(.history)
                 self.bringMainWindowToFront()

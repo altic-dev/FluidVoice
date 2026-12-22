@@ -124,14 +124,16 @@ final class YearReviewTests: XCTestCase {
         XCTAssertNil(try stats(self.date(2027, 6, 1)).yearReview)
     }
 
-    func testInvitationRoutesAndPayload() {
-        typealias Delivery = NotificationService.ReviewDelivery
-        XCTAssertEqual(Delivery(status: .authorized), .system)
-        XCTAssertEqual(Delivery(status: .notDetermined), .requestPermission)
-        XCTAssertEqual(Delivery(status: .denied), .inApp)
-        let content = NotificationService.yearReviewContent(year: 2026)
-        XCTAssertEqual(content.userInfo[NotificationService.UserInfoKey.kind] as? String, NotificationService.Kind.yearReview)
-        XCTAssertEqual(content.userInfo[NotificationService.UserInfoKey.year] as? Int, 2026)
+    func testNotificationPermissionAndPayload() {
+        typealias Service = NotificationService
+        XCTAssertEqual(Service.Permission(status: .authorized), .granted)
+        XCTAssertEqual(Service.Permission(status: .notDetermined), .undetermined)
+        XCTAssertEqual(Service.Permission(status: .denied), .denied)
+        XCTAssertEqual(Service.Payload(userInfo: Service.yearReviewContent(year: 2026).userInfo), .yearReview(year: 2026))
+        for payload in [Service.Payload.aiProcessingFallback, .commandModeFailure] {
+            XCTAssertEqual(Service.Payload(userInfo: payload.userInfo), payload)
+        }
+        XCTAssertNil(Service.Payload(userInfo: ["kind": "yearReview"]))
     }
 
     func testEligibilityIgnoresWhitespaceAndOutOfPeriodHistory() throws {
