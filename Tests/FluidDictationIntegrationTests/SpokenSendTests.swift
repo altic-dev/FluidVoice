@@ -566,6 +566,21 @@ final class SpokenSendTests: XCTestCase {
         XCTAssertTrue(try isRecorded(), "Keys still reach other apps while a shortcut is being edited")
     }
 
+    @MainActor
+    func testSendDestinationTimeFollowsTheFieldThatReceivesTheText() {
+        func chosenAt(readsContextFromFocusedField: Bool) -> TimeInterval {
+            DictationStopSnapshot.capture(
+                target: nil,
+                appInfo: (name: "Discord", bundleId: "com.hnc.Discord", windowTitle: ""),
+                slot: .primary,
+                precedingText: "",
+                readsContextFromFocusedField: readsContextFromFocusedField
+            ).destinationChosenAt(recordingStartedAt: 10, stopRequestedAt: 20)
+        }
+        XCTAssertEqual(chosenAt(readsContextFromFocusedField: true), 20)
+        XCTAssertEqual(chosenAt(readsContextFromFocusedField: false), 10, "The starting field was chosen when recording started")
+    }
+
     func testSecureInputHistoryRemembersInterruptionsThatEndedBeforeDelivery() {
         func clearSince(_ samples: [(at: TimeInterval, isEnabled: Bool)]) -> TimeInterval? {
             var history = SecureInputMonitor.History()

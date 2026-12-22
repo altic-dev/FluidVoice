@@ -3641,11 +3641,10 @@ struct ContentView: View {
                 && targetMatchesRecordingFocus
                 && (typingTarget.shouldRestoreOriginalFocus || sendFocus.map { TypingService.isExactFocusTargetActive($0) } == true)
                 && !self.isSpokenSendBlockedApp(appInfo)
-            // The destination was chosen at recording start or at the stop request.
-            let usesStartingField = stopSnapshot == nil || self.settings.returnDictationToStartingField
-            let sendDestinationChosenAt = usesStartingField
-                ? self.recordingFocusCapturedAt
-                : toggleStopRequestedAt ?? pipelineStartedAt
+            let sendDestinationChosenAt = stopSnapshot?.destinationChosenAt(
+                recordingStartedAt: self.recordingFocusCapturedAt,
+                stopRequestedAt: toggleStopRequestedAt ?? pipelineStartedAt
+            ) ?? self.recordingFocusCapturedAt
             let rejectsSendAfterInputSince = spokenSendAllowed && TypingService.isElectronApp(pid: typingTarget.pid)
                 ? sendDestinationChosenAt : nil
             // Dispatch insertion as soon as the destination app is ready; the
