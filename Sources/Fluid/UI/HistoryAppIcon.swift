@@ -74,11 +74,18 @@ private final class AppIconCache {
 
 struct HistoryAppIcon: View {
     let appName: String
+    let size: CGFloat
     @State private var image: NSImage?
+
+    /// A synchronous ImageRenderer pass cannot wait for the row's .task.
+    static func preload(appName: String) async {
+        _ = await AppIconCache.shared.icon(for: .name(appName))
+    }
 
     /// Starts from the cached icon, so a row scrolling into view draws once instead of drawing a
     /// placeholder and then the icon a moment later.
-    init(appName: String) {
+    init(appName: String, size: CGFloat = 22) {
+        self.size = size
         self.appName = appName
         self._image = State(initialValue: AppIconCache.shared.cachedIcon(for: .name(appName)) ?? nil)
     }
@@ -91,7 +98,7 @@ struct HistoryAppIcon: View {
                 Image(systemName: "app").resizable().scaledToFit().foregroundStyle(.secondary)
             }
         }
-        .frame(width: 22, height: 22)
+        .frame(width: self.size, height: self.size)
         .accessibilityLabel(self.appName.isEmpty ? "Unknown app" : self.appName)
         .help(self.appName.isEmpty ? "Unknown app" : self.appName)
         .task(id: self.appName) {

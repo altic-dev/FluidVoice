@@ -251,7 +251,7 @@ final class TranscriptionHistoryStore: ObservableObject {
 
     private let writer: TranscriptionHistoryWriter
     private var loadTask: Task<Void, Never>?
-    @Published private var hasLoaded = false
+    @Published private(set) var hasLoaded = false
     private var pendingUpserts: [UUID: TranscriptionHistoryEntry] = [:]
     private var pendingDeletes: Set<UUID> = []
     private var pendingReplacement = false

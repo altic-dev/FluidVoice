@@ -74,6 +74,12 @@ struct ReleaseHighlightsPresenter: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .overlay(alignment: .topTrailing) {
+                ReviewInvitationBanner(
+                    ready: self.visible && self.canExplore && self.scenePhase == .active &&
+                        self.session == nil && self.fastModeOffer == nil && !self.popupOpen && self.appServices.isUIReady
+                )
+            }
             .background(ReleaseHighlightsWindowReader { window in
                 self.host.window = window
                 self.presentIfNeeded()
@@ -229,6 +235,43 @@ private struct ReleaseHighlightsWindowReader: NSViewRepresentable {
                 guard let self else { return }
                 self.onWindow?(self.window)
             }
+        }
+    }
+}
+
+private struct ReviewInvitationBanner: View {
+    let ready: Bool
+    @ObservedObject private var invitation = YearReviewInvitation.shared
+    @Environment(\.controlActiveState) private var state
+    private var available: Bool {
+        self.ready && self.state == .key
+    }
+
+    var body: some View {
+        ZStack {
+            if self.available, let year = self.invitation.bannerYear {
+                HStack(spacing: 14) {
+                    FluidVoiceBrandIcon(size: 40)
+                    Button {
+                        self.invitation.bannerYear = nil
+                        AppNavigationRouter.shared.request(.yearReview(year))
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Your year out loud is ready").font(.headline)
+                            Text("Open Stats to see your " + String(year) + " highlights.")
+                        }
+                    }
+                    Button("Dismiss", systemImage: "xmark") { self.invitation.bannerYear = nil }.labelStyle(.iconOnly)
+                }
+                .buttonStyle(.plain).padding(16)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                .shadow(color: .black.opacity(0.12), radius: 10, y: 4).padding(18)
+            }
+        }
+        .task(id: self.available ? self.invitation.permissionYear : nil) {
+            guard self.available, let year = self.invitation.permissionYear else { return }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            self.invitation.requestPermissionIfNeeded(year: year)
         }
     }
 }

@@ -1,0 +1,474 @@
+import Combine
+import SwiftUI
+
+struct YearReviewView: View {
+    let review: YearReview
+    @Environment(\.theme) private var theme
+    @AppStorage("yearReview.collapsed") private var collapsed = 0
+    @Binding var playingYear: Int?
+
+    var body: some View {
+        Group {
+            if self.collapsed == self.review.period.year {
+                ReviewBanner(review: self.review, play: self.start)
+            } else {
+                self.intro
+            }
+        }
+        .onChange(of: self.playingYear) { previous, current in
+            if previous == self.review.period.year, current == nil {
+                self.collapsed = self.review.period.year
+            }
+        }
+    }
+
+    private var intro: some View {
+        let cover = self.review.cover
+        let look = self.theme.look
+        return FluidSurfaceCard(padding: self.theme.metrics.spacing.xxl) {
+            VStack(spacing: 12) {
+                HStack {
+                    Text(cover.label).fluidText(.sectionLabel)
+                    Spacer()
+                    Button("Close", systemImage: "xmark", action: self.close)
+                        .labelStyle(.iconOnly).fluidAction().help("Close")
+                }.foregroundStyle(look.secondaryText)
+                ZStack {
+                    ReviewCoverWave()
+                    VStack(spacing: 10) {
+                        Text(cover.title).font(.fluidSystem(size: 61, weight: .semibold))
+                            .tracking(-2.2).lineLimit(2).minimumScaleFactor(0.55)
+                        Text(cover.caption).fluidText(.subtitle).foregroundStyle(look.secondaryText)
+                    }
+                    .multilineTextAlignment(.center)
+                    .containerRelativeFrame(.horizontal) { width, _ in min(340, max(215, width * 0.45)) }
+                }
+                Text(self.review.period.scope)
+                    .fluidText(.label).foregroundStyle(look.secondaryText)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                FluidHairline()
+                Button("Play my year", systemImage: "play.fill", action: self.start)
+                    .fluidAction(.primary, size: .large).help("Play in this window")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }.foregroundStyle(look.text)
+    }
+
+    private func start() {
+        self.playingYear = self.review.period.year
+        YearReviewInvitation.shared.consume(year: self.review.period.year)
+    }
+
+    private func close() {
+        self.collapsed = self.review.period.year
+        self.playingYear = nil
+        YearReviewInvitation.shared.consume(year: self.review.period.year)
+    }
+}
+
+private struct ReviewBanner: View {
+    let review: YearReview
+    let play: () -> Void
+    @Environment(\.theme) private var theme
+
+    private var teaser: String {
+        "\(self.review.days.formatted()) days on the mic. What made the cut?"
+    }
+
+    private var playLabel: some View {
+        Label("Play my year", systemImage: "play.fill")
+            .font(.fluidSystem(size: 14, weight: .semibold))
+            .foregroundStyle(self.theme.look.primaryAction.label)
+            .frame(width: 140, height: 36)
+            .background(self.theme.look.primaryAction.body.top, in: Capsule())
+    }
+
+    var body: some View {
+        Button(action: self.play) {
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Your year out loud")
+                        .font(.fluidSystem(size: 34, weight: .medium, design: .serif))
+                        .tracking(-0.9)
+                        .foregroundStyle(self.theme.look.text)
+                    Text(self.teaser)
+                        .font(.fluidSystem(size: 14))
+                        .foregroundStyle(self.theme.look.secondaryText)
+                    self.playLabel.padding(.top, 12)
+                }
+                .fixedSize()
+                .padding(24)
+                ReviewCassette(year: self.review.period.year)
+                    .frame(height: 164)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: FluidSurfaceCard<EmptyView>.cornerRadius, style: .continuous))
+        }
+        .fluidCardButton(padding: 0)
+        .accessibilityLabel("Play my year, \(String(self.review.period.year)). \(self.teaser)")
+    }
+}
+
+struct ReviewWindowContent: View {
+    let year: Int
+    let meetingHistory: MeetingHistorySnapshot
+    let close: () -> Void
+    @ObservedObject private var stats = StatsSnapshotStore.shared
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        ZStack {
+            self.theme.look.canvas.ignoresSafeArea()
+            if let review = self.stats.snapshot?.yearReview, review.period.year == self.year {
+                ReviewPlayer(review: review, meetingHistory: self.meetingHistory, close: self.close)
+            } else {
+                Color.clear.onAppear(perform: self.close)
+            }
+        }
+    }
+}
+
+private struct ReviewPlayer: View {
+    let review: YearReview
+    @ObservedObject var meetingHistory: MeetingHistorySnapshot
+    let close: () -> Void
+    @State private var selection = ReviewScene.Kind.privacy
+    @State private var extras: ReviewExtras?
+
+    var body: some View {
+        Group {
+            if let extras {
+                self.player(extras)
+            } else {
+                HStack {
+                    ProgressView("Preparing your highlights…")
+                    Button("Cancel", action: self.close)
+                }.frame(maxWidth: .infinity, minHeight: 240)
+            }
+        }
+        .task {
+            if !self.meetingHistory.hasLoaded { await self.meetingHistory.refresh() }
+            if !Task.isCancelled { self.loadExtras() }
+        }
+        .onReceive(SettingsStore.shared.objectWillChange.receive(on: DispatchQueue.main)) { _ in self.reload() }
+        .onReceive(ChatHistoryStore.shared.$sessions.dropFirst().receive(on: DispatchQueue.main)) { _ in self.reload() }
+        .onReceive(FileTranscriptionHistoryStore.shared.$entries.dropFirst().receive(on: DispatchQueue.main)) { _ in self.reload() }
+        .onReceive(self.meetingHistory.$sessions.dropFirst().receive(on: DispatchQueue.main)) { _ in self.reload() }
+        .onChange(of: self.review) { _, _ in self.reload() }
+    }
+
+    private func loadExtras() {
+        self.extras = ReviewExtras.load(period: self.review.period, meetings: self.meetingHistory.sessions)
+    }
+
+    private func reload() {
+        if self.extras != nil { self.loadExtras() }
+    }
+
+    private func player(_ extras: ReviewExtras) -> some View {
+        let settings = SettingsStore.shared
+        let scenes = self.review.scenes(
+            typingWPM: settings.userTypingWPM,
+            weekdays: settings.weekendsDontBreakStreak,
+            extras: extras
+        )
+        let index = scenes.firstIndex { $0.id == self.selection } ?? 0
+        let scene = scenes[index]
+        return ReviewStage(
+            scene: scene,
+            review: self.review,
+            position: index,
+            total: scenes.count,
+            typingWPM: settings.userTypingWPM,
+            weekdays: settings.weekendsDontBreakStreak,
+            close: self.close,
+            navigate: { offset in
+                let target = index + offset
+                guard scenes.indices.contains(target) else { return }
+                self.selection = scenes[target].id
+            }
+        )
+        .id(scene.id)
+        .onChange(of: scenes.map(\.id), initial: true) { _, ids in
+            if !ids.contains(self.selection) { self.selection = .privacy }
+        }
+    }
+}
+
+/// Each scene has a fresh identity and clock. Only the current scene renders on the timeline.
+private struct ReviewStage: View {
+    let scene: ReviewScene
+    let review: YearReview
+    let position: Int
+    let total: Int
+    let typingWPM: Int
+    let weekdays: Bool
+    let close: () -> Void
+    let navigate: (Int) -> Void
+
+    @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var active
+    @State private var clock = ReviewPlayback()
+    @State private var paused = false
+    @State private var export: ReviewExport?
+    @FocusState private var focused: Bool
+
+    private var last: Bool {
+        self.scene.id == .finale
+    }
+
+    private var now: TimeInterval {
+        ProcessInfo.processInfo.systemUptime
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            // Keep playback controls readable on a large external display.
+            let scale = max(1, min(geometry.size.width / 1550, geometry.size.height / 900))
+            let width = geometry.size.width / scale
+            let height = geometry.size.height / scale
+            let inset = max(24, min(width, height) * 0.06)
+            VStack(spacing: 18) {
+                self.timeline
+                self.footer
+            }
+            .padding(.horizontal, inset)
+            .padding(.vertical, inset * 0.72)
+            .frame(width: width, height: height)
+            .scaleEffect(scale, anchor: .topLeading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .foregroundStyle(self.theme.look.text)
+        .background(self.theme.look.canvas.ignoresSafeArea())
+        .buttonStyle(.plain)
+        .focusable().focused(self.$focused).focusEffectDisabled()
+        .onAppear {
+            self.focused = true
+            if !self.paused { self.clock.play(at: self.now) }
+        }
+        .onChange(of: self.active) { _, _ in self.updatePlayback() }
+        .onChange(of: self.export?.id) { _, _ in self.updatePlayback() }
+        .sheet(item: self.$export, onDismiss: { self.focused = true }) { export in
+            YearReviewShareSheet(export: export)
+        }
+        .onKeyPress(.leftArrow) { self.navigate(-1); return .handled }
+        .onKeyPress(.rightArrow) { self.navigate(1); return .handled }
+        .onKeyPress(.escape) { self.close(); return .handled }
+        .onKeyPress(.space) { self.toggle(); return .handled }
+    }
+
+    private func updatePlayback() {
+        if self.active == .inactive || self.paused || self.export != nil {
+            self.clock.pause(at: self.now)
+        } else {
+            self.clock.play(at: self.now)
+        }
+    }
+
+    private var timeline: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !self.clock.running)) { _ in
+            let time = self.clock.time(at: self.now)
+            let fraction = time / ReviewPlayback.duration
+            let motion = ReviewMotion(time: self.reduceMotion ? ReviewPlayback.duration : time)
+            VStack(spacing: 18) {
+                self.progress(fraction: fraction)
+                self.header
+                GeometryReader { area in
+                    let scale = min(area.size.width / 750, area.size.height / 330)
+                    ReviewSceneBody(
+                        scene: self.scene,
+                        review: self.review,
+                        typingWPM: self.typingWPM,
+                        weekdays: self.weekdays,
+                        motion: motion
+                    )
+                    .frame(width: 750, height: 330)
+                    .scaleEffect(scale)
+                    .frame(width: area.size.width, height: area.size.height)
+                }
+            }
+            .onChange(of: fraction >= 1) { _, ended in
+                if ended { self.clock.pause(at: self.now) }
+            }
+        }
+    }
+
+    private func progress(fraction: Double) -> some View {
+        HStack(spacing: 5) {
+            ForEach(0..<self.total, id: \.self) { step in
+                let fill = step == self.position ? fraction : (step < self.position ? 1.0 : 0.0)
+                Capsule().fill(self.theme.look.text.opacity(0.16))
+                    .overlay {
+                        Capsule().fill(self.theme.look.text)
+                            .scaleEffect(x: fill, anchor: .leading)
+                    }
+            }
+        }.frame(height: 4).accessibilityHidden(true)
+    }
+
+    private var header: some View {
+        HStack(spacing: 18) {
+            Text(self.scene.label).font(.fluidSystem(size: 17, weight: .semibold))
+            Text("\(self.position + 1) / \(self.total)").monospacedDigit()
+                .foregroundStyle(self.theme.look.secondaryText)
+            Spacer()
+            Button("Share", systemImage: "square.and.arrow.up") {
+                self.export = .slide(ReviewSlide(
+                    scene: self.scene, review: self.review, typingWPM: self.typingWPM, weekdays: self.weekdays
+                ))
+            }.fluidAction().help("Preview and share this slide")
+            let label = self.clock.finished ? "Replay highlight" : (self.paused ? "Resume" : "Pause")
+            let icon = self.clock.finished ? "arrow.counterclockwise" : (self.paused ? "play.fill" : "pause.fill")
+            Button(label, systemImage: icon, action: self.toggle)
+                .labelStyle(.iconOnly).frame(width: 36, height: 36).help(label)
+            Button("Close", systemImage: "xmark", action: self.close)
+                .labelStyle(.iconOnly).frame(width: 36, height: 36).help("Exit story (Esc)")
+        }.font(.fluidSystem(size: 17, weight: .medium))
+    }
+
+    private var footer: some View {
+        VStack(spacing: 20) {
+            Text(self.review.period.scope)
+                .font(.fluidSystem(size: 14)).foregroundStyle(self.theme.look.secondaryText)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            FluidHairline()
+            HStack(spacing: 18) {
+                Button("Previous", systemImage: "chevron.left") { self.navigate(-1) }
+                    .fluidAction(size: .large).disabled(self.position == 0)
+                Spacer()
+                if self.last {
+                    Button("Replay my year", systemImage: "arrow.counterclockwise") { self.navigate(-self.position) }
+                        .fluidAction(size: .large)
+                    Button("Share my year", systemImage: "square.and.arrow.up") {
+                        self.export = .summary(ReviewCardContent(review: self.review, typingWPM: self.typingWPM))
+                    }.fluidAction(.primary, size: .large).help("Share a summary of your totals")
+                } else {
+                    Button { self.navigate(1) } label: {
+                        HStack(spacing: 10) {
+                            Text("Next")
+                            Image(systemName: "chevron.right").font(.caption.bold())
+                        }.frame(minWidth: 78)
+                    }
+                    .fluidAction(self.clock.finished ? .primary : .secondary, size: .large)
+                    .scaleEffect(self.clock.finished && !self.reduceMotion ? 1.08 : 1, anchor: .trailing)
+                    .animation(self.reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.7), value: self.clock.finished)
+                    .keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+    }
+
+    private func toggle() {
+        if self.clock.finished {
+            self.clock = ReviewPlayback()
+            self.paused = false
+        } else {
+            self.paused.toggle()
+        }
+        if self.paused {
+            self.clock.pause(at: self.now)
+        } else {
+            self.clock.play(at: self.now)
+        }
+    }
+}
+
+struct ReviewSceneBody: View {
+    let scene: ReviewScene
+    let review: YearReview
+    let typingWPM: Int
+    let weekdays: Bool
+    let motion: ReviewMotion
+    var portrait = false
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Group {
+            if self.scene.id == .finale {
+                self.finale
+            } else if self.portrait {
+                VStack(spacing: 42) {
+                    self.headline
+                    self.art.frame(height: 300).scaleEffect(1.5)
+                    self.caption
+                }.multilineTextAlignment(.center)
+            } else {
+                HStack(spacing: 34) {
+                    VStack(alignment: .leading, spacing: 19) {
+                        self.headline
+                        self.caption
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+                    self.art
+                        .scaleEffect(1.16)
+                        .frame(width: 296, height: 230)
+                        .offset(y: 22 * (1 - self.motion.spring(0.15)))
+                        .opacity(self.motion.ramp(0.08, 0.45))
+                }
+            }
+        }
+        .opacity(self.motion.ramp(0, 0.22))
+    }
+
+    private var art: some View {
+        YearReviewArt(scene: self.scene, review: self.review, typingWPM: self.typingWPM, weekdays: self.weekdays, motion: self.motion)
+    }
+
+    private var headline: some View {
+        let numeric = self.scene.title.first?.isNumber == true
+        return VStack(alignment: self.scene.id == .finale || self.portrait ? .center : .leading, spacing: 6) {
+            Group {
+                if self.scene.id == .words {
+                    Text(Int((Double(self.review.words) * self.motion.ramp(0.1, 1.35)).rounded()).formatted())
+                        .monospacedDigit()
+                        .accessibilityLabel(self.scene.title)
+                } else {
+                    Text(self.scene.title)
+                }
+            }
+            .font(.fluidSystem(size: numeric ? 80 : 49, weight: .semibold))
+            .tracking(numeric ? -3 : -1.6)
+            .lineLimit(numeric ? 1 : 2).minimumScaleFactor(0.38)
+            Text(self.scene.detail).font(.fluidSystem(size: self.portrait ? 24 : 19, weight: .medium))
+                .opacity(self.motion.ramp(0.3, 0.72))
+        }
+        .offset(y: (1 - self.motion.spring()) * 16)
+    }
+
+    private var caption: some View {
+        Text(self.scene.caption)
+            .font(.fluidSystem(size: self.portrait ? 22 : 16))
+            .foregroundStyle(self.theme.look.secondaryText)
+            .offset(y: (1 - self.motion.spring(1.55)) * 8)
+            .opacity(self.motion.ramp(1.55, 2.05))
+    }
+
+    private var finale: some View {
+        let card = ReviewCardContent(review: self.review, typingWPM: self.typingWPM)
+        return VStack(spacing: 24) {
+            ZStack {
+                ReviewLightWave(ink: self.theme.look.text, phase: self.motion.ramp(0.1, 2.3))
+                    .frame(height: 142)
+                    .mask(LinearGradient(colors: [.white, .clear, .clear, .clear, .white], startPoint: .leading, endPoint: .trailing))
+                self.headline
+            }
+            let layout = self.portrait ? AnyLayout(VStackLayout(spacing: 26)) : AnyLayout(HStackLayout(spacing: 0))
+            layout {
+                ForEach(Array(card.metrics.enumerated()), id: \.offset) { index, metric in
+                    let delay = 0.55 + 0.16 * Double(index)
+                    VStack(spacing: 3) {
+                        Text(metric.1).font(.fluidSystem(size: 28, weight: .medium))
+                        Text(metric.0).font(.fluidSystem(size: 14)).foregroundStyle(self.theme.look.secondaryText)
+                    }
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .frame(maxWidth: .infinity)
+                    .offset(y: (1 - self.motion.spring(delay)) * 16)
+                    .opacity(self.motion.ramp(delay, delay + 0.3))
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            self.caption
+        }.multilineTextAlignment(.center)
+    }
+}

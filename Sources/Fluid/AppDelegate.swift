@@ -119,6 +119,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         let isTrueFirstOpen = AnalyticsIdentityStore.shared.ensureFirstOpenRecorded()
         SettingsStore.shared.bootstrapOnboardingState(isTrueFirstOpen: isTrueFirstOpen)
 
+        YearReviewInvitation.shared.prepare(fresh: isTrueFirstOpen)
         AnalyticsService.shared.bootstrap()
 
         // Check for updates automatically if enabled (initial check on launch)
@@ -297,7 +298,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         let userInfo = response.notification.request.content.userInfo
-        if userInfo[NotificationService.UserInfoKey.kind] as? String == NotificationService.Kind.aiProcessingFallback {
+        let kind = userInfo[NotificationService.UserInfoKey.kind] as? String
+        if kind == NotificationService.Kind.yearReview,
+           response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+           let year = userInfo[NotificationService.UserInfoKey.year] as? Int,
+           year == ReviewPeriod.currentYear
+        {
+            DispatchQueue.main.async {
+                AppNavigationRouter.shared.request(.yearReview(year))
+                self.bringMainWindowToFront()
+            }
+        } else if kind == NotificationService.Kind.aiProcessingFallback {
             DispatchQueue.main.async {
                 AppNavigationRouter.shared.request(.history)
                 self.bringMainWindowToFront()
