@@ -57,21 +57,27 @@ private struct ReviewSlideCard: View {
     var body: some View {
         let portrait = self.format == .story
         let period = self.slide.review.period
+        let finale = self.slide.scene.id == .finale
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 FluidVoiceBrandIcon(size: 44)
                 Text("FluidVoice").font(.fluidSystem(size: 21, weight: .semibold))
                 Spacer()
-                Text(String(period.year)).font(.fluidSystem(size: 21, weight: .medium))
-                    .foregroundStyle(Color(white: 0.7))
+                // The finale already says the year next to its word count.
+                if !finale {
+                    Text(String(period.year)).font(.fluidSystem(size: 21, weight: .medium))
+                        .foregroundStyle(Color(white: 0.7))
+                }
             }
             .padding(.leading, -4)
             Spacer()
-            Text(self.slide.scene.label)
-                .font(.fluidSystem(size: portrait ? 22 : 17, weight: .medium))
-                .foregroundStyle(Color(white: 0.7))
-                .frame(maxWidth: .infinity, alignment: portrait || self.slide.scene.id == .finale ? .center : .leading)
-                .padding(.bottom, portrait ? 20 : 12)
+            if !finale {
+                Text(self.slide.scene.label)
+                    .font(.fluidSystem(size: portrait ? 22 : 17, weight: .medium))
+                    .foregroundStyle(Color(white: 0.7))
+                    .frame(maxWidth: .infinity, alignment: portrait ? .center : .leading)
+                    .padding(.bottom, portrait ? 20 : 12)
+            }
             ReviewSceneBody(
                 scene: self.slide.scene,
                 review: self.slide.review,

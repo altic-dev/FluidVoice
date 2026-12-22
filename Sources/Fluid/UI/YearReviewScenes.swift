@@ -922,21 +922,14 @@ struct ReviewCurtainCall: View {
     let motion: ReviewMotion
     @Environment(\.theme) private var theme
 
-    private static let order: [ReviewScene.Kind] = [.words, .privacy, .time, .cleanup, .meetings, .peak, .longest]
+    private static let order: [ReviewScene.Kind] = [.words, .time, .meetings, .peak, .longest, .privacy, .cleanup]
 
     var body: some View {
         Canvas { context, size in
             let p = ReviewPainter(context: context, motion: self.motion, ink: self.theme.look.text, paper: self.theme.look.canvas)
-            let count = max(2, Int(size.width / 9))
-            for index in 0..<count {
-                let u = (Double(index) + 0.5) / Double(count)
-                let level = p.spring(0.1 + abs(u - 0.5), 0.45)
-                let reach = size.height * (0.12 + 0.3 * abs(sin(u * 9 + p.t * 0.6))) * level
-                p.ray(size.width * u, size.height * (0.6 + 0.08 * sin(u * 7 + p.t * 0.8)), reach, 0.4, 2)
-            }
-            let players = Self.order.filter(self.cast.contains)
+            let players = Self.order.filter(self.cast.contains).prefix(4)
             let spacing = 104.0
-            let scale = min(1, size.width / (spacing * 7), size.height / 118)
+            let scale = min(1.2, size.width / (spacing * 4), size.height / 118)
             let floor = size.height - 6
             let bow = p.spring(3.4, 0.7) - p.spring(4.5, 0.6)
             for (index, player) in players.enumerated() {

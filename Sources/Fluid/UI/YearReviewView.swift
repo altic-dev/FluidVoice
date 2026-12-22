@@ -424,8 +424,8 @@ struct ReviewSceneBody: View {
         // "42 meetings" reads better on two lines beside the wider art. Durations stay on one.
         let stacked = numeric && self.scene.id.illustrated && !self.portrait && ![.time, .peak].contains(self.scene.id)
             && self.scene.title.contains(" ")
-        let size: CGFloat = numeric ? (stacked ? 66 : (self.scene.id == .finale ? 60 : 80)) : 49
-        return VStack(alignment: self.scene.id == .finale || self.portrait ? .center : .leading, spacing: 6) {
+        let size: CGFloat = numeric ? (stacked ? 66 : 80) : 49
+        return VStack(alignment: self.portrait ? .center : .leading, spacing: 6) {
             Group {
                 if self.scene.id == .words {
                     Text(Int((Double(self.review.words) * self.motion.ramp(0.1, 1.35)).rounded()).formatted())
@@ -452,27 +452,42 @@ struct ReviewSceneBody: View {
     }
 
     private var finale: some View {
-        let totals = ReviewTotals(review: self.review, typingWPM: self.typingWPM)
-        return VStack(spacing: self.portrait ? 24 : 8) {
-            self.headline.layoutPriority(1)
-            self.caption
-            let layout = self.portrait ? AnyLayout(VStackLayout(spacing: 26)) : AnyLayout(HStackLayout(spacing: 0))
-            layout {
-                ForEach(Array(totals.metrics.enumerated()), id: \.offset) { index, metric in
-                    let delay = 0.55 + 0.16 * Double(index)
-                    VStack(spacing: 3) {
-                        Text(metric.1).font(.fluidSystem(size: 28, weight: .medium))
-                        Text(metric.0).font(.fluidSystem(size: 14)).foregroundStyle(self.theme.look.secondaryText)
-                    }
-                    .lineLimit(1).minimumScaleFactor(0.6)
-                    .frame(maxWidth: .infinity)
-                    .offset(y: (1 - self.motion.spring(delay)) * 16)
-                    .opacity(self.motion.ramp(delay, delay + 0.3))
-                    .accessibilityElement(children: .combine)
+        let cast = ReviewCurtainCall(cast: self.scene.cast, peakHour: self.review.peakHour, motion: self.motion)
+        return VStack(spacing: self.portrait ? 64 : 34) {
+            if self.portrait {
+                VStack(spacing: 24) {
+                    self.headline
+                    self.caption
+                }.multilineTextAlignment(.center)
+                cast.frame(height: 150)
+            } else {
+                HStack(spacing: 34) {
+                    VStack(alignment: .leading, spacing: 19) {
+                        self.headline
+                        self.caption
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    cast.frame(width: 340, height: 110)
                 }
             }
-            ReviewCurtainCall(cast: self.scene.cast, peakHour: self.review.peakHour, motion: self.motion)
-                .frame(minHeight: 48, maxHeight: self.portrait ? 130 : 108)
-        }.multilineTextAlignment(.center)
+            self.totals
+        }
+    }
+
+    private var totals: some View {
+        let alignment: HorizontalAlignment = self.portrait ? .center : .leading
+        return HStack(spacing: 0) {
+            ForEach(Array(ReviewTotals(review: self.review, typingWPM: self.typingWPM).metrics.enumerated()), id: \.offset) { index, metric in
+                let delay = 0.55 + 0.16 * Double(index)
+                VStack(alignment: alignment, spacing: 3) {
+                    Text(metric.1).font(.fluidSystem(size: 24, weight: .medium))
+                    Text(metric.0).font(.fluidSystem(size: 14)).foregroundStyle(self.theme.look.secondaryText)
+                }
+                .lineLimit(1).minimumScaleFactor(0.6)
+                .frame(maxWidth: .infinity, alignment: self.portrait ? .center : .leading)
+                .offset(y: (1 - self.motion.spring(delay)) * 16)
+                .opacity(self.motion.ramp(delay, delay + 0.3))
+                .accessibilityElement(children: .combine)
+            }
+        }
     }
 }
