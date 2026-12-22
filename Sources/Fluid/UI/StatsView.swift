@@ -21,11 +21,13 @@ struct StatsView: View {
     var body: some View {
         ScrollViewReader { proxy in
             self.statsPage
-                .onChange(of: self.readyRequest, initial: true) { _, year in
-                    guard let year else { return }
-                    self.invitation.requestedYear = nil
+                .onChange(of: self.readyRequest, initial: true) { _, request in
+                    guard let request else { return }
+                    let year = request.year
+                    self.invitation.request = nil
                     guard self.stats.yearReview?.period.year == year else { return }
                     self.playingYear = year
+                    AnalyticsService.shared.recordReview(.played(request.source))
                     proxy.scrollTo(year, anchor: .top)
                     self.invitation.consume(year: year)
                 }
@@ -38,9 +40,9 @@ struct StatsView: View {
         }
     }
 
-    private var readyRequest: Int? {
+    private var readyRequest: YearReviewRequest? {
         guard self.presented, self.historyStore.hasLoaded, !self.statsStore.isUpdating, self.statsStore.snapshot != nil else { return nil }
-        return self.invitation.requestedYear
+        return self.invitation.request
     }
 
     private var statsPage: some View {

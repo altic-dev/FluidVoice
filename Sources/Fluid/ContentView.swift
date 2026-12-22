@@ -1235,9 +1235,9 @@ struct ContentView: View {
             self.navigateToApp(.models, modelsSection: .cleanupStyles)
         case .history:
             self.navigateToApp(.history)
-        case let .yearReview(year):
+        case let .yearReview(request):
             self.navigateToApp(.stats)
-            YearReviewInvitation.shared.requestedYear = year
+            YearReviewInvitation.shared.request = request
         case .dictationShortcuts:
             self.openSettings(.shortcuts)
         case .meetingTranscription:

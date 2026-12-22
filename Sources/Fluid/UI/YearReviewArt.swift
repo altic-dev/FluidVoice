@@ -151,6 +151,7 @@ struct ReviewCover: View {
 /// A mixtape for the replay banner. The reels coast to rest after each interaction.
 struct ReviewCassette: View {
     let year: Int
+    var showsWave = true
     @Environment(\.theme) private var theme
     @Environment(\.fluidCardInteraction) private var interaction
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -169,14 +170,16 @@ struct ReviewCassette: View {
             let scale = min(1, area.size.width / 262)
             let hover = !self.reduceMotion && self.interaction.isHovered
             ZStack {
-                ReviewLightWave(ink: self.ink, phase: self.revealed || self.reduceMotion ? 1 : 0)
-                    .mask(LinearGradient(
-                        colors: [.clear, .white, .white, .white],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    ))
-                    .opacity(hover ? 0.9 : 0.64)
-                    .animation(self.reduceMotion ? nil : .linear(duration: 1.6), value: self.revealed)
+                if self.showsWave {
+                    ReviewLightWave(ink: self.ink, phase: self.revealed || self.reduceMotion ? 1 : 0)
+                        .mask(LinearGradient(
+                            colors: [.clear, .white, .white, .white],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        ))
+                        .opacity(hover ? 0.9 : 0.64)
+                        .animation(self.reduceMotion ? nil : .linear(duration: 1.6), value: self.revealed)
+                }
 
                 ZStack {
                     self.tape

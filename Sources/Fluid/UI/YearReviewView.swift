@@ -47,6 +47,7 @@ struct YearReviewView: View {
 
     private func start() {
         self.playingYear = self.review.period.year
+        AnalyticsService.shared.recordReview(.played(.stats))
         YearReviewInvitation.shared.consume(year: self.review.period.year)
     }
 
@@ -90,6 +91,36 @@ private struct ReviewBanner: View {
     }
 }
 
+/// The one-row invitation on Home. The full banner lives in Stats.
+struct ReviewHomeBanner: View {
+    let year: Int
+    let play: () -> Void
+    let dismiss: () -> Void
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Button(action: self.play) {
+            HStack(spacing: 14) {
+                ReviewCassette(year: self.year, showsWave: false).frame(width: 104, height: 60)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Your year out loud").fluidText(.rowTitle).foregroundStyle(self.theme.look.text)
+                    Text("Play your \(String(self.year)) highlights.")
+                        .fluidText(.body).foregroundStyle(self.theme.look.secondaryText)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.leading, 12).padding(.trailing, 52).padding(.vertical, 6)
+        }
+        .fluidCardButton(padding: 0)
+        .overlay(alignment: .trailing) {
+            Button("Dismiss", systemImage: "xmark", action: self.dismiss)
+                .labelStyle(.iconOnly).fluidGlassAction(circular: true, quiet: true)
+                .help("Hide this from Home. It stays in Stats.")
+                .padding(.trailing, 14)
+        }
+    }
+}
+
 struct ReviewWindowContent: View {
     let year: Int
     let meetingHistory: MeetingHistorySnapshot
@@ -115,9 +146,10 @@ private struct ReviewPlayer: View {
     let close: () -> Void
     @State private var selection = ReviewScene.Kind.privacy
     @State private var extras: ReviewExtras?
+    @State private var finished = false
 
     var body: some View {
-        Group {
+        ZStack {
             if let extras {
                 self.player(extras)
             } else {
@@ -136,6 +168,14 @@ private struct ReviewPlayer: View {
         .onReceive(FileTranscriptionHistoryStore.shared.$entries.dropFirst().receive(on: DispatchQueue.main)) { _ in self.reload() }
         .onReceive(self.meetingHistory.$sessions.dropFirst().receive(on: DispatchQueue.main)) { _ in self.reload() }
         .onChange(of: self.review) { _, _ in self.reload() }
+        .onChange(of: self.selection) { _, slide in
+            guard slide == .finale, !self.finished else { return }
+            self.finished = true
+            AnalyticsService.shared.recordReview(.finished)
+        }
+        .onDisappear {
+            if self.extras != nil { AnalyticsService.shared.recordReview(.closed(self.selection)) }
+        }
     }
 
     private func loadExtras() {
@@ -339,6 +379,7 @@ private struct ReviewStage: View {
 
     private func share() {
         self.export = self.slide
+        AnalyticsService.shared.recordReview(.shareOpened(self.slide.scene.id))
     }
 
     private func toggle() {

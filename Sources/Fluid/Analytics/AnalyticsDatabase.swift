@@ -8,6 +8,7 @@ nonisolated struct AnalyticsOutboxItem {
     static let dailySummaryDetailKeys: Set<String> = [
         "dictation_count", "command_count", "edit_count", "meeting_count",
         "model_usage", "transcription_models", "ai_models", "insertion_latency",
+        "year_review_available", "year_review_plays", "year_review_finishes", "year_review_closed_on", "year_review_share_opens",
     ]
 
     /// Only enrich feature reports. Activity and beta reports never need hardware or location.
@@ -180,6 +181,15 @@ final nonisolated class AnalyticsDatabase {
         try self.transaction {
             try self.upsertDailyModelUsage(day: self.dayString(date), role: role, mode: mode, descriptor: descriptor)
         }
+    }
+
+    func recordReview(_ event: AnalyticsReviewEvent, at date: Date) throws {
+        try self.finalizeDays(before: date)
+        try self.run(
+            "INSERT INTO daily_year_review (day, metric, detail, use_count) VALUES (?, ?, ?, 1) " +
+                "ON CONFLICT(day, metric, detail) DO UPDATE SET use_count = use_count + 1",
+            bindings: [.text(self.dayString(date)), .text(event.metric.rawValue), .text(event.detail)]
+        )
     }
 
     func recordDictationPerformance(
@@ -546,12 +556,17 @@ final nonisolated class AnalyticsDatabase {
             bindings: [.text(today)]
         )
 
-        guard !usageRows.isEmpty || !modelRows.isEmpty ||
+        let reviewRows = try self.query(
+            "SELECT day, metric, detail, use_count FROM daily_year_review WHERE day < ? ORDER BY day, metric, detail",
+            bindings: [.text(today)]
+        )
+
+        guard !usageRows.isEmpty || !modelRows.isEmpty || !reviewRows.isEmpty ||
             !performanceRows.isEmpty || !insertionRows.isEmpty || !clipboardToggleRows.isEmpty
         else { return }
         try self.transaction {
             let days = Set(
-                (usageRows + modelRows + insertionRows).compactMap(\.first)
+                (usageRows + modelRows + insertionRows + reviewRows).compactMap(\.first)
             ).sorted()
             for day in days {
                 try self.enqueueDailySummary(
@@ -559,7 +574,8 @@ final nonisolated class AnalyticsDatabase {
                     usageRow: usageRows.first { $0.count == 5 && $0[0] == day } ?? [],
                     modelRows: modelRows.filter { $0.count == 6 && $0[0] == day },
                     insertionRows: insertionRows.filter { $0.count == 11 && $0[0] == day },
-                    clipboardToggleRows: clipboardToggleRows.filter { $0.count == 6 && $0[0] == day }
+                    clipboardToggleRows: clipboardToggleRows.filter { $0.count == 6 && $0[0] == day },
+                    reviewRows: reviewRows.filter { $0.count == 4 && $0[0] == day }
                 )
             }
             for summary in self.performanceSummaries(from: performanceRows) {
@@ -570,6 +586,7 @@ final nonisolated class AnalyticsDatabase {
             try self.run("DELETE FROM daily_insertion_latency WHERE day < ?", bindings: [.text(today)])
             try self.run("DELETE FROM daily_clipboard_toggle_latency WHERE day < ?", bindings: [.text(today)])
             try self.run("DELETE FROM daily_dictation_performance WHERE day < ?", bindings: [.text(today)])
+            try self.run("DELETE FROM daily_year_review WHERE day < ?", bindings: [.text(today)])
         }
     }
 
@@ -578,7 +595,8 @@ final nonisolated class AnalyticsDatabase {
         usageRow: [String],
         modelRows: [[String]],
         insertionRows: [[String]],
-        clipboardToggleRows: [[String]]
+        clipboardToggleRows: [[String]],
+        reviewRows: [[String]]
     ) throws {
         var properties: [String: Any] = ["summary_date": day]
 
@@ -613,8 +631,39 @@ final nonisolated class AnalyticsDatabase {
             }
         }
 
+        properties.merge(Self.reviewProperties(rows: reviewRows)) { current, _ in current }
+
         guard let timestamp = self.middayDate(forDay: day) else { throw AnalyticsDatabaseError.invalidPayload }
         try self.enqueue(.dailySummary, at: timestamp, properties: properties)
+    }
+
+    /// Slide lists repeat a slide once per use, so PostHog can filter and count them without SQL.
+    private static func reviewProperties(rows: [[String]]) -> [String: Any] {
+        var properties: [String: Any] = [:]
+        func uses(_ metric: AnalyticsReviewEvent.Metric) -> [(detail: String, count: Int)] {
+            rows.filter { $0[1] == metric.rawValue }.map { ($0[2], Int($0[3]) ?? 0) }
+        }
+        func slides(_ metric: AnalyticsReviewEvent.Metric) -> [String] {
+            uses(metric).flatMap { Array(repeating: $0.detail, count: $0.count) }
+        }
+
+        if !uses(.available).isEmpty { properties["year_review_available"] = true }
+        let plays = uses(.played)
+        if !plays.isEmpty {
+            properties["year_review_plays"] = plays.reduce(0) { $0 + $1.count }
+            for play in plays {
+                properties["year_review_plays_\(play.detail)"] = play.count
+            }
+        }
+        if let finishes = uses(.finished).first { properties["year_review_finishes"] = finishes.count }
+        let closed = slides(.closed)
+        if !closed.isEmpty { properties["year_review_closed_on"] = closed }
+        let shared = slides(.shareOpened)
+        if !shared.isEmpty {
+            properties["year_review_share_opens"] = shared.count
+            properties["year_review_shared_slides"] = shared
+        }
+        return properties
     }
 
     private static func insertionLatencyProperties(
@@ -721,6 +770,7 @@ final nonisolated class AnalyticsDatabase {
             try self.execute("DELETE FROM daily_dictation_performance")
             try self.execute("DELETE FROM daily_insertion_latency")
             try self.execute("DELETE FROM daily_clipboard_toggle_latency")
+            try self.execute("DELETE FROM daily_year_review")
             try self.execute("DELETE FROM event_dedupe")
             try self.execute("DELETE FROM onboarding_flows")
             try self.execute("DELETE FROM onboarding_tryout_state")
@@ -805,6 +855,13 @@ final nonisolated class AnalyticsDatabase {
             min_ms INTEGER NOT NULL DEFAULT 0,
             max_ms INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(day, delivery_path)
+        );
+        CREATE TABLE IF NOT EXISTS daily_year_review (
+            day TEXT NOT NULL,
+            metric TEXT NOT NULL,
+            detail TEXT NOT NULL,
+            use_count INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(day, metric, detail)
         );
         CREATE TABLE IF NOT EXISTS event_dedupe (
             dedupe_key TEXT PRIMARY KEY,

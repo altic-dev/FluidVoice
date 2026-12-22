@@ -303,7 +303,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
            year == ReviewPeriod.currentYear
         {
             DispatchQueue.main.async {
-                AppNavigationRouter.shared.request(.yearReview(year))
+                AppNavigationRouter.shared.request(.yearReview(YearReviewRequest(year: year, source: .notification)))
                 self.bringMainWindowToFront()
             }
         } else if payload == .aiProcessingFallback {
