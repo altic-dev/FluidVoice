@@ -1254,6 +1254,15 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
     }
 
     func handleKeyEvent(type: CGEventType, event: CGEvent, proxy: CGEventTapProxy? = nil) -> Unmanaged<CGEvent>? {
+        let result = self.routeKeyEvent(type: type, event: event, proxy: proxy)
+        // Every key press that was not consumed is about to reach the app.
+        if type == .keyDown, result != nil, !Self.isSynthesizedTypingEvent(event) {
+            TypingService.lastKeyDownPassedToAppAt = ProcessInfo.processInfo.systemUptime
+        }
+        return result
+    }
+
+    private func routeKeyEvent(type: CGEventType, event: CGEvent, proxy: CGEventTapProxy?) -> Unmanaged<CGEvent>? {
         self.installWindowActionsIfIdle()
         let previousInput = self.currentInputTiming
         self.currentInputTiming = HotkeyInputTiming(
@@ -1662,8 +1671,6 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
             break
         }
 
-        // Shortcuts were consumed above, so this key press is about to reach the app.
-        if type == .keyDown { TypingService.lastKeyDownPassedToAppAt = ProcessInfo.processInfo.systemUptime }
         return Unmanaged.passUnretained(event)
     }
 

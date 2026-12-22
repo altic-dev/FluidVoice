@@ -531,6 +531,41 @@ final class SpokenSendTests: XCTestCase {
         XCTAssertFalse(allowed(observedSince: 20.5), "Observation restarted after the destination was chosen")
     }
 
+    @MainActor
+    func testKeyPressesThatReachTheAppAreRecordedOnEveryPath() throws {
+        let previous = TypingService.lastKeyDownPassedToAppAt
+        defer { TypingService.lastKeyDownPassedToAppAt = previous }
+        let shortcut = HotkeyShortcut(keyCode: 29, modifierFlags: [.control, .command])
+        var isEditingShortcut = false
+        let manager = GlobalHotkeyManager(
+            asrService: ASRService(),
+            primaryShortcuts: [shortcut],
+            promptModeShortcut: shortcut,
+            commandModeShortcut: nil,
+            rewriteModeShortcut: shortcut,
+            promptModeShortcutEnabled: false,
+            commandModeShortcutEnabled: false,
+            rewriteModeShortcutEnabled: false,
+            isShortcutCaptureActiveProvider: { isEditingShortcut },
+            isSessionLockedProvider: { false }
+        )
+        func isRecorded(flags: CGEventFlags = [], isSynthesized: Bool = false) throws -> Bool {
+            TypingService.lastKeyDownPassedToAppAt = 0
+            let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 29, keyDown: true))
+            event.flags = flags
+            if isSynthesized {
+                event.setIntegerValueField(.eventSourceUserData, value: TypingService.synthesizedEventUserData)
+            }
+            _ = manager.handleKeyEvent(type: .keyDown, event: event)
+            return TypingService.lastKeyDownPassedToAppAt > 0
+        }
+        XCTAssertTrue(try isRecorded())
+        XCTAssertFalse(try isRecorded(isSynthesized: true), "FluidVoice's own typing is not user input")
+        XCTAssertFalse(try isRecorded(flags: [.maskControl, .maskCommand]), "A consumed shortcut never reaches the app")
+        isEditingShortcut = true
+        XCTAssertTrue(try isRecorded(), "Keys still reach other apps while a shortcut is being edited")
+    }
+
     func testSecureInputHistoryRemembersInterruptionsThatEndedBeforeDelivery() {
         func clearSince(_ samples: [(at: TimeInterval, isEnabled: Bool)]) -> TimeInterval? {
             var history = SecureInputMonitor.History()
