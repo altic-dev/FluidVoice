@@ -65,14 +65,6 @@ private struct ReviewBanner: View {
         "\(self.review.days.formatted()) days on the mic. What made the cut?"
     }
 
-    private var playLabel: some View {
-        Label("Play my year", systemImage: "play.fill")
-            .font(.fluidSystem(size: 14, weight: .semibold))
-            .foregroundStyle(self.theme.look.primaryAction.label)
-            .frame(width: 140, height: 36)
-            .background(self.theme.look.primaryAction.body.top, in: Capsule())
-    }
-
     var body: some View {
         Button(action: self.play) {
             HStack(spacing: 0) {
@@ -84,7 +76,7 @@ private struct ReviewBanner: View {
                     Text(self.teaser)
                         .font(.fluidSystem(size: 14))
                         .foregroundStyle(self.theme.look.secondaryText)
-                    self.playLabel.padding(.top, 12)
+                    FluidActionLabel(title: "Play my year", role: .primary, size: .large).padding(.top, 12)
                 }
                 .fixedSize()
                 .padding(24)
@@ -147,7 +139,9 @@ private struct ReviewPlayer: View {
     }
 
     private func loadExtras() {
-        self.extras = ReviewExtras.load(period: self.review.period, meetings: self.meetingHistory.sessions)
+        // The Stats snapshot can be hours old, and only new dictations refresh it.
+        let period = self.review.period.extended(to: Date(), calendar: .current)
+        self.extras = ReviewExtras.load(period: period, meetings: self.meetingHistory.sessions)
     }
 
     private func reload() {
@@ -306,9 +300,9 @@ private struct ReviewStage: View {
             let label = self.clock.finished ? "Replay highlight" : (self.paused ? "Resume" : "Pause")
             let icon = self.clock.finished ? "arrow.counterclockwise" : (self.paused ? "play.fill" : "pause.fill")
             Button(label, systemImage: icon, action: self.toggle)
-                .labelStyle(.iconOnly).frame(width: 36, height: 36).help(label)
+                .labelStyle(.iconOnly).fluidGlassAction(circular: true, quiet: true).help(label)
             Button("Close", systemImage: "xmark", action: self.close)
-                .labelStyle(.iconOnly).frame(width: 36, height: 36).help("Exit story (Esc)")
+                .labelStyle(.iconOnly).fluidGlassAction(circular: true, quiet: true).help("Exit story (Esc)")
         }.font(.fluidSystem(size: 17, weight: .medium))
     }
 

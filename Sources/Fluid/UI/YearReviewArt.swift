@@ -67,7 +67,7 @@ struct ReviewCover: View {
     let scene: ReviewScene
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.theme) private var theme
-    @State private var clock = ReviewPlayback()
+    @State private var clock = ReviewPlayback(length: Self.settled)
 
     nonisolated static let beats = [0.25, 0.7, 1.15, 1.7]
     /// The last word lands at 2.1 s and its ripple takes 1.6 s plus the travel time to settle.

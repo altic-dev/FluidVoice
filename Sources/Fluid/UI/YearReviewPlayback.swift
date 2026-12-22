@@ -4,19 +4,24 @@ import Foundation
 /// Only an explicit navigation action selects another scene.
 nonisolated struct ReviewPlayback {
     static let duration: TimeInterval = 6
+    private let length: TimeInterval
     private var elapsed: TimeInterval = 0
     private var started: TimeInterval?
+
+    init(length: TimeInterval = Self.duration) {
+        self.length = length
+    }
 
     var running: Bool {
         self.started != nil
     }
 
     var finished: Bool {
-        self.elapsed >= Self.duration
+        self.elapsed >= self.length
     }
 
     func time(at now: TimeInterval) -> TimeInterval {
-        min(Self.duration, self.elapsed + max(0, now - (self.started ?? now)))
+        min(self.length, self.elapsed + max(0, now - (self.started ?? now)))
     }
 
     mutating func play(at now: TimeInterval) {

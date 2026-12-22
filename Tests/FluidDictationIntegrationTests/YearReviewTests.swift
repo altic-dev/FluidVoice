@@ -361,6 +361,27 @@ final class YearReviewTests: XCTestCase {
         }
     }
 
+    func testHighlightsIncludeWorkDoneAfterStatsWasBuilt() {
+        let later = self.period.now.addingTimeInterval(3600)
+        let file = FileTranscriptionEntry(timestamp: later, fileName: "private", duration: 60, processingTime: 0, confidence: 1, text: "private")
+        func files(at now: Date) -> Int {
+            let period = self.period.extended(to: now, calendar: self.calendar)
+            return ReviewExtras.summarize(period: period, meetings: [], files: [file], chats: [], dictionary: []).files
+        }
+        XCTAssertEqual(files(at: self.period.now), 0)
+        XCTAssertEqual(files(at: later), 1)
+        XCTAssertEqual(self.period.extended(to: self.date(2027, 12, 20), calendar: self.calendar), self.period)
+    }
+
+    func testShortPlaybackStaysStoppedAfterItEnds() {
+        var playback = ReviewPlayback(length: 4)
+        playback.play(at: 10)
+        playback.pause(at: 15)
+        playback.play(at: 100)
+        XCTAssertFalse(playback.running)
+        XCTAssertEqual(playback.time(at: 200), 4)
+    }
+
     func testPlaybackStartsPausesAndHoldsUntilManualNavigation() {
         var playback = ReviewPlayback()
         playback.play(at: 10)

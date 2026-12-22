@@ -34,6 +34,12 @@ nonisolated struct ReviewPeriod: Equatable {
         self.isAvailable = preview || (month == 1 && day < 15)
     }
 
+    /// The same review up to `now`, or unchanged once `now` belongs to another review.
+    func extended(to now: Date, calendar: Calendar) -> Self {
+        let latest = Self(now: now, calendar: calendar)
+        return latest.year == self.year ? latest : self
+    }
+
     func contains(_ date: Date) -> Bool {
         date >= self.start && date < self.end && date <= self.now
     }

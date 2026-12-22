@@ -117,6 +117,7 @@ private struct ReviewSlideCard: View {
 struct YearReviewShareSheet: View {
     let slide: ReviewSlide
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.theme) private var theme
     @State private var format = ReviewExportFormat.landscape
     @State private var bitmap: NSBitmapImageRep?
     @State private var loading = true
@@ -157,10 +158,15 @@ struct YearReviewShareSheet: View {
             } else {
                 Text("Couldn’t prepare the image.")
             }
-            if let error { Text(error).foregroundStyle(.red) }
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .fluidText(.label).foregroundStyle(self.theme.look.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(24)
         .frame(width: 650)
+        .background(self.theme.look.sheet)
         .task(id: self.format) {
             self.copied = false
             self.error = nil
