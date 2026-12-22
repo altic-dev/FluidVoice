@@ -637,7 +637,6 @@ final nonisolated class AnalyticsDatabase {
         try self.enqueue(.dailySummary, at: timestamp, properties: properties)
     }
 
-    /// Slide lists repeat a slide once per use, so PostHog can filter and count them without SQL.
     private static func reviewProperties(rows: [[String]]) -> [String: Any] {
         var properties: [String: Any] = [:]
         func uses(_ metric: AnalyticsReviewEvent.Metric) -> [(detail: String, count: Int)] {
