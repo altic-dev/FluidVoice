@@ -45,7 +45,6 @@ enum NotificationService {
     static func sendYearReview(year: Int, identifier: String) async -> Bool {
         let center = UNUserNotificationCenter.current()
         do {
-            guard !Task.isCancelled, ReviewPeriod.currentYear == year else { return false }
             let request = UNNotificationRequest(identifier: identifier, content: self.yearReviewContent(year: year), trigger: nil)
             try await center.add(request)
             return true

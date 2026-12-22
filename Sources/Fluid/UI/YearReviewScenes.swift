@@ -175,6 +175,13 @@ struct ReviewPainter {
         }
     }
 
+    func cloud(_ y: Double = 0) {
+        for (x, dy, r) in [(-78.0, 22.0, 48.0), (-28, -14, 62), (42, -4, 54), (88, 28, 42)] {
+            self.dot(x, y + dy, r)
+        }
+        self.box(-122, y + 18, 252, 56, 28, self.ink)
+    }
+
     func moon(_ r: Double) {
         self.at(0, 0, turn: -0.45) { p in
             p.shape(p.ink) { path in
@@ -237,12 +244,17 @@ struct ReviewPainter {
 
 /// The new story art. Scenes share a 560 by 430 stage centred on the origin.
 struct ReviewIllustration: View {
-    let scene: ReviewScene
-    let review: YearReview
-    let typingWPM: Int
-    let weekdays: Bool
+    let slide: ReviewSlide
     let motion: ReviewMotion
     @Environment(\.theme) private var theme
+
+    private var scene: ReviewScene {
+        self.slide.scene
+    }
+
+    private var review: YearReview {
+        self.slide.review
+    }
 
     static let stage = CGSize(width: 560, height: 430)
 
@@ -302,10 +314,7 @@ struct ReviewIllustration: View {
                     p.dot(-150 + ReviewPainter.noise(i) * 300, -130 + ReviewPainter.noise(i + 40) * 150, 1.6, nil, p.tint(0.5))
                 }
                 let y = 150 - 150 * p.spring(0.7, 0.6)
-                for (x, dy, r) in [(-78.0, 22.0, 48.0), (-28, -14, 62), (42, -4, 54), (88, 28, 42)] {
-                    p.dot(x, y + dy, r)
-                }
-                p.box(-122, y + 18, 252, 56, 28, p.ink)
+                p.cloud(y)
                 let look = p.t < 3 ? 9 * sin(p.ramp(1.3, 2.3) * .pi * 2) : 5 * sin(p.t * 1.6)
                 p.eyes(2, y + 4, gap: 56, size: 13, look: look, shut: p.blinking(1.05, 4.5, 5.2))
                 self.blinds(p)
@@ -344,7 +353,7 @@ struct ReviewIllustration: View {
     ]
 
     private func words(_ p: ReviewPainter) {
-        let pages = self.review.words / 275
+        let pages = self.review.pages
         var left = -232.0
         for (index, spine) in Self.spines.enumerated() {
             let delay = Double(index) * 0.11
@@ -386,7 +395,7 @@ struct ReviewIllustration: View {
     private func time(_ p: ReviewPainter) {
         let start = -218.0, finish = 212.0
         // Both lanes share one clock, so the keycap stops exactly as far along as typing would get.
-        let share = min(1, Double(self.typingWPM) / 150)
+        let share = min(1, Double(self.slide.typingWPM) / Double(StatsSnapshot.speakingWPM))
         for lane in [-40.0, 122] {
             p.box(start - 20, lane, finish - start + 44, 3, 2, p.tint(0.28))
             for row in 0..<13 {
@@ -404,8 +413,8 @@ struct ReviewIllustration: View {
             let swing = 0.45 + 0.55 * abs(sin(i * 0.9 - p.t * 7 * calm))
             p.ray(x, -88, 62 * exp(-i / 11) * swing + 6, 1 - i / 34, 4)
         }
-        let speaking = StatsSnapshot.formatMinutes(self.review.words / 150)
-        let typing = StatsSnapshot.formatMinutes(self.review.words / max(1, self.typingWPM))
+        let speaking = StatsSnapshot.formatMinutes(self.review.words / StatsSnapshot.speakingWPM)
+        let typing = StatsSnapshot.formatMinutes(self.review.words / max(1, self.slide.typingWPM))
         p.say("Speaking, \(speaking)", start - 18, -168, 18, anchor: .leading)
         p.say("Typing, \(typing)", start - 18, -6, 18, anchor: .leading)
 
@@ -596,17 +605,18 @@ struct ReviewIllustration: View {
             let level = 4 + 26 * abs(sin(i * 0.8 + p.t * 6) * cos(i * 0.37 + p.t * 2.3)) * heard * p.spring(0.5)
             p.ray(u * 246, 150, level * (1 - u * u * 0.45), heard > 0.02 ? 0.9 : 0.55, 3.6)
         }
-        let guests: [(leaves: Double, draw: (ReviewPainter) -> Void)] = [
-            (3.5, self.speaker), (3.05, self.forehead), (3.3, self.catOwner), (3.95, self.frozen), (.infinity, self.muted), (3.75, self.teaDrinker),
+        // Slot 4 is the muted caller, drawn last so they can zoom over the rest.
+        let guests: [(slot: Int, leaves: Double, draw: (ReviewPainter) -> Void)] = [
+            (0, 3.5, self.speaker), (1, 3.05, self.forehead), (2, 3.3, self.catOwner), (3, 3.95, self.frozen), (5, 3.75, self.teaDrinker),
         ]
-        for (index, guest) in guests.enumerated() where guest.leaves.isFinite {
-            let x = Double(index % 3 - 1) * (tile.width + 12)
-            let y = (index < 3 ? -1.0 : 1) * (tile.height + 12) / 2 - 44
+        for guest in guests {
+            let x = Double(guest.slot % 3 - 1) * (tile.width + 12)
+            let y = (guest.slot < 3 ? -1.0 : 1) * (tile.height + 12) / 2 - 44
             let exit = (p.t - guest.leaves) / 0.42
             guard exit < 1 else { continue }
             if exit <= 0 {
-                let talking = index == 0 && p.t > 0.7 && p.t < 2.9
-                p.at(x, y, scale: p.spring(0.05 + Double(index) * 0.09, 0.62)) { $0.callTile(edge: talking ? 0.95 : 0.22, guest.draw) }
+                let talking = guest.slot == 0 && p.t > 0.7 && p.t < 2.9
+                p.at(x, y, scale: p.spring(0.05 + Double(guest.slot) * 0.09, 0.62)) { $0.callTile(edge: talking ? 0.95 : 0.22, guest.draw) }
             } else {
                 // Like an old screen: collapse to a line, then to nothing.
                 let fold = min(1, exit / 0.45)
@@ -757,7 +767,7 @@ struct ReviewIllustration: View {
     // MARK: - Streak
 
     private func streak(_ p: ReviewPainter) {
-        let run = self.weekdays ? self.review.weekdayBest : self.review.best
+        let run = self.review.longestRun(weekdays: self.slide.weekdays)
         let base = p.spring(0.05, 0.55)
         p.at(0, 166, stretch: CGSize(width: 1, height: p.spring(0.2, 0.55))) { p in
             p.context.fill(p.rounded(-250, -74, 500, 74, 14, 6), with: .color(p.tint(0.92)))
@@ -958,10 +968,7 @@ struct ReviewCurtainCall: View {
             }
         case .privacy:
             p.at(0, -34, scale: 0.42) { p in
-                for (x, y, r) in [(-78.0, 22.0, 48.0), (-28, -14, 62), (42, -4, 54), (88, 28, 42)] {
-                    p.dot(x, y, r)
-                }
-                p.box(-122, 18, 252, 56, 28, p.ink)
+                p.cloud()
                 p.eyes(2, 8, gap: 56, size: 13, shut: p.blinking(2.6, 5))
             }
         case .time:

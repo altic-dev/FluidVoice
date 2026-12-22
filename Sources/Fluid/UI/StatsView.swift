@@ -90,9 +90,6 @@ struct StatsView: View {
         .sheet(isPresented: self.$showShareSheet) {
             StatsShareSheet(content: self.shareContent) { self.showShareSheet = false }
         }
-        .onChange(of: self.stats.yearReview?.period.year) { _, year in
-            if self.playingYear != year { self.playingYear = nil }
-        }
     }
 
     private var shareContent: StatsShareContent {

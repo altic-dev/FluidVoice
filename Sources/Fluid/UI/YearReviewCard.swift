@@ -20,7 +20,7 @@ enum ReviewExportFormat: String, CaseIterable {
     }
 }
 
-/// Capture the selection and settings once so changing format keeps the same highlight.
+/// One slide and everything needed to draw it. An export keeps its copy, so changing format keeps the same highlight.
 struct ReviewSlide: Identifiable {
     let scene: ReviewScene
     let review: YearReview
@@ -79,10 +79,7 @@ private struct ReviewSlideCard: View {
                     .padding(.bottom, portrait ? 20 : 12)
             }
             ReviewSceneBody(
-                scene: self.slide.scene,
-                review: self.slide.review,
-                typingWPM: self.slide.typingWPM,
-                weekdays: self.slide.weekdays,
+                slide: self.slide,
                 motion: ReviewMotion(time: ReviewPlayback.duration),
                 portrait: portrait
             )

@@ -80,6 +80,20 @@ struct ReviewScene: Identifiable {
             case .cover, .comparison, .speech, .editor, .command, .files, .finale: false
             }
         }
+
+        enum TitleStyle {
+            case text, number
+            /// "42 meetings" reads better on two lines beside the wider art.
+            case count
+        }
+
+        var titleStyle: TitleStyle {
+            switch self {
+            case .cover, .privacy, .apps, .speech, .editor: .text
+            case .words, .time, .comparison, .cleanup, .command, .files, .peak, .finale: .number
+            case .dictionary, .meetings, .streak, .longest, .singles: .count
+            }
+        }
     }
 
     struct Line {
@@ -127,6 +141,15 @@ struct ReviewScene: Identifiable {
 }
 
 extension YearReview {
+    /// About 275 words fill a paperback page.
+    var pages: Int {
+        self.words / 275
+    }
+
+    func longestRun(weekdays: Bool) -> Int {
+        weekdays ? self.weekdayBest : self.best
+    }
+
     func cover(_ lines: ReviewLines) -> ReviewScene {
         let amount = self.count >= 1000
             ? "About \((self.count / 100 * 100).formatted()) dictations, give or take."
@@ -190,7 +213,7 @@ extension YearReview {
     }
 
     private func wordsScene(_ lines: ReviewLines) -> ReviewScene {
-        let pages = self.words / 275
+        let pages = self.pages
         let captions = if pages < 2 {
             [
                 "Your first chapter is underway, and your hands did none of it.",
@@ -333,7 +356,7 @@ extension YearReview {
     private func recordScenes(weekdays: Bool, _ lines: ReviewLines) -> [ReviewScene] {
         var scenes: [ReviewScene] = []
         if let hour = self.peakHour { scenes.append(self.peakScene(hour, lines)) }
-        let run = weekdays ? self.weekdayBest : self.best
+        let run = self.longestRun(weekdays: weekdays)
         if run >= 7 {
             let title = "\(run) \(weekdays ? "weekdays" : "days")"
             scenes.append(ReviewScene(.streak, "Your longest streak", lines, title, "in a row, out of \(self.days) active days", [

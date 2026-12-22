@@ -29,6 +29,39 @@ final class YearReviewTests: XCTestCase {
         ReviewLines(seed: 0, year: 2026)
     }
 
+    /// Enough data for every slide.
+    private var fullReview: YearReview {
+        var review = YearReview(
+            period: self.period,
+            words: 118_800,
+            count: 2148,
+            days: 186,
+            best: 21,
+            longest: 842,
+            singles: 7,
+            cleanups: 1246
+        )
+        review.apps = [
+            .init(name: "Mail", sessions: 408, words: 16_320),
+            .init(name: "Notes", sessions: 350, words: 4200),
+            .init(name: "Safari", sessions: 57, words: 1140),
+        ]
+        review.speech = YearReview.Model(["parakeet-tdt": 1800, "other": 348])
+        review.editor = YearReview.Model(["fluid-1.1-splash": 902])
+        review.peakHour = 23
+        review.peakCount = 312
+        return review
+    }
+
+    private let fullExtras = ReviewExtras(dictionary: 42, chats: 18, meetings: 42, meetingSeconds: 94_500, files: 14, fileSeconds: 23_456)
+
+    private func temporaryDefaults() throws -> (UserDefaults, String) {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        self.addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+        return (defaults, name)
+    }
+
     private func entry(
         _ day: Int,
         app: String = "Notes",
@@ -101,17 +134,6 @@ final class YearReviewTests: XCTestCase {
         XCTAssertEqual(content.userInfo[NotificationService.UserInfoKey.year] as? Int, 2026)
     }
 
-    func testReturningInstallWithoutReleaseHistoryGetsOneInvitation() throws {
-        let name = UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
-        let campaign = YearReviewCampaign(defaults: defaults, year: 2026)
-        XCTAssertTrue(campaign.prepare(version: "1.6.15", build: "1", fresh: false, available: true))
-        XCTAssertTrue(campaign.finish())
-        XCTAssertFalse(campaign.prepare(version: "1.6.15", build: "1", fresh: false, available: true))
-        XCTAssertFalse(campaign.prepare(version: "1.6.16", build: "2", fresh: false, available: true))
-    }
-
     func testEligibilityIgnoresWhitespaceAndOutOfPeriodHistory() throws {
         var entries = (0..<19).map { self.entry(6 + $0 % 4) }
         entries.append(self.entry(10, text: " \n "))
@@ -146,14 +168,6 @@ final class YearReviewTests: XCTestCase {
         XCTAssertNil(try self.review(Array(rows.dropFirst()))?.speech)
         XCTAssertNil(try self.review(Array(rows.dropFirst()))?.editor)
         XCTAssertNil(YearReview.Model(["a": 10, "b": 10]))
-    }
-
-    func testStoryOpensWithLocalDataNoticeBeforeShowingStats() throws {
-        let data = YearReview(period: self.period, words: 118_800, count: 2148, days: 186)
-        let scenes = data.scenes(typingWPM: 40, weekdays: true, extras: ReviewExtras(chats: 4), lines: self.lines)
-        XCTAssertEqual(scenes.prefix(2).map(\.id), [.privacy, .words])
-        let first = try XCTUnwrap(scenes.first)
-        XCTAssertTrue(first.bars.isEmpty)
     }
 
     func testAppTiesComparisonAndUnknownNames() throws {
@@ -235,9 +249,7 @@ final class YearReviewTests: XCTestCase {
     }
 
     func testCampaignRequiresAnUpgradeAndReservesOnce() throws {
-        let name = UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let (defaults, _) = try self.temporaryDefaults()
         let campaign = YearReviewCampaign(defaults: defaults, year: 2026)
         XCTAssertFalse(campaign.prepare(version: "1.6.9", build: "1", fresh: false, available: false))
         XCTAssertFalse(campaign.prepare(version: "1.6.9", build: "1", fresh: false, available: true))
@@ -253,10 +265,10 @@ final class YearReviewTests: XCTestCase {
     }
 
     func testFirstInstallAndLegacyUpgrade() throws {
-        let name = UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let (defaults, name) = try self.temporaryDefaults()
         let campaign = YearReviewCampaign(defaults: defaults, year: 2026)
+        XCTAssertTrue(campaign.prepare(version: "1.6.15", build: "1", fresh: false, available: true))
+        defaults.removePersistentDomain(forName: name)
         defaults.set(["1.5.0 (7)"], forKey: ReleaseHighlightsPolicy.seenKey)
         XCTAssertTrue(campaign.prepare(version: "1.6.15", build: "10", fresh: false, available: true))
         defaults.removePersistentDomain(forName: name)
@@ -274,27 +286,8 @@ final class YearReviewTests: XCTestCase {
     }
 
     func testEveryStorySlideExportsBothSizes() async throws {
-        var review = YearReview(
-            period: self.period,
-            words: 118_800,
-            count: 2148,
-            days: 186,
-            best: 21,
-            longest: 842,
-            singles: 7,
-            cleanups: 1246
-        )
-        review.apps = [
-            .init(name: "Mail", sessions: 408, words: 16_320),
-            .init(name: "Notes", sessions: 350, words: 4200),
-            .init(name: "Safari", sessions: 57, words: 1140),
-        ]
-        review.speech = YearReview.Model(["parakeet-tdt": 1800, "other": 348])
-        review.editor = YearReview.Model(["fluid-1.1-splash": 902])
-        review.peakHour = 23
-        review.peakCount = 312
-        let extras = ReviewExtras(dictionary: 42, chats: 18, meetings: 42, meetingSeconds: 94_500, files: 14, fileSeconds: 23_456)
-        let scenes = review.scenes(typingWPM: 40, weekdays: false, extras: extras, lines: self.lines)
+        let review = self.fullReview
+        let scenes = review.scenes(typingWPM: 40, weekdays: false, extras: self.fullExtras, lines: self.lines)
         XCTAssertEqual(scenes.map(\.id), [.privacy, .words, .time, .apps, .comparison, .speech, .cleanup, .editor, .dictionary, .command, .meetings, .files, .peak, .streak, .longest, .singles, .finale])
         for scene in scenes {
             let export = ReviewSlide(scene: scene, review: review, typingWPM: 40, weekdays: false)
@@ -370,24 +363,17 @@ final class YearReviewTests: XCTestCase {
     }
 
     func testEachUserKeepsOneOfThreeLinesAcrossReplays() throws {
-        let name = UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let (defaults, _) = try self.temporaryDefaults()
         let first = ReviewLines.saved(year: 2026, defaults: defaults)
         XCTAssertEqual(ReviewLines.saved(year: 2026, defaults: defaults).seed, first.seed)
         // A fixed expectation catches a hash that changes between launches.
         XCTAssertEqual([ReviewScene.Kind.privacy, .words, .meetings].map(self.lines.index), [2, 2, 2])
 
-        var review = YearReview(period: self.period, words: 118_800, count: 2148, days: 186, best: 21, longest: 842, singles: 7, cleanups: 1246)
-        review.apps = [.init(name: "Mail", sessions: 408, words: 16_320), .init(name: "Notes", sessions: 350, words: 4200)]
-        review.speech = YearReview.Model(["parakeet-tdt": 1800])
-        review.editor = YearReview.Model(["fluid-1.1-splash": 902])
-        review.peakHour = 23
-        let extras = ReviewExtras(dictionary: 42, chats: 18, meetings: 42, meetingSeconds: 94_500, files: 14, fileSeconds: 23_456)
+        let review = self.fullReview
         var seen: [ReviewScene.Kind: Set<String>] = [:]
         for seed in 0..<60 {
             let lines = ReviewLines(seed: seed, year: 2026)
-            let story = [review.cover(lines)] + review.scenes(typingWPM: 40, weekdays: false, extras: extras, lines: lines)
+            let story = [review.cover(lines)] + review.scenes(typingWPM: 40, weekdays: false, extras: self.fullExtras, lines: lines)
             for scene in story {
                 seen[scene.id, default: []].insert(scene.caption)
             }

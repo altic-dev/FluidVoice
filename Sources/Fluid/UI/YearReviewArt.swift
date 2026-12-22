@@ -261,14 +261,20 @@ struct ReviewCassette: View {
 }
 
 struct YearReviewArt: View {
-    let scene: ReviewScene
-    let review: YearReview
-    let typingWPM: Int
-    let weekdays: Bool
+    let slide: ReviewSlide
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.theme) private var theme
     let motion: ReviewMotion
     @State private var tilt = CGSize.zero
+
+    private var scene: ReviewScene {
+        self.slide.scene
+    }
+
+    private var review: YearReview {
+        self.slide.review
+    }
+
     private var look: AppTheme.Look {
         self.theme.look
     }
@@ -283,7 +289,7 @@ struct YearReviewArt: View {
     var body: some View {
         Group {
             if self.scene.id.illustrated {
-                ReviewIllustration(scene: self.scene, review: self.review, typingWPM: self.typingWPM, weekdays: self.weekdays, motion: self.motion)
+                ReviewIllustration(slide: self.slide, motion: self.motion)
             } else {
                 self.tiltingMark
             }
@@ -390,7 +396,7 @@ struct YearReviewArt: View {
                 .scaleEffect(self.motion.spring(0.54, damping: 0.61), anchor: .bottomTrailing)
                 .offset(x: -67, y: -62)
 
-            self.badge("checkmark", delay: 2.66)
+            self.badge(delay: 2.66)
                 .background {
                     Circle().fill(screen).frame(width: 72, height: 72)
                         .scaleEffect(self.motion.spring(2.66, damping: 0.6))
@@ -442,7 +448,7 @@ struct YearReviewArt: View {
                     .overlay {
                         if sheet == 2 {
                             VStack(alignment: .leading, spacing: 8) {
-                                self.wave(0, count: 19).frame(width: 110, height: 42)
+                                self.wave(count: 19).frame(width: 110, height: 42)
                                 ForEach(0..<6) { line in
                                     Capsule().frame(width: line == 5 ? 64 : 110, height: 5)
                                         .scaleEffect(x: self.motion.ramp(0.56 + Double(line) * 0.23, 1.04 + Double(line) * 0.23), anchor: .leading)
@@ -453,14 +459,14 @@ struct YearReviewArt: View {
                     .rotationEffect(.degrees(Double(sheet - 1) * 9 * fan))
                     .offset(x: Double(sheet - 1) * 12 * fan)
             }
-            self.badge("checkmark", delay: 2.5).offset(x: 84, y: 51)
+            self.badge(delay: 2.5).offset(x: 84, y: 51)
         }
     }
 
-    private func badge(_ symbol: String, delay: Double) -> some View {
+    private func badge(delay: Double) -> some View {
         let pop = self.motion.spring(delay, damping: 0.6)
         return ZStack {
-            Image(systemName: symbol)
+            Image(systemName: "checkmark")
                 .font(.system(size: 28, weight: .bold))
                 .foregroundStyle(self.look.primaryAction.label)
                 .frame(width: 65, height: 65)
@@ -478,18 +484,18 @@ struct YearReviewArt: View {
             .scaleEffect(self.motion.spring(delay, damping: 0.48))
     }
 
-    private func wave(_ seed: Int = 0, count: Int = 35, level: Double = 1, ink: Color? = nil) -> some View {
+    private func wave(count: Int = 35, ink: Color? = nil) -> some View {
         Canvas { context, size in
             let pitch = size.width / Double(count)
             let width = pitch * 0.58
             let braking = min(1.2, max(0, self.motion.time - 4.75))
             let travel = min(self.motion.time, 4.75) + braking * (1 - braking / 2.4)
             for index in 0..<count {
-                let phase = Double(index + seed)
+                let phase = Double(index)
                 let pulse = phase + travel * 2.1
                 let amplitude = abs(sin(pulse * 1.7) * cos(pulse * 0.18))
                 let reveal = self.motion.spring(0.12 + phase * 0.019)
-                let height = max(width, size.height * (0.09 + amplitude * level * 0.87 * reveal))
+                let height = max(width, size.height * (0.09 + amplitude * 0.87 * reveal))
                 let rect = CGRect(x: (Double(index) + 0.5) * pitch - width / 2, y: (size.height - height) / 2, width: width, height: height)
                 context.fill(Path(roundedRect: rect, cornerRadius: width / 2), with: .color(ink ?? self.look.data))
             }

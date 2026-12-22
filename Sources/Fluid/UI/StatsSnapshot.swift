@@ -44,9 +44,11 @@ nonisolated struct StatsSnapshot {
         Self.formatMinutes(Self.savedMinutes(words: self.totalWords, typingWPM: typingWPM))
     }
 
+    static let speakingWPM = 150
+
     static func savedMinutes(words: Int, typingWPM: Int) -> Int {
         guard typingWPM > 0 else { return 0 }
-        return Int(max(0, Double(words) / Double(typingWPM) - Double(words) / 150))
+        return Int(max(0, Double(words) / Double(typingWPM) - Double(words) / Double(self.speakingWPM)))
     }
 
     static func formatMinutes(_ minutes: Int) -> String {

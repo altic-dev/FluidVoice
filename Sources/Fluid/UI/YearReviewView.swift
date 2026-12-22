@@ -52,7 +52,6 @@ struct YearReviewView: View {
 
     private func close() {
         self.collapsed = self.review.period.year
-        self.playingYear = nil
         YearReviewInvitation.shared.consume(year: self.review.period.year)
     }
 }
@@ -166,12 +165,14 @@ private struct ReviewPlayer: View {
         let index = scenes.firstIndex { $0.id == self.selection } ?? 0
         let scene = scenes[index]
         return ReviewStage(
-            scene: scene,
-            review: self.review,
+            slide: ReviewSlide(
+                scene: scene,
+                review: self.review,
+                typingWPM: settings.userTypingWPM,
+                weekdays: settings.weekendsDontBreakStreak
+            ),
             position: index,
             total: scenes.count,
-            typingWPM: settings.userTypingWPM,
-            weekdays: settings.weekendsDontBreakStreak,
             close: self.close,
             navigate: { offset in
                 let target = index + offset
@@ -188,12 +189,9 @@ private struct ReviewPlayer: View {
 
 /// Each scene has a fresh identity and clock. Only the current scene renders on the timeline.
 private struct ReviewStage: View {
-    let scene: ReviewScene
-    let review: YearReview
+    let slide: ReviewSlide
     let position: Int
     let total: Int
-    let typingWPM: Int
-    let weekdays: Bool
     let close: () -> Void
     let navigate: (Int) -> Void
 
@@ -206,7 +204,7 @@ private struct ReviewStage: View {
     @FocusState private var focused: Bool
 
     private var last: Bool {
-        self.scene.id == .finale
+        self.slide.scene.id == .finale
     }
 
     private var now: TimeInterval {
@@ -221,7 +219,14 @@ private struct ReviewStage: View {
             let height = geometry.size.height / scale
             let inset = max(24, min(width, height) * 0.06)
             VStack(spacing: 18) {
-                self.timeline
+                self.animated { time in
+                    self.progress(fraction: time / ReviewPlayback.duration)
+                        .onChange(of: time >= ReviewPlayback.duration) { _, ended in
+                            if ended { self.clock.pause(at: self.now) }
+                        }
+                }
+                self.header
+                self.art
                 self.footer
             }
             .padding(.horizontal, inset)
@@ -257,30 +262,20 @@ private struct ReviewStage: View {
         }
     }
 
-    private var timeline: some View {
+    private func animated(@ViewBuilder _ content: @escaping (TimeInterval) -> some View) -> some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !self.clock.running)) { _ in
-            let time = self.clock.time(at: self.now)
-            let fraction = time / ReviewPlayback.duration
-            let motion = ReviewMotion(time: self.reduceMotion ? ReviewPlayback.duration : time)
-            VStack(spacing: 18) {
-                self.progress(fraction: fraction)
-                self.header
-                GeometryReader { area in
-                    let scale = min(area.size.width / 750, area.size.height / 330)
-                    ReviewSceneBody(
-                        scene: self.scene,
-                        review: self.review,
-                        typingWPM: self.typingWPM,
-                        weekdays: self.weekdays,
-                        motion: motion
-                    )
+            content(self.clock.time(at: self.now))
+        }
+    }
+
+    private var art: some View {
+        self.animated { time in
+            GeometryReader { area in
+                let scale = min(area.size.width / 750, area.size.height / 330)
+                ReviewSceneBody(slide: self.slide, motion: ReviewMotion(time: self.reduceMotion ? ReviewPlayback.duration : time))
                     .frame(width: 750, height: 330)
                     .scaleEffect(scale)
                     .frame(width: area.size.width, height: area.size.height)
-                }
-            }
-            .onChange(of: fraction >= 1) { _, ended in
-                if ended { self.clock.pause(at: self.now) }
             }
         }
     }
@@ -300,7 +295,7 @@ private struct ReviewStage: View {
 
     private var header: some View {
         HStack(spacing: 18) {
-            Text(self.scene.label).font(.fluidSystem(size: 17, weight: .semibold))
+            Text(self.slide.scene.label).font(.fluidSystem(size: 17, weight: .semibold))
             Text("\(self.position + 1) / \(self.total)").monospacedDigit()
                 .foregroundStyle(self.theme.look.secondaryText)
             Spacer()
@@ -319,7 +314,7 @@ private struct ReviewStage: View {
 
     private var footer: some View {
         VStack(spacing: 20) {
-            Text(self.review.period.scope)
+            Text(self.slide.review.period.scope)
                 .font(.fluidSystem(size: 14)).foregroundStyle(self.theme.look.secondaryText)
                 .frame(maxWidth: .infinity, alignment: .trailing)
             FluidHairline()
@@ -349,9 +344,7 @@ private struct ReviewStage: View {
     }
 
     private func share() {
-        self.export = ReviewSlide(
-            scene: self.scene, review: self.review, typingWPM: self.typingWPM, weekdays: self.weekdays
-        )
+        self.export = self.slide
     }
 
     private func toggle() {
@@ -370,13 +363,14 @@ private struct ReviewStage: View {
 }
 
 struct ReviewSceneBody: View {
-    let scene: ReviewScene
-    let review: YearReview
-    let typingWPM: Int
-    let weekdays: Bool
+    let slide: ReviewSlide
     let motion: ReviewMotion
     var portrait = false
     @Environment(\.theme) private var theme
+
+    private var scene: ReviewScene {
+        self.slide.scene
+    }
 
     var body: some View {
         Group {
@@ -394,12 +388,7 @@ struct ReviewSceneBody: View {
                 }.multilineTextAlignment(.center)
             } else {
                 HStack(spacing: 34) {
-                    VStack(alignment: .leading, spacing: 19) {
-                        self.headline
-                        self.caption
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .combine)
+                    self.textColumn.accessibilityElement(children: .combine)
                     if self.scene.id.illustrated {
                         self.art.frame(width: 400)
                     } else {
@@ -416,19 +405,25 @@ struct ReviewSceneBody: View {
     }
 
     private var art: some View {
-        YearReviewArt(scene: self.scene, review: self.review, typingWPM: self.typingWPM, weekdays: self.weekdays, motion: self.motion)
+        YearReviewArt(slide: self.slide, motion: self.motion)
+    }
+
+    private var textColumn: some View {
+        VStack(alignment: .leading, spacing: 19) {
+            self.headline
+            self.caption
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var headline: some View {
-        let numeric = self.scene.title.first?.isNumber == true
-        // "42 meetings" reads better on two lines beside the wider art. Durations stay on one.
-        let stacked = numeric && self.scene.id.illustrated && !self.portrait && ![.time, .peak].contains(self.scene.id)
-            && self.scene.title.contains(" ")
+        let style = self.scene.id.titleStyle
+        let numeric = style != .text
+        let stacked = style == .count && !self.portrait
         let size: CGFloat = numeric ? (stacked ? 66 : 80) : 49
         return VStack(alignment: self.portrait ? .center : .leading, spacing: 6) {
             Group {
                 if self.scene.id == .words {
-                    Text(Int((Double(self.review.words) * self.motion.ramp(0.1, 1.35)).rounded()).formatted())
+                    Text(Int((Double(self.slide.review.words) * self.motion.ramp(0.1, 1.35)).rounded()).formatted())
                         .accessibilityLabel(self.scene.title)
                 } else {
                     Text(self.scene.title)
@@ -452,7 +447,7 @@ struct ReviewSceneBody: View {
     }
 
     private var finale: some View {
-        let cast = ReviewCurtainCall(cast: self.scene.cast, peakHour: self.review.peakHour, motion: self.motion)
+        let cast = ReviewCurtainCall(cast: self.scene.cast, peakHour: self.slide.review.peakHour, motion: self.motion)
         return VStack(spacing: self.portrait ? 64 : 34) {
             if self.portrait {
                 VStack(spacing: 24) {
@@ -462,10 +457,7 @@ struct ReviewSceneBody: View {
                 cast.frame(height: 150)
             } else {
                 HStack(spacing: 34) {
-                    VStack(alignment: .leading, spacing: 19) {
-                        self.headline
-                        self.caption
-                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    self.textColumn
                     cast.frame(width: 340, height: 110)
                 }
             }
@@ -476,7 +468,7 @@ struct ReviewSceneBody: View {
     private var totals: some View {
         let alignment: HorizontalAlignment = self.portrait ? .center : .leading
         return HStack(spacing: 0) {
-            ForEach(Array(ReviewTotals(review: self.review, typingWPM: self.typingWPM).metrics.enumerated()), id: \.offset) { index, metric in
+            ForEach(Array(ReviewTotals(review: self.slide.review, typingWPM: self.slide.typingWPM).metrics.enumerated()), id: \.offset) { index, metric in
                 let delay = 0.55 + 0.16 * Double(index)
                 VStack(alignment: alignment, spacing: 3) {
                     Text(metric.1).font(.fluidSystem(size: 24, weight: .medium))
