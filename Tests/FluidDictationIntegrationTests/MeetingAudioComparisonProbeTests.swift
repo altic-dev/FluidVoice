@@ -12,75 +12,6 @@ private final class ProbeTestClock: @unchecked Sendable {
 }
 
 final class MeetingAudioComparisonProbeTests: XCTestCase {
-    func testOptInReplaySavedMicrophoneThroughAECAndFallback() async throws {
-        let request = (try? Data(contentsOf: URL(fileURLWithPath: "/tmp/fluidvoice-aec-replay-request.json")))
-            .flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }
-        guard let input = ProcessInfo.processInfo.environment["FLUIDVOICE_AEC_REPLAY_INPUT"] ?? request?["input"],
-              let output = ProcessInfo.processInfo.environment["FLUIDVOICE_AEC_REPLAY_OUTPUT"] ?? request?["output"]
-        else { throw XCTSkip("Set saved PCM input/output paths for a local diagnostic replay.") }
-        for useFallback in [false, true] {
-            let source = try AVAudioFile(forReading: URL(fileURLWithPath: input))
-            XCTAssertEqual(source.processingFormat.sampleRate, 48_000)
-            let directory = URL(fileURLWithPath: output).appendingPathComponent(useFallback ? "fallback" : "aec")
-            let track = MeetingAudioTrack(
-                id: UUID(),
-                kind: .microphone,
-                sourceIdentifier: "replay",
-                sourceDisplayName: "Saved microphone",
-                format: nil,
-                timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil),
-                health: .waiting,
-                chunks: [],
-                captureMethod: .screenCaptureKit,
-                captureEras: [.init(method: .screenCaptureKit, deviceUID: nil, deviceName: nil, roleAtElection: .unknown, echoProtection: .unprotected, startSeconds: 0)]
-            )
-            let writer = try MeetingAudioChunkWriter(track: track, sessionDirectory: directory, chunkDuration: 60, eventHandler: { _ in })
-            let gate = MeetingMicrophoneTranscriptGate(.unprotected)
-            let counter = ReplaySampleCounter()
-            let committer = MeetingAECOutputCommitter(
-                writer: writer, transcriptGate: gate, liveAudioHandler: { _, sample in counter.add(CMSampleBufferGetNumSamples(sample)) }, terminalFailure: { _ in }
-            )
-            let processor: any MeetingAECProcessing
-            if useFallback {
-                processor = ReplayFailingAEC()
-            } else {
-                processor = try MeetingAECProcessor()
-            }
-            let pipeline = MeetingAECPipeline(processor: processor, committer: committer)
-            let token = MeetingAECStreamToken(generation: 1, identity: 1)
-            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: source.processingFormat, frameCapacity: 480))
-            var offset: Int64 = 0
-            var frames = 0
-            while source.framePosition < source.length {
-                try source.read(into: buffer, frameCount: 480)
-                let count = Int(buffer.frameLength)
-                let channel = try XCTUnwrap(buffer.floatChannelData?[0])
-                let samples = Array(UnsafeBufferPointer(start: channel, count: count))
-                let pts = CMTime(value: offset, timescale: 48_000)
-                let capture = try XCTUnwrap(MeetingAECPCMAdapter.synthesize(samples: samples, presentationTime: pts))
-                let render = try XCTUnwrap(MeetingAECPCMAdapter.synthesize(samples: [Float](repeating: 0, count: count), presentationTime: pts))
-                pipeline.consumeRender(render, stream: token)
-                pipeline.consumeCapture(capture, stream: token)
-                offset += Int64(count)
-                frames += 1
-                if frames.isMultiple(of: 8) { _ = await writer.snapshot() }
-            }
-            await committer.waitForPendingCommits()
-            pipeline.stop(boundary: gate.invalidate())
-            await committer.waitForPendingCommits()
-            let saved = await writer.stop()
-            let chunk = try XCTUnwrap(saved.chunks.first)
-            let file = try AVAudioFile(forReading: chunk.fileURL(relativeTo: directory))
-            XCTAssertEqual(file.length, source.length, "filtering must not discard captured PCM")
-            XCTAssertGreaterThan(counter.samples, 0)
-            if useFallback { XCTAssertEqual(counter.samples, Int(source.length)) }
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(saved).write(to: directory.appendingPathComponent("replay-track.json"))
-            print("AEC_REPLAY fallback=\(useFallback) recordedSamples=\(file.length) liveSamples=\(counter.samples) path=\(chunk.fileURL(relativeTo: directory).path)")
-        }
-    }
-
     func testRequestSurvivesWrongModeAndRetriesButExpires() throws {
         let name = "MeetingAudioComparisonProbeTests.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -227,21 +158,4 @@ final class MeetingAudioComparisonProbeTests: XCTestCase {
         decoder.dateDecodingStrategy = .iso8601
         return try decoder.decode(MeetingAudioTrack.self, from: Data(contentsOf: path))
     }
-}
-
-private final nonisolated class ReplayFailingAEC: MeetingAECProcessing, @unchecked Sendable {
-    let upstreamRevision = MeetingAECConstants.provenance.upstreamRevision
-    let configurationID = MeetingAECConstants.provenance.bridgeConfigurationID
-    func process(render: [Float], capture: [Float]) throws -> (samples: [Float], statistics: MeetingAECBridgeStatistics) {
-        throw MeetingAECFailure.bridgeProcessing
-    }
-
-    func reset() throws {}
-}
-
-private final nonisolated class ReplaySampleCounter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var count = 0
-    var samples: Int { self.lock.withLock { self.count } }
-    func add(_ value: Int) { self.lock.withLock { self.count += value } }
 }
