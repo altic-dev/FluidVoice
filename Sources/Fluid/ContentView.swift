@@ -292,6 +292,7 @@ struct ContentView: View {
     @State private var recordingPrecedingText: String = ""
     @State private var dictationContextCapture: DictationContextCapture?
     @State private var recordingFocusTarget: TypingService.CapturedFocusTarget? = nil
+    @State private var recordingFocusCapturedAt: TimeInterval = 0
 
     // Command Mode State
     // @State private var showCommandMode: Bool = false
@@ -2438,6 +2439,7 @@ struct ContentView: View {
         stopSnapshot: DictationStopSnapshot? = nil,
         sendKey: SettingsStore.SpokenSendKey? = nil,
         waitsBeforeAutoSend: Bool = false,
+        rejectsSendAfterInputSince: TimeInterval? = nil,
         isOutputValid: @escaping @MainActor () -> Bool = { true }
     ) async -> TypingService.DeliveryOutcome {
         let sendsExistingDraft = outputPlan.plainText.isEmpty
@@ -2463,6 +2465,7 @@ struct ContentView: View {
             postInsertionKey: sendKey ?? self.settings.spokenSendKey,
             beforePostInsertionAction: beforeSend,
             requiredFocusTarget: stopSnapshot == nil ? self.recordingFocusTarget : stopSnapshot?.focusTarget,
+            rejectsSendAfterInputSince: rejectsSendAfterInputSince,
             preserveTranscriptOnClipboard: preserveTranscriptOnClipboard,
             isOutputValid: isOutputValid
         )
@@ -2504,6 +2507,7 @@ struct ContentView: View {
     private func captureRecordingTargetContext() {
         // Capture the focused target PID BEFORE any overlay/UI changes.
         // Used to restore focus when the user interacts with overlay dropdowns.
+        self.recordingFocusCapturedAt = ProcessInfo.processInfo.systemUptime
         let targetContext = TypingService.captureRecordingTargetContext()
         if let targetContext, let element = targetContext.element {
             self.recordingFocusTarget = TypingService.CapturedFocusTarget(
@@ -3636,6 +3640,13 @@ struct ContentView: View {
                 && targetMatchesRecordingFocus
                 && (typingTarget.shouldRestoreOriginalFocus || sendFocus.map { TypingService.isExactFocusTargetActive($0) } == true)
                 && !self.isSpokenSendBlockedApp(appInfo)
+            // The destination was chosen at recording start or at the stop request.
+            let usesStartingField = stopSnapshot == nil || self.settings.returnDictationToStartingField
+            let sendDestinationChosenAt = usesStartingField
+                ? self.recordingFocusCapturedAt
+                : toggleStopRequestedAt ?? pipelineStartedAt
+            let rejectsSendAfterInputSince = spokenSendAllowed && TypingService.isElectronApp(pid: typingTarget.pid)
+                ? sendDestinationChosenAt : nil
             // Dispatch insertion as soon as the destination app is ready; the
             // overlay hides asynchronously after output so it cannot delay paste.
             let focusReady = await self.prepareStoppedDictationDelivery(
@@ -3673,6 +3684,7 @@ struct ContentView: View {
                     stopSnapshot: stopSnapshot,
                     sendKey: autoSendRequested ? self.settings.spokenSendKey : nil,
                     waitsBeforeAutoSend: autoSendRequested,
+                    rejectsSendAfterInputSince: rejectsSendAfterInputSince,
                     isOutputValid: { self.cancelledOutputLifecycleID != expectedOverlayLifecycleID }
                 )
                 self.logPipelineCompletion(

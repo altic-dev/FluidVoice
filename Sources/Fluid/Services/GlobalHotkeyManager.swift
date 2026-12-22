@@ -1656,6 +1656,8 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
             break
         }
 
+        // Shortcuts were consumed above, so this key press is about to reach the app.
+        if type == .keyDown { TypingService.lastKeyDownPassedToAppAt = ProcessInfo.processInfo.systemUptime }
         return Unmanaged.passUnretained(event)
     }
 

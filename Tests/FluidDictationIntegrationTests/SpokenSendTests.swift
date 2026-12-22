@@ -513,6 +513,33 @@ final class SpokenSendTests: XCTestCase {
         XCTAssertFalse(GlobalHotkeyManager.isSynthesizedTypingEvent(physicalEvent))
     }
 
+    func testSendIsRejectedAfterAnyInputSinceTheDestinationWasChosen() {
+        func allowed(key: TimeInterval = 0, click: TimeInterval = 0) -> Bool {
+            TypingService.userInputAllowsSend(since: 20, lastKeyDownAt: key, lastMouseDownAt: click)
+        }
+        XCTAssertTrue(allowed())
+        XCTAssertTrue(allowed(key: 12, click: 19.99), "Input before the stop request chose the destination")
+        XCTAssertFalse(allowed(click: 20.05), "A click right after stop can switch chats")
+        XCTAssertFalse(allowed(key: 20.05), "A key press right after stop can switch chats")
+        XCTAssertFalse(allowed(key: 12, click: 21))
+    }
+
+    func testProcessIDIsResolvedOnlyFromOneExactExecutable() async {
+        let discord = "/Users/me/Library/Application Support/discord/app-1/Discord.app/Contents/MacOS/Discord"
+        func resolve(_ processes: [(pid: pid_t, path: String)]) -> pid_t? {
+            DictationAccessibilityPreparationWorker.processID(executablePath: discord, in: processes)
+        }
+        XCTAssertEqual(resolve([(1, "/sbin/launchd"), (42, discord), (43, discord + " Helper")]), 42)
+        XCTAssertNil(resolve([(1, "/sbin/launchd")]))
+        XCTAssertNil(resolve([(42, discord), (43, discord)]), "Two copies are ambiguous")
+
+        let worker = DictationAccessibilityPreparationWorker()
+        let reported = await worker.processID(reported: 7, executablePath: nil)
+        XCTAssertEqual(reported, 7, "A valid PID is used unchanged")
+        let unknown = await worker.processID(reported: -1, executablePath: nil)
+        XCTAssertNil(unknown)
+    }
+
     func testPostInsertionActionRequiresExactNonSecureFocus() {
         XCTAssertTrue(
             TypingService.canDispatchPostInsertionAction(

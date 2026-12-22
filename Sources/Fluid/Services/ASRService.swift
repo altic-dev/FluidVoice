@@ -7541,6 +7541,7 @@ final class ASRService: ObservableObject {
         postInsertionKey: SettingsStore.SpokenSendKey? = nil,
         beforePostInsertionAction: (@MainActor () async -> Void)? = nil,
         requiredFocusTarget: TypingService.CapturedFocusTarget? = nil,
+        rejectsSendAfterInputSince: TimeInterval? = nil,
         preserveTranscriptOnClipboard: Bool = false,
         isOutputValid: @escaping @MainActor () -> Bool = { true }
     ) async -> TypingService.DeliveryOutcome {
@@ -7562,6 +7563,7 @@ final class ASRService: ObservableObject {
                 postInsertionKey: postInsertionKey,
                 beforePostInsertionAction: beforePostInsertionAction,
                 requiredFocusTarget: requiredFocusTarget,
+                rejectsSendAfterInputSince: rejectsSendAfterInputSince,
                 preserveTranscriptOnClipboard: preserveTranscriptOnClipboard,
                 isOutputValid: isOutputValid
             ) { outcome in
