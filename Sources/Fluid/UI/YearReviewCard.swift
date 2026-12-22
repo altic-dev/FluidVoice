@@ -32,7 +32,17 @@ struct ReviewSlide: Identifiable {
     }
 
     var disclosure: String? {
-        self.scene.bars.isEmpty ? nil : "This image includes the app names and icons shown above."
+        if !self.scene.bars.isEmpty { return "This image includes the app names and icons shown above." }
+        // The finale's characters appear only when their slide did, so they give a little away.
+        let hints = self.scene.cast.compactMap { character -> String? in
+            switch character {
+            case .meetings: "your meetings"
+            case .peak: "your busiest time of day"
+            case .cleanup: "your AI cleanup"
+            default: nil
+            }
+        }
+        return hints.isEmpty ? nil : "The characters in this image hint at \(hints.joined(separator: " and "))."
     }
 
     var imageDescription: String {

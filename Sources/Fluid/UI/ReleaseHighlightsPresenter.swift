@@ -243,6 +243,7 @@ private struct ReviewInvitationBanner: View {
     let ready: Bool
     @ObservedObject private var invitation = YearReviewInvitation.shared
     @Environment(\.controlActiveState) private var state
+    @Environment(\.theme) private var theme
     private var available: Bool {
         self.ready && self.state == .key
     }
@@ -250,21 +251,27 @@ private struct ReviewInvitationBanner: View {
     var body: some View {
         ZStack {
             if self.available, let year = self.invitation.bannerYear {
-                HStack(spacing: 14) {
-                    FluidVoiceBrandIcon(size: 40)
-                    Button {
-                        self.invitation.bannerYear = nil
-                        AppNavigationRouter.shared.request(.yearReview(year))
-                    } label: {
+                Button {
+                    self.invitation.bannerYear = nil
+                    AppNavigationRouter.shared.request(.yearReview(year))
+                } label: {
+                    HStack(spacing: 14) {
+                        FluidVoiceBrandIcon(size: 40)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Your year out loud is ready").font(.headline)
+                            Text("Your year out loud is ready")
+                                .fluidText(.rowTitle).foregroundStyle(self.theme.look.text)
                             Text("Open Stats to see your " + String(year) + " highlights.")
+                                .fluidText(.body).foregroundStyle(self.theme.look.secondaryText)
                         }
                     }
-                    Button("Dismiss", systemImage: "xmark") { self.invitation.bannerYear = nil }.labelStyle(.iconOnly)
+                    .padding(.trailing, 40)
                 }
-                .buttonStyle(.plain).padding(16)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                .fluidCardButton()
+                .overlay(alignment: .trailing) {
+                    Button("Dismiss", systemImage: "xmark") { self.invitation.bannerYear = nil }
+                        .labelStyle(.iconOnly).fluidGlassAction(circular: true, quiet: true).help("Dismiss")
+                        .padding(.trailing, 14)
+                }
                 .shadow(color: .black.opacity(0.12), radius: 10, y: 4).padding(18)
             }
         }

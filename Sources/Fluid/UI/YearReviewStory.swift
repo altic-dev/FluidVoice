@@ -120,7 +120,7 @@ struct ReviewScene: Identifiable {
     let detail: String
     let caption: String
     let bars: [YearReview.App]
-    /// Slides in this story. Only the finale uses it, to bring their characters back.
+    /// The characters the finale brings back from this story, in order.
     var cast: [Kind] = []
 
     /// Always pass three lines: a slide keeps its position even when its numbers change the wording.
@@ -207,7 +207,7 @@ extension YearReview {
             "words, out loud, in \(self.period.year)",
             ["Same time next year? Bring your voice.", "No keyboards were harmed. One was bored.", "You’ve been a wonderful speaker."]
         )
-        finale.cast = scenes.map(\.id)
+        finale.cast = Array(ReviewCurtainCall.order.filter(scenes.map(\.id).contains).prefix(4))
         scenes.append(finale)
         return scenes
     }

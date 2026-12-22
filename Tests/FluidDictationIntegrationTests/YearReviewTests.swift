@@ -285,6 +285,23 @@ final class YearReviewTests: XCTestCase {
         XCTAssertEqual(ReviewTotals(review: data, typingWPM: 150).metrics.count, 2)
     }
 
+    func testFinaleDisclosesOnlyCharactersThatRevealSomething() throws {
+        let plain = YearReview(period: self.period, words: 9000, count: 100, days: 20)
+        var nocturnal = plain
+        nocturnal.peakHour = 23
+        nocturnal.peakCount = 60
+        let busy = ReviewExtras(meetings: 5, meetingSeconds: 9000)
+        func disclosure(_ review: YearReview, _ extras: ReviewExtras) throws -> String? {
+            let scenes = review.scenes(typingWPM: 40, weekdays: false, extras: extras, lines: self.lines)
+            return try ReviewSlide(scene: XCTUnwrap(scenes.last), review: review, typingWPM: 40, weekdays: false).disclosure
+        }
+        XCTAssertNil(try disclosure(plain, ReviewExtras()))
+        let peak = try XCTUnwrap(disclosure(nocturnal, ReviewExtras()))
+        let meetings = try XCTUnwrap(disclosure(plain, busy))
+        let both = try XCTUnwrap(disclosure(nocturnal, busy))
+        XCTAssertEqual(Set([peak, meetings, both]).count, 3)
+    }
+
     func testEveryStorySlideExportsBothSizes() async throws {
         let review = self.fullReview
         let scenes = review.scenes(typingWPM: 40, weekdays: false, extras: self.fullExtras, lines: self.lines)
@@ -292,7 +309,7 @@ final class YearReviewTests: XCTestCase {
         for scene in scenes {
             let export = ReviewSlide(scene: scene, review: review, typingWPM: 40, weekdays: false)
             XCTAssertTrue(export.imageDescription.contains(scene.title))
-            if scene.id == .apps || scene.id == .comparison {
+            if [.apps, .comparison, .finale].contains(scene.id) {
                 XCTAssertNotNil(export.disclosure)
             } else {
                 XCTAssertNil(export.disclosure)

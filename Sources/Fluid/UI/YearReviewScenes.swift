@@ -932,26 +932,25 @@ struct ReviewCurtainCall: View {
     let motion: ReviewMotion
     @Environment(\.theme) private var theme
 
-    private static let order: [ReviewScene.Kind] = [.words, .time, .meetings, .peak, .longest, .privacy, .cleanup]
+    static let order: [ReviewScene.Kind] = [.words, .time, .meetings, .peak, .longest, .privacy, .cleanup]
 
     var body: some View {
         Canvas { context, size in
             let p = ReviewPainter(context: context, motion: self.motion, ink: self.theme.look.text, paper: self.theme.look.canvas)
-            let players = Self.order.filter(self.cast.contains).prefix(4)
             let spacing = 104.0
             let scale = min(1.2, size.width / (spacing * 4), size.height / 118)
             let floor = size.height - 6
             let bow = p.spring(3.4, 0.7) - p.spring(4.5, 0.6)
-            for (index, player) in players.enumerated() {
+            for (index, player) in self.cast.enumerated() {
                 let i = Double(index)
                 let enter = 0.9 + i * 0.17
                 let cheer = p.t - 4.7 - i * 0.1
                 let hop = cheer > 0 && cheer < 0.45 ? max(0, sin(cheer * .pi * 2.2)) * 14 : 0
-                let x = size.width / 2 + (i - Double(players.count - 1) / 2) * spacing * scale
+                let x = size.width / 2 + (i - Double(self.cast.count - 1) / 2) * spacing * scale
                 let y = floor + size.height * (1 - p.spring(enter, 0.5)) - hop * scale
                 p.at(x, y, turn: 0.34 * bow, scale: scale, opacity: p.ramp(enter, enter + 0.2)) { self.draw(player, $0) }
             }
-            let half = spacing * scale * Double(players.count) / 2
+            let half = spacing * scale * Double(self.cast.count) / 2
             p.box(size.width / 2 - half, floor + 2, half * 2, 3, 0, p.tint(0.5))
         }
         .accessibilityHidden(true)
