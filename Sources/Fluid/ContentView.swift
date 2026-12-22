@@ -2507,6 +2507,7 @@ struct ContentView: View {
     private func captureRecordingTargetContext() {
         // Capture the focused target PID BEFORE any overlay/UI changes.
         // Used to restore focus when the user interacts with overlay dropdowns.
+        SecureInputMonitor.shared.start(isRecording: self.asr.isRunning)
         self.recordingFocusCapturedAt = ProcessInfo.processInfo.systemUptime
         let targetContext = TypingService.captureRecordingTargetContext()
         if let targetContext, let element = targetContext.element {

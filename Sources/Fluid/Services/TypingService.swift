@@ -97,10 +97,13 @@ final class TypingService {
         let sinceMouseDown = [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown]
             .map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }
             .min() ?? .infinity
+        // The event tap misses key presses while Secure Input is on.
+        let observedSince = self.keyDownsObservedSince().flatMap { tapSince in
+            SecureInputMonitor.shared.clearSince().map { max(tapSince, $0) }
+        }
         let allowed = self.userInputAllowsSend(
             since: destinationChosenAt,
-            // Secure input hides key presses from the event tap.
-            keyDownsObservedSince: IsSecureEventInputEnabled() ? nil : self.keyDownsObservedSince(),
+            keyDownsObservedSince: observedSince,
             lastKeyDownAt: self.lastKeyDownPassedToAppAt,
             lastMouseDownAt: now - sinceMouseDown
         )

@@ -600,6 +600,7 @@ final class ASRService: ObservableObject {
 
     @Published var isRunning: Bool = false {
         didSet {
+            SecureInputMonitor.shared.setRecording(self.isRunning)
             if !self.isRunning {
                 self.dictationMuteGeneration &+= 1
                 self.clearDictationMuteIndicator()

@@ -531,6 +531,20 @@ final class SpokenSendTests: XCTestCase {
         XCTAssertFalse(allowed(observedSince: 20.5), "Observation restarted after the destination was chosen")
     }
 
+    func testSecureInputHistoryRemembersInterruptionsThatEndedBeforeDelivery() {
+        func clearSince(_ samples: [(at: TimeInterval, isEnabled: Bool)]) -> TimeInterval? {
+            var history = SecureInputMonitor.History()
+            samples.forEach { history.record(isEnabled: $0.isEnabled, at: $0.at) }
+            return history.clearSince
+        }
+        XCTAssertNil(clearSince([]))
+        XCTAssertEqual(clearSince([(10, false), (10.05, false), (10.1, false)]), 10)
+        XCTAssertNil(clearSince([(10, false), (10.05, true)]))
+        XCTAssertEqual(clearSince([(10, false), (10.05, true), (10.1, false), (10.15, false)]), 10.1, "It was on, then off again")
+        XCTAssertEqual(clearSince([(10, true), (10.05, false)]), 10.05, "It was on when the recording started")
+        XCTAssertEqual(clearSince([(10, false), (11, false)]), 11, "A sampling gap could hide an interruption")
+    }
+
     func testProcessIDIsResolvedOnlyFromOneExactExecutable() async {
         let discord = "/Users/me/Library/Application Support/discord/app-1/Discord.app/Contents/MacOS/Discord"
         func resolve(_ processes: [(pid: pid_t, path: String)]) -> pid_t? {
