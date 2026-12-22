@@ -340,13 +340,35 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
         }
     }
 
-    /// A pack switch changes the downloaded model files, so an active TinyASR
-    /// provider reloads (downloading the new pack when needed), like a locale change.
+    /// Selects only one TinyASR pack and reloads an active provider.
     func selectTinyASRPack(_ packID: String) {
-        guard !self.areSpeechModelActionsBlocked,
-              packID != self.settings.selectedTinyASRPackID
-        else { return }
+        guard !self.areSpeechModelActionsBlocked else { return }
+        let previous = self.settings.selectedTinyASRPackIDs
         self.settings.selectTinyASRPack(id: packID)
+        guard self.settings.selectedTinyASRPackIDs != previous else { return }
+        self.reloadTinyASRIfActive()
+    }
+
+    /// Adds or removes a TinyASR pack from the multi-pack selection, reloading
+    /// an active provider so its downloads and routing follow the selection.
+    func toggleTinyASRPack(_ packID: String) {
+        guard !self.areSpeechModelActionsBlocked else { return }
+        let previous = self.settings.selectedTinyASRPackIDs
+        self.settings.toggleTinyASRPack(id: packID)
+        guard self.settings.selectedTinyASRPackIDs != previous else { return }
+        self.reloadTinyASRIfActive()
+    }
+
+    /// Enables all 38 TinyASR packs for download and spoken-language auto-routing.
+    func selectAllTinyASRPacks() {
+        guard !self.areSpeechModelActionsBlocked else { return }
+        let previous = self.settings.selectedTinyASRPackIDs
+        self.settings.selectAllTinyASRPacks()
+        guard self.settings.selectedTinyASRPackIDs != previous else { return }
+        self.reloadTinyASRIfActive()
+    }
+
+    private func reloadTinyASRIfActive() {
         self.installations.refresh()
         guard self.settings.selectedSpeechModel == .tinyASR else { return }
         self.asr.resetTranscriptionProvider()
@@ -354,13 +376,77 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
             do {
                 try await self.asr.ensureAsrReady(source: .settings)
             } catch is CancellationError {
-                DebugLogger.shared.info("TinyASR pack change cancelled: \(packID)", source: "AISettingsView")
+                DebugLogger.shared.info("TinyASR pack change cancelled", source: "AISettingsView")
             } catch {
-                DebugLogger.shared.error("Failed to prepare TinyASR pack after change: \(error)", source: "AISettingsView")
+                DebugLogger.shared.error("Failed to prepare TinyASR packs after change: \(error)", source: "AISettingsView")
                 self.asr.errorTitle = "Language Pack Change Failed"
                 self.asr.errorMessage = error.localizedDescription
                 self.asr.showError = true
             }
+        }
+    }
+
+    /// Whether every selected TinyASR pack (and `tinylid` when routing across
+    /// several packs) is already on disk.
+    func areTinyASRPacksInstalled(_ packIDs: [String]) -> Bool {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            return false
+        }
+        return TinyASRProvider.artifactsExist(
+            packIDs: packIDs,
+            modelsRoot: caches.appendingPathComponent("TinyASRModels", isDirectory: true)
+        )
+    }
+
+    /// Applies the TinyASR pack selection (and optional pinned language) chosen in
+    /// the model picker. A language outside the selected packs adds its pack
+    /// (`VoiceEngineLanguageCatalog.apply`), downloads missing packs if needed,
+    /// and reloads an already active provider when the selection changed.
+    func applyTinyASRPacks(_ packIDs: [String], language: VoiceEngineLanguageRoute.LanguageBinding) {
+        guard !self.areSpeechModelActionsBlocked else { return }
+        let wasActive = self.settings.selectedSpeechModel == .tinyASR
+        let original = Set(self.settings.selectedTinyASRPackIDs)
+        self.settings.setTinyASRPackIDs(packIDs)
+        VoiceEngineLanguageCatalog.apply(language, to: self.settings)
+        let effective = self.settings.selectedTinyASRPackIDs
+        let selectionChanged = original != Set(effective)
+        self.installations.refresh()
+        guard self.areTinyASRPacksInstalled(effective) else {
+            if wasActive {
+                self.downloadAndReloadActiveTinyASRPacks(packIDs: effective)
+            } else {
+                self.downloadAndActivateSpeechModel(.tinyASR, language: language)
+            }
+            return
+        }
+        if wasActive, selectionChanged {
+            self.prepareSelectedSpeechModel()
+        } else {
+            self.activateSpeechModel(.tinyASR, language: language)
+        }
+    }
+
+    /// Downloads newly selected TinyASR packs for the already active model, then
+    /// reloads the provider so the next dictation routes over them.
+    private func downloadAndReloadActiveTinyASRPacks(packIDs: [String]) {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.asr.downloadModel(.tinyASR, progressHandler: nil)
+            } catch is CancellationError {
+                DebugLogger.shared.info("TinyASR pack download cancelled", source: "AISettingsView")
+                return
+            } catch {
+                DebugLogger.shared.error("Failed to download TinyASR packs: \(error)", source: "AISettingsView")
+                self.asr.errorTitle = "Model Download Failed"
+                self.asr.errorMessage = error.localizedDescription
+                self.asr.showError = true
+                return
+            }
+            guard self.settings.selectedSpeechModel == .tinyASR,
+                  Set(self.settings.selectedTinyASRPackIDs) == Set(packIDs)
+            else { return }
+            self.prepareSelectedSpeechModel()
         }
     }
 
@@ -446,7 +532,10 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
         case .nemotronStreaming, .nemotronStreaming320:
             return "Nemotron Speech 3.5 Streaming Capable uses NVIDIA's streaming CoreML pipeline. Supports around 40 languages with auto or manual language selection."
         case .tinyASR:
-            return "TinyASR by Telegram is a lightweight INT4 model downloaded as a language pack (a ~35 MB bundle of your languages). It switches languages automatically, adds punctuation and capitalization, and runs on any Mac."
+            return "TinyASR by Telegram is a lightweight INT4 model downloaded as language packs (a ~35 MB bundle of languages each). "
+                + "Pick any of 38 packs covering 75 languages — one pack, several, or all of them. "
+                + "With several packs downloaded, TinyASR detects the spoken language and routes between them automatically; one pack switches inside itself. "
+                + "Punctuation, capitalization, and Intel + Apple Silicon support are built in."
         default:
             return "Whisper models support 99 languages and work on any Mac."
         }

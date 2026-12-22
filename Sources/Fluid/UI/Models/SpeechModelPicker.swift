@@ -30,6 +30,9 @@ struct SpeechModelPicker: View {
     @State private var fastModeOffer: CohereFastModeOffer?
     @State private var removalTarget: SettingsStore.SpeechModel?
     @State private var sort = ModelPickerSort.suggested
+    /// Draft TinyASR pack selection while the picker is open, so Cancel leaves
+    /// the saved packs untouched. Empty follows the saved selection.
+    @State private var tinyASRPackDraft: [String] = []
 
     init(viewModel: VoiceEngineSettingsViewModel, settings: SettingsStore, memoryBytes: UInt64?, close: @escaping () -> Void) {
         self.viewModel = viewModel
@@ -132,6 +135,92 @@ struct SpeechModelPicker: View {
         ModelPickerFormat.memory(self.memoryBytes)
     }
 
+    private func tinyASRPacks(for model: SettingsStore.SpeechModel) -> [TinyASRSpeechModelCatalog.PackDescriptor] {
+        let ids = self.tinyASRPackDraft.isEmpty ? self.settings.selectedTinyASRPackIDs : self.tinyASRPackDraft
+        return TinyASRSpeechModelCatalog.resolvedPacks(forIDs: ids)
+    }
+
+    private func tinyASRPackTitle(for packs: [TinyASRSpeechModelCatalog.PackDescriptor]) -> String {
+        if packs.count == 1 {
+            return packs[0].languageSupport
+        }
+        if packs.count == TinyASRSpeechModelCatalog.packs.count {
+            return "All \(packs.count) packs"
+        }
+        return "\(packs.count) packs"
+    }
+
+    private func draftedLanguage(for model: SettingsStore.SpeechModel) -> VoiceEngineLanguageRoute.LanguageBinding {
+        self.drafts[model] ?? VoiceEngineLanguageCatalog.binding(for: model, settings: self.settings)
+    }
+
+    private func resetIncompatibleDraftLanguage(for model: SettingsStore.SpeechModel, packs: [TinyASRSpeechModelCatalog.PackDescriptor]) {
+        guard case let .tinyASR(code?) = self.draftedLanguage(for: model),
+              !packs.contains(where: { $0.contains(languageCode: code) })
+        else { return }
+        self.drafts[model] = .tinyASR(languageCode: nil)
+    }
+
+    private func toggleTinyASRPackDraft(_ packID: String, for model: SettingsStore.SpeechModel) {
+        var ids = self.tinyASRPacks(for: model).map(\.id)
+        if let index = ids.firstIndex(of: packID) {
+            guard ids.count > 1 else { return }
+            ids.remove(at: index)
+        } else {
+            ids.append(packID)
+        }
+        let resolved = TinyASRSpeechModelCatalog.resolvedPacks(forIDs: ids)
+        self.tinyASRPackDraft = resolved.map(\.id)
+        self.resetIncompatibleDraftLanguage(for: model, packs: resolved)
+    }
+
+    private func selectAllTinyASRPacksDraft(for model: SettingsStore.SpeechModel) {
+        self.tinyASRPackDraft = TinyASRSpeechModelCatalog.allPackIDs
+        self.resetIncompatibleDraftLanguage(for: model, packs: TinyASRSpeechModelCatalog.packs)
+    }
+
+    @ViewBuilder
+    private func tinyASRLanguagePackRow(_ model: SettingsStore.SpeechModel) -> some View {
+        let packs = self.tinyASRPacks(for: model)
+        let selectedIDs = Set(packs.map(\.id))
+        let allSelected = selectedIDs.count == TinyASRSpeechModelCatalog.packs.count
+        let allSize = ByteCountFormatter.string(
+            fromByteCount: TinyASRSpeechModelCatalog.totalDownloadBytes(forPacks: TinyASRSpeechModelCatalog.packs),
+            countStyle: .file
+        )
+        FluidFactRow(label: "Language packs") {
+            Menu {
+                Button {
+                    self.selectAllTinyASRPacksDraft(for: model)
+                } label: {
+                    HStack {
+                        Text("All \(TinyASRSpeechModelCatalog.packs.count) packs · \(TinyASRSpeechModelCatalog.allLanguageCodes.count) languages · \(allSize)")
+                        if allSelected {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+                Divider()
+                ForEach(TinyASRSpeechModelCatalog.packs) { candidate in
+                    Button {
+                        self.toggleTinyASRPackDraft(candidate.id, for: model)
+                    } label: {
+                        HStack {
+                            Text("\(candidate.languageSupport) \u{00B7} \(candidate.downloadSize)")
+                            if selectedIDs.contains(candidate.id) {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Text(self.tinyASRPackTitle(for: packs))
+            }
+            .fluidDropdownStyle()
+            .disabled(self.viewModel.areSpeechModelActionsBlocked)
+        }
+    }
+
     @ViewBuilder
     private func languageRow(_ model: SettingsStore.SpeechModel) -> some View {
         if self.language == .automatic, self.content != nil {
@@ -145,7 +234,18 @@ struct SpeechModelPicker: View {
             FluidFactRow(label: "Dictation language") {
                 FluidDropdownPicker("Dictation language", selectedTitle: self.language.title, selection: Binding(
                     get: { self.language },
-                    set: { self.drafts[model] = $0 }
+                    set: { newValue in
+                        self.drafts[model] = newValue
+                        guard model == .tinyASR, case let .tinyASR(code?) = newValue else { return }
+                        let packs = self.tinyASRPacks(for: model)
+                        if !packs.contains(where: { $0.contains(languageCode: code) }),
+                           let recommended = TinyASRSpeechModelCatalog.recommendedPack(containingLanguageCode: code)
+                        {
+                            var ids = packs.map(\.id)
+                            if !ids.contains(recommended.id) { ids.append(recommended.id) }
+                            self.tinyASRPackDraft = TinyASRSpeechModelCatalog.resolvedPackIDs(forIDs: ids)
+                        }
+                    }
                 )) {
                     ForEach(options) { Text($0.title).tag($0) }
                 }
@@ -163,6 +263,9 @@ struct SpeechModelPicker: View {
             logo: .speech(model),
             summary: isRecommended ? self.recommendationReason : model.cardDescription
         )
+        if model == .tinyASR {
+            self.tinyASRLanguagePackRow(model)
+        }
         self.languageRow(model)
         FluidFactRow(label: "Words while you talk", value: model.supportsStreaming ? "Yes" : "No, they appear when you stop")
         if let metal = self.viewModel.availableFastMode(for: model) {
@@ -225,9 +328,20 @@ struct SpeechModelPicker: View {
     }
 
     private func sizeText(_ model: SettingsStore.SpeechModel) -> String {
-        self.viewModel.speechModelDownloadSize(model)
+        if model == .tinyASR {
+            let packs = self.tinyASRPacks(for: model)
+            return ByteCountFormatter.string(fromByteCount: TinyASRSpeechModelCatalog.totalDownloadBytes(forPacks: packs), countStyle: .file)
+        }
+        return self.viewModel.speechModelDownloadSize(model)
             .replacingOccurrences(of: "~", with: "")
             .replacingOccurrences(of: "-", with: " ")
+    }
+
+    private func isInstalled(_ model: SettingsStore.SpeechModel) -> Bool {
+        if model == .tinyASR {
+            return self.viewModel.areTinyASRPacksInstalled(self.tinyASRPacks(for: model).map(\.id))
+        }
+        return self.viewModel.isSpeechModelInstalled(model)
     }
 
     private var downloadStatus: String {
@@ -242,8 +356,20 @@ struct SpeechModelPicker: View {
     @ViewBuilder
     private func footer(_ model: SettingsStore.SpeechModel) -> some View {
         let active = model == self.settings.selectedSpeechModel
-        let installed = self.viewModel.isSpeechModelInstalled(model)
+        let installed = self.isInstalled(model)
         let sameLanguage = self.language == VoiceEngineLanguageCatalog.binding(for: model, settings: self.settings)
+        let sameConfiguration: Bool = if model == .tinyASR {
+            sameLanguage && Set(self.tinyASRPacks(for: model).map(\.id)) == Set(self.settings.selectedTinyASRPackIDs)
+        } else {
+            sameLanguage
+        }
+        let applyTitle: String = if model == .tinyASR, installed, active, !sameConfiguration {
+            "Apply packs"
+        } else if installed {
+            active && !sameConfiguration ? "Apply language" : "Use this model"
+        } else {
+            "Download and use"
+        }
         if self.viewModel.downloadingModel == model {
             Text(self.downloadStatus)
                 .fluidText(.label)
@@ -275,7 +401,7 @@ struct SpeechModelPicker: View {
             Button("Done", action: self.close)
                 .fluidAction(size: .large)
                 .keyboardShortcut(.cancelAction)
-        } else if active && installed && sameLanguage && self.viewModel.asr.isAsrReady {
+        } else if active && installed && sameConfiguration && self.viewModel.asr.isAsrReady {
             Spacer(minLength: 0)
             Button("Done", action: self.close)
                 .fluidAction(.primary, size: .large)
@@ -291,8 +417,11 @@ struct SpeechModelPicker: View {
             Button("Cancel", action: self.close)
                 .fluidAction(size: .large)
                 .keyboardShortcut(.cancelAction)
-            Button(installed ? (active && !sameLanguage ? "Apply language" : "Use this model") : "Download and use") {
-                if installed {
+            Button(applyTitle) {
+                if model == .tinyASR {
+                    self.viewModel.applyTinyASRPacks(self.tinyASRPacks(for: model).map(\.id), language: self.language)
+                    if installed { self.close() }
+                } else if installed {
                     self.viewModel.activateSpeechModel(model, language: self.language)
                     self.close()
                 } else if self.viewModel.installations.usesFastMode(for: model) {

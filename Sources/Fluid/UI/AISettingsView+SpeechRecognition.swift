@@ -579,22 +579,47 @@ extension VoiceEngineSettingsView {
         }
     }
 
-    /// TinyASR downloads one language pack (a bundle such as English + Russian +
-    /// Ukrainian) and auto-switches inside it. The picker chooses the pack to
-    /// download and, optionally, pins recognition to one language inside it.
+    /// TinyASR downloads one or several language packs (each a bundle such as
+    /// English + Russian + Ukrainian). The picker toggles packs, offers all 38 at
+    /// once, and can pin one language inside the selected packs.
     private var tinyASRLanguagePackPicker: some View {
-        let pack = TinyASRSpeechModelCatalog.resolvedPack(forID: self.settings.selectedTinyASRPackID)
-        let pinnedCode = self.settings.selectedTinyASRLanguageCode.flatMap { pack.contains(languageCode: $0) ? $0 : nil }
-        let title = pinnedCode.map { VoiceEngineLanguageCatalog.displayName(forLanguageID: $0) } ?? "Auto"
+        let packs = TinyASRSpeechModelCatalog.resolvedPacks(forIDs: self.settings.selectedTinyASRPackIDs)
+        let selectedIDs = Set(packs.map(\.id))
+        let allSelected = selectedIDs.count == TinyASRSpeechModelCatalog.packs.count
+        let languageCodes = TinyASRSpeechModelCatalog.languageCodes(in: packs)
+        let pinnedCode = self.settings.selectedTinyASRLanguageCode.flatMap { languageCodes.contains($0) ? $0 : nil }
+        let title: String = if let pinnedCode {
+            VoiceEngineLanguageCatalog.displayName(forLanguageID: pinnedCode)
+        } else if allSelected {
+            "All packs"
+        } else if packs.count == 1 {
+            packs[0].languageSupport
+        } else {
+            "\(packs.count) packs"
+        }
+        let allSize = ByteCountFormatter.string(
+            fromByteCount: TinyASRSpeechModelCatalog.totalDownloadBytes(forPacks: TinyASRSpeechModelCatalog.packs),
+            countStyle: .file
+        )
         return Menu {
-            Section("Language pack") {
+            Section("Language packs") {
+                Button {
+                    self.viewModel.selectAllTinyASRPacks()
+                } label: {
+                    HStack {
+                        Text("All \(TinyASRSpeechModelCatalog.packs.count) packs · \(TinyASRSpeechModelCatalog.allLanguageCodes.count) languages · \(allSize)")
+                        if allSelected {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
                 ForEach(TinyASRSpeechModelCatalog.packs) { candidate in
                     Button {
-                        self.viewModel.selectTinyASRPack(candidate.id)
+                        self.viewModel.toggleTinyASRPack(candidate.id)
                     } label: {
                         HStack {
                             Text("\(candidate.languageSupport) \u{00B7} \(candidate.downloadSize)")
-                            if candidate.id == pack.id {
+                            if selectedIDs.contains(candidate.id) {
                                 Image(systemName: "checkmark")
                             }
                         }
@@ -612,7 +637,7 @@ extension VoiceEngineSettingsView {
                         }
                     }
                 }
-                ForEach(pack.languageCodes, id: \.self) { code in
+                ForEach(languageCodes.sorted { VoiceEngineLanguageCatalog.displayName(forLanguageID: $0) < VoiceEngineLanguageCatalog.displayName(forLanguageID: $1) }, id: \.self) { code in
                     Button {
                         self.settings.selectedTinyASRLanguageCode = code
                     } label: {

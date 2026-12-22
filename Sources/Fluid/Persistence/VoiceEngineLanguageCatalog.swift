@@ -175,8 +175,13 @@ enum VoiceEngineLanguageCatalog {
         case .cohereV2, .cohereV2Nano: return SettingsStore.CohereV2Language.allCases.map(Binding.cohereV2)
         case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320: return SettingsStore.NemotronLanguage.allCases.map(Binding.nemotron)
         case .tinyASR:
-            let pack = TinyASRSpeechModelCatalog.resolvedPack(forID: SettingsStore.shared.selectedTinyASRPackID)
-            return [.tinyASR(languageCode: nil)] + pack.languageCodes.map { Binding.tinyASR(languageCode: $0) }
+            // Every language any pack can transcribe. Picking one routes to the
+            // recommended pack that contains it (see `apply`), so the model picker
+            // never needs a pack chosen first.
+            let codes = TinyASRSpeechModelCatalog.allLanguageCodes.sorted {
+                Self.displayName(forLanguageID: $0).localizedStandardCompare(Self.displayName(forLanguageID: $1)) == .orderedAscending
+            }
+            return [.tinyASR(languageCode: nil)] + codes.map { Binding.tinyASR(languageCode: $0) }
         case .appleSpeech, .appleSpeechAnalyzer:
             let identifiers: [String]
             if model == .appleSpeechAnalyzer, #available(macOS 26, *) {
@@ -244,7 +249,13 @@ enum VoiceEngineLanguageCatalog {
     static func apply(_ route: VoiceEngineLanguageRoute, to settings: SettingsStore = .shared) {
         settings.onboardingSelectedLanguageID = route.language.id
         settings.selectedSpeechModel = route.model
-
+        if route.model == .tinyASR,
+           let pack = TinyASRSpeechModelCatalog.recommendedPack(containingLanguageCode: route.language.id)
+        {
+            // Onboarding with a TinyASR route starts from the most focused pack
+            // for the chosen language; other packs can be added later.
+            settings.selectTinyASRPack(id: pack.id)
+        }
         self.apply(route.binding, to: settings)
     }
 
@@ -264,10 +275,15 @@ enum VoiceEngineLanguageCatalog {
             settings.selectedNemotronLanguage = language
         case let .tinyASR(languageCode):
             if let languageCode,
-               !TinyASRSpeechModelCatalog.resolvedPack(forID: settings.selectedTinyASRPackID).contains(languageCode: languageCode),
+               !TinyASRSpeechModelCatalog.resolvedPacks(forIDs: settings.selectedTinyASRPackIDs)
+               .contains(where: { $0.contains(languageCode: languageCode) }),
                let pack = TinyASRSpeechModelCatalog.recommendedPack(containingLanguageCode: languageCode)
             {
-                settings.selectTinyASRPack(id: pack.id)
+                // Auto-route: add the pack that covers this language instead of
+                // replacing the user's selected packs.
+                var ids = settings.selectedTinyASRPackIDs
+                if !ids.contains(pack.id) { ids.append(pack.id) }
+                settings.setTinyASRPackIDs(ids)
             }
             settings.selectedTinyASRLanguageCode = languageCode
         }
@@ -302,7 +318,10 @@ enum VoiceEngineLanguageCatalog {
             routes.append(Self.route(language, .nemotronOffline, .nemotron(nemotronLanguage)))
         }
 
-        for pack in TinyASRSpeechModelCatalog.packs where pack.contains(languageCode: language.id) {
+        if TinyASRSpeechModelCatalog.recommendedPack(containingLanguageCode: language.id) != nil {
+            // One TinyASR route per language; `apply(.tinyASR(code))` selects the
+            // most focused pack that contains it, so duplicate routes per pack would
+            // only repeat the same choice.
             routes.append(Self.route(language, .tinyASR, .tinyASR(languageCode: language.id)))
         }
 
@@ -569,6 +588,8 @@ enum VoiceEngineLanguageCatalog {
         Self.language("km", "Khmer"),
         Self.language("kn", "Kannada"),
         Self.language("ko", "Korean"),
+        Self.language("ku", "Kurdish"),
+        Self.language("ky", "Kyrgyz"),
         Self.language("la", "Latin"),
         Self.language("lb", "Luxembourgish"),
         Self.language("ln", "Lingala"),
@@ -589,6 +610,7 @@ enum VoiceEngineLanguageCatalog {
         Self.language("nn", "Norwegian Nynorsk"),
         Self.language("no", "Norwegian", aliases: ["Norwegian Bokmal"]),
         Self.language("oc", "Occitan"),
+        Self.language("or", "Odia", aliases: ["Oriya"]),
         Self.language("pa", "Punjabi"),
         Self.language("pl", "Polish"),
         Self.language("ps", "Pashto"),
@@ -621,6 +643,7 @@ enum VoiceEngineLanguageCatalog {
         Self.language("vi", "Vietnamese"),
         Self.language("yi", "Yiddish"),
         Self.language("yo", "Yoruba"),
+        Self.language("yue", "Cantonese"),
         Self.language("zh", "Mandarin Chinese", aliases: ["Chinese", "Mandarin"]),
     ]
 

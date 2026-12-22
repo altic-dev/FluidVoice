@@ -40,6 +40,53 @@ final class TinyASRTests: XCTestCase {
         )
     }
 
+    func testMultiPackDownloadSizeIncludesLanguageIDModel() {
+        let featured = TinyASRSpeechModelCatalog.resolvedPack(forID: "en-ru-uk")
+        let japanese = TinyASRSpeechModelCatalog.resolvedPack(forID: "ja")
+        XCTAssertEqual(
+            TinyASRSpeechModelCatalog.totalDownloadBytes(forPacks: [featured, japanese]),
+            featured.expectedDownloadBytes
+                + japanese.expectedDownloadBytes
+                + TinyASRSpeechModelCatalog.vadExpectedDownloadBytes
+                + TinyASRSpeechModelCatalog.paraExpectedDownloadBytes
+                + TinyASRSpeechModelCatalog.tinylidExpectedDownloadBytes
+        )
+        let all = TinyASRSpeechModelCatalog.packs
+        XCTAssertEqual(
+            TinyASRSpeechModelCatalog.totalDownloadBytes(forPacks: all),
+            all.reduce(Int64(0)) { $0 + $1.expectedDownloadBytes }
+                + TinyASRSpeechModelCatalog.vadExpectedDownloadBytes
+                + TinyASRSpeechModelCatalog.paraExpectedDownloadBytes
+                + TinyASRSpeechModelCatalog.tinylidExpectedDownloadBytes
+        )
+        XCTAssertTrue(TinyASRSpeechModelCatalog.needsLanguageID(forPacks: [featured, japanese]))
+        XCTAssertFalse(TinyASRSpeechModelCatalog.needsLanguageID(forPacks: [featured]))
+    }
+
+    func testResolvedPacksDeduplicatesAndFallsBackToTheFeaturedPack() {
+        XCTAssertEqual(
+            TinyASRSpeechModelCatalog.resolvedPackIDs(forIDs: ["ja", "bogus", "ja", "fr-de"]),
+            ["fr-de", "ja"],
+            "Catalog order, deduplicated, invalid IDs dropped"
+        )
+        XCTAssertEqual(TinyASRSpeechModelCatalog.resolvedPackIDs(forIDs: []), ["en-ru-uk"])
+        XCTAssertEqual(TinyASRSpeechModelCatalog.resolvedPackIDs(forIDs: ["bogus"]), ["en-ru-uk"])
+        XCTAssertEqual(TinyASRSpeechModelCatalog.resolvedPackIDs(forIDs: TinyASRSpeechModelCatalog.allPackIDs).count, 38)
+    }
+
+    func testResolvedPacksAndLanguageCodesCoverTheCatalog() {
+        let all = TinyASRSpeechModelCatalog.resolvedPacks(forIDs: TinyASRSpeechModelCatalog.allPackIDs)
+        XCTAssertEqual(all.count, 38)
+        XCTAssertEqual(Set(TinyASRSpeechModelCatalog.languageCodes(in: all)), Set(TinyASRSpeechModelCatalog.allLanguageCodes))
+        XCTAssertEqual(TinyASRSpeechModelCatalog.languageCodes(in: all).count, TinyASRSpeechModelCatalog.allLanguageCodes.count)
+        let two = TinyASRSpeechModelCatalog.resolvedPacks(forIDs: ["en-ru-uk", "ja"])
+        XCTAssertEqual(two.map(\.id), ["en-ru-uk", "ja"])
+        XCTAssertEqual(
+            Set(TinyASRSpeechModelCatalog.languageCodes(in: two)),
+            Set(["en", "ru", "uk", "ja"])
+        )
+    }
+
     func testRecommendedPackPicksTheMostFocusedBundleContainingALanguage() {
         XCTAssertEqual(TinyASRSpeechModelCatalog.recommendedPack(containingLanguageCode: "uk")?.id, "en-ru-uk")
         XCTAssertEqual(TinyASRSpeechModelCatalog.recommendedPack(containingLanguageCode: "ru")?.id, "en-ru-uk")
@@ -71,7 +118,7 @@ final class TinyASRTests: XCTestCase {
         XCTAssertFalse(model.isWhisperModel)
         XCTAssertFalse(model.requiresAppleSilicon, "TinyASR ships a universal binary and runs on Intel too")
         XCTAssertTrue(SettingsStore.SpeechModel.availableModels.contains(model))
-        XCTAssertEqual(model.expectedDownloadBytes, TinyASRSpeechModelCatalog.totalDownloadBytes(for: model.tinyASRPackDescriptor))
+        XCTAssertEqual(model.expectedDownloadBytes, TinyASRSpeechModelCatalog.totalDownloadBytes(forPacks: model.tinyASRPackDescriptors))
     }
 
     // MARK: - Language routes
@@ -99,61 +146,73 @@ final class TinyASRTests: XCTestCase {
     // MARK: - Settings
 
     func testSelectingAPackClearsAPinnedLanguageThePackDoesNotContain() {
-        let defaults = UserDefaults.standard
-        let previousPack = defaults.string(forKey: "SelectedTinyASRPackID")
-        let previousLanguage = defaults.string(forKey: "SelectedTinyASRLanguageCode")
-        defer {
-            if let previousPack {
-                defaults.set(previousPack, forKey: "SelectedTinyASRPackID")
-            } else {
-                defaults.removeObject(forKey: "SelectedTinyASRPackID")
-            }
-            if let previousLanguage {
-                defaults.set(previousLanguage, forKey: "SelectedTinyASRLanguageCode")
-            } else {
-                defaults.removeObject(forKey: "SelectedTinyASRLanguageCode")
-            }
+        self.preserveTinyASRSettings {
+            let settings = SettingsStore.shared
+            settings.selectTinyASRPack(id: "en-ru-uk")
+            settings.selectedTinyASRLanguageCode = "uk"
+            XCTAssertEqual(settings.selectedTinyASRLanguageCode, "uk")
+
+            settings.selectTinyASRPack(id: "fr-de")
+            XCTAssertEqual(settings.selectedTinyASRPackID, "fr-de")
+            XCTAssertNil(settings.selectedTinyASRLanguageCode, "Ukrainian is not in the fr-de pack")
+
+            settings.selectedTinyASRLanguageCode = "fr"
+            settings.selectTinyASRPack(id: "fr-de")
+            XCTAssertEqual(settings.selectedTinyASRLanguageCode, "fr", "French survives switching to another pack containing it")
+
+            settings.selectTinyASRPack(id: "en-es-it-pt")
+            XCTAssertNil(settings.selectedTinyASRLanguageCode, "French is not in the en-es-it-pt pack")
         }
-
-        let settings = SettingsStore.shared
-        settings.selectTinyASRPack(id: "en-ru-uk")
-        settings.selectedTinyASRLanguageCode = "uk"
-        XCTAssertEqual(settings.selectedTinyASRLanguageCode, "uk")
-
-        settings.selectTinyASRPack(id: "fr-de")
-        XCTAssertEqual(settings.selectedTinyASRPackID, "fr-de")
-        XCTAssertNil(settings.selectedTinyASRLanguageCode, "Ukrainian is not in the fr-de pack")
-
-        settings.selectedTinyASRLanguageCode = "fr"
-        settings.selectTinyASRPack(id: "fr-de")
-        XCTAssertEqual(settings.selectedTinyASRLanguageCode, "fr", "French survives switching to another pack containing it")
-
-        settings.selectTinyASRPack(id: "en-es-it-pt")
-        XCTAssertNil(settings.selectedTinyASRLanguageCode, "French is not in the en-es-it-pt pack")
     }
 
-    func testApplyingATinyASRRouteSwitchesToAPackContainingTheLanguage() {
-        let defaults = UserDefaults.standard
-        let previousPack = defaults.string(forKey: "SelectedTinyASRPackID")
-        let previousLanguage = defaults.string(forKey: "SelectedTinyASRLanguageCode")
-        defer {
-            if let previousPack {
-                defaults.set(previousPack, forKey: "SelectedTinyASRPackID")
-            } else {
-                defaults.removeObject(forKey: "SelectedTinyASRPackID")
-            }
-            if let previousLanguage {
-                defaults.set(previousLanguage, forKey: "SelectedTinyASRLanguageCode")
-            } else {
-                defaults.removeObject(forKey: "SelectedTinyASRLanguageCode")
-            }
-        }
+    func testTogglingAndSelectingAllPacksKeepsValidSelection() {
+        self.preserveTinyASRSettings {
+            let settings = SettingsStore.shared
+            settings.selectTinyASRPack(id: "en-ru-uk")
+            settings.toggleTinyASRPack(id: "ja")
+            XCTAssertEqual(settings.selectedTinyASRPackIDs, ["en-ru-uk", "ja"])
+            settings.toggleTinyASRPack(id: "fr-de")
+            XCTAssertEqual(settings.selectedTinyASRPackIDs, ["en-ru-uk", "fr-de", "ja"])
 
-        let settings = SettingsStore.shared
-        settings.selectTinyASRPack(id: "fr-de")
-        VoiceEngineLanguageCatalog.apply(.tinyASR(languageCode: "uk"), to: settings)
-        XCTAssertEqual(settings.selectedTinyASRPackID, "en-ru-uk")
-        XCTAssertEqual(settings.selectedTinyASRLanguageCode, "uk")
+            settings.selectedTinyASRLanguageCode = "uk"
+            settings.toggleTinyASRPack(id: "en-ru-uk")
+            XCTAssertEqual(settings.selectedTinyASRPackIDs, ["fr-de", "ja"])
+            XCTAssertNil(settings.selectedTinyASRLanguageCode, "Removing the only pack with Ukrainian clears the pin")
+
+            settings.selectAllTinyASRPacks()
+            XCTAssertEqual(settings.selectedTinyASRPackIDs.count, 38)
+
+            // Removing the last pack is ignored so the selection is never empty.
+            settings.selectTinyASRPack(id: "ja")
+            settings.toggleTinyASRPack(id: "ja")
+            XCTAssertEqual(settings.selectedTinyASRPackIDs, ["ja"])
+        }
+    }
+
+    func testApplyingATinyASRRouteAddsAPackContainingTheLanguage() {
+        self.preserveTinyASRSettings {
+            let settings = SettingsStore.shared
+            settings.selectTinyASRPack(id: "fr-de")
+            VoiceEngineLanguageCatalog.apply(.tinyASR(languageCode: "uk"), to: settings)
+            XCTAssertEqual(settings.selectedTinyASRPackIDs, ["en-ru-uk", "fr-de"])
+            XCTAssertEqual(settings.selectedTinyASRPackID, "en-ru-uk")
+            XCTAssertEqual(settings.selectedTinyASRLanguageCode, "uk")
+        }
+    }
+
+    func testTinyASRArtifactsRequireTinyLIDForMultiplePacks() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("en-ru-uk"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("ja"), withIntermediateDirectories: true)
+        try Data([1]).write(to: root.appendingPathComponent("en-ru-uk/model.tzf"))
+        try Data([1]).write(to: root.appendingPathComponent("ja/model.tzf"))
+        try Data([1]).write(to: root.appendingPathComponent("silero_vad.onnx"))
+
+        XCTAssertTrue(TinyASRProvider.artifactsExist(packIDs: ["en-ru-uk"], modelsRoot: root))
+        XCTAssertFalse(TinyASRProvider.artifactsExist(packIDs: ["en-ru-uk", "ja"], modelsRoot: root))
+        try Data([1]).write(to: root.appendingPathComponent("tinylid.bin"))
+        XCTAssertTrue(TinyASRProvider.artifactsExist(packIDs: ["en-ru-uk", "ja"], modelsRoot: root))
     }
 
     // MARK: - Provider pieces
@@ -187,5 +246,86 @@ final class TinyASRTests: XCTestCase {
         XCTAssertTrue(provider.isAvailable)
         XCTAssertTrue(provider.supportsWordTimings)
         XCTAssertFalse(provider.isReady)
+    }
+
+    // MARK: - All languages and pack routing
+
+    func testAllPackLanguagesAreInTheLanguageCatalog() {
+        let packLanguages = Set(TinyASRSpeechModelCatalog.allLanguageCodes)
+        XCTAssertEqual(packLanguages.count, TinyASRSpeechModelCatalog.allLanguageCodes.count, "Catalog codes are unique")
+        XCTAssertGreaterThanOrEqual(packLanguages.count, 70)
+        let catalogLanguages = Set(VoiceEngineLanguageCatalog.languages(supportedBy: .tinyASR).map(\.id))
+        XCTAssertEqual(catalogLanguages, packLanguages)
+        for code in ["ku", "ky", "or", "yue"] {
+            XCTAssertTrue(catalogLanguages.contains(code), "\(code) should be offered in pickers")
+        }
+    }
+
+    func testTinyASRRoutesAreDeduplicatedAcrossPacks() {
+        let supported = VoiceEngineLanguageCatalog.languages(supportedBy: .tinyASR)
+        XCTAssertEqual(supported.count, Set(supported.map(\.id)).count, "A language must appear once, not per pack")
+        for code in ["en", "ru", "uk", "ja", "de", "zh", "yue", "ky"] {
+            let routes = VoiceEngineLanguageCatalog.routes(forLanguageID: code).filter { $0.model == .tinyASR }
+            XCTAssertEqual(routes.count, 1, "One TinyASR route for \(code)")
+            XCTAssertEqual(routes.first?.binding, .tinyASR(languageCode: code))
+        }
+    }
+
+    func testTinyASRDictationChoicesCoverEveryPackLanguageOnce() async {
+        let choices = await VoiceEngineLanguageCatalog.dictationChoices(for: .tinyASR)
+        XCTAssertEqual(choices.first, .tinyASR(languageCode: nil))
+        let codes = choices.compactMap { choice -> String? in
+            if case let .tinyASR(code?) = choice { return code }
+            return nil
+        }
+        XCTAssertEqual(Set(codes), Set(TinyASRSpeechModelCatalog.allLanguageCodes))
+        XCTAssertEqual(codes.count, Set(codes).count, "Every language appears once")
+        XCTAssertGreaterThanOrEqual(codes.count, 70)
+    }
+
+    func testTinyASRLanguageChoiceAutoRoutesToTheContainingPack() {
+        self.preserveTinyASRSettings {
+            let settings = SettingsStore.shared
+            settings.selectTinyASRPack(id: "fr-de")
+            VoiceEngineLanguageCatalog.apply(.tinyASR(languageCode: "ja"), to: settings)
+            XCTAssertEqual(settings.selectedTinyASRPackIDs, ["fr-de", "ja"], "Picking Japanese adds the ja pack instead of dropping the others")
+            XCTAssertEqual(settings.selectedTinyASRLanguageCode, "ja")
+
+            VoiceEngineLanguageCatalog.apply(.tinyASR(languageCode: "de"), to: settings)
+            XCTAssertEqual(settings.selectedTinyASRPackIDs, ["fr-de", "ja"], "German is already covered by fr-de")
+            XCTAssertEqual(settings.selectedTinyASRLanguageCode, "de")
+
+            VoiceEngineLanguageCatalog.apply(.tinyASR(languageCode: nil), to: settings)
+            XCTAssertEqual(settings.selectedTinyASRPackIDs, ["fr-de", "ja"], "Auto keeps all selected packs")
+            XCTAssertNil(settings.selectedTinyASRLanguageCode)
+        }
+    }
+
+    func testTinyASRRatingMatchesItsPlaceAtTheTopOfTheScale() {
+        let model = SettingsStore.SpeechModel.tinyASR
+        XCTAssertEqual(model.accuracyPercent, 1.0, accuracy: 0.001)
+        XCTAssertEqual(model.speedPercent, 1.0, accuracy: 0.001)
+        XCTAssertEqual(model.accuracyRating, 5)
+        XCTAssertEqual(model.speedRating, 5)
+    }
+
+    // MARK: - Helpers
+
+    /// Saves and restores every UserDefaults key the TinyASR settings tests touch.
+    private func preserveTinyASRSettings(_ body: () -> Void) {
+        let defaults = UserDefaults.standard
+        let keys = ["SelectedTinyASRPackID", "SelectedTinyASRPackIDs", "SelectedTinyASRLanguageCode"]
+        let savedSingles = keys.map { ($0, defaults.string(forKey: $0)) }
+        let savedArrays = keys.map { ($0, defaults.stringArray(forKey: $0)) }
+        defer {
+            for (key, array) in savedArrays {
+                defaults.removeObject(forKey: key)
+                if let array { defaults.set(array, forKey: key) }
+            }
+            for (key, value) in savedSingles where defaults.string(forKey: key) == nil {
+                if let value { defaults.set(value, forKey: key) }
+            }
+        }
+        body()
     }
 }

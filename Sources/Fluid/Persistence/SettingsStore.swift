@@ -5540,11 +5540,16 @@ final class SettingsStore: ObservableObject {
             CohereV2SpeechModelCatalog.descriptor(forModelID: self.rawValue)
         }
 
-        /// The currently selected TinyASR pack. TinyASR is one speech model whose
-        /// download varies with the user's language bundle, so display sizes and
-        /// language support resolve through the selected pack.
+        /// The currently selected TinyASR packs. TinyASR is one speech model whose
+        /// download varies with the packs the user enables, so display sizes and
+        /// language support resolve through the selected set.
+        var tinyASRPackDescriptors: [TinyASRSpeechModelCatalog.PackDescriptor] {
+            TinyASRSpeechModelCatalog.resolvedPacks(forIDs: SettingsStore.shared.selectedTinyASRPackIDs)
+        }
+
+        /// Primary selected pack (the first one), used for single-pack displays.
         var tinyASRPackDescriptor: TinyASRSpeechModelCatalog.PackDescriptor {
-            TinyASRSpeechModelCatalog.resolvedPack(forID: SettingsStore.shared.selectedTinyASRPackID)
+            self.tinyASRPackDescriptors.first ?? TinyASRSpeechModelCatalog.resolvedPack(forID: nil)
         }
 
         var isCohereV2Model: Bool {
@@ -5599,7 +5604,15 @@ final class SettingsStore: ObservableObject {
             case .whisperTiny, .whisperBase, .whisperSmall, .whisperMedium, .whisperLargeTurbo, .whisperLarge:
                 return "99 Languages"
             case .tinyASR:
-                return "\(self.tinyASRPackDescriptor.languageSupport) (Auto-Switch)"
+                let packs = self.tinyASRPackDescriptors
+                if packs.count == 1 {
+                    return "\(packs[0].languageSupport) (Auto-Switch)"
+                }
+                if packs.count == TinyASRSpeechModelCatalog.packs.count {
+                    return "All \(packs.count) packs · \(TinyASRSpeechModelCatalog.allLanguageCodes.count) languages (Auto-Route)"
+                }
+                let count = TinyASRSpeechModelCatalog.languageCodes(in: packs).count
+                return "\(packs.count) packs · \(count) languages (Auto-Route)"
             }
         }
 
@@ -5624,7 +5637,7 @@ final class SettingsStore: ObservableObject {
             case .qwen3Asr17B: return "~2.03 GiB"
             case .tinyASR:
                 return ByteCountFormatter.string(
-                    fromByteCount: TinyASRSpeechModelCatalog.totalDownloadBytes(for: self.tinyASRPackDescriptor),
+                    fromByteCount: TinyASRSpeechModelCatalog.totalDownloadBytes(forPacks: self.tinyASRPackDescriptors),
                     countStyle: .file
                 )
             }
@@ -5646,7 +5659,7 @@ final class SettingsStore: ObservableObject {
             case .whisperLargeTurbo: return 886_381_728
             case .whisperLarge: return 1_668_741_440
             case .qwen3Asr17B: return 2_185_030_624
-            case .tinyASR: return TinyASRSpeechModelCatalog.totalDownloadBytes(for: self.tinyASRPackDescriptor)
+            case .tinyASR: return TinyASRSpeechModelCatalog.totalDownloadBytes(forPacks: self.tinyASRPackDescriptors)
             case .appleSpeech, .appleSpeechAnalyzer: return 0
             }
         }
@@ -5838,7 +5851,9 @@ final class SettingsStore: ObservableObject {
             case .qwen3Asr17B:
                 return "Automatically detects 30 languages. Transcribes on your Mac after you stop recording."
             case .tinyASR:
-                return "Telegram's on-device TinyASR in your language pack (for example English + Russian + Ukrainian in one ~35 MB download), with automatic language switching, punctuation, and capitalization. Runs on any Mac."
+                return "Telegram's on-device TinyASR. Download one, several, or all 38 language packs covering 75 languages "
+                    + "(one pack holds e.g. English + Russian + Ukrainian in ~35 MB); with several packs downloaded, TinyASR automatically "
+                    + "routes each utterance by spoken language. Punctuation and capitalization built in. Runs on any Mac."
             }
         }
 
@@ -5934,7 +5949,7 @@ final class SettingsStore: ObservableObject {
             case .whisperLargeTurbo: return 5
             case .whisperLarge: return 5
             case .qwen3Asr17B: return 5
-            case .tinyASR: return 4
+            case .tinyASR: return 5
             }
         }
 
@@ -5980,7 +5995,7 @@ final class SettingsStore: ObservableObject {
             case .whisperLargeTurbo: return 0.95
             case .whisperLarge: return 1.00
             case .qwen3Asr17B: return 1.00
-            case .tinyASR: return 0.85
+            case .tinyASR: return 1.00
             }
         }
 
@@ -6168,8 +6183,8 @@ final class SettingsStore: ObservableObject {
                 else {
                     return false
                 }
-                return TinyASRProvider.packArtifactsExist(
-                    packID: self.tinyASRPackDescriptor.id,
+                return TinyASRProvider.artifactsExist(
+                    packIDs: SettingsStore.shared.selectedTinyASRPackIDs,
                     modelsRoot: cachesDirectory.appendingPathComponent("TinyASRModels", isDirectory: true)
                 )
             default:
@@ -6498,6 +6513,7 @@ private extension SettingsStore {
         static let cohereV2FastModeModelIDs = "CohereV2FastModeModelIDs"
         static let selectedNemotronLanguage = "SelectedNemotronLanguage"
         static let selectedTinyASRPackID = "SelectedTinyASRPackID"
+        static let selectedTinyASRPackIDs = "SelectedTinyASRPackIDs"
         static let selectedTinyASRLanguageCode = "SelectedTinyASRLanguageCode"
         static let selectedAppleSpeechLocaleIdentifier = "SelectedAppleSpeechLocaleIdentifier"
         static let externalCoreMLArtifactsDirectories = "ExternalCoreMLArtifactsDirectories"
@@ -6978,25 +6994,40 @@ extension SettingsStore {
         }
     }
 
-    /// The selected TinyASR language pack (the bundle of languages downloaded as one
-    /// model, e.g. `en-ru-uk`). Falls back to the catalog's featured pack.
-    var selectedTinyASRPackID: String {
+    /// The TinyASR packs the user enabled (one or several, including all 38).
+    /// Falls back to the featured `en-ru-uk` pack. Reads the pre-multi-pack
+    /// single-ID setting once for existing users.
+    var selectedTinyASRPackIDs: [String] {
         get {
-            if let rawValue = self.defaults.string(forKey: Keys.selectedTinyASRPackID),
-               TinyASRSpeechModelCatalog.pack(forID: rawValue) != nil
-            {
-                return rawValue
+            if let stored = self.defaults.stringArray(forKey: Keys.selectedTinyASRPackIDs), !stored.isEmpty {
+                return TinyASRSpeechModelCatalog.resolvedPackIDs(forIDs: stored)
             }
-            return TinyASRSpeechModelCatalog.defaultPackID
+            if let legacy = self.defaults.string(forKey: Keys.selectedTinyASRPackID),
+               TinyASRSpeechModelCatalog.pack(forID: legacy) != nil
+            {
+                return [legacy]
+            }
+            return [TinyASRSpeechModelCatalog.defaultPackID]
         }
         set {
             objectWillChange.send()
-            self.defaults.set(newValue, forKey: Keys.selectedTinyASRPackID)
+            self.defaults.set(TinyASRSpeechModelCatalog.resolvedPackIDs(forIDs: newValue), forKey: Keys.selectedTinyASRPackIDs)
+            self.defaults.removeObject(forKey: Keys.selectedTinyASRPackID)
         }
     }
 
-    /// Optional single-language restriction inside the selected TinyASR pack.
-    /// `nil` means automatic language switching across the pack, as Telegram does.
+    /// Primary selected pack (the first one), used by single-pack displays.
+    var selectedTinyASRPackID: String {
+        get {
+            self.selectedTinyASRPackIDs.first ?? TinyASRSpeechModelCatalog.defaultPackID
+        }
+        set {
+            self.selectedTinyASRPackIDs = [newValue]
+        }
+    }
+
+    /// Optional single-language restriction. `nil` means automatic language
+    /// switching inside one pack, or spoken-language routing across several packs.
     var selectedTinyASRLanguageCode: String? {
         get {
             self.defaults.string(forKey: Keys.selectedTinyASRLanguageCode)
@@ -7011,11 +7042,44 @@ extension SettingsStore {
         }
     }
 
-    /// Selects a TinyASR pack, clearing a pinned language the new pack does not contain.
+    /// Selects only one TinyASR pack, clearing a pinned language it doesn't contain.
     func selectTinyASRPack(id: String) {
         guard let pack = TinyASRSpeechModelCatalog.pack(forID: id) else { return }
-        self.selectedTinyASRPackID = pack.id
+        self.selectedTinyASRPackIDs = [pack.id]
         if let code = self.selectedTinyASRLanguageCode, !pack.contains(languageCode: code) {
+            self.selectedTinyASRLanguageCode = nil
+        }
+    }
+
+    /// Adds or removes a TinyASR pack from the multi-pack selection. Removing the
+    /// last pack is ignored so at least one stays selected.
+    func toggleTinyASRPack(id: String) {
+        guard let pack = TinyASRSpeechModelCatalog.pack(forID: id) else { return }
+        var ids = self.selectedTinyASRPackIDs
+        if let index = ids.firstIndex(of: pack.id) {
+            guard ids.count > 1 else { return }
+            ids.remove(at: index)
+        } else {
+            ids.append(pack.id)
+        }
+        self.setTinyASRPackIDs(ids)
+    }
+
+    /// Enables every TinyASR pack (all 38, 75 languages) for multi-pack downloads
+    /// and spoken-language auto-routing.
+    func selectAllTinyASRPacks() {
+        self.setTinyASRPackIDs(TinyASRSpeechModelCatalog.allPackIDs)
+    }
+
+    /// Applies a resolved pack selection and drops a pinned language no selected
+    /// pack can contain.
+    func setTinyASRPackIDs(_ ids: [String]) {
+        let resolved = TinyASRSpeechModelCatalog.resolvedPackIDs(forIDs: ids)
+        let packs = TinyASRSpeechModelCatalog.resolvedPacks(forIDs: resolved)
+        self.selectedTinyASRPackIDs = resolved
+        if let code = self.selectedTinyASRLanguageCode,
+           !TinyASRSpeechModelCatalog.languageCodes(in: packs).contains(code)
+        {
             self.selectedTinyASRLanguageCode = nil
         }
     }

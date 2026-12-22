@@ -54,12 +54,21 @@ nonisolated enum TinyASRSpeechModelCatalog {
     static let paraArchiveFileName = "tinypar.tpar.gz"
     static let paraExpectedDownloadBytes: Int64 = 714_826
 
+    /// Spoken-language identification model (`tinylid`), used to route audio
+    /// across more than one downloaded TinyASR pack.
+    static let tinylidArchiveFileName = "tinylid.bin.gz"
+    static let tinylidExpectedDownloadBytes: Int64 = 3_877_996
+
     static var vadArchiveURL: URL? {
         self.modelsBaseURL?.appendingPathComponent(self.vadArchiveFileName)
     }
 
     static var paraArchiveURL: URL? {
         self.modelsBaseURL?.appendingPathComponent(self.paraArchiveFileName)
+    }
+
+    static var tinylidArchiveURL: URL? {
+        self.modelsBaseURL?.appendingPathComponent(self.tinylidArchiveFileName)
     }
 
     /// `en-ru-uk` first (the featured bundle), then the remaining packs by ID.
@@ -108,6 +117,12 @@ nonisolated enum TinyASRSpeechModelCatalog {
         self.packs.first { $0.id == id }
     }
 
+    /// Every language code covered by any pack, deduplicated, in catalog order.
+    static let allLanguageCodes: [String] = {
+        var seen = Set<String>()
+        return TinyASRSpeechModelCatalog.packs.flatMap(\.languageCodes).filter { seen.insert($0).inserted }
+    }()
+
     /// The stored pack ID resolved against the catalog, falling back to the featured pack.
     static func resolvedPack(forID id: String?) -> PackDescriptor {
         guard let id, let pack = self.pack(forID: id) else {
@@ -116,14 +131,62 @@ nonisolated enum TinyASRSpeechModelCatalog {
         return pack
     }
 
+    /// Every pack the user has enabled, in catalog order, deduplicated. An empty
+    /// or invalid selection falls back to the featured `en-ru-uk` pack.
+    static func resolvedPacks(forIDs ids: [String]) -> [PackDescriptor] {
+        let resolved = ids.compactMap { self.pack(forID: $0) }
+        guard !resolved.isEmpty else { return [self.resolvedPack(forID: nil)] }
+        var seen = Set<String>()
+        let ordered = self.packs.filter { pack in
+            resolved.contains { $0.id == pack.id } && seen.insert(pack.id).inserted
+        }
+        return ordered.isEmpty ? [self.resolvedPack(forID: nil)] : ordered
+    }
+
+    static func resolvedPackIDs(forIDs ids: [String]) -> [String] {
+        self.resolvedPacks(forIDs: ids).map(\.id)
+    }
+
+    static var allPackIDs: [String] {
+        self.packs.map(\.id)
+    }
+
+    /// Unique language codes covered by the given packs, in catalog order.
+    static func languageCodes(in packs: [PackDescriptor]) -> [String] {
+        var seen = Set<String>()
+        return packs.flatMap(\.languageCodes).filter { seen.insert($0).inserted }
+    }
+
+    /// Multi-pack auto-routing needs the spoken-language ID model.
+    static func needsLanguageID(forPacks packs: [PackDescriptor]) -> Bool {
+        packs.count > 1
+    }
+
     static func totalDownloadBytes(for pack: PackDescriptor) -> Int64 {
         pack.expectedDownloadBytes + self.vadExpectedDownloadBytes + self.paraExpectedDownloadBytes
+    }
+
+    /// Download size for one or more selected packs, including the shared VAD,
+    /// paragraph model, and (for multiple packs) the `tinylid` routing model.
+    static func totalDownloadBytes(forPacks packs: [PackDescriptor]) -> Int64 {
+        let packs = packs.isEmpty ? [self.resolvedPack(forID: nil)] : packs
+        let models = packs.reduce(Int64(0)) { $0 + $1.expectedDownloadBytes }
+        let routing = self.needsLanguageID(forPacks: packs) ? self.tinylidExpectedDownloadBytes : 0
+        return models + self.vadExpectedDownloadBytes + self.paraExpectedDownloadBytes + routing
     }
 
     /// The most focused pack containing one language: fewest languages first, the
     /// featured pack wins ties, then pack ID for a stable choice.
     static func recommendedPack(containingLanguageCode code: String) -> PackDescriptor? {
-        self.packs
+        self.recommendedPack(containingLanguageCode: code, in: self.packs)
+    }
+
+    /// The most focused pack among `packs` that contains one language.
+    static func recommendedPack(
+        containingLanguageCode code: String,
+        in packs: [PackDescriptor]
+    ) -> PackDescriptor? {
+        packs
             .filter { $0.contains(languageCode: code) }
             .sorted { lhs, rhs in
                 if lhs.languageCodes.count != rhs.languageCodes.count {
