@@ -569,6 +569,7 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
 
     private var initializationTask: Task<Void, Never>?
     private var healthCheckTask: Task<Void, Never>?
+    private var keyDownsObservedSince: TimeInterval = .infinity
     private var healthCheckInterval: TimeInterval = 30.0
     private var activeShortcutLogScheduled = false
 
@@ -787,6 +788,11 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
             return false
         }
 
+        self.keyDownsObservedSince = ProcessInfo.processInfo.systemUptime
+        TypingService.keyDownsObservedSince = { [weak self] in
+            guard let self, self.isEventTapEnabled() else { return nil }
+            return self.keyDownsObservedSince
+        }
         DebugLogger.shared.info("Event tap successfully created and enabled", source: "GlobalHotkeyManager")
         self.logActiveShortcuts(reason: "event tap ready")
         self.setupMouseTaps()
@@ -2729,6 +2735,8 @@ extension GlobalHotkeyManager {
         if let tap = self.eventTap {
             CGEvent.tapEnable(tap: tap, enable: true)
         }
+        // Key presses made while the tap was disabled were not seen.
+        self.keyDownsObservedSince = ProcessInfo.processInfo.systemUptime
 
         if !self.isEventTapEnabled() {
             DebugLogger.shared.warning("Event tap re-enable failed — recreating tap", source: "GlobalHotkeyManager")

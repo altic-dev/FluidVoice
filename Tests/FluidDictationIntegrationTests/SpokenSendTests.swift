@@ -514,14 +514,21 @@ final class SpokenSendTests: XCTestCase {
     }
 
     func testSendIsRejectedAfterAnyInputSinceTheDestinationWasChosen() {
-        func allowed(key: TimeInterval = 0, click: TimeInterval = 0) -> Bool {
-            TypingService.userInputAllowsSend(since: 20, lastKeyDownAt: key, lastMouseDownAt: click)
+        func allowed(observedSince: TimeInterval? = 5, key: TimeInterval = 0, click: TimeInterval = 0) -> Bool {
+            TypingService.userInputAllowsSend(
+                since: 20,
+                keyDownsObservedSince: observedSince,
+                lastKeyDownAt: key,
+                lastMouseDownAt: click
+            )
         }
         XCTAssertTrue(allowed())
         XCTAssertTrue(allowed(key: 12, click: 19.99), "Input before the stop request chose the destination")
         XCTAssertFalse(allowed(click: 20.05), "A click right after stop can switch chats")
         XCTAssertFalse(allowed(key: 20.05), "A key press right after stop can switch chats")
         XCTAssertFalse(allowed(key: 12, click: 21))
+        XCTAssertFalse(allowed(observedSince: nil), "Unobserved key presses are not proof of no input")
+        XCTAssertFalse(allowed(observedSince: 20.5), "Observation restarted after the destination was chosen")
     }
 
     func testProcessIDIsResolvedOnlyFromOneExactExecutable() async {

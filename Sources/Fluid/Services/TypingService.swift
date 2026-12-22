@@ -74,16 +74,20 @@ final class TypingService {
 
     /// When the last key press that was not a FluidVoice shortcut reached another app (`systemUptime`).
     @MainActor static var lastKeyDownPassedToAppAt: TimeInterval = 0
+    /// Start of the current unbroken period of key press observation, or nil when keys are not observed.
+    @MainActor static var keyDownsObservedSince: () -> TimeInterval? = { nil }
 
     /// Electron apps can reuse one Accessibility element for every conversation, so an unchanged
     /// element does not prove the conversation is unchanged. Any key press or click after the
-    /// destination was chosen means it may not be.
+    /// destination was chosen means it may not be. So does any gap in observing key presses.
     nonisolated static func userInputAllowsSend(
         since destinationChosenAt: TimeInterval,
+        keyDownsObservedSince: TimeInterval?,
         lastKeyDownAt: TimeInterval,
         lastMouseDownAt: TimeInterval
     ) -> Bool {
-        max(lastKeyDownAt, lastMouseDownAt) <= destinationChosenAt
+        guard let keyDownsObservedSince, keyDownsObservedSince <= destinationChosenAt else { return false }
+        return max(lastKeyDownAt, lastMouseDownAt) <= destinationChosenAt
     }
 
     @MainActor
@@ -95,10 +99,12 @@ final class TypingService {
             .min() ?? .infinity
         let allowed = self.userInputAllowsSend(
             since: destinationChosenAt,
+            // Secure input hides key presses from the event tap.
+            keyDownsObservedSince: IsSecureEventInputEnabled() ? nil : self.keyDownsObservedSince(),
             lastKeyDownAt: self.lastKeyDownPassedToAppAt,
             lastMouseDownAt: now - sinceMouseDown
         )
-        if !allowed { DebugLogger.shared.info("SPOKEN_SEND suppressed reason=user_input", source: "TypingService") }
+        if !allowed { DebugLogger.shared.info("SPOKEN_SEND suppressed reason=user_input_or_unobserved", source: "TypingService") }
         return allowed
     }
 
