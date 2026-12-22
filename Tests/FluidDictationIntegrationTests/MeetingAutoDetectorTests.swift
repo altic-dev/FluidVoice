@@ -2818,6 +2818,295 @@ final class MeetingNativeCallWalkTests: XCTestCase {
     }
 }
 
+/// The app-wide accessibility switch as Teams reports it, and every change the reader makes.
+private final class FakeAccessibilitySwitch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Bool?
+    private var changes: [Bool] = []
+
+    init(_ value: Bool?) {
+        self.value = value
+    }
+
+    func read() -> Bool? {
+        self.lock.withLock { self.value }
+    }
+
+    func set(_ enabled: Bool) {
+        self.lock.withLock {
+            self.value = enabled
+            self.changes.append(enabled)
+        }
+    }
+
+    var recorded: [Bool] {
+        self.lock.withLock { self.changes }
+    }
+
+    /// Another assistive app changes the setting: not one of the reader's changes.
+    func changedElsewhere(_ value: Bool?) {
+        self.lock.withLock { self.value = value }
+    }
+}
+
+/// Holds one read (the first, unless told otherwise) on the reader's queue until the test lets it finish.
+private final class HeldRead: @unchecked Sendable {
+    private let release = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private let held: Int
+    private var reads = 0
+
+    init(holding read: Int = 1) {
+        self.held = read
+    }
+
+    func wait() {
+        let isHeld = self.lock.withLock {
+            self.reads += 1
+            return self.reads == self.held
+        }
+        if isHeld { self.release.wait() }
+    }
+
+    func finish() {
+        self.release.signal()
+    }
+
+    var hasStarted: Bool {
+        self.lock.withLock { self.reads >= self.held }
+    }
+}
+
+@MainActor
+final class AXNativeCallControlsReaderTests: XCTestCase {
+    private let teams = "com.microsoft.teams2"
+    private let pid: Int32 = 300
+    private let queue = DispatchQueue(label: "test.native-call")
+
+    /// A window whose web content is not built: what Teams shows before anything asked for it.
+    private nonisolated static func windowWithoutWebContent() -> NativeCallReadOutcome {
+        var tree = FakeCallTree()
+        tree.nodes[1] = FakeCallTree.Node(role: .value("AXWindow"))
+        return .read(tree.walk(), callWindow: nil)
+    }
+
+    private func reader(
+        _ accessibility: FakeAccessibilitySwitch,
+        voiceOver: Bool = false,
+        read: @escaping @Sendable (Int32, AXElementBox?) -> NativeCallReadOutcome = { _, _ in windowWithoutWebContent() }
+    ) -> AXNativeCallControlsReader {
+        AXNativeCallControlsReader(
+            queue: self.queue,
+            readCallControls: read,
+            enhancedUserInterface: { _ in accessibility.read() },
+            setEnhancedUserInterface: { enabled, _ in accessibility.set(enabled) },
+            isVoiceOverEnabled: { voiceOver }
+        )
+    }
+
+    /// A reader whose read number `held.held` waits until the test finishes it.
+    private func reader(_ accessibility: FakeAccessibilitySwitch, holding held: HeldRead) -> AXNativeCallControlsReader {
+        self.reader(accessibility) { _, _ in
+            held.wait()
+            return Self.windowWithoutWebContent()
+        }
+    }
+
+    private func read(_ reader: AXNativeCallControlsReader, times: Int = 1) async {
+        for _ in 0..<times {
+            _ = await reader.callState(bundleIdentifier: self.teams, processID: self.pid)
+        }
+    }
+
+    /// Returns once the reader's queue has run everything queued before it.
+    private func settle() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            self.queue.async { continuation.resume() }
+        }
+    }
+
+    /// Starts the read that `held` holds inside the queue.
+    private func heldRead(_ reader: AXNativeCallControlsReader, _ held: HeldRead) async -> Task<MeetingNativeCallState, Never> {
+        let pending = Task { await reader.callState(bundleIdentifier: self.teams, processID: self.pid) }
+        let deadline = Date().addingTimeInterval(5)
+        while !held.hasStarted {
+            guard Date() < deadline else {
+                XCTFail("the held read never started")
+                break
+            }
+            await Task.yield()
+        }
+        return pending
+    }
+
+    func testTheReaderTurnsOnWhatWasOffAndTurnsItOffAgain() async {
+        let accessibility = FakeAccessibilitySwitch(false)
+        let reader = self.reader(accessibility)
+        await self.read(reader)
+        XCTAssertEqual(accessibility.recorded, [], "one read finding it off is not enough")
+        await self.read(reader, times: 2)
+        XCTAssertEqual(accessibility.recorded, [true], "the second does it, and it is not asked again while on")
+        reader.watchEnded(processID: self.pid)
+        await self.settle()
+        XCTAssertEqual(accessibility.recorded, [true, false])
+    }
+
+    func testASettingAnotherAppTurnedOnIsLeftOn() async {
+        let accessibility = FakeAccessibilitySwitch(true)
+        let reader = self.reader(accessibility)
+        await self.read(reader, times: 2)
+        reader.watchEnded(processID: self.pid)
+        await self.settle()
+        XCTAssertEqual(accessibility.recorded, [], "missing web content does not mean the setting was off")
+    }
+
+    func testABriefTurnOffIsNotTakenOver() async {
+        let accessibility = FakeAccessibilitySwitch(true)
+        let reader = self.reader(accessibility)
+        await self.read(reader)
+        // A window manager turns it off while it moves a window, and back on.
+        accessibility.changedElsewhere(false)
+        await self.read(reader)
+        accessibility.changedElsewhere(true)
+        await self.read(reader)
+        accessibility.changedElsewhere(false)
+        await self.read(reader)
+        accessibility.changedElsewhere(true)
+        reader.watchEnded(processID: self.pid)
+        await self.settle()
+        XCTAssertEqual(accessibility.recorded, [], "two moments off, apart, are not a setting turned off")
+    }
+
+    func testASettingTurnedOffDuringTheWatchIsTurnedOnAgain() async {
+        let accessibility = FakeAccessibilitySwitch(true)
+        let reader = self.reader(accessibility)
+        await self.read(reader)
+        // The app that had turned it on turns it off: the tree is now this reader's to ask for.
+        accessibility.changedElsewhere(false)
+        await self.read(reader, times: 2)
+        XCTAssertEqual(accessibility.recorded, [true])
+        reader.watchEnded(processID: self.pid)
+        await self.settle()
+        XCTAssertEqual(accessibility.recorded, [true, false])
+    }
+
+    func testVoiceOverKeepsTheSettingOn() async {
+        let accessibility = FakeAccessibilitySwitch(false)
+        let reader = self.reader(accessibility, voiceOver: true)
+        await self.read(reader, times: 2)
+        reader.watchEnded(processID: self.pid)
+        await self.settle()
+        XCTAssertEqual(accessibility.recorded, [true])
+    }
+
+    func testNoAnswerChangesNothingAndIsAskedAgain() async {
+        let accessibility = FakeAccessibilitySwitch(false)
+        let reader = self.reader(accessibility)
+        await self.read(reader)
+        accessibility.changedElsewhere(nil)
+        await self.read(reader)
+        XCTAssertEqual(accessibility.recorded, [], "a read that timed out does not say the setting is off")
+
+        accessibility.changedElsewhere(false)
+        await self.read(reader)
+        XCTAssertEqual(accessibility.recorded, [], "and breaks the run of reads finding it off")
+        await self.read(reader)
+        XCTAssertEqual(accessibility.recorded, [true])
+    }
+
+    func testAReadWithWebContentLeavesTheSettingAlone() async {
+        let accessibility = FakeAccessibilitySwitch(false)
+        let reader = self.reader(accessibility) { _, _ in
+            var tree = FakeCallTree()
+            tree.nodes[1] = FakeCallTree.Node(role: .value("AXWindow"), children: .value([2]))
+            tree.nodes[2] = FakeCallTree.Node(domIdentifier: .value("app"))
+            return .read(tree.walk(), callWindow: nil)
+        }
+        await self.read(reader, times: 2)
+        reader.watchEnded(processID: self.pid)
+        await self.settle()
+        XCTAssertEqual(accessibility.recorded, [])
+    }
+
+    func testAReadThatOutlivesItsWatchLeavesNothingBehind() async {
+        let accessibility = FakeAccessibilitySwitch(false)
+        let held = HeldRead(holding: 2)
+        let reader = self.reader(accessibility, holding: held)
+        await self.read(reader)
+        let pending = await self.heldRead(reader, held)
+        reader.watchEnded(processID: self.pid)
+        held.finish()
+        let state = await pending.value
+        XCTAssertEqual(state, .unknown)
+        await self.settle()
+        XCTAssertEqual(accessibility.recorded, [true, false], "the setting ends as it was before the watch")
+
+        // The next watch asks again, and owns the change again.
+        await self.read(reader, times: 2)
+        reader.watchEnded(processID: self.pid)
+        await self.settle()
+        XCTAssertEqual(accessibility.recorded, [true, false, true, false])
+    }
+
+    func testAnOldReadDoesNotLockTheNextWatchOut() async {
+        let accessibility = FakeAccessibilitySwitch(false)
+        let held = HeldRead(holding: 2)
+        let reader = self.reader(accessibility, holding: held)
+        await self.read(reader)
+        let old = await self.heldRead(reader, held)
+        reader.watchEnded(processID: self.pid)
+        // The next watch reads while the old read is still in flight.
+        let next = Task { await reader.callState(bundleIdentifier: self.teams, processID: self.pid) }
+        for _ in 0..<10 {
+            await Task.yield()
+        }
+        held.finish()
+        _ = await old.value
+        _ = await next.value
+        await self.read(reader)
+        XCTAssertEqual(accessibility.read(), true, "the next watch turns the setting on again")
+        reader.watchEnded(processID: self.pid)
+        await self.settle()
+        XCTAssertEqual(accessibility.read(), false, "and turns it off when it ends")
+    }
+
+    func testTwoReadsAtOnceStillOwnTheChange() async {
+        let accessibility = FakeAccessibilitySwitch(false)
+        let held = HeldRead(holding: 2)
+        let reader = self.reader(accessibility, holding: held)
+        await self.read(reader)
+        let first = await self.heldRead(reader, held)
+        let second = Task { await reader.callState(bundleIdentifier: self.teams, processID: self.pid) }
+        for _ in 0..<10 {
+            await Task.yield()
+        }
+        held.finish()
+        _ = await first.value
+        _ = await second.value
+        XCTAssertEqual(accessibility.recorded, [true], "the second read finds the change its own, not another app's")
+        reader.watchEnded(processID: self.pid)
+        await self.settle()
+        XCTAssertEqual(accessibility.recorded, [true, false])
+    }
+
+    func testQuittingTurnsOffOnlyWhatTheReaderTurnedOn() async {
+        let accessibility = FakeAccessibilitySwitch(false)
+        let reader = self.reader(accessibility)
+        await self.read(reader, times: 2)
+        reader.releaseAll()
+        XCTAssertEqual(accessibility.recorded, [true, false], "turned off before the app exits")
+        reader.watchEnded(processID: self.pid)
+        await self.settle()
+        XCTAssertEqual(accessibility.recorded, [true, false], "nothing is left to release")
+
+        let alreadyOn = FakeAccessibilitySwitch(true)
+        let other = self.reader(alreadyOn)
+        await self.read(other, times: 2)
+        other.releaseAll()
+        XCTAssertEqual(alreadyOn.recorded, [])
+    }
+}
+
 @MainActor
 final class MeetingNativeCallControlsTests: XCTestCase {
     private let teamsPID: Int32 = 300
@@ -3025,6 +3314,15 @@ final class MeetingNativeCallControlsTests: XCTestCase {
         h.detector.handleAudioProcessActivity(true, pid: self.teamsPID, at: h.clock.now())
         h.detector.tick(at: h.clock.now())
         XCTAssertEqual(h.nudges, 0)
+    }
+
+    func testARecordingStartedFromAPromptReleasesTheWatchItReplaces() throws {
+        let h = DetectorHarness()
+        let teams = MeetingApplicationIdentity(bundleIdentifier: self.teams, processID: self.teamsPID, displayName: "Microsoft Teams")
+        h.detector.recordingStarted(sessionID: UUID(), application: teams)
+        let episodeID = try XCTUnwrap(h.confirmZoom())
+        h.detector.adoptStartedEpisode(episodeID: episodeID)
+        XCTAssertEqual(h.nativeCallReader.endedWatches, [self.teamsPID])
     }
 
     func testARelaunchedTeamsStartsWithoutTheOldCallsControls() throws {

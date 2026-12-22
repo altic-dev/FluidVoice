@@ -976,6 +976,10 @@ final class MeetingAutoDetector {
            watched.pid == episode.pid, watched.bundleIdentifier == episode.bundleIdentifier,
            watched.incarnation == record?.incarnation
         { return }
+        if let previous = self.watchedRecording {
+            if previous.asked, !previous.silenced { self.onStillRecordingNudgeWithdrawn?() }
+            self.nativeCallReader?.watchEnded(processID: previous.pid)
+        }
         self.watchedRecording = WatchedRecording(
             pid: episode.pid,
             bundleIdentifier: episode.bundleIdentifier,

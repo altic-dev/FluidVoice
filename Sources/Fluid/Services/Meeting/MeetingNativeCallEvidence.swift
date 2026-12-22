@@ -195,13 +195,52 @@ final class AXNativeCallControlsReader: NativeCallControlsReading {
     private nonisolated static let circuitBreakerThreshold = 3
     private nonisolated static let circuitBreakerPause: TimeInterval = 60
 
-    private let queue = DispatchQueue(label: "com.fluidvoice.meeting.autodetect.native-call", qos: .utility)
+    /// Serial. Runs every read and every change to the web accessibility setting, in order.
+    /// `callState` reads the watch generation and queues its read without suspending in between,
+    /// so a read always runs before the cleanup of the watch it belonged to.
+    private let queue: DispatchQueue
+    private let readCallControls: @Sendable (Int32, AXElementBox?) -> NativeCallReadOutcome
+    private let enhancedUserInterface: @Sendable (Int32) -> Bool?
+    private let setEnhancedUserInterface: @Sendable (Bool, Int32) -> Void
+    private let isVoiceOverEnabled: () -> Bool
     private var timeoutCounts: [String: Int] = [:]
     private var pausedUntil: [String: Date] = [:]
     private var lastLoggedOutcome: [Int32: String] = [:]
     private var callWindows: [Int32: AXElementBox] = [:]
-    /// Processes whose web accessibility tree this reader turned on, to turn it off again.
-    private var webAccessibilityRequested: Set<Int32> = []
+    /// Processes whose web accessibility tree this reader turned on. Only a change this reader made is
+    /// undone, and only on `queue`.
+    private let ownedWebAccessibility = ProcessSet()
+    /// Processes whose setting the last read found off, and not this reader's: only a second read
+    /// in a row that finds it off takes it over. Any other read in between (setting on, no answer,
+    /// web content, timed out or unreadable) starts the count again. Window managers turn it off for a moment while they
+    /// move a window, and an assistive app that had it on must not lose it to that moment. On `queue`.
+    private let webAccessibilityOffOnce = ProcessSet()
+    /// Bumped when a watch ends, so a read still in flight cannot bring back what was cleaned up.
+    private var watchGenerations: [Int32: Int] = [:]
+
+    /// `queue` must be serial: the order of reads and cleanups depends on it.
+    init(
+        queue: DispatchQueue = DispatchQueue(label: "com.fluidvoice.meeting.autodetect.native-call", qos: .utility),
+        readCallControls: @escaping @Sendable (Int32, AXElementBox?) -> NativeCallReadOutcome = { processID, callWindow in
+            AXNativeCallControlsReader.read(processID: processID, callWindow: callWindow)
+        },
+        enhancedUserInterface: @escaping @Sendable (Int32) -> Bool? = { processID in
+            AXNativeCallControlsReader.enhancedUserInterface(processID: processID)
+        },
+        setEnhancedUserInterface: @escaping @Sendable (Bool, Int32) -> Void = { enabled, processID in
+            AXNativeCallControlsReader.setEnhancedUserInterface(enabled, processID: processID)
+        },
+        isVoiceOverEnabled: @escaping () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled }
+    ) {
+        self.queue = queue
+        self.readCallControls = readCallControls
+        self.enhancedUserInterface = enhancedUserInterface
+        self.setEnhancedUserInterface = setEnhancedUserInterface
+        self.isVoiceOverEnabled = isVoiceOverEnabled
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.releaseAll() }
+        }
+    }
 
     func callState(bundleIdentifier: String, processID: Int32) async -> MeetingNativeCallState {
         guard MeetingNativeCallEvidence.supports(bundleIdentifier: bundleIdentifier),
@@ -209,11 +248,43 @@ final class AXNativeCallControlsReader: NativeCallControlsReading {
         else { return .unknown }
 
         let callWindow = self.callWindows[processID]
-        let outcome = await withCheckedContinuation { (continuation: CheckedContinuation<ReadOutcome, Never>) in
+        let generation = self.watchGenerations[processID, default: 0]
+        let (read, enhancedUserInterface, setEnhancedUserInterface) = (self.readCallControls, self.enhancedUserInterface, self.setEnhancedUserInterface)
+        let (owned, offOnce) = (self.ownedWebAccessibility, self.webAccessibilityOffOnce)
+        let (outcome, webAccessibility) = await withCheckedContinuation { (continuation: CheckedContinuation<(NativeCallReadOutcome, String?), Never>) in
             self.queue.async {
-                continuation.resume(returning: Self.read(processID: processID, callWindow: callWindow))
+                let outcome = read(processID, callWindow)
+                var webAccessibility: String?
+                if case let .read(walk, _) = outcome, !walk.evidence.sawWebContent {
+                    // Teams only builds its web accessibility tree once an assistive client asks for
+                    // it. Another one may have asked already; then the setting is theirs to keep.
+                    // Asked again on every read without web content, so a request that did not take,
+                    // or a setting another app turned off, is put right. No answer changes nothing.
+                    let setting = enhancedUserInterface(processID)
+                    let offTwice = offOnce.remove(processID) && setting == false
+                    switch setting {
+                    case true?:
+                        webAccessibility = owned.contains(processID) ? "requested" : "already-on"
+                    case false? where owned.contains(processID) || offTwice:
+                        setEnhancedUserInterface(true, processID)
+                        owned.insert(processID)
+                        webAccessibility = "requested"
+                    case false?:
+                        offOnce.insert(processID)
+                        webAccessibility = "off"
+                    case nil:
+                        webAccessibility = "unanswered"
+                    }
+                } else {
+                    _ = offOnce.remove(processID)
+                }
+                continuation.resume(returning: (outcome, webAccessibility))
             }
         }
+
+        // The watch ended while this read was in flight: keep nothing from it. A setting it turned
+        // on is turned off by that watch's cleanup, which the queue runs after this read.
+        guard self.watchGenerations[processID, default: 0] == generation else { return .unknown }
 
         let state: MeetingNativeCallState
         let detail: String
@@ -224,11 +295,7 @@ final class AXNativeCallControlsReader: NativeCallControlsReading {
             state = walk.evidence.state(complete: walk.complete)
             detail = "web-content=\(walk.evidence.sawWebContent) dialog=\(walk.evidence.sawDialog) "
                 + "complete=\(walk.complete) call-window=\(callWindow != nil)"
-            if !walk.evidence.sawWebContent, self.webAccessibilityRequested.insert(processID).inserted {
-                // Teams only builds its web accessibility tree once an assistive client asks for it.
-                DebugLogger.shared.log("native-call-web-accessibility=requested bundle=\(bundleIdentifier)", source: "MeetingAutoDetector")
-                self.queue.async { Self.setEnhancedUserInterface(true, processID: processID) }
-            }
+                + (webAccessibility.map { " web-accessibility=\($0)" } ?? "")
         case .timedOut:
             let count = (self.timeoutCounts[bundleIdentifier] ?? 0) + 1
             self.timeoutCounts[bundleIdentifier] = count
@@ -251,25 +318,65 @@ final class AXNativeCallControlsReader: NativeCallControlsReading {
     }
 
     func watchEnded(processID: Int32) {
+        self.watchGenerations[processID, default: 0] += 1
         self.callWindows[processID] = nil
         self.lastLoggedOutcome[processID] = nil
-        // Assistive apps such as VoiceOver rely on the attribute: leave it as they set it.
-        guard self.webAccessibilityRequested.remove(processID) != nil, !NSWorkspace.shared.isVoiceOverEnabled else { return }
-        DebugLogger.shared.log("native-call-web-accessibility=released", source: "MeetingAutoDetector")
-        self.queue.async { Self.setEnhancedUserInterface(false, processID: processID) }
+        // VoiceOver relies on the attribute once it is on, even when this reader turned it on.
+        let keepOn = self.isVoiceOverEnabled()
+        let (owned, offOnce, setEnhancedUserInterface) = (self.ownedWebAccessibility, self.webAccessibilityOffOnce, self.setEnhancedUserInterface)
+        self.queue.async {
+            _ = offOnce.remove(processID)
+            guard owned.remove(processID), !keepOn else { return }
+            setEnhancedUserInterface(false, processID)
+            DebugLogger.shared.log("native-call-web-accessibility=released", source: "MeetingAutoDetector")
+        }
     }
 
-    private enum ReadOutcome {
-        case read(MeetingNativeCallWalk, callWindow: AXElementBox?)
-        case timedOut
-        case unreadable(String)
+    /// FluidVoice is quitting: turn off what this reader turned on while the process can still do it.
+    /// The queue first finishes a read in flight, so quitting waits for at most a second. A crash
+    /// still leaves the setting on until Teams restarts.
+    func releaseAll() {
+        let keepOn = self.isVoiceOverEnabled()
+        let (owned, offOnce, setEnhancedUserInterface) = (self.ownedWebAccessibility, self.webAccessibilityOffOnce, self.setEnhancedUserInterface)
+        let released = DispatchSemaphore(value: 0)
+        self.queue.async(qos: .userInitiated) {
+            _ = offOnce.removeAll()
+            for processID in owned.removeAll() where !keepOn {
+                setEnhancedUserInterface(false, processID)
+                DebugLogger.shared.log("native-call-web-accessibility=released reason=quit", source: "MeetingAutoDetector")
+            }
+            released.signal()
+        }
+        _ = released.wait(timeout: .now() + 1)
+    }
+
+    /// Process ids, used only on the reader's queue.
+    private final nonisolated class ProcessSet: @unchecked Sendable {
+        private var members: Set<Int32> = []
+
+        func contains(_ processID: Int32) -> Bool {
+            self.members.contains(processID)
+        }
+
+        func insert(_ processID: Int32) {
+            self.members.insert(processID)
+        }
+
+        func remove(_ processID: Int32) -> Bool {
+            self.members.remove(processID) != nil
+        }
+
+        func removeAll() -> Set<Int32> {
+            defer { self.members.removeAll() }
+            return self.members
+        }
     }
 
     /// Off-main. While the remembered call window exists it has the last word: still showing the
     /// Leave button is a call, and anything short of its web content without one is unknown. Its
     /// web content without controls is an end only when no window on this Space holds them either
     /// (a compact call view). Once it has closed, or before it is known, the app's windows decide.
-    private nonisolated static func read(processID: Int32, callWindow: AXElementBox?) -> ReadOutcome {
+    nonisolated static func read(processID: Int32, callWindow: AXElementBox?) -> NativeCallReadOutcome {
         let tree = AXCallTree()
         let deadline = ContinuousClock.now.advanced(by: Self.readBudget)
         let isPastDeadline = { ContinuousClock.now >= deadline }
@@ -307,15 +414,30 @@ final class AXNativeCallControlsReader: NativeCallControlsReading {
     /// Chromium-based apps build their web accessibility tree when an assistive client sets this
     /// attribute (Teams does not support `AXManualAccessibility`). Teams answers with an error but
     /// still builds the tree, so the result is not checked.
-    private nonisolated static func setEnhancedUserInterface(_ enabled: Bool, processID: Int32) {
+    nonisolated static func setEnhancedUserInterface(_ enabled: Bool, processID: Int32) {
         let appElement = AXUIElementCreateApplication(processID)
         _ = AXUIElementSetMessagingTimeout(appElement, AXCallTree.messagingTimeoutSeconds)
         _ = AXUIElementSetAttributeValue(appElement, "AXEnhancedUserInterface" as CFString, enabled ? kCFBooleanTrue : kCFBooleanFalse)
     }
+
+    /// Whether the attribute is on; nil when the app does not say.
+    nonisolated static func enhancedUserInterface(processID: Int32) -> Bool? {
+        let appElement = AXUIElementCreateApplication(processID)
+        _ = AXUIElementSetMessagingTimeout(appElement, AXCallTree.messagingTimeoutSeconds)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appElement, "AXEnhancedUserInterface" as CFString, &value) == .success else { return nil }
+        return (value as? NSNumber)?.boolValue
+    }
+}
+
+nonisolated enum NativeCallReadOutcome {
+    case read(MeetingNativeCallWalk, callWindow: AXElementBox?)
+    case timedOut
+    case unreadable(String)
 }
 
 /// Holds an accessibility element across the reader's queue hops. Elements are immutable references.
-private final nonisolated class AXElementBox: @unchecked Sendable {
+final nonisolated class AXElementBox: @unchecked Sendable {
     let element: AXUIElement
     init(_ element: AXUIElement) {
         self.element = element
