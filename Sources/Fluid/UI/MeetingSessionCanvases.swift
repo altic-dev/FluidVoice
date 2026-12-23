@@ -582,8 +582,19 @@ struct MeetingResultCanvas: View {
 
                 switch self.documentSection {
                 case .summary:
-                    MeetingSummaryView(session: self.session, isQuiescent: self.isQuiescent)
-                        .id(self.session.id)
+                    MeetingSummaryView(
+                        session: self.session,
+                        isQuiescent: self.isQuiescent,
+                        onSelectTemplate: { sessionID, templateID in
+                            Task {
+                                _ = try? await AppServices.shared.meetingSessionCoordinator.setSummaryTemplate(
+                                    sessionID: sessionID,
+                                    templateID: templateID
+                                )
+                            }
+                        }
+                    )
+                    .id(self.session.id)
                 case .notes:
                     MeetingNotesPane(notes: self.notes, minHeight: 320)
                         .accessibilityIdentifier("meeting-result-notes")

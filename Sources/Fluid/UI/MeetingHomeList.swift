@@ -16,6 +16,8 @@ struct MeetingHomeActions {
     let openSettings: () -> Void
     /// Nil where this macOS has no on-device model.
     var autoGenerateTitle: ((MeetingSessionID) -> Void)? = nil
+    var assignFolders: ((MeetingSessionID, [String]) -> Void)? = nil
+    var createFolder: ((String, [String]) -> Void)? = nil
 }
 
 extension EditableTitleMenuAction {
@@ -39,10 +41,15 @@ struct MeetingHomeList: View {
     let canStartRecording: Bool
     let actions: MeetingHomeActions
     var titlesBeingGenerated: Set<MeetingSessionID> = []
+    var folders: [MeetingFolder] = []
 
     @State private var renameSessionID: MeetingSessionID?
     @State private var renameDraft = ""
     @State private var searchText = ""
+    @State private var selectedFolderFilter: String? = nil // nil = All, "unfiled" = Unfiled, else folder.id
+    @State private var showCreateFolderSheet = false
+    @State private var newFolderName = ""
+    @State private var newFolderDomains = ""
     @ObservedObject private var calendarConnection = MeetingCalendarConnection.shared
 
     @Environment(\.theme) private var theme
@@ -53,12 +60,23 @@ struct MeetingHomeList: View {
     }
 
     private var filteredSessions: [MeetingSession] {
+        let folderFiltered: [MeetingSession]
+        if let filter = self.selectedFolderFilter {
+            if filter == "unfiled" {
+                folderFiltered = self.sessions.filter { ($0.folderIDs ?? []).isEmpty }
+            } else {
+                folderFiltered = self.sessions.filter { ($0.folderIDs ?? []).contains(filter) }
+            }
+        } else {
+            folderFiltered = self.sessions
+        }
         let query = self.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return self.sessions }
-        return self.sessions.filter { session in
+        guard !query.isEmpty else { return folderFiltered }
+        return folderFiltered.filter { session in
             session.title.localizedCaseInsensitiveContains(query) ||
                 session.capturedApplication?.displayName.localizedCaseInsensitiveContains(query) == true ||
-                session.activeSpeakers.contains(where: { $0.displayName.localizedCaseInsensitiveContains(query) })
+                session.activeSpeakers.contains(where: { $0.displayName.localizedCaseInsensitiveContains(query) }) ||
+                (session.folderNames ?? []).contains(where: { $0.localizedCaseInsensitiveContains(query) })
         }
     }
 
@@ -111,6 +129,27 @@ struct MeetingHomeList: View {
             }
             .disabled(!self.isQuiescent || self.renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
+        .alert("New Client Folder", isPresented: self.$showCreateFolderSheet) {
+            TextField("Folder name (e.g. Acme Corp)", text: self.$newFolderName)
+            TextField("Auto-match domains (comma-separated)", text: self.$newFolderDomains)
+            Button("Cancel", role: .cancel) {
+                self.newFolderName = ""
+                self.newFolderDomains = ""
+            }
+            Button("Create") {
+                let name = self.newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
+                let domains = self.newFolderDomains
+                    .split(separator: ",")
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                    .filter { !$0.isEmpty }
+                if !name.isEmpty {
+                    self.actions.createFolder?(name, domains)
+                }
+                self.newFolderName = ""
+                self.newFolderDomains = ""
+            }
+            .disabled(self.newFolderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
     }
 
     private var header: some View {
@@ -118,6 +157,9 @@ struct MeetingHomeList: View {
             MeetingCalendarConnectBanner(connection: self.calendarConnection)
             // Sits right above the list it searches.
             self.controlRow
+            if !self.folders.isEmpty || self.actions.createFolder != nil {
+                self.folderFilterBar
+            }
             if let actionErrorMessage, !actionErrorMessage.isEmpty {
                 Label(actionErrorMessage, systemImage: "exclamationmark.triangle.fill")
                     .font(self.theme.typography.bodySmall)
@@ -169,6 +211,78 @@ struct MeetingHomeList: View {
             }
             .fixedSize()
         }
+    }
+
+    private var folderFilterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: self.theme.metrics.spacing.xs) {
+                self.folderPill(
+                    title: "All",
+                    count: self.sessions.count,
+                    isSelected: self.selectedFolderFilter == nil
+                ) {
+                    self.selectedFolderFilter = nil
+                }
+
+                ForEach(self.folders) { folder in
+                    let count = self.sessions.filter { ($0.folderIDs ?? []).contains(folder.id) }.count
+                    self.folderPill(
+                        title: folder.name,
+                        count: count,
+                        isSelected: self.selectedFolderFilter == folder.id
+                    ) {
+                        self.selectedFolderFilter = (self.selectedFolderFilter == folder.id) ? nil : folder.id
+                    }
+                }
+
+                let unfiledCount = self.sessions.filter { ($0.folderIDs ?? []).isEmpty }.count
+                self.folderPill(
+                    title: "Unfiled",
+                    count: unfiledCount,
+                    isSelected: self.selectedFolderFilter == "unfiled"
+                ) {
+                    self.selectedFolderFilter = (self.selectedFolderFilter == "unfiled") ? nil : "unfiled"
+                }
+
+                if self.actions.createFolder != nil {
+                    Button {
+                        self.showCreateFolderSheet = true
+                    } label: {
+                        Label("New folder", systemImage: "folder.badge.plus")
+                            .fluidText(.label)
+                            .foregroundStyle(self.theme.look.secondaryText)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                Capsule().strokeBorder(self.theme.palette.primaryText.opacity(0.14))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func folderPill(title: String, count: Int, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Text(title)
+                Text("\(count)")
+                    .foregroundStyle(isSelected ? self.theme.palette.primaryText.opacity(0.8) : self.theme.look.tertiaryText)
+            }
+            .fluidText(.label)
+            .foregroundStyle(isSelected ? self.theme.palette.primaryText : self.theme.look.secondaryText)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                Capsule().fill(
+                    isSelected
+                        ? self.theme.palette.primaryText.opacity(0.14)
+                        : self.theme.palette.primaryText.opacity(0.05)
+                )
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -262,6 +376,36 @@ struct MeetingHomeList: View {
         .disabled(!self.isQuiescent)
         if let autoGenerateTitle = self.autoGenerateTitleAction(for: session) {
             autoGenerateTitle.button
+        }
+        if let assignFolders = self.actions.assignFolders, !self.folders.isEmpty {
+            Menu("Folders", systemImage: "folder") {
+                let currentIDs = Set(session.folderIDs ?? [])
+                ForEach(self.folders) { folder in
+                    let isAssigned = currentIDs.contains(folder.id)
+                    Button {
+                        var updated = currentIDs
+                        if isAssigned {
+                            updated.remove(folder.id)
+                        } else {
+                            updated.insert(folder.id)
+                        }
+                        assignFolders(session.id, Array(updated).sorted())
+                    } label: {
+                        if isAssigned {
+                            Label(folder.name, systemImage: "checkmark")
+                        } else {
+                            Text(folder.name)
+                        }
+                    }
+                }
+                if !currentIDs.isEmpty {
+                    Divider()
+                    Button("Remove from all folders") {
+                        assignFolders(session.id, [])
+                    }
+                }
+            }
+            .disabled(!self.isQuiescent)
         }
         Divider()
         if session.hasRetryableAudio, session.state == .failed || session.state == .interrupted {
@@ -391,6 +535,18 @@ private struct MeetingHomeRow: View {
                 Image(systemName: "note.text")
                     .padding(.leading, self.theme.metrics.spacing.xs)
                     .help("Has notes")
+            }
+            if let folderNames = self.session.folderNames, !folderNames.isEmpty {
+                ForEach(folderNames.prefix(2), id: \.self) { name in
+                    Text(name)
+                        .font(self.theme.typography.caption)
+                        .foregroundStyle(self.theme.look.secondaryText)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule().fill(self.theme.palette.primaryText.opacity(0.08))
+                        )
+                }
             }
         }
         .fluidText(.body)

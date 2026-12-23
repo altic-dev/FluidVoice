@@ -29,6 +29,7 @@
 		AB492EFF712C42EE91601002 /* MeetingSummaryInputTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB492EFF712C42EE91601001 /* MeetingSummaryInputTests.swift */; };
 		BE24123456789ABCDEF00002 /* MeetingSummaryProviderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE24123456789ABCDEF00001 /* MeetingSummaryProviderTests.swift */; };
 		F5E000000000000000000021 /* FluidServeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5E000000000000000000020 /* FluidServeTests.swift */; };
+		F5E000000000000000000091 /* MeetingFoldersAndTemplatesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5E000000000000000000090 /* MeetingFoldersAndTemplatesTests.swift */; };
 		BE24123456789ABCDEF00004 /* ModelTemperatureSupportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE24123456789ABCDEF00003 /* ModelTemperatureSupportTests.swift */; };
 		BE2412345678ABCDEF1A0002 /* ModelImageSupportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE2412345678ABCDEF1A0001 /* ModelImageSupportTests.swift */; };
 		B1016A0000000000000000A2 /* LLMClientIdleConnectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1016A0000000000000000A1 /* LLMClientIdleConnectionTests.swift */; };
@@ -212,6 +213,7 @@
 		AB492EFF712C42EE91601001 /* MeetingSummaryInputTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingSummaryInputTests.swift; sourceTree = "<group>"; };
 		BE24123456789ABCDEF00001 /* MeetingSummaryProviderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingSummaryProviderTests.swift; sourceTree = "<group>"; };
 		F5E000000000000000000020 /* FluidServeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FluidServeTests.swift; sourceTree = "<group>"; };
+		F5E000000000000000000090 /* MeetingFoldersAndTemplatesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingFoldersAndTemplatesTests.swift; sourceTree = "<group>"; };
 		BE24123456789ABCDEF00003 /* ModelTemperatureSupportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelTemperatureSupportTests.swift; sourceTree = "<group>"; };
 		BE2412345678ABCDEF1A0001 /* ModelImageSupportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelImageSupportTests.swift; sourceTree = "<group>"; };
 		B1016A0000000000000000A1 /* LLMClientIdleConnectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LLMClientIdleConnectionTests.swift; sourceTree = "<group>"; };
@@ -327,6 +329,7 @@
 				Services/FluidServe/FluidServeCommand.swift,
 				Services/FluidServe/FluidServeMeetings.swift,
 				Services/FluidServe/FluidServeSkill.swift,
+				Services/Meeting/MeetingFolders.swift,
 			);
 			target = F5E000000000000000000001 /* fluidvoice */;
 		};
@@ -471,6 +474,7 @@
 				AB492EFF712C42EE91601001 /* MeetingSummaryInputTests.swift */,
 				BE24123456789ABCDEF00001 /* MeetingSummaryProviderTests.swift */,
 				F5E000000000000000000020 /* FluidServeTests.swift */,
+				F5E000000000000000000090 /* MeetingFoldersAndTemplatesTests.swift */,
 				BE24123456789ABCDEF00003 /* ModelTemperatureSupportTests.swift */,
 				BE2412345678ABCDEF1A0001 /* ModelImageSupportTests.swift */,
 				B1016A0000000000000000A1 /* LLMClientIdleConnectionTests.swift */,
@@ -804,6 +808,7 @@
 				AB492EFF712C42EE91601002 /* MeetingSummaryInputTests.swift in Sources */,
 				BE24123456789ABCDEF00002 /* MeetingSummaryProviderTests.swift in Sources */,
 				F5E000000000000000000021 /* FluidServeTests.swift in Sources */,
+				F5E000000000000000000091 /* MeetingFoldersAndTemplatesTests.swift in Sources */,
 				BE24123456789ABCDEF00004 /* ModelTemperatureSupportTests.swift in Sources */,
 				BE2412345678ABCDEF1A0002 /* ModelImageSupportTests.swift in Sources */,
 				B1016A0000000000000000A2 /* LLMClientIdleConnectionTests.swift in Sources */,

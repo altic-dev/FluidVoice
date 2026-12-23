@@ -13,6 +13,9 @@ nonisolated struct MeetingCalendarAttendee: Codable, Equatable, Identifiable {
     var isCurrentUser: Bool
     var isOrganizer: Bool
     var response: MeetingCalendarResponse
+    /// Bare company email domain (never stores the local part or `@`) for client folder matching and title context.
+    /// Optional so pre-existing manifests decode cleanly.
+    var emailDomain: String? = nil
 
     /// EventKit exposes email only through the participant URL, and often omits the name.
     init?(
@@ -35,6 +38,7 @@ nonisolated struct MeetingCalendarAttendee: Codable, Equatable, Identifiable {
         self.isCurrentUser = isCurrentUser
         self.isOrganizer = isOrganizer
         self.response = response
+        self.emailDomain = email.flatMap(Self.companyDomain(fromEmail:))
     }
 
     static func merged(_ attendees: [Self]) -> [Self] {
@@ -47,6 +51,7 @@ nonisolated struct MeetingCalendarAttendee: Codable, Equatable, Identifiable {
             result[index].isCurrentUser = result[index].isCurrentUser || attendee.isCurrentUser
             result[index].isOrganizer = result[index].isOrganizer || attendee.isOrganizer
             if result[index].response == .unknown { result[index].response = attendee.response }
+            if result[index].emailDomain == nil { result[index].emailDomain = attendee.emailDomain }
         }
         return result
     }
@@ -73,6 +78,13 @@ nonisolated struct MeetingCalendarAttendee: Codable, Equatable, Identifiable {
         return local.split(whereSeparator: { ".-_".contains($0) })
             .map { $0.prefix(1).uppercased() + $0.dropFirst() }
             .joined(separator: " ")
+    }
+
+    private static func companyDomain(fromEmail email: String) -> String? {
+        guard let domain = MeetingFolderMatcher.normalizedDomain(from: email),
+              !MeetingFolderMatcher.ignoredEmailDomains.contains(domain)
+        else { return nil }
+        return domain
     }
 }
 
@@ -140,6 +152,7 @@ extension MeetingSession {
     nonisolated mutating func linkCalendarEvent(_ event: MeetingCalendarEvent, source: MeetingCalendarLink.Source) {
         self.unlinkCalendarEvent(declined: false)
         var link = MeetingCalendarLink(event: event, source: source)
+        self.calendarTitle = event.title
         if self.defaultTitleBase != nil || self.isShowingGeneratedTitle {
             link.replacedTitle = self.title
             link.replacedTitleBase = self.defaultTitleBase
