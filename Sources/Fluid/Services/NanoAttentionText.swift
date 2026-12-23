@@ -30,24 +30,56 @@ nonisolated enum NanoAttentionSegmenter {
         return ranges
     }
 
+    /// Chinese and Japanese are written without spaces. With "auto" the language is only known from the text.
     static func join(_ texts: [String], language: String) -> String {
-        texts.filter { !$0.isEmpty }.joined(separator: language == "ja" || language == "zh" ? "" : " ")
+        let isUnspacedLanguage = language == "ja" || language == "zh"
+        return texts.filter { !$0.isEmpty }.reduce(into: "") { joined, text in
+            let before = joined.unicodeScalars.last { !".,!?:;\"'".unicodeScalars.contains($0) }
+            if let before, let after = text.unicodeScalars.first,
+               !isUnspacedLanguage, !(self.isUnspaced(before) && self.isUnspaced(after))
+            {
+                joined += " "
+            }
+            joined += text
+        }
+    }
+
+    /// Han, kana, and the punctuation and full width forms written with them. Korean is spaced, so not Hangul.
+    private static func isUnspaced(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x3000...0x30ff, 0x31f0...0x31ff, 0x3400...0x4dbf, 0x4e00...0x9fff, 0xf900...0xfaff, 0xff00...0xff9f,
+             0x20000...0x2fa1f:
+            true
+        default:
+            false
+        }
     }
 }
 
 /// Greedy decoding can get stuck on non-speech audio (a mains hum, a fan) and write the same few words until it runs
-/// out of room. This removes such a loop. Real speech does not repeat a phrase this many times in a row.
+/// out of room. This cuts such a loop down to one copy, and returns nothing if the text was only loops.
+/// Real speech does not repeat a phrase this many times in a row.
 nonisolated enum TranscriptLoopGuard {
     static let minRepeats = 12
     static let maxPhraseWords = 6
+    private static let fillers: Set<String> = ["uh", "um"]
 
     static func clean(_ text: String) -> String {
-        let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        // A loop often strays into punctuation (", ,,, and,,"), so punctuation on its own joins the word before it.
+        var words: [String] = []
+        for piece in text.split(whereSeparator: \.isWhitespace).map(String.init) {
+            if !words.isEmpty, !piece.contains(where: { $0.isLetter || $0.isNumber }) {
+                words[words.count - 1] += piece
+            } else {
+                words.append(piece)
+            }
+        }
         guard words.count >= self.minRepeats else { return text }
         let keys = words.map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters) }
 
         var kept: [String] = []
-        var dropped = 0
+        var spoken: [String] = []
+        var looped: Set<String> = []
         var index = 0
         while index < words.count {
             var skipped = false
@@ -60,20 +92,29 @@ nonisolated enum TranscriptLoopGuard {
                 }
                 if repeats >= self.minRepeats {
                     kept.append(contentsOf: words[index..<index + length])
-                    dropped += (repeats - 1) * length
-                    index += repeats * length
+                    var next = index + repeats * length
+                    // The decoder can run out of room part way through another copy, even part way through a word.
+                    if words.count - next <= length,
+                       zip(keys[next...], keys[index..<index + length]).allSatisfy({ $1.hasPrefix($0) })
+                    {
+                        next = words.count
+                    }
+                    looped.formUnion(keys[index..<index + length])
+                    index = next
                     skipped = true
                     break
                 }
             }
             if !skipped {
                 kept.append(words[index])
+                spoken.append(keys[index])
                 index += 1
             }
         }
 
-        if dropped == 0 { return text }
-        // Almost everything was the loop: there was nothing to transcribe.
-        return dropped * 5 >= words.count * 4 ? "" : kept.joined(separator: " ")
+        if looped.isEmpty { return text }
+        // Nothing but loops and stray fillers: there was nothing to transcribe.
+        let isNoise = spoken.allSatisfy { looped.contains($0) || self.fillers.contains($0) }
+        return isNoise ? "" : kept.joined(separator: " ")
     }
 }

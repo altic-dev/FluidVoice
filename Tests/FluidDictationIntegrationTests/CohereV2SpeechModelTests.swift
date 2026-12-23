@@ -441,6 +441,24 @@ final class NanoAttentionTextTests: XCTestCase {
         XCTAssertEqual(NanoAttentionSegmenter.join(["一", "二"], language: "zh"), "一二")
     }
 
+    func testAutoLanguageJoinsByWhatIsWritten() {
+        XCTAssertEqual(NanoAttentionSegmenter.join(["今日は", "いい天気です。", "散歩します"], language: "auto"), "今日はいい天気です。散歩します")
+        XCTAssertEqual(NanoAttentionSegmenter.join(["你好?", "再见"], language: "auto"), "你好?再见")
+        XCTAssertEqual(NanoAttentionSegmenter.join(["The end.", "Next one"], language: "auto"), "The end. Next one")
+        XCTAssertEqual(NanoAttentionSegmenter.join(["안녕하세요", "반갑습니다"], language: "auto"), "안녕하세요 반갑습니다")
+    }
+
+    func testSpeechBeforeAndAfterALongLoopSurvivesIt() {
+        let speech = "Please send the invoice to the warehouse in Denver before Friday afternoon."
+        let loop = String(repeating: "thank you ", count: 250)
+        XCTAssertEqual(TranscriptLoopGuard.clean(speech + " " + loop), speech + " thank you")
+        XCTAssertEqual(TranscriptLoopGuard.clean(loop + speech), "thank you " + speech)
+        // A last copy cut off part way through a word is still the loop.
+        XCTAssertEqual(TranscriptLoopGuard.clean(String(repeating: "And, uh, ", count: 250) + "and, u"), "")
+        // Loops as the model writes them: a stray filler first, then punctuation between the copies.
+        XCTAssertEqual(TranscriptLoopGuard.clean("And, uh, " + String(repeating: "and,, ,,, ", count: 40)), "")
+    }
+
     func testDecoderLoopsAreRemovedAndSpeechIsKept() {
         XCTAssertEqual(TranscriptLoopGuard.clean(String(repeating: "And, uh, ", count: 250)), "")
         let speech = "Please send the invoice to the warehouse in Denver before Friday afternoon."
