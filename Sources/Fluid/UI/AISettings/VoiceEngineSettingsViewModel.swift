@@ -205,14 +205,17 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
     }
 
     func availableFastMode(for model: SettingsStore.SpeechModel) -> CohereV2SpeechModelCatalog.Descriptor? {
-        guard let metal = model.cohereV2Descriptor?.metal, CohereV2SpeechModelCatalog.fastModeIsSupported,
+        guard !(model == .cohereV2 && NanoAttention.isEnabled),
+              let metal = model.cohereV2Descriptor?.metal, CohereV2SpeechModelCatalog.fastModeIsSupported,
               metal.hasPinnedArchive || self.installations.value.result.fastModeInstalledIDs.contains(model.id)
         else { return nil }
         return metal
     }
 
     func fastModeOffer(for model: SettingsStore.SpeechModel, onLaunch: Bool = false) -> CohereFastModeOffer? {
-        guard !Self.actionsBlocked(asr: self.asr, installations: self.installations, allowPreparation: onLaunch) else { return nil }
+        guard !Self.actionsBlocked(asr: self.asr, installations: self.installations, allowPreparation: onLaunch),
+              !(model == .cohereV2 && NanoAttention.isEnabled)
+        else { return nil }
         return .make(
             model: model,
             selection: self.settings.selectedSpeechModel,

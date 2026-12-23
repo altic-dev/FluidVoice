@@ -418,3 +418,37 @@ final class CohereV2SpeechModelTests: XCTestCase {
         }
     }
 }
+
+final class NanoAttentionTextTests: XCTestCase {
+    func testShortAudioIsOnePiece() {
+        XCTAssertEqual(NanoAttentionSegmenter.segments([Float](repeating: 0.1, count: 16_000)), [0..<16_000])
+    }
+
+    func testLongAudioIsCutAtThePauseAndTheCutDoesNotMoveAsAudioArrives() {
+        var samples = [Float](repeating: 0.5, count: 70 * 16_000)
+        samples.replaceSubrange(27 * 16_000..<28 * 16_000, with: repeatElement(0, count: 16_000))
+        let ranges = NanoAttentionSegmenter.segments(samples)
+        XCTAssertEqual(ranges.first?.lowerBound, 0)
+        XCTAssertEqual(ranges.last?.upperBound, samples.count)
+        XCTAssertTrue((27 * 16_000..<28 * 16_000).contains(ranges[0].upperBound))
+        XCTAssertTrue(zip(ranges, ranges.dropFirst()).allSatisfy { $0.upperBound == $1.lowerBound })
+        XCTAssertTrue(ranges.allSatisfy { $0.count <= NanoAttentionSegmenter.windowSamples })
+        XCTAssertEqual(NanoAttentionSegmenter.segments(Array(samples.prefix(45 * 16_000))).first, ranges.first)
+    }
+
+    func testPiecesJoinWithoutSpacesInJapaneseAndChinese() {
+        XCTAssertEqual(NanoAttentionSegmenter.join(["one", "", "two"], language: "en"), "one two")
+        XCTAssertEqual(NanoAttentionSegmenter.join(["一", "二"], language: "zh"), "一二")
+    }
+
+    func testDecoderLoopsAreRemovedAndSpeechIsKept() {
+        XCTAssertEqual(TranscriptLoopGuard.clean(String(repeating: "And, uh, ", count: 250)), "")
+        let speech = "Please send the invoice to the warehouse in Denver before Friday afternoon."
+        XCTAssertEqual(TranscriptLoopGuard.clean(speech), speech)
+        XCTAssertEqual(TranscriptLoopGuard.clean("No no no no no, that is wrong."), "No no no no no, that is wrong.")
+        XCTAssertEqual(
+            TranscriptLoopGuard.clean(speech + " " + String(repeating: "thank you ", count: 15)),
+            speech + " thank you"
+        )
+    }
+}
