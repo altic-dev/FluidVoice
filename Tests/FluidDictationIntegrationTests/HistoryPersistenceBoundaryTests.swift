@@ -666,6 +666,14 @@ final class HistoryPersistenceBoundaryTests: XCTestCase {
         let audioStore = MockAudioStorage()
         audioStore.usageBytes = 2_000_000
 
+        // Measuring usage starts the prune. The database read can take longer than a fixed sleep.
+        func waitForPrune(after deletionCount: Int) async throws {
+            for _ in 0..<200 {
+                if audioStore.deletedFileNames.count >= deletionCount + 2 { return }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+
         func recorded(_ seconds: TimeInterval, _ fileName: String) -> TranscriptionHistoryEntry {
             TranscriptionHistoryEntry(
                 timestamp: Date(timeIntervalSince1970: seconds),
@@ -717,13 +725,9 @@ final class HistoryPersistenceBoundaryTests: XCTestCase {
         let ownID = UUID()
         runningStore.addEntry(id: ownID, rawText: "own", processedText: "Own dictation", appName: "Test", windowTitle: "Test")
         audioStore.insertStoredFileName("orphan.wav")
-        let automaticMeasurements = audioStore.usageMeasurements
         let automaticDeletions = audioStore.deletedFileNames.count
         runningStore.attachAudio(audio, to: ownID)
-        for _ in 0..<200 where audioStore.usageMeasurements == automaticMeasurements {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
-        try await Task.sleep(nanoseconds: 100_000_000)
+        try await waitForPrune(after: automaticDeletions)
         XCTAssertEqual(Array(audioStore.deletedFileNames.dropFirst(automaticDeletions)), ["orphan.wav", audio.fileName])
         XCTAssertEqual(audioStore.storedFileNames, ["imported-by-other.wav", "recorded-by-other.wav"])
 
@@ -767,15 +771,12 @@ final class HistoryPersistenceBoundaryTests: XCTestCase {
         let importingOwnID = UUID()
         importingStore.addEntry(id: importingOwnID, rawText: "own", processedText: "Own dictation", appName: "Test", windowTitle: "Test")
         audioStore.storedFileNames = ["imported-during-prune.wav", "orphan.wav"]
-        let importingMeasurements = audioStore.usageMeasurements
         let importingDeletions = audioStore.deletedFileNames.count
         importingStore.attachAudio(audio, to: importingOwnID)
-        for _ in 0..<200 where audioStore.usageMeasurements == importingMeasurements {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
-        try await Task.sleep(nanoseconds: 100_000_000)
+        try await waitForPrune(after: importingDeletions)
         XCTAssertNil(importingDefaults.onNextRead)
         XCTAssertEqual(Array(audioStore.deletedFileNames.dropFirst(importingDeletions)), ["orphan.wav", audio.fileName])
+        XCTAssertEqual(audioStore.storedFileNames, ["imported-during-prune.wav"])
 
         let racingSuite = "fluid-history-legacy-race-\(UUID())"
         defer { UserDefaults().removePersistentDomain(forName: racingSuite) }
