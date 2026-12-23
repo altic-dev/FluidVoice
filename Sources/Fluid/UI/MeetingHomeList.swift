@@ -13,7 +13,6 @@ struct MeetingHomeActions {
     let rename: (MeetingSessionID, String) -> Void
     let recordAgain: (MeetingSession) -> Void
     let openIntegrations: () -> Void
-    let openSettings: () -> Void
     /// Nil where this macOS has no on-device model.
     var autoGenerateTitle: ((MeetingSessionID) -> Void)? = nil
 }
@@ -145,25 +144,12 @@ struct MeetingHomeList: View {
             itemsName: "meetings",
             searchLeads: true
         ) {
-            FluidGlassControlGroup {
-                HStack(spacing: self.theme.metrics.spacing.sm) {
-                    Button(action: self.actions.startRecording) {
-                        Label("Start recording", systemImage: "record.circle")
-                    }
-                    .fluidAction(.primary)
-                    .disabled(!self.canStartRecording)
-                    .keyboardShortcut("n", modifiers: .command)
-
-                    Button(action: self.actions.openSettings) {
-                        Label("FluidMeet settings", systemImage: "gearshape")
-                    }
-                    .labelStyle(.iconOnly)
-                    .fluidAction(size: .icon)
-                    .help("FluidMeet settings")
-                    .accessibilityHint("Change the saved recording application, microphone, and meeting defaults")
-                }
+            Button(action: self.actions.startRecording) {
+                Label("Start recording", systemImage: "record.circle")
             }
-            .fixedSize()
+            .fluidAction(.primary)
+            .disabled(!self.canStartRecording)
+            .keyboardShortcut("n", modifiers: .command)
         }
     }
 

@@ -2054,7 +2054,7 @@ struct ContentView: View {
     private var hasPageToolbarActions: Bool {
         guard !self.settingsNavigation.isPresented else { return false }
         return switch self.selectedSidebarItem ?? .welcome {
-        case .models, .stats, .commandMode, .customDictionary, .changelog: true
+        case .models, .meetingTranscription, .stats, .commandMode, .customDictionary, .changelog: true
         default: false
         }
     }

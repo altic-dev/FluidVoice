@@ -177,11 +177,7 @@ struct ModelsScreen: View {
         let page = content()
         return VStack(spacing: 0) {
             self.backButton(to: section, title: title)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, FluidPageLayout.inset)
-                .padding(.top, FluidPageLayout.inset)
-                .padding(.bottom, self.theme.metrics.spacing.md)
-            FluidHairline()
+                .fluidBackBar()
             FluidScrollView {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) { page }
                     .fluidPageContent()

@@ -258,6 +258,7 @@ struct MeetingTranscriptionView: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.fluidPageToolbarVisible) private var isPageVisible
 
     @State private var setupDraft: MeetingTranscriptionSetupDraft
     @State private var setupDraftBeforeEditing: MeetingTranscriptionSetupDraft
@@ -335,27 +336,28 @@ struct MeetingTranscriptionView: View {
 
     private var workspace: some View {
         let screen = self.screen
+        let actions = MeetingHeaderActions(
+            screen: screen,
+            isQuiescent: self.coordinator.isQuiescent,
+            isSummaryRunning: self.summaryActivity.selectionLock != nil
+        )
         let isShowingHome = if case .home = screen { true } else { false }
         return ZStack {
             switch screen {
             case .home:
-                self.homeList
+                self.homeList(canStartRecording: actions.canStartRecording && self.isPageVisible)
                     .transition(.move(edge: .leading).combined(with: .opacity))
             case let .canvas(state):
                 VStack(spacing: 0) {
-                    MeetingTranscriptionHeader(
-                        actions: MeetingHeaderActions(
-                            screen: screen,
-                            isQuiescent: self.coordinator.isQuiescent,
-                            isSummaryRunning: self.summaryActivity.selectionLock != nil
-                        ),
-                        onBack: self.goHome,
-                        onNewRecording: self.openRecordingView,
-                        onOpenMeetingSettings: self.openMeetingSettings
-                    )
-                    .padding(.horizontal, FluidPageLayout.inset)
-                    .padding(.vertical, 12)
-                    FluidHairline()
+                    if actions.showsBack {
+                        Button("Back to \(SidebarItem.meetingTranscription.title)", systemImage: "chevron.left", action: self.goHome)
+                            .fluidAction()
+                            .disabled(!actions.canGoBack || !self.isPageVisible)
+                            .keyboardShortcut("[", modifiers: .command)
+                            .help(actions.canGoBack ? "Back to your meetings" : "Finish or cancel the summary before returning to your meetings")
+                            .accessibilityHint("Return to the meeting list; the current meeting stays saved")
+                            .fluidBackBar()
+                    }
                     self.canvas(for: state)
                 }
                 .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -363,8 +365,20 @@ struct MeetingTranscriptionView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(self.pageAnimation, value: isShowingHome)
-        .background(self.theme.palette.contentBackground)
+        .fluidCanvas()
         .clipped()
+        .fluidPageActions(enabled: actions.showsSettings) {
+            if actions.showsNewRecording {
+                Button("New recording", systemImage: "plus", action: self.openRecordingView)
+                    .disabled(!actions.canStartRecording)
+                    .keyboardShortcut("n", modifiers: .command)
+                    .help(actions.canGoBack ? "New recording" : "Finish or cancel the summary before starting a new recording")
+                    .accessibilityHint("Open the recording view to start a new meeting")
+            }
+            Button("FluidMeet settings", systemImage: "gearshape", action: self.openMeetingSettings)
+                .help("FluidMeet settings")
+                .accessibilityHint("Change the saved recording application, microphone, and meeting defaults")
+        }
         .onFluidPagePresented {
             MeetingDiarizationModelStore.shared.prepareInBackground()
         }
@@ -494,18 +508,14 @@ struct MeetingTranscriptionView: View {
         self.reduceMotion ? nil : .timingCurve(0.22, 0.8, 0.25, 1, duration: 0.34)
     }
 
-    private var homeList: some View {
+    private func homeList(canStartRecording: Bool) -> some View {
         MeetingHomeList(
             sessions: self.historySnapshot.sessions,
             historyErrorMessage: self.historySnapshot.errorMessage,
             actionErrorMessage: self.actionErrorMessage,
             isLoading: !self.historySnapshot.hasLoaded,
             isQuiescent: self.coordinator.isQuiescent,
-            canStartRecording: MeetingHeaderActions(
-                screen: .home,
-                isQuiescent: self.coordinator.isQuiescent,
-                isSummaryRunning: self.summaryActivity.selectionLock != nil
-            ).canStartRecording,
+            canStartRecording: canStartRecording,
             actions: self.homeActions,
             titlesBeingGenerated: self.coordinator.titlesBeingGenerated
         )
@@ -530,7 +540,6 @@ struct MeetingTranscriptionView: View {
             rename: { self.renameMeetingSession(sessionID: $0, to: $1) },
             recordAgain: self.recordAgain,
             openIntegrations: self.openMeetingIntegrations,
-            openSettings: self.openMeetingSettings,
             autoGenerateTitle: self.autoGenerateTitleAction
         )
     }
@@ -1868,7 +1877,7 @@ struct MeetingHeaderActions: Equatable {
     let canGoBack: Bool
     let showsNewRecording: Bool
     let canStartRecording: Bool
-    let canEditSetup: Bool
+    let showsSettings: Bool
 
     init(screen: MeetingScreen, isQuiescent: Bool, isSummaryRunning: Bool) {
         let offersRecording: Bool
@@ -1876,88 +1885,26 @@ struct MeetingHeaderActions: Equatable {
         case .home:
             self.showsBack = false
             self.showsNewRecording = false
-            self.canEditSetup = true
+            self.showsSettings = true
             offersRecording = true
         case .canvas(.result), .canvas(.failed):
             self.showsBack = true
             self.showsNewRecording = true
-            self.canEditSetup = true
+            self.showsSettings = true
             offersRecording = true
         case let .canvas(.setup(isStarting, _)):
             self.showsBack = !isStarting
             self.showsNewRecording = false
-            self.canEditSetup = !isStarting
+            self.showsSettings = !isStarting
             offersRecording = false
         case .canvas(.recording), .canvas(.stopping), .canvas(.processing):
             self.showsBack = false
             self.showsNewRecording = false
-            self.canEditSetup = false
+            self.showsSettings = false
             offersRecording = false
         }
         self.canGoBack = !isSummaryRunning
         self.canStartRecording = offersRecording && isQuiescent && !isSummaryRunning
-    }
-}
-
-private struct MeetingTranscriptionHeader: View {
-    let actions: MeetingHeaderActions
-    let onBack: () -> Void
-    let onNewRecording: () -> Void
-    let onOpenMeetingSettings: () -> Void
-    @Environment(\.fluidPageToolbarVisible) private var isPageVisible
-
-    var body: some View {
-        FluidGlassControlGroup {
-            HStack(spacing: 12) {
-                if self.actions.showsBack {
-                    Button(action: self.onBack) {
-                        Label("Meetings", systemImage: "chevron.left")
-                    }
-                    .fluidAction()
-                    .disabled(!self.actions.canGoBack)
-                    .keyboardShortcut("[", modifiers: .command)
-                    .help(self.actions.canGoBack ? "Back to your meetings" : "Finish or cancel the summary before returning to your meetings")
-                    .accessibilityHint("Return to the meeting list; the current meeting stays saved")
-                }
-                Spacer(minLength: 8)
-                if self.actions.showsNewRecording {
-                    MeetingHeaderIconButton(
-                        systemImage: "plus",
-                        label: "New recording",
-                        action: self.onNewRecording
-                    )
-                    .disabled(!self.actions.canStartRecording)
-                    .keyboardShortcut("n", modifiers: .command)
-                    .accessibilityHint("Open the recording view to start a new meeting")
-                }
-
-                MeetingHeaderIconButton(
-                    systemImage: "gearshape",
-                    label: "FluidMeet settings",
-                    action: self.onOpenMeetingSettings
-                )
-                .disabled(!self.actions.canEditSetup)
-                .accessibilityHint("Change the saved recording application, microphone, and meeting defaults")
-            }
-        }
-        .disabled(!self.isPageVisible)
-    }
-}
-
-private struct MeetingHeaderIconButton: View {
-    let systemImage: String
-    let label: String
-    let action: () -> Void
-
-    @Environment(\.theme) private var theme
-    var body: some View {
-        Button(action: self.action) {
-            Label(self.label, systemImage: self.systemImage)
-        }
-        .labelStyle(.iconOnly)
-        .fluidAction(size: .icon)
-        .help(self.label)
-        .accessibilityLabel(self.label)
     }
 }
 
