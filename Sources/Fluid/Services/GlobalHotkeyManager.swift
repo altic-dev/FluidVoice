@@ -279,6 +279,7 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
         }
     }
 
+    var spokenSendPartials: AnyCancellable?
     private(set) var windowOwner: UUID?
     private var pendingWindowActions: (id: UUID, install: () -> Void)?
 

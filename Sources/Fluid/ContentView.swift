@@ -516,7 +516,6 @@ struct ContentView: View {
                 self.reloadSettingsStateAfterBackupRestore()
             }
             .onReceive(self.asr.$partialTranscription) { text in
-                self.handleSpokenSendPartialTranscription(text)
                 self.handleLivePartialAIPrefill(text)
             }
             .overlay(alignment: .center) {}
@@ -5327,6 +5326,12 @@ struct ContentView: View {
             DictationAppSession.shared.select(selection, slot: slot, appID: DictationAppSession.shared.appID)
             self.applyDictationShortcutSelectionContext(for: slot)
             self.prewarmPrivateAIDictationIfNeeded(for: slot)
+        }
+
+        // Keep Spoken Send with the active shortcut owner when the settings window closes.
+        // Rebinding must not replay a partial from the previous session.
+        manager.spokenSendPartials = self.asr.$partialTranscription.dropFirst().sink { text in
+            self.handleSpokenSendPartialTranscription(text)
         }
 
         manager.bindWindowActions(
