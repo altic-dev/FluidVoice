@@ -744,8 +744,8 @@ final class SettingsStore: ObservableObject {
         return self.dictationPromptProfiles.first(where: { $0.id == id && $0.mode.normalized == .dictate })
     }
 
-    // “Use this model” picks the primary shortcut's built-in style. The custom style list
-    // still limits external prompts and the independently configured second shortcut.
+    /// “Use this model” picks the primary shortcut's built-in style. The custom style list
+    /// still limits external prompts and the independently configured second shortcut.
     private func usesCleanupStylesOutsideAppRules(for slot: DictationShortcutSlot) -> Bool {
         slot == .primary || self.promptRoutingScope(for: .dictate) == .allApps
     }

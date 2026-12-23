@@ -22,7 +22,9 @@ struct ReleaseHighlightsContent {
     struct Note: Identifiable {
         let title: String
         let detail: String
-        var id: String { self.title }
+        var id: String {
+            self.title
+        }
     }
 
     let release: String
