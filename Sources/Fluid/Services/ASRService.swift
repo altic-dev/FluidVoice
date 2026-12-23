@@ -3882,7 +3882,7 @@ final class ASRService: ObservableObject {
                             delayedFinalStatusTask.cancel()
                             DebugLogger.shared.debug("ASR_BENCH t=\(ProcessInfo.processInfo.systemUptime) final_executor_end", source: "ASRBenchmark")
                         }
-                        return try await provider.transcribeFinal(pcm)
+                        return try await provider.transcribeDictation(pcm)
                     }.value
                 }
                 delayedFinalStatusTask.cancel()

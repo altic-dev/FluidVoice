@@ -51,18 +51,23 @@ actor CohereVoiceGate {
         if detector == nil { self.loading = nil }
     }
 
-    /// True whenever the detector cannot answer, so speech is never dropped for want of it.
+    /// Nil when the detector cannot answer, so that nothing is dropped for want of it.
     ///
     /// The first reading has no history behind it, and a last chunk the audio does not fill is padded by the
     /// detector. A hum can score high on both, so for a whole recording they count only when all but certain, and
     /// the first one also when the recording gets quieter afterwards, as after a word.
-    func containsVoice(_ samples: [Float], isWholeRecording: Bool = true) async -> Bool {
-        guard let detector = self.detector, !samples.isEmpty else { return true }
+    func containsVoice(_ samples: [Float], isWholeRecording: Bool = true) async -> Bool? {
+        guard let detector = self.detector, !samples.isEmpty else { return nil }
+        // The app pads a short recording with digital silence, which would make a hum look like a word ending.
+        guard let firstSound = samples.firstIndex(where: { $0 != 0 }),
+              let lastSound = samples.lastIndex(where: { $0 != 0 })
+        else { return false }
+        let samples = Array(samples[firstSound...lastSound])
         for start in stride(from: 0, to: samples.count, by: Self.sliceSamples) {
             // A later slice starts one chunk early, so that its own first chunk has history.
             let from = max(0, start - Self.chunkSamples)
             let slice = Array(samples[from..<min(start + Self.sliceSamples, samples.count)])
-            guard let probabilities = try? await detector(slice), let first = probabilities.first else { return true }
+            guard let probabilities = try? await detector(slice), let first = probabilities.first else { return nil }
             let whole = probabilities.prefix(max(1, slice.count / Self.chunkSamples))
             if whole.dropFirst().contains(where: { $0 >= Self.minimumProbability }) { return true }
             guard isWholeRecording else { continue }
@@ -72,6 +77,12 @@ actor CohereVoiceGate {
             if first >= Self.minimumProbability, Self.getsQuieter(samples) { return true }
         }
         return false
+    }
+
+    /// What the next look at a growing recording needs: the last whole chunk, as its history, and what follows.
+    static func unread(_ samples: [Float]) -> [Float] {
+        let whole = samples.count / Self.chunkSamples
+        return whole > 1 ? Array(samples.dropFirst((whole - 1) * Self.chunkSamples)) : samples
     }
 
     /// Whether a later stretch is clearly quieter than the first one.
@@ -152,7 +163,7 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
     private let voiceGate = CohereVoiceGate()
     /// Whether the live preview has heard a voice; captions stay empty until it has.
     private var previewHeardVoice = false
-    /// The preview's audio so far, kept only until a voice is heard in it.
+    /// The preview audio the voice check has yet to hear out.
     private var previewAudio: [Float] = []
     private var loadedEngineIsMetal: Bool = false
     private var activeStreamSampleCount: Int = 0
@@ -330,12 +341,8 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
             } else {
                 partial = try await manager.appendStream(samples)
             }
-            if !self.previewHeardVoice {
-                self.previewAudio += samples
-                self.previewHeardVoice = await self.voiceGate.containsVoice(self.previewAudio, isWholeRecording: false)
-                if self.previewHeardVoice { self.previewAudio = [] }
-            }
-            return Self.previewResult(newText: self.previewHeardVoice ? partial?.text : nil)
+            let showsCaption = await self.previewMayShowCaption(adding: samples)
+            return Self.previewResult(newText: showsCaption ? partial?.text : nil)
         } catch {
             // A failed append may have dropped audio. Drop the stream so Stop transcribes the whole recording.
             await self.cancelActiveStreamIfNeeded(manager: manager)
@@ -350,13 +357,32 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
         return ASRTranscriptionResult(text: newText)
     }
 
+    /// Only dictation is checked for a voice: a file or a meeting is transcribed as it is.
+    func transcribeDictation(_ samples: [Float]) async throws -> ASRTranscriptionResult {
+        guard await self.voiceGate.containsVoice(samples) == false else {
+            return try await self.transcribeFinal(samples)
+        }
+        await self.cancelStreamingSession()
+        DebugLogger.shared.info("CohereV2Provider: no voice heard, nothing to transcribe", source: "CohereV2Provider")
+        return ASRTranscriptionResult(text: "", confidence: 0)
+    }
+
+    private func previewMayShowCaption(adding samples: [Float]) async -> Bool {
+        if self.previewHeardVoice { return true }
+        self.previewAudio += samples
+        let heard = await self.voiceGate.containsVoice(self.previewAudio, isWholeRecording: false)
+        if heard == true {
+            self.previewHeardVoice = true
+            self.previewAudio = []
+            return true
+        }
+        self.previewAudio = CohereVoiceGate.unread(self.previewAudio)
+        // A detector that cannot answer yet hides nothing, and is asked again next time.
+        return heard == nil
+    }
+
     func transcribeFinal(_ samples: [Float]) async throws -> ASRTranscriptionResult {
         let manager = try self.requireManager()
-        guard await self.voiceGate.containsVoice(samples) else {
-            await self.cancelActiveStreamIfNeeded(manager: manager)
-            DebugLogger.shared.info("CohereV2Provider: no voice heard, nothing to transcribe", source: "CohereV2Provider")
-            return ASRTranscriptionResult(text: "", confidence: 0)
-        }
         let language = self.currentLanguageCode()
         let startedAt = Date()
         let finalText: String
