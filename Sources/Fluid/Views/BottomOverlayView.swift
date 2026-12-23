@@ -3009,7 +3009,6 @@ struct BottomOverlayView: View {
         }
         .padding(.horizontal, 7)
         .padding(.vertical, self.promptSelectorVerticalPadding)
-        .frame(width: self.promptSelectorTriggerMaxWidth, alignment: .trailing)
         .fluidDropdownSurface(cornerRadius: self.promptSelectorCornerRadius, appearance: .inline)
         .contentShape(Rectangle())
         .help(self.selectedPromptLabel)
@@ -3042,6 +3041,8 @@ struct BottomOverlayView: View {
         .buttonStyle(.plain)
         .disabled(!self.isPromptSelectableMode || self.contentState.isProcessing)
         .opacity(self.isPromptSelectableMode ? 1 : 0.6)
+        // Reserves the slot without stretching the button or its hover fill.
+        .frame(width: self.promptSelectorTriggerMaxWidth, alignment: .trailing)
     }
 
     private var actionsSelectorTrigger: some View {

@@ -63,8 +63,7 @@ final class DictionaryCorrectionOverlayController {
                 self?.reportOutcome(.ignored)
                 self?.hide()
             },
-            onFrequencyChange: { [weak self] frequency in
-                SettingsStore.shared.automaticDictionarySuggestionFrequency = frequency
+            onCountdownRestart: { [weak self] in
                 self?.scheduleChoiceDismissal()
             },
             onDisableSuggestions: { [weak self] in
@@ -614,7 +613,7 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
     let displayDuration: TimeInterval
     let onDismiss: () -> Void
     let onIgnore: () -> Void
-    let onFrequencyChange: (SettingsStore.AutomaticDictionarySuggestionFrequency) -> Void
+    let onCountdownRestart: () -> Void
     let onDisableSuggestions: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -629,6 +628,8 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
             switch self.session.screen {
             case .choice:
                 self.choiceContent
+            case .options:
+                self.optionsContent
             case .training:
                 self.trainingContent
             case .success:
@@ -655,6 +656,11 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
         .preferredColorScheme(.dark)
         .animation(self.reduceMotion ? nil : .easeOut(duration: 0.16), value: self.session.screen)
         .onAppear {
+            self.startProgressAnimation()
+        }
+        .onChange(of: self.session.screen) { previous, screen in
+            guard previous == .options, screen == .choice else { return }
+            self.onCountdownRestart()
             self.startProgressAnimation()
         }
         .onChange(of: self.pronunciationEnabled) { _, enabled in
@@ -701,7 +707,10 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
                     Button("Add This Correction", systemImage: "plus", action: self.session.addOnlyCorrection)
                         .fluidAction(.primary, fillsWidth: true)
 
-                    self.moreOptionsMenu
+                    Button("More options", systemImage: "ellipsis", action: self.session.showOptions)
+                        .labelStyle(.iconOnly)
+                        .fluidAction(size: .icon)
+                        .help("More correction options")
                 }
             }
             .disabled(self.session.capturePhase != .idle)
@@ -717,33 +726,47 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
         .transition(.opacity)
     }
 
-    private var moreOptionsMenu: some View {
-        Menu {
-            Button("Ignore This Correction", systemImage: "eye.slash", action: self.onIgnore)
+    /// Shown in the card because a system menu opened from this inactive panel never appears on screen.
+    private var optionsContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            self.header(title: "More options", allowsBack: true)
 
-            Menu("Ask after") {
+            Text("Ask after")
+                .font(.fluidSystem(size: 13, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.94))
+
+            HStack(spacing: 8) {
                 ForEach(SettingsStore.AutomaticDictionarySuggestionFrequency.allCases) { frequency in
+                    let isSelected = self.settings.automaticDictionarySuggestionFrequency == frequency
                     Button {
-                        self.onFrequencyChange(frequency)
-                        self.startProgressAnimation()
+                        self.settings.automaticDictionarySuggestionFrequency = frequency
                     } label: {
-                        if self.settings.automaticDictionarySuggestionFrequency == frequency {
-                            Label(frequency.displayName, systemImage: "checkmark")
-                        } else {
+                        HStack(spacing: 5) {
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.fluidSystem(size: 9, weight: .bold))
+                            }
                             Text(frequency.displayName)
+                                .font(.fluidSystem(size: 12, weight: .medium))
                         }
+                        .foregroundStyle(.white.opacity(isSelected ? 0.94 : 0.72))
+                        .frame(maxWidth: .infinity, minHeight: FluidActionSize.regular.height)
+                        .background(Color.white.opacity(0.045), in: Capsule())
+                        .contentShape(Capsule())
                     }
+                    .fluidSelectableRow(isSelected: isSelected, cornerRadius: 999)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
 
-            Divider()
-
-            Button("Stop asking", role: .destructive, action: self.onDisableSuggestions)
-        } label: {
-            Image(systemName: "ellipsis")
+            HStack(spacing: 8) {
+                Button("Ignore This Correction", systemImage: "eye.slash", action: self.onIgnore)
+                    .fluidAction(fillsWidth: true)
+                Button("Stop Asking", action: self.onDisableSuggestions)
+                    .fluidAction(.destructive, fillsWidth: true)
+            }
         }
-        .fluidActionMenu(size: .icon)
-        .help("More correction options")
+        .transition(.opacity)
     }
 
     private var trainingContent: some View {

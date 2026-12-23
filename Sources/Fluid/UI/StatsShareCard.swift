@@ -102,7 +102,8 @@ struct StatsShareCard: View {
     let content: StatsShareContent
     let stats: [StatsShareStat]
     let showsActivity: Bool
-    let accent: Color
+    /// Passed in, because the exported image is drawn outside the app's view tree.
+    let look: AppTheme.Look
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -114,24 +115,21 @@ struct StatsShareCard: View {
                 Spacer()
                 Text(Date.now.formatted(.dateTime.month(.wide).year()))
                     .font(.fluidSystem(size: 12, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(self.look.tertiaryText)
             }
 
             Spacer(minLength: 0)
 
             Text(self.content.totalWords.formatted())
-                .font(.fluidSystem(size: 76, weight: .bold, design: .rounded))
+                .font(.fluidSystem(size: 76, weight: .medium))
+                .tracking(-1.5)
                 .fluidMonospacedDigit()
-                .foregroundStyle(
-                    LinearGradient(colors: [.white, self.accent.opacity(0.85)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                )
             Text("words dictated")
-                .font(.fluidSystem(size: 17, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.85))
+                .font(.fluidSystem(size: 17, weight: .medium))
                 .padding(.top, -6)
             Text(self.content.headline)
-                .font(.fluidSystem(size: 13, weight: .medium))
-                .foregroundStyle(.white.opacity(0.55))
+                .font(.fluidSystem(size: 13))
+                .foregroundStyle(self.look.secondaryText)
                 .padding(.top, 6)
 
             Spacer(minLength: 0)
@@ -144,14 +142,13 @@ struct StatsShareCard: View {
                 self.statsRow(activityDays: 0)
             }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(self.look.text)
         .padding(28)
         .frame(width: Self.size.width, height: Self.size.height)
         .background {
             ZStack {
-                Color(red: 0.045, green: 0.055, blue: 0.085)
-                RadialGradient(colors: [self.accent.opacity(0.55), .clear], center: .init(x: 0.95, y: 0.0), startRadius: 0, endRadius: 380)
-                RadialGradient(colors: [Color.purple.opacity(0.28), .clear], center: .init(x: 0.0, y: 1.0), startRadius: 0, endRadius: 320)
+                self.look.canvas
+                self.look.card.top
             }
         }
     }
@@ -172,27 +169,26 @@ struct StatsShareCard: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(stat.value(in: self.content))
-                    .font(.fluidSystem(size: 22, weight: .bold, design: .rounded))
+                    .font(.fluidSystem(size: 22, weight: .medium))
                     .fluidMonospacedDigit()
-                if stat == .streak, let flame = self.streakFlame {
+                if stat == .streak, let flameSize = self.streakFlameSize {
                     Image(systemName: "flame.fill")
-                        .font(.system(size: flame.size, weight: .semibold))
-                        .foregroundStyle(flame.color)
+                        .font(.system(size: flameSize, weight: .semibold))
                 }
             }
             Text(stat.label)
-                .font(.fluidSystem(size: 11, weight: .medium))
-                .foregroundStyle(.white.opacity(0.55))
+                .font(.fluidSystem(size: 11))
+                .foregroundStyle(self.look.secondaryText)
         }
         .fixedSize()
     }
 
-    /// The flame grows and heats up at a week, a month and a hundred days.
-    private var streakFlame: (size: CGFloat, color: Color)? {
+    /// The flame grows at a week, a month and a hundred days.
+    private var streakFlameSize: CGFloat? {
         switch self.content.currentStreak {
-        case 100...: return (20, Color(red: 1.0, green: 0.35, blue: 0.3))
-        case 30...: return (17, .orange)
-        case 7...: return (14, .yellow)
+        case 100...: return 20
+        case 30...: return 17
+        case 7...: return 14
         default: return nil
         }
     }
@@ -203,7 +199,7 @@ struct StatsShareCard: View {
         return HStack(alignment: .bottom, spacing: 3) {
             ForEach(Array(activity.enumerated()), id: \.offset) { _, words in
                 Capsule()
-                    .fill(.white.opacity(words == 0 ? 0.14 : 0.85))
+                    .fill(words == 0 ? self.look.quietFill : self.look.data)
                     .frame(width: 4, height: max(4, 46 * CGFloat(words) / CGFloat(peak)))
             }
         }
@@ -228,7 +224,7 @@ struct StatsShareSheet: View {
     }
 
     private var card: StatsShareCard {
-        StatsShareCard(content: self.content, stats: self.selection, showsActivity: self.showsActivity, accent: self.theme.palette.accent)
+        StatsShareCard(content: self.content, stats: self.selection, showsActivity: self.showsActivity, look: self.theme.look)
     }
 
     private var image: NSImage? {

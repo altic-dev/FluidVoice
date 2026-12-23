@@ -1,5 +1,3 @@
-// Existing UI composition; splitting it is outside this integration fix.
-// swiftlint:disable file_length
 //
 //  CustomDictionaryView.swift
 //  fluid
@@ -18,8 +16,6 @@ private final class DictionaryReloadTracker {
     var needsReload = true
 }
 
-// This legacy screen still owns several dictionary editors; split them into standalone views incrementally.
-// swiftlint:disable:next type_body_length
 struct CustomDictionaryView: View {
     var formattingOnly = false
     @State private var isAddingWord = false
@@ -265,11 +261,12 @@ struct CustomDictionaryView: View {
                 isCaptureBusy: self.asr.isRunning || self.isTrainingStarting || self.isTrainingRecording || self.isTrainingProcessing || self.isAutomaticTrainingEnabled
             ) { updatedEntry in
                 if let index = self.entries.firstIndex(where: { $0.id == updatedEntry.id }) {
+                    let previousReplacement = self.entries[index].replacement
                     self.entries[index] = updatedEntry
                     self.saveEntries()
                     Task {
                         if PronunciationProfileEditPolicy.shouldDiscardProfile(
-                            previousReplacement: entry.replacement,
+                            previousReplacement: previousReplacement,
                             updatedReplacement: updatedEntry.replacement
                         ) {
                             try? await PronunciationDictionaryStore.shared.delete(dictionaryEntryID: updatedEntry.id)
@@ -2797,16 +2794,32 @@ struct EditDictionaryEntrySheet: View {
     @Environment(\.fluidPopupClose) private var dismiss
     @Environment(\.theme) private var theme
 
-    let entry: SettingsStore.CustomDictionaryEntry
     let existingTriggers: DictionaryTriggerIndex
     let isCaptureBusy: Bool
     let onSave: (SettingsStore.CustomDictionaryEntry) -> Void
 
-    @State private var triggersText = ""
-    @State private var replacement = ""
-    @State private var caseSensitive = false
+    /// The last saved version. "Save and test" updates it while the pop-up stays open.
+    @State private var savedEntry: SettingsStore.CustomDictionaryEntry
+    @State private var triggersText: String
+    @State private var replacement: String
+    @State private var caseSensitive: Bool
     @State private var isTestingWord = false
     @State private var isTestBusy = false
+
+    init(
+        entry: SettingsStore.CustomDictionaryEntry,
+        existingTriggers: DictionaryTriggerIndex,
+        isCaptureBusy: Bool,
+        onSave: @escaping (SettingsStore.CustomDictionaryEntry) -> Void
+    ) {
+        self.existingTriggers = existingTriggers
+        self.isCaptureBusy = isCaptureBusy
+        self.onSave = onSave
+        self._savedEntry = State(initialValue: entry)
+        self._triggersText = State(initialValue: entry.triggers.joined(separator: "\n"))
+        self._replacement = State(initialValue: entry.replacement)
+        self._caseSensitive = State(initialValue: entry.caseSensitive)
+    }
 
     private var duplicateTriggers: [String] {
         self.existingTriggers.duplicates(self.parseTriggers(), caseSensitive: self.caseSensitive)
@@ -2819,9 +2832,14 @@ struct EditDictionaryEntrySheet: View {
     }
 
     private var hasUnsavedChanges: Bool {
-        self.parseTriggers() != self.entry.triggers ||
-            CustomDictionaryManualEntry.sanitizedReplacement(self.replacement) != self.entry.replacement ||
-            self.caseSensitive != self.entry.caseSensitive
+        self.parseTriggers() != self.savedEntry.triggers ||
+            CustomDictionaryManualEntry.sanitizedReplacement(self.replacement) != self.savedEntry.replacement ||
+            self.caseSensitive != self.savedEntry.caseSensitive
+    }
+
+    private var testButtonTitle: String {
+        if self.hasUnsavedChanges { return "Save and test" }
+        return self.isTestingWord ? "Hide test" : "Test word"
     }
 
     var body: some View {
@@ -2832,8 +2850,7 @@ struct EditDictionaryEntrySheet: View {
                     .fluidText(.sheetTitle)
                     .foregroundStyle(self.theme.look.text)
                 Spacer()
-                Button("Cancel") { self.dismiss() }
-                    .fluidAction()
+                FluidCloseButton { self.dismiss() }
                     .keyboardShortcut(.cancelAction)
             }
 
@@ -2892,11 +2909,16 @@ struct EditDictionaryEntrySheet: View {
                         if self.isTestingWord {
                             FluidHairline()
                             DictionaryWordPlayground(
-                                word: self.entry.replacement,
+                                word: self.savedEntry.replacement,
                                 onPracticeMore: nil,
                                 busy: self.$isTestBusy
                             )
                             .id("dictionary-word-test")
+                            if self.hasUnsavedChanges {
+                                Text("This tests the saved version. Choose Save and test to try your changes.")
+                                    .fluidText(.label)
+                                    .foregroundStyle(self.theme.look.secondaryText)
+                            }
                         }
                     }
                     .padding(2)
@@ -2913,12 +2935,17 @@ struct EditDictionaryEntrySheet: View {
             FluidHairline()
             // Save button
             HStack {
-                Button(self.isTestingWord ? "Hide test" : "Test word") {
-                    self.isTestingWord.toggle()
+                Button(self.testButtonTitle) {
+                    if self.hasUnsavedChanges {
+                        self.save()
+                        self.isTestingWord = true
+                    } else {
+                        self.isTestingWord.toggle()
+                    }
                 }
                 .fluidAction()
-                .disabled(self.hasUnsavedChanges || self.isCaptureBusy || self.isTestBusy)
-                .help(self.hasUnsavedChanges ? "Save your changes before testing this word." : "Try this word with your dictation shortcut.")
+                .disabled((self.hasUnsavedChanges && !self.canSave) || self.isCaptureBusy || self.isTestBusy)
+                .help("Try this word with your dictation shortcut.")
                 Spacer()
                 Button("Save Changes") { self.saveIfValid() }
                     .fluidAction(.primary)
@@ -2931,14 +2958,6 @@ struct EditDictionaryEntrySheet: View {
         .frame(minHeight: 0, idealHeight: self.isTestingWord ? 680 : 500, maxHeight: .infinity)
         .dismissTextFocusOnBackgroundTap()
         .fluidPopupDismissDisabled(self.isTestBusy)
-        .onChange(of: self.hasUnsavedChanges) { _, changed in
-            if changed { self.isTestingWord = false }
-        }
-        .onAppear {
-            self.triggersText = self.entry.triggers.joined(separator: "\n")
-            self.replacement = self.entry.replacement
-            self.caseSensitive = self.entry.caseSensitive
-        }
     }
 
     private func parseTriggers() -> [String] {
@@ -2949,15 +2968,19 @@ struct EditDictionaryEntrySheet: View {
 
     private func saveIfValid() {
         guard self.canSave, !self.isTestBusy else { return }
+        self.save()
+        self.dismiss()
+    }
 
+    private func save() {
         let updatedEntry = SettingsStore.CustomDictionaryEntry(
-            id: self.entry.id,
+            id: self.savedEntry.id,
             triggers: self.parseTriggers(),
             replacement: CustomDictionaryManualEntry.sanitizedReplacement(self.replacement),
             caseSensitive: self.caseSensitive
         )
+        self.savedEntry = updatedEntry
         self.onSave(updatedEntry)
-        self.dismiss()
     }
 }
 
