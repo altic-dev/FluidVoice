@@ -4490,15 +4490,22 @@ extension DictationE2ETests {
         DictionaryVoiceSpellingLearner(window: .milliseconds(50), isEnabled: { true }, canWrite: canWrite, load: { entries }, save: saved)
     }
 
+    private func waitForSpellingDecisions(_ learner: DictionaryVoiceSpellingLearner, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while learner.pendingCount > 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(learner.pendingCount, 0, "The spelling decision did not finish", file: file, line: line)
+    }
+
     func testVoiceSpellingIsSavedWhenTheUserKeepsTheReplacement() async throws {
         let entry = SettingsStore.CustomDictionaryEntry(triggers: ["snick them"], replacement: "Snigdham")
         var saves: [[SettingsStore.CustomDictionaryEntry]] = []
         let learner = self.voiceLearner(entries: [entry]) { saves.append($0) }
         learner.propose([DictionaryVoiceSpelling(entryID: entry.id, label: "Snigdham", spelling: "Nickdom?")])
-        try await Task.sleep(for: .milliseconds(300))
+        try await self.waitForSpellingDecisions(learner)
         XCTAssertEqual(saves.first?.first?.triggers, ["snick them", "nickdom"])
         XCTAssertEqual(saves.first?.first?.id, entry.id, "The same dictionary word gains the spelling")
-        XCTAssertEqual(learner.pendingCount, 0)
     }
 
     func testVoiceSpellingIsDroppedWhenTheUserEditsTheWord() async throws {
@@ -4520,7 +4527,7 @@ extension DictationE2ETests {
         let renamed = SettingsStore.CustomDictionaryEntry(id: entry.id, triggers: [], replacement: "Snigdha")
         let learner = self.voiceLearner(entries: [renamed]) { saves.append($0) }
         learner.propose([DictionaryVoiceSpelling(entryID: entry.id, label: "Snigdham", spelling: "Nickdom")])
-        try await Task.sleep(for: .milliseconds(300))
+        try await self.waitForSpellingDecisions(learner)
         XCTAssertTrue(saves.isEmpty, "A renamed word must not inherit a spelling learned for its old name")
     }
 }
@@ -4659,9 +4666,8 @@ extension DictationE2ETests {
         defer { learner.cancelAll() }
         learner.propose([.init(entryID: target.id, label: "Snigdham", spelling: "Nickdom?")])
         entries.append(.init(triggers: ["NICKDOM"], replacement: "Nick Dom"))
-        try await Task.sleep(for: .milliseconds(300))
+        try await self.waitForSpellingDecisions(learner)
         XCTAssertTrue(saves.isEmpty)
-        XCTAssertEqual(learner.pendingCount, 0)
     }
 
     func testVoiceLearningDoesNotClaimAnotherUsersCanonicalWordOrPhrase() async throws {
@@ -4674,9 +4680,8 @@ extension DictationE2ETests {
             .init(entryID: target.id, label: "Snigdham", spelling: "Nickdom"),
             .init(entryID: target.id, label: "Snigdham", spelling: "nick dome now"),
         ])
-        try await Task.sleep(for: .milliseconds(300))
+        try await self.waitForSpellingDecisions(learner)
         XCTAssertTrue(saves.isEmpty)
-        XCTAssertEqual(learner.pendingCount, 0)
     }
 
     func testVoiceLearningCanStillSaveAnUnclaimedSpellingWithOtherUserRules() async throws {
@@ -4686,7 +4691,7 @@ extension DictationE2ETests {
         let learner = self.voiceLearner(entries: [target, other]) { saves.append($0) }
         defer { learner.cancelAll() }
         learner.propose([.init(entryID: target.id, label: "Snigdham", spelling: "Nickdom")])
-        try await Task.sleep(for: .milliseconds(300))
+        try await self.waitForSpellingDecisions(learner)
         XCTAssertEqual(saves.count, 1)
         XCTAssertEqual(saves.first?.first?.triggers, ["nickdom"])
         XCTAssertEqual(saves.first?.last, other)
@@ -4772,11 +4777,10 @@ extension DictationE2ETests {
         learner.cancel(recordingID: firstRecording)
         learner.cancel(recordingID: firstRecording)
         XCTAssertEqual(learner.pendingCount, 1)
-        try await Task.sleep(for: .milliseconds(300))
+        try await self.waitForSpellingDecisions(learner)
         XCTAssertEqual(saves, 1)
         XCTAssertTrue(entries[0].triggers.isEmpty)
         XCTAssertEqual(entries[1].triggers, ["velorra"])
-        XCTAssertEqual(learner.pendingCount, 0)
     }
 
     func testEndingObservationCannotSaveARuleWhileWaitingForCaptureToFinish() async throws {
