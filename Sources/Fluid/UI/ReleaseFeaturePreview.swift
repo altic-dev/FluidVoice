@@ -8,7 +8,7 @@ struct ReleaseFeaturePreview: View {
     var body: some View {
         Group {
             switch self.kind {
-            case .cohere: self.cohere
+            case .speechModels: self.speechModels
             case .cleanupStyles: self.cleanupStyles
             case .meeting: self.meeting
             }
@@ -25,13 +25,13 @@ struct ReleaseFeaturePreview: View {
         .accessibilityHidden(true)
     }
 
-    private var cohere: some View {
+    private var speechModels: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Speech & AI", systemImage: "waveform")
                 .font(.fluidSystem(size: 11, weight: .semibold))
-            self.row("Cohere v2", detail: "Fast mode", symbol: "bolt")
-            self.row("Cohere v2 Nano", detail: "Fast mode", symbol: "bolt")
-            self.row("Language", detail: "Auto-detect", symbol: "globe")
+            self.row("Cohere v2", detail: "14 languages", symbol: "waveform")
+            self.row("Cohere v2 Nano", detail: "14 languages", symbol: "waveform")
+            self.row("Language", detail: "English", symbol: "globe")
         }
     }
 
@@ -39,8 +39,8 @@ struct ReleaseFeaturePreview: View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Cleanup Styles", systemImage: "slider.horizontal.3")
                 .font(.fluidSystem(size: 11, weight: .semibold))
-            self.row("Mail", detail: "Email", symbol: "envelope")
-            self.row("Chat", detail: "Casual", symbol: "bubble.left")
+            self.row("Mail", detail: "Balanced", symbol: "envelope")
+            self.row("Chat", detail: "Light cleanup", symbol: "bubble.left")
             self.row("Docs", detail: "Organized", symbol: "doc.text")
         }
     }
@@ -49,9 +49,9 @@ struct ReleaseFeaturePreview: View {
         VStack(alignment: .leading, spacing: 10) {
             Label("FluidMeet", systemImage: "person.2.wave.2")
                 .font(.fluidSystem(size: 11, weight: .semibold))
-            self.row("Audio source", detail: "Computer audio", symbol: "speaker.wave.2")
+            self.row("Next meeting", detail: "Team sync", symbol: "calendar")
             self.row("Language", detail: "English", symbol: "globe")
-            self.row("Duration", detail: "24 min", symbol: "clock")
+            self.row("Speakers", detail: "2", symbol: "person.2")
         }
     }
 

@@ -275,6 +275,15 @@ final class CohereV2SpeechModelTests: XCTestCase {
     }
 
     #if arch(arm64)
+    func testOnlyStandardCoreMLDecodingAvoidsGPUBufferGrowth() throws {
+        let units = try XCTUnwrap(CohereV2Provider.coreMLComputeUnits(for: .standard))
+        XCTAssertEqual(units.decoder, .cpuAndNeuralEngine)
+        XCTAssertEqual(units.encoder, .cpuAndGPU)
+        XCTAssertEqual(units.timingHeads, .cpuAndGPU)
+        XCTAssertNil(CohereV2Provider.coreMLComputeUnits(for: .nano))
+        XCTAssertTrue(CohereV2Provider(model: .cohereV2).usesGPUDuringTranscription)
+    }
+
     func testFastActivationCannotFallBackToCoreMLOrDownloadWithoutApproval() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -1,6 +1,7 @@
 import Foundation
 
 #if arch(arm64)
+import CoreML
 import FluidAudio
 
 extension CohereV2SpeechModelCatalog {
@@ -38,6 +39,14 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
 
     var usesGPUDuringTranscription: Bool {
         self.isLoadedEngineMetal() || self.descriptor.variant == .standard
+    }
+
+    /// The standard Core ML decoder retains GPU surfaces on every token even with
+    /// reusable output buffers. The encoder still uses the GPU. Nano has its own
+    /// compute plan in its manifest, and Fast mode bypasses Core ML entirely.
+    static func coreMLComputeUnits(for variant: CohereV2SpeechModelCatalog.Variant) -> CohereV2ComputeUnits? {
+        guard variant == .standard else { return nil }
+        return CohereV2ComputeUnits(encoder: .cpuAndGPU, timingHeads: .cpuAndGPU, decoder: .cpuAndNeuralEngine)
     }
 
     var activeDescriptor: CohereV2SpeechModelCatalog.Descriptor {
@@ -121,7 +130,8 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
             }
         }
         let coreMLDirectory = try await self.ensureFiles(self.descriptor, in: modelsRoot, relay: relay)
-        try await self.load(from: coreMLDirectory, engine: .coreML(nil), relay: relay)
+        let units = Self.coreMLComputeUnits(for: self.descriptor.variant)
+        try await self.load(from: coreMLDirectory, engine: .coreML(units), relay: relay)
     }
 
     /// The descriptor's folder, downloading its pinned archive when the files are not there yet.

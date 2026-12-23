@@ -288,11 +288,17 @@ final class ModelPickerTests: XCTestCase {
         }
     }
 
+    func testCleanupListOmitsTheNoteWhenAllModelsAreVisible() {
+        let english = CleanupModelPickerContent(languageID: "en", languageName: "English", models: self.cleanupModels, recommendedModelID: "splash")
+        XCTAssertNil(english.listNote)
+    }
+
     func testCleanupListShowsSupportingAndUnlistedModelsAndHidesTheRest() {
         let german = CleanupModelPickerContent(languageID: "de", languageName: "German", models: self.cleanupModels, recommendedModelID: "splash")
         XCTAssertFalse(german.hasNoListedMatch)
         XCTAssertEqual(german.listed.map(\.id), ["splash", "pico", "ripple"])
         XCTAssertEqual(german.hidden.map(\.id), ["english"])
+        XCTAssertEqual(german.listNote, "english doesn’t support German.")
         XCTAssertEqual(german.suggestedModelID, "splash")
         XCTAssertEqual(german.tag, .recommended)
         XCTAssertEqual(german.support(self.cleanupModels[0]), .notListed)

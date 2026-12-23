@@ -33,6 +33,12 @@ struct CleanupModelPickerContent: Equatable {
         self.hidden = hasNoListedMatch ? [] : models.filter { support($0) == .no }
     }
 
+    var listNote: String? {
+        guard !self.hidden.isEmpty else { return nil }
+        let names = ListFormatter.localizedString(byJoining: self.hidden.map(\.displayName))
+        return "\(names) \(self.hidden.count == 1 ? "doesn’t" : "don’t") support \(self.languageName)."
+    }
+
     var tag: ModelPickerTag {
         self.hasNoListedMatch ? .tryFirst : .recommended
     }
@@ -116,7 +122,7 @@ struct CleanupModelPicker<Back: View>: View {
                     self.selectedModelID = row.id
                 }
             }
-            if let note = self.listNote {
+            if let note = self.content.listNote {
                 ModelPickerListNote(text: note)
             }
         } detail: {
@@ -138,20 +144,6 @@ struct CleanupModelPicker<Back: View>: View {
 
     private var memoryText: String? {
         ModelPickerFormat.memory(self.memoryBytes)
-    }
-
-    private var listNote: String? {
-        var notes: [String] = []
-        if !self.content.hidden.isEmpty {
-            let names = ListFormatter.localizedString(byJoining: self.content.hidden.map(\.displayName))
-            notes.append("\(names) \(self.content.hidden.count == 1 ? "doesn’t" : "don’t") support \(self.content.languageName).")
-        }
-        let listedNames = Set(self.content.listed.map(\.displayName))
-        let upcoming = PrivateAIUpcomingModel.allCases.map(\.title).filter { !listedNames.contains($0) }
-        if !upcoming.isEmpty {
-            notes.append("Coming soon: \(ListFormatter.localizedString(byJoining: upcoming)).")
-        }
-        return notes.isEmpty ? nil : notes.joined(separator: " ")
     }
 
     private var languageNotice: some View {

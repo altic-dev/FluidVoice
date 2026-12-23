@@ -98,19 +98,18 @@ final class ReleaseHighlightsPolicyTests: XCTestCase {
             XCTAssertEqual(content.release, version, "Update What’s New for the version being shipped")
             XCTAssertEqual(content.features.count, 3)
             XCTAssertEqual(Set(content.features.map(\.id)).count, content.features.count)
-            XCTAssertEqual(content.features.map(\.destination), [.cleanupStyles, .voiceEngine, .meetings])
+            XCTAssertEqual(content.features.map(\.destination), [privateAI ? .cleanupModel : .cleanupStyles, .voiceEngine, .meetings])
             for feature in content.features {
                 XCTAssertFalse(feature.title.isEmpty)
                 XCTAssertFalse(feature.detail.isEmpty)
                 XCTAssertFalse(feature.action.isEmpty)
             }
-            let stylesFeature = try XCTUnwrap(content.features.first { $0.destination == .cleanupStyles })
-            XCTAssertEqual(stylesFeature.detail.contains("Fluid Intelligence"), privateAI)
-            let fastMode = try XCTUnwrap(content.features.first { $0.destination == .voiceEngine })
-            XCTAssertTrue(fastMode.title.contains("5×"))
-            XCTAssertTrue(fastMode.detail.contains("Cohere v2"))
-            XCTAssertTrue(fastMode.detail.contains("Nano"))
-            XCTAssertTrue(fastMode.detail.contains("battery"))
+            let firstFeature = try XCTUnwrap(content.features.first)
+            XCTAssertEqual(content.title.contains("Splash 1.2"), privateAI)
+            XCTAssertEqual(firstFeature.detail.contains("16 languages"), privateAI)
+            XCTAssertEqual(firstFeature.eyebrow == "EXPERIMENTAL", privateAI)
+            XCTAssertEqual(content.features[1].preview, .speechModels)
+            XCTAssertEqual(content.features[2].preview, .meeting)
         }
     }
 }
