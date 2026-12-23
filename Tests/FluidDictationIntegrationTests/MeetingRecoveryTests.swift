@@ -1087,7 +1087,9 @@ final class MeetingRecoveryTests: XCTestCase {
                             actions: actions,
                             state: .result(session),
                             errorMessage: message
-                        ),
+                        )
+                        // The page paints the background, not the canvas.
+                        .background((scheme == .dark ? AppTheme.Look.dark : .light).canvas),
                         name: message == nil ? "result-no-action-error" : "result-action-error",
                         width: width,
                         scheme: scheme
