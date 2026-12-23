@@ -28,8 +28,6 @@ struct ReleaseHighlightsContent {
     let release: String
     let title: String
     let subtitle: String
-    static let iPhoneBetaURL = URL(string: "https://fluidvoice.com/ios/download")
-    static let androidBetaURL = URL(string: "https://fluidvoice.com/android")
     let features: [Feature]
     let notes: [Note]
 
@@ -50,7 +48,7 @@ struct ReleaseHighlightsContent {
             preview: .speechModels,
             eyebrow: "SPEECH & AI",
             title: "Cohere v2 memory fix",
-            detail: "Repeated dictation in Core ML mode no longer causes memory use to keep climbing.",
+            detail: "Fixed a leak that used more memory with each dictation in Core ML mode.",
             action: "See speech models",
             destination: .voiceEngine
         )
@@ -67,11 +65,11 @@ struct ReleaseHighlightsContent {
             release: "1.6.16",
             title: hasPrivateAI ? "Meet Splash 1.2" : "Find your speech model",
             subtitle: hasPrivateAI
-                ? "Compare speech and cleanup models in Speech & AI."
+                ? "Choose your cleanup model in Speech & AI."
                 : "Browse speech models and choose how your dictation is formatted.",
             features: [cleanup, speech, fluidMeet],
             notes: [
-                Note(title: "Your year out loud", detail: "Open Stats to see and share your dictation highlights."),
+                Note(title: "Your year out loud", detail: "See your 2026 highlights in Stats through January 14 if eligible."),
                 Note(title: "“Send it” in Discord", detail: "If you click or type after choosing a chat, FluidVoice skips Send."),
                 Note(title: "Analytics controls", detail: "Turning off analytics now stops daily usage reports too."),
             ]

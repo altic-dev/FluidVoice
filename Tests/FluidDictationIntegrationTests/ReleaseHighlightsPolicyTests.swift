@@ -126,8 +126,6 @@ final class ReleaseHighlightsPolicyTests: XCTestCase {
 
         let version = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
         XCTAssertFalse(version.isEmpty)
-        XCTAssertEqual(ReleaseHighlightsContent.iPhoneBetaURL?.absoluteString, "https://fluidvoice.com/ios/download")
-        XCTAssertEqual(ReleaseHighlightsContent.androidBetaURL?.absoluteString, "https://fluidvoice.com/android")
         for privateAI in [false, true] {
             let content = ReleaseHighlightsContent.current(hasPrivateAI: privateAI)
             XCTAssertEqual(content.release, version, "Update What’s New for the version being shipped")

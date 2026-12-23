@@ -60,35 +60,8 @@ struct ReleaseHighlightsView: View {
                     .accessibilityElement(children: .combine)
                 }
             }
-            FluidHairline()
-            self.mobileBeta
         }
         .frame(maxWidth: .infinity)
-    }
-
-    private var mobileBeta: some View {
-        HStack(spacing: self.theme.metrics.spacing.md) {
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-                Text("Get early access to FluidVoice on your phone")
-                    .fluidText(.groupTitle)
-                    .foregroundStyle(self.theme.look.text)
-                Text("Use on-device dictation anywhere you type.")
-                    .fluidText(.body)
-                    .foregroundStyle(self.theme.look.secondaryText)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            FluidGlassControlGroup {
-                if let url = ReleaseHighlightsContent.iPhoneBetaURL {
-                    Link(destination: url) { Label("iPhone beta", systemImage: "arrow.up.right") }
-                        .fluidAction()
-                }
-                if let url = ReleaseHighlightsContent.androidBetaURL {
-                    Link(destination: url) { Label("Android beta", systemImage: "arrow.up.right") }
-                        .fluidAction()
-                }
-            }
-        }
     }
 
     private func feature(_ feature: ReleaseHighlightsContent.Feature) -> some View {
