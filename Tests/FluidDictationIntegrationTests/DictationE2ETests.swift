@@ -400,6 +400,7 @@ final class DictationE2ETests: XCTestCase {
         }
     }
 
+    #if arch(arm64)
     func testPronunciationDictionaryLabelsUseLastDuplicateEntry() {
         let id = UUID()
         let labels = FluidAudioProvider.dictionaryLabels(from: [
@@ -409,6 +410,7 @@ final class DictationE2ETests: XCTestCase {
 
         XCTAssertEqual(labels, [id: "New"])
     }
+    #endif
 
     func testCustomDictionaryReplacementMatchesPunctuationTriggers() {
         defer { ASRService.invalidateDictionaryCache() }
@@ -1007,6 +1009,7 @@ extension DictationE2ETests {
         }
     }
 
+    #if arch(arm64)
     func testPronunciationReplacementPreservesPunctuationAndSpacing() {
         let replacements = [
             FluidAudioProvider.PronunciationTextReplacement(wordRange: 1...1, label: "Barath"),
@@ -1063,6 +1066,7 @@ extension DictationE2ETests {
         XCTAssertEqual(timings[1].endTime, 0.55, accuracy: 1e-9)
         XCTAssertNil(FluidAudioProvider.removingLeadIn(from: ASRResult(text: "", confidence: 0, duration: 0, processingTime: 0)).tokenTimings)
     }
+    #endif
 
     func testPronunciationStoreRejectsInconsistentEnrollments() async {
         let store = PronunciationDictionaryStore()

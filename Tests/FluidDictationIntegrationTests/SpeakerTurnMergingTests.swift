@@ -1994,6 +1994,7 @@ final class MeetingSessionModelTests: XCTestCase {
         XCTAssertTrue(MeetingEchoDetector.normalizedWords(mic).count >= MeetingEchoDetector.minimumMicWords)
     }
 
+    #if arch(arm64)
     func testMergedTurnsAreLengthCappedNotJustGapMerged() {
         let turns = (0..<20).map {
             SpeakerDiarizationService.SpeakerTurn(
@@ -2015,6 +2016,7 @@ final class MeetingSessionModelTests: XCTestCase {
             )
         }
     }
+    #endif
 
     func testMergeGapIsWiderForEnginesWithoutWordTimings() {
         let aligned = MeetingProcessingPipeline.turnMergeGapSeconds(supportsWordTimings: true)

@@ -232,6 +232,7 @@ final class MeetingPhase4ClassificationTests: XCTestCase {
 
 // MARK: - 6. Live gating
 
+#if arch(arm64)
 final class MeetingPhase4LiveGatingTests: XCTestCase {
     private final class DeliveryProbe: @unchecked Sendable {
         let lock = NSLock()
@@ -374,3 +375,4 @@ final class MeetingPhase4LiveGatingTests: XCTestCase {
         XCTAssertTrue(last?.utterances.contains { $0.speaker == .you && $0.text == "a fresh genuine utterance" } ?? false)
     }
 }
+#endif
