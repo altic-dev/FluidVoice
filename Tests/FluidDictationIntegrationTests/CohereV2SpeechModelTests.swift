@@ -418,3 +418,97 @@ final class CohereV2SpeechModelTests: XCTestCase {
         }
     }
 }
+
+final class NanoAttentionTextTests: XCTestCase {
+    func testShortAudioIsOnePiece() {
+        XCTAssertEqual(NanoAttentionSegmenter.segments([Float](repeating: 0.1, count: 16_000)), [0..<16_000])
+    }
+
+    func testLongAudioIsCutAtThePauseAndTheCutDoesNotMoveAsAudioArrives() {
+        var samples = [Float](repeating: 0.5, count: 70 * 16_000)
+        samples.replaceSubrange(27 * 16_000..<28 * 16_000, with: repeatElement(0, count: 16_000))
+        let ranges = NanoAttentionSegmenter.segments(samples)
+        XCTAssertEqual(ranges.first?.lowerBound, 0)
+        XCTAssertEqual(ranges.last?.upperBound, samples.count)
+        XCTAssertTrue((27 * 16_000..<28 * 16_000).contains(ranges[0].upperBound))
+        XCTAssertTrue(zip(ranges, ranges.dropFirst()).allSatisfy { $0.upperBound == $1.lowerBound })
+        XCTAssertTrue(ranges.allSatisfy { $0.count <= NanoAttentionSegmenter.windowSamples })
+        XCTAssertEqual(NanoAttentionSegmenter.segments(Array(samples.prefix(45 * 16_000))).first, ranges.first)
+    }
+
+    func testPiecesJoinWithoutSpacesInJapaneseAndChinese() {
+        XCTAssertEqual(NanoAttentionSegmenter.join(["one", "", "two"], language: "en"), "one two")
+        XCTAssertEqual(NanoAttentionSegmenter.join(["一", "二"], language: "zh"), "一二")
+    }
+
+    func testAutoLanguageJoinsByWhatIsWritten() {
+        XCTAssertEqual(NanoAttentionSegmenter.join(["今日は", "いい天気です。", "散歩します"], language: "auto"), "今日はいい天気です。散歩します")
+        XCTAssertEqual(NanoAttentionSegmenter.join(["你好?", "再见"], language: "auto"), "你好?再见")
+        XCTAssertEqual(NanoAttentionSegmenter.join(["The end.", "Next one"], language: "auto"), "The end. Next one")
+        XCTAssertEqual(NanoAttentionSegmenter.join(["안녕하세요", "반갑습니다"], language: "auto"), "안녕하세요 반갑습니다")
+    }
+
+    func testSpeechBeforeAndAfterALongLoopSurvivesIt() {
+        let speech = "Please send the invoice to the warehouse in Denver before Friday afternoon."
+        let loop = String(repeating: "thank you ", count: 250)
+        XCTAssertEqual(TranscriptLoopGuard.clean(speech + " " + loop), speech + " thank you")
+        XCTAssertEqual(TranscriptLoopGuard.clean(loop + speech), "thank you " + speech)
+        // A last copy cut off part way through a word is still the loop.
+        XCTAssertEqual(TranscriptLoopGuard.clean(String(repeating: "And, uh, ", count: 250) + "and, u"), "")
+        // Loops as the model writes them: a stray filler first, then punctuation between the copies.
+        XCTAssertEqual(TranscriptLoopGuard.clean("And, uh, " + String(repeating: "and,, ,,, ", count: 40)), "")
+    }
+
+    func testDecoderLoopsAreRemovedAndSpeechIsKept() {
+        XCTAssertEqual(TranscriptLoopGuard.clean(String(repeating: "And, uh, ", count: 250)), "")
+        let speech = "Please send the invoice to the warehouse in Denver before Friday afternoon."
+        XCTAssertEqual(TranscriptLoopGuard.clean(speech), speech)
+        XCTAssertEqual(TranscriptLoopGuard.clean("No no no no no, that is wrong."), "No no no no no, that is wrong.")
+        XCTAssertEqual(
+            TranscriptLoopGuard.clean(speech + " " + String(repeating: "thank you ", count: 15)),
+            speech + " thank you"
+        )
+    }
+}
+
+@MainActor
+final class NanoAttentionFilesTests: XCTestCase {
+    private let standard = CohereV2SpeechModelCatalog.standard
+
+    private func makeFolder(_ url: URL) throws {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    }
+
+    func testDownloadedFilesAreFoundForEitherEngine() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        XCTAssertFalse(self.standard.hasDownloadedFiles(in: root))
+        try self.makeFolder(XCTUnwrap(self.standard.metal).cacheDirectory(in: root))
+        XCTAssertTrue(self.standard.hasDownloadedFiles(in: root))
+    }
+
+    func testRemovingTheModelDeletesAppDownloadsButNeverTheCheckpoint() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let previous = UserDefaults.standard.string(forKey: NanoAttention.modelDirectoryKey)
+        defer {
+            UserDefaults.standard.set(previous, forKey: NanoAttention.modelDirectoryKey)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let coreML = self.standard.cacheDirectory(in: root)
+        let fast = try XCTUnwrap(self.standard.metal).cacheDirectory(in: root)
+        // A checkpoint that someone put inside one of the app's own model folders.
+        let checkpoint = fast.appendingPathComponent("checkpoint")
+        try self.makeFolder(coreML)
+        try self.makeFolder(checkpoint)
+        for name in ["model.safetensors", "config.json"] {
+            try Data().write(to: checkpoint.appendingPathComponent(name))
+        }
+        UserDefaults.standard.set(checkpoint.path, forKey: NanoAttention.modelDirectoryKey)
+        try XCTSkipUnless(NanoAttention.isEnabled, "built without the nanoattention library")
+
+        try await CohereV2Provider(model: .cohereV2, modelsDirectory: root).clearCache()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: coreML.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: checkpoint.appendingPathComponent("model.safetensors").path))
+    }
+}

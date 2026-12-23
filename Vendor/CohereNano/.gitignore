@@ -1,0 +1,6 @@
+# Written by build.sh
+libcohere.a
+cohere_asr.h
+module.modulemap
+LICENSE
+REVISION

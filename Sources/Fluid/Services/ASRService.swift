@@ -7086,7 +7086,8 @@ final class ASRService: ObservableObject {
         if model.requiresExternalArtifacts {
             SettingsStore.shared.setExternalCoreMLArtifactsDirectory(nil, for: model)
         }
-        if isActive { self.modelsExistOnDisk = false }
+        // nanoattention's checkpoint is still there after the app's own downloads are removed.
+        if isActive { self.modelsExistOnDisk = model == .cohereV2 && NanoAttention.isEnabled }
     }
 
     private func cachedDeletionProvider(for model: SettingsStore.SpeechModel) -> TranscriptionProvider {

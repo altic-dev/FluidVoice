@@ -5524,7 +5524,11 @@ final class SettingsStore: ObservableObject {
         case qwen3Asr17B = "qwen3-asr-1.7b"
 
         var canRemoveDownloadedFiles: Bool {
-            !self.usesAppleLogo && self != .qwen3Asr
+            // nanoattention's checkpoint is managed outside the app. Files the app downloaded stay removable.
+            if self == .cohereV2, NanoAttention.isEnabled {
+                return self.cohereV2Descriptor?.hasDownloadedFiles() ?? false
+            }
+            return !self.usesAppleLogo && self != .qwen3Asr
         }
 
         var parakeetDescriptor: ParakeetSpeechModelCatalog.Descriptor? {
@@ -5557,6 +5561,7 @@ final class SettingsStore: ObservableObject {
             case .parakeetRealtime: return "Parakeet Flash (Beta)"
             case .qwen3Asr: return "Qwen3 ASR (Beta)"
             case .cohereTranscribeSixBit: return "Cohere Transcribe"
+            case .cohereV2 where NanoAttention.isEnabled: return "Cohere Transcribe 2.0 (nanoattention)"
             case .cohereV2, .cohereV2Nano: return self.cohereV2Descriptor?.displayName ?? self.rawValue
             case .nemotronOffline: return "Nemotron 3.5 Multilingual"
             case .nemotronStreaming: return "Nemotron Speech 3.5 - Ultra Fast Low Latency"
@@ -5594,6 +5599,7 @@ final class SettingsStore: ObservableObject {
             case .parakeetRealtime: return "~428.4 MiB"
             case .qwen3Asr: return "~2.0 GiB"
             case .cohereTranscribeSixBit: return "~1.54 GiB"
+            case .cohereV2 where NanoAttention.isEnabled: return "2.4 GB"
             case .cohereV2, .cohereV2Nano: return self.cohereV2Descriptor?.downloadSize ?? ""
             case .nemotronOffline: return "~530.8 MiB"
             case .nemotronStreaming: return "~668.2 MiB"
@@ -5762,6 +5768,7 @@ final class SettingsStore: ObservableObject {
             case .parakeetRealtime: return "Flash Dictation"
             case .qwen3Asr: return "Qwen3 - Multilingual"
             case .cohereTranscribeSixBit: return "Cohere - High Accuracy"
+            case .cohereV2 where NanoAttention.isEnabled: return "Cohere 2.0 on GPU - nanoattention"
             case .cohereV2, .cohereV2Nano: return self.cohereV2Descriptor?.humanReadableName ?? self.rawValue
             case .nemotronOffline: return "Nemotron 3.5 Multilingual"
             case .nemotronStreaming: return "Nemotron Speech 3.5 - Ultra Fast Low Latency"
@@ -5789,6 +5796,8 @@ final class SettingsStore: ObservableObject {
                 return "Qwen3 multilingual ASR via FluidAudio. Higher quality, heavier memory footprint."
             case .cohereTranscribeSixBit:
                 return "High-accuracy multilingual transcription. Select the language manually before dictation for best results."
+            case .cohereV2 where NanoAttention.isEnabled:
+                return "Cohere Transcribe 2.0 (2B) on nanoattention's Metal kernels, using this Mac's GPU."
             case .cohereV2, .cohereV2Nano:
                 return self.cohereV2Descriptor?.cardDescription ?? ""
             case .nemotronOffline:
@@ -6070,6 +6079,7 @@ final class SettingsStore: ObservableObject {
 
         /// Whether this model is built-in or already downloaded on disk
         var isInstalled: Bool {
+            if self == .cohereV2, NanoAttention.isEnabled { return true }
             switch self {
             case .appleSpeech, .appleSpeechAnalyzer:
                 return true

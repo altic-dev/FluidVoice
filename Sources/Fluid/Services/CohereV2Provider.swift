@@ -21,11 +21,13 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
     private(set) var isReady: Bool = false
 
     var prefersNativeFileTranscription: Bool {
-        true
+        // nanoattention takes samples only, so let the app decode the file.
+        !self.usesNanoAttention
     }
 
     var supportsWordTimings: Bool {
-        true
+        // The published nanoattention checkpoint has no alignment heads.
+        !self.usesNanoAttention
     }
 
     var shouldClearCacheAfterCancellation: Bool {
@@ -37,7 +39,7 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
     }
 
     var usesGPUDuringTranscription: Bool {
-        self.isLoadedEngineMetal() || self.descriptor.variant == .standard
+        self.usesNanoAttention || self.isLoadedEngineMetal() || self.descriptor.variant == .standard
     }
 
     var activeDescriptor: CohereV2SpeechModelCatalog.Descriptor {
@@ -62,6 +64,28 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
     private let fastModeSetup: CohereV2SpeechModelCatalog.FastModeSetup?
     private let streamStateLock = NSLock()
     private var manager: CohereV2AsrManager?
+    #if canImport(CCohereNano)
+    private var nano: NanoAttentionEngine?
+    /// Text of the finished pieces of the recording being previewed, so each preview only decodes the newest one.
+    private var nanoSegmentTexts: [NanoSegmentKey: String] = [:]
+
+    private struct NanoSegmentKey: Hashable {
+        let language: String
+        let range: Range<Int>
+        let audio: Int
+    }
+    #endif
+
+    /// What is loaded decides. Before a load the app asks too, and then the setting does.
+    private var usesNanoAttention: Bool {
+        #if canImport(CCohereNano)
+        if self.nano != nil { return true }
+        return self.manager == nil && self.nanoDirectory != nil
+        #else
+        return false
+        #endif
+    }
+
     private var loadedEngineIsMetal: Bool = false
     private var activeStreamSampleCount: Int = 0
     private var activeStreamLanguage: String?
@@ -91,6 +115,35 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
             throw Self.makeError("Unable to resolve the model cache directory for \(self.descriptor.displayName).")
         }
         let relay = ModelPreparationProgressRelay(progressHandler)
+
+        #if canImport(CCohereNano)
+        if let directory = self.nanoDirectory {
+            relay.report(.loading)
+            let startedAt = Date()
+            do {
+                // Loading ends with a warm-up pass on the GPU, so it takes a turn like any other pass.
+                let engine = try await DictationGPUCoordinator.shared.withExclusiveASR(isFinal: false) {
+                    try Task.checkCancellation()
+                    return try await NanoAttentionEngine.load(from: directory)
+                }
+                try Task.checkCancellation()
+                self.nano = engine
+                self.isReady = true
+                DebugLogger.shared.info(
+                    "CohereV2Provider: ready for \(self.descriptor.modelID) on nanoattention (\(engine.backendName)) " +
+                        "in \(String(format: "%.2f", Date().timeIntervalSince(startedAt)))s",
+                    source: "CohereV2Provider"
+                )
+                return
+            } catch {
+                if error is CancellationError || Task.isCancelled { throw error }
+                DebugLogger.shared.error(
+                    "CohereV2Provider: nanoattention could not start, using Core ML: \(error.localizedDescription)",
+                    source: "CohereV2Provider"
+                )
+            }
+        }
+        #endif
 
         // An explicit activation must prove Metal works before saving the user's choice.
         // A normal dictation can still fall back to Core ML.
@@ -235,6 +288,11 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
     }
 
     func transcribeStreaming(_ samples: [Float]) async throws -> ASRTranscriptionResult {
+        #if canImport(CCohereNano)
+        if let nano = self.nano {
+            return try await self.transcribe(samples, with: nano, isFinal: false)
+        }
+        #endif
         let manager = try self.requireManager()
         let language = self.currentLanguageCode()
         try await self.ensureStreamMatches(samplesCount: samples.count, language: language, manager: manager)
@@ -265,6 +323,19 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
     }
 
     func transcribeFinal(_ samples: [Float]) async throws -> ASRTranscriptionResult {
+        #if canImport(CCohereNano)
+        if let nano = self.nano {
+            let startedAt = Date()
+            let result = try await self.transcribe(samples, with: nano, isFinal: true)
+            DebugLogger.shared.info(
+                "CohereV2Provider: nanoattention final transcription finished in " +
+                    "\(String(format: "%.2f", Date().timeIntervalSince(startedAt)))s " +
+                    "[audioSeconds=\(String(format: "%.2f", Double(samples.count) / 16_000.0)), chars=\(result.text.count)]",
+                source: "CohereV2Provider"
+            )
+            return result
+        }
+        #endif
         let manager = try self.requireManager()
         let language = self.currentLanguageCode()
         let startedAt = Date()
@@ -315,6 +386,11 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
     }
 
     func transcribeDictionaryTraining(_ samples: [Float]) async throws -> ASRTranscriptionResult {
+        #if canImport(CCohereNano)
+        if let nano = self.nano {
+            return try await self.transcribe(samples, with: nano, isFinal: true)
+        }
+        #endif
         let manager = try self.requireManager()
         await self.cancelActiveStreamIfNeeded(manager: manager)
         let language = self.currentLanguageCode()
@@ -323,6 +399,11 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
     }
 
     func transcribeWithWordTimings(_ samples: [Float]) async throws -> (result: ASRTranscriptionResult, words: [ASRWordTiming]) {
+        #if canImport(CCohereNano)
+        if let nano = self.nano {
+            return try await (self.transcribe(samples, with: nano, isFinal: true), [])
+        }
+        #endif
         let manager = try self.requireManager()
         await self.cancelActiveStreamIfNeeded(manager: manager)
         let language = self.currentLanguageCode()
@@ -357,6 +438,7 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
     }
 
     func modelsExistOnDisk() -> Bool {
+        if self.usesNanoAttention { return true }
         guard let root = self.modelsRootDirectory() else { return false }
         return self.descriptor.isInstalled(in: root, fastMode: self.fastModeProvider() != false && CohereV2SpeechModelCatalog.fastModeIsSupported)
     }
@@ -366,6 +448,10 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
         self.setLoadedEngineIsMetal(false)
         self.setActiveStreamState(sampleCount: 0, language: nil)
         self.lastStreamPartialText = ""
+        #if canImport(CCohereNano)
+        self.nano = nil
+        self.nanoSegmentTexts = [:]
+        #endif
         if let manager = self.manager {
             await manager.cancelStream()
             await manager.unload()
@@ -373,13 +459,64 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
         self.manager = nil
         guard let modelsRoot = self.modelsRootDirectory() else { return }
         // Removing the model removes its Fast mode files too.
-        let directories = [self.descriptor, self.descriptor.metal].compactMap { $0?.cacheDirectory(in: modelsRoot) }
+        // Only what the app downloaded: a nanoattention checkpoint is left alone, wherever it was put.
+        let checkpoint = NanoAttention.modelDirectory.map { $0.resolvingSymlinksInPath().path + "/" }
+        let directories = [self.descriptor, self.descriptor.metal]
+            .compactMap { $0?.cacheDirectory(in: modelsRoot) }
+            .filter { checkpoint?.hasPrefix($0.resolvingSymlinksInPath().path + "/") != true }
         try await Task.detached(priority: .userInitiated) {
             for directory in directories where FileManager.default.fileExists(atPath: directory.path) {
                 try FileManager.default.removeItem(at: directory)
             }
         }.value
     }
+
+    #if canImport(CCohereNano)
+    private var nanoDirectory: URL? {
+        // A caller with its own models folder, or one setting up Fast mode, asked for the standard engines.
+        guard self.fastModeSetup == nil, self.modelsDirectoryOverride == nil, self.descriptor.variant == .standard
+        else { return nil }
+        return NanoAttention.modelDirectory
+    }
+
+    /// One GPU turn per piece of audio, so that cancelling and other work do not wait for a whole recording.
+    private func transcribe(
+        _ samples: [Float],
+        with nano: NanoAttentionEngine,
+        isFinal: Bool
+    ) async throws -> ASRTranscriptionResult {
+        let language = self.currentLanguageCode()
+        let ranges = NanoAttentionSegmenter.segments(samples)
+        var texts: [String] = []
+        var finished: [NanoSegmentKey: String] = [:]
+        for (index, range) in ranges.enumerated() {
+            try Task.checkCancellation()
+            let piece = Array(samples[range])
+            let audio = piece.withUnsafeBytes { bytes -> Int in
+                var hasher = Hasher()
+                hasher.combine(bytes: bytes)
+                return hasher.finalize()
+            }
+            let key = NanoSegmentKey(language: language, range: range, audio: audio)
+            let isFinished = index < ranges.count - 1
+            let text: String
+            if isFinished, let known = self.nanoSegmentTexts[key] {
+                text = known
+            } else {
+                let raw = try await DictationGPUCoordinator.shared.withExclusiveASR(isFinal: isFinal) {
+                    try Task.checkCancellation()
+                    return try await nano.transcribe(piece, language: language)
+                }
+                text = TranscriptLoopGuard.clean(raw)
+            }
+            if isFinished { finished[key] = text }
+            texts.append(text)
+        }
+        self.nanoSegmentTexts = finished
+        let joined = NanoAttentionSegmenter.join(texts, language: language)
+        return ASRTranscriptionResult(text: joined, confidence: joined.isEmpty ? 0 : 1)
+    }
+    #endif
 
     private func ensureStreamMatches(samplesCount: Int, language: String, manager: CohereV2AsrManager) async throws {
         let state = self.activeStreamStateSnapshot()

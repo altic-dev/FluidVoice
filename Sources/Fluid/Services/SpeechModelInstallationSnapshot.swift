@@ -317,7 +317,10 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
                 if let models, descriptor.artifactsAreComplete(at: descriptor.cacheDirectory(in: models)) {
                     cohereCoreMLInstalled.insert(probe.modelID)
                 }
-                exists = (fastMode && fastModeInstalled.contains(probe.modelID)) || cohereCoreMLInstalled.contains(probe.modelID)
+                // nanoattention brings its own checkpoint, outside the models folder.
+                let nanoReady = modelsDirectory == nil && descriptor.variant == .standard && NanoAttention.isEnabled
+                exists = nanoReady || (fastMode && fastModeInstalled.contains(probe.modelID)) ||
+                    cohereCoreMLInstalled.contains(probe.modelID)
             case let .nemotron(folder):
                 #if arch(arm64)
                 exists = caches.map { NemotronProvider.artifactsAreComplete(at: $0.appendingPathComponent(folder, isDirectory: true)) } ?? false

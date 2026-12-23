@@ -95,6 +95,14 @@ nonisolated enum CohereV2SpeechModelCatalog {
             modelsDirectory.appendingPathComponent(self.folderName, isDirectory: true)
         }
 
+        /// Whether the app has downloaded anything for this model, for either engine.
+        func hasDownloadedFiles(in modelsDirectory: URL? = CohereV2SpeechModelCatalog.defaultModelsDirectory()) -> Bool {
+            guard let modelsDirectory else { return false }
+            return [self, self.metal].compactMap { $0 }.contains {
+                FileManager.default.fileExists(atPath: $0.cacheDirectory(in: modelsDirectory).path)
+            }
+        }
+
         /// A fresh download prefers Metal. Never download a second copy on upgrade
         /// without a user choice, or attempt a local-only export that is missing.
         func prefersFastMode(saved: Bool?, supported: Bool, metalInstalled: Bool, coreMLInstalled: Bool) -> Bool {
