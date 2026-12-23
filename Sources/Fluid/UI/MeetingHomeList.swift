@@ -13,7 +13,6 @@ struct MeetingHomeActions {
     let rename: (MeetingSessionID, String) -> Void
     let recordAgain: (MeetingSession) -> Void
     let openIntegrations: () -> Void
-    let openSettings: () -> Void
     /// Nil where this macOS has no on-device model.
     var autoGenerateTitle: ((MeetingSessionID) -> Void)? = nil
 }
@@ -119,10 +118,7 @@ struct MeetingHomeList: View {
             // Sits right above the list it searches.
             self.controlRow
             if let actionErrorMessage, !actionErrorMessage.isEmpty {
-                Label(actionErrorMessage, systemImage: "exclamationmark.triangle.fill")
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.warning)
-                    .fixedSize(horizontal: false, vertical: true)
+                FluidWarningLabel(actionErrorMessage)
             }
             if let historyErrorMessage, !self.sessions.isEmpty {
                 Text(historyErrorMessage)
@@ -148,26 +144,12 @@ struct MeetingHomeList: View {
             itemsName: "meetings",
             searchLeads: true
         ) {
-            FluidGlassControlGroup {
-                HStack(spacing: self.theme.metrics.spacing.sm) {
-                    Button(action: self.actions.startRecording) {
-                        Label("Start recording", systemImage: "record.circle")
-                    }
-                    .meetingGlassAction(prominent: true)
-                    .disabled(!self.canStartRecording)
-                    .keyboardShortcut("n", modifiers: .command)
-
-                    Button(action: self.actions.openSettings) {
-                        Label("FluidMeet settings", systemImage: "gearshape")
-                            .foregroundStyle(self.theme.palette.primaryText)
-                    }
-                    .labelStyle(.iconOnly)
-                    .meetingGlassAction(circular: true)
-                    .help("FluidMeet settings")
-                    .accessibilityHint("Change the saved recording application, microphone, and meeting defaults")
-                }
+            Button(action: self.actions.startRecording) {
+                Label("Start recording", systemImage: "record.circle")
             }
-            .fixedSize()
+            .fluidAction(.primary)
+            .disabled(!self.canStartRecording)
+            .keyboardShortcut("n", modifiers: .command)
         }
     }
 
@@ -353,10 +335,7 @@ private struct MeetingHomeRow: View {
             )
             if let actionLabel {
                 Button(actionLabel, action: self.performAction)
-                    .buttonStyle(.borderless)
-                    .meetingHoverFeedback()
-                    .fluidText(.label)
-                    .foregroundStyle(self.theme.look.text)
+                    .fluidAction()
                     .disabled(!self.isQuiescent)
                     .accessibilityLabel(self.actionAccessibilityLabel ?? actionLabel)
                     .padding(.leading, Self.tileSize + self.theme.metrics.spacing.md * 2)
@@ -443,8 +422,7 @@ private struct MeetingHomeRow: View {
     }
 
     private var rowBackground: Color {
-        if self.isHovered && self.isEnabled { return self.theme.palette.primaryText.opacity(0.06) }
-        return .clear
+        FluidInteractionVisuals.fill(self.theme.palette, isHovered: self.isHovered && self.isEnabled)
     }
 
     private var sourceName: String {

@@ -217,7 +217,7 @@ struct CleanupModelPicker<Back: View>: View {
             FluidStatusLabel(text: "In use")
         } else {
             if let failure = state.failureMessage(for: model.id) {
-                Text(failure).fluidText(.label).foregroundStyle(self.theme.palette.warning).lineLimit(1).help(failure)
+                FluidWarningLabel(failure).lineLimit(1).help(failure)
             }
             Spacer(minLength: 0)
             Button(self.primaryTitle(installed: installed, needsDownload: needsDownload)) {

@@ -25,7 +25,11 @@ extension AIEnhancementSettingsView {
         // A centred reading column, like Custom Dictionary, so the examples and choices stay together on wide windows.
         .frame(maxWidth: FluidPageLayout.Width.reading.maximum)
         .frame(maxWidth: .infinity)
-        .sheet(item: self.$viewModel.promptEditorMode) { mode in
+        .fluidPopup(
+            item: self.$viewModel.promptEditorMode,
+            size: self.viewModel.promptEditorMode?.isPrivateAI == true ? .fitted : .standard,
+            dismissesOnOutsideClick: false
+        ) { mode in
             self.promptEditorSheet(mode: mode)
         }
     }
@@ -234,9 +238,9 @@ extension AIEnhancementSettingsView {
         .overlay(alignment: .bottomTrailing) {
             if let delete {
                 Button(role: .destructive, action: delete) {
-                    Image(systemName: "trash").fluidToolbarIcon()
+                    Image(systemName: "trash")
                 }
-                .buttonStyle(FluidHoverIconButtonStyle())
+                .fluidAction(size: .icon, quiet: true)
                 .help("Delete prompt")
                 .accessibilityLabel("Delete \(name)")
                 .padding(spacing.sm)
@@ -443,7 +447,7 @@ extension AIEnhancementSettingsView {
                 }
             }
         }
-        .sheet(isPresented: self.$showingPromptProviderSetup) {
+        .fluidPopup(isPresented: self.$showingPromptProviderSetup) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
                 HStack {
                     Text("AI providers")
@@ -458,9 +462,7 @@ extension AIEnhancementSettingsView {
                 FluidScrollView { self.addedExternalProvidersSection() }
             }
             .padding(self.theme.metrics.spacing.xxl)
-            .frame(width: 640, height: 520)
-            .background(self.theme.look.sheet)
-            .appTheme(self.theme)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
@@ -660,7 +662,7 @@ extension AIEnhancementSettingsView {
                         HStack(spacing: 10) {
                             self.shortcutKeycap(self.settings.rewriteModeHotkeyShortcut.displayString)
                             Button("Change") { AppNavigationRouter.shared.request(.dictationShortcuts) }
-                                .fluidGlassAction()
+                                .fluidAction()
                         }
                     }
                 }
@@ -679,7 +681,7 @@ extension AIEnhancementSettingsView {
         if providerID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             FluidManagementRow(title: "Model", detail: "Add an AI provider to use Edit Mode.") {
                 Button("Cloud AI Providers") { AppNavigationRouter.shared.request(.cloudProviders) }
-                    .fluidGlassAction()
+                    .fluidAction()
             }
         } else {
             FluidManagementRow(
@@ -845,9 +847,9 @@ extension AIEnhancementSettingsView {
                 Button(role: .destructive) {
                     self.viewModel.removeAppPromptBinding(binding)
                 } label: {
-                    Image(systemName: "trash").fluidToolbarIcon()
+                    Image(systemName: "trash")
                 }
-                .buttonStyle(FluidHoverIconButtonStyle())
+                .fluidAction(size: .icon, quiet: true)
                 .help("Remove app rule")
                 .accessibilityLabel("Remove app rule for \(binding.appName)")
             }
@@ -1002,7 +1004,7 @@ extension AIEnhancementSettingsView {
                    self.hasDefaultPromptCustomization(for: promptMode)
                 {
                     Button("Reset Default") { self.resetDefaultPrompt(for: promptMode) }
-                        .fluidAction()
+                        .fluidAction(.destructive)
                         .disabled(isRecording)
                         .help("Clear the custom instructions, provider, model, and shortcut")
                 }
@@ -1027,13 +1029,8 @@ extension AIEnhancementSettingsView {
             .padding(.horizontal, spacing.xxl)
             .padding(.vertical, spacing.lg)
         }
-        .frame(width: mode.isPrivateAI ? 620 : FluidPageLayout.Width.form.maximum)
-        .frame(
-            minHeight: mode.isPrivateAI ? 220 : 420,
-            idealHeight: mode.isPrivateAI ? 230 : 700,
-            maxHeight: mode.isPrivateAI ? 260 : 720
-        )
-        .background(self.theme.look.sheet)
+        .frame(width: mode.isPrivateAI ? 620 : nil)
+        .frame(minHeight: 0, idealHeight: mode.isPrivateAI ? 230 : nil, maxHeight: .infinity)
         .onAppear {
             self.preparePromptEditorConfigurationDraft(mode: mode)
         }

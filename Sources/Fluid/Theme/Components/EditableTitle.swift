@@ -36,10 +36,12 @@ private struct EditableTitleModifier: ViewModifier {
         Group {
             if self.editing {
                 TextField("Name", text: self.$draft)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
                     .font(self.editorFont)
-                    .frame(minHeight: self.restingHeight)
                     .focused(self.$focused)
+                    .padding(.horizontal, 6)
+                    .frame(minHeight: max(self.restingHeight, 24))
+                    .fluidFieldChrome(isFocused: self.focused, padding: 0)
                     .accessibilityLabel("Rename \(self.title)")
                     .onSubmit(self.commit)
                     .onKeyPress(.escape) {
@@ -63,9 +65,8 @@ private struct EditableTitleModifier: ViewModifier {
                                 FluidPencilShape()
                                     .stroke(style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round))
                                     .frame(width: 20, height: 20)
-                                    .frame(width: 24, height: 24)
                             }
-                            .buttonStyle(FluidHoverIconButtonStyle())
+                            .fluidAction(size: .icon, quiet: true)
                             .help("Rename")
                             .accessibilityLabel("Rename \(self.title)")
                         }

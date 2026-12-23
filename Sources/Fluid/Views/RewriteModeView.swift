@@ -31,12 +31,7 @@ struct RewriteModeView: View {
 
                 Spacer()
 
-                Button(action: { self.onClose?() }) {
-                    Image(systemName: "xmark")
-                        .font(.fluidSystem(size: 12, weight: .semibold))
-                }
-                .fluidGlassAction(circular: true, quiet: true)
-                .accessibilityLabel("Close Edit Mode")
+                FluidCloseButton(title: "Close Edit Mode") { self.onClose?() }
             }
             .padding(.horizontal)
             .padding(.vertical, self.theme.metrics.spacing.sm)
@@ -60,7 +55,7 @@ struct RewriteModeView: View {
                                     Button(self.showOriginal ? "Hide" : "Show") {
                                         withAnimation { self.showOriginal.toggle() }
                                     }
-                                    .fluidGlassAction(quiet: true)
+                                    .fluidAction(quiet: true)
                                 }
                             }
 
@@ -191,18 +186,16 @@ struct RewriteModeView: View {
 
                 Button(action: self.submitRequest) {
                     Image(systemName: "arrow.up")
-                        .font(.fluidSystem(size: 13, weight: .semibold))
                 }
-                .fluidAction(.primary)
+                .fluidAction(.primary, size: .icon)
                 .disabled(self.inputText.isEmpty || self.service.isProcessing)
                 .accessibilityLabel("Send")
 
                 // Voice Input
                 Button(action: self.toggleRecording) {
                     Image(systemName: self.asr.isRunning ? "stop.fill" : "mic")
-                        .foregroundStyle(self.theme.look.text)
                 }
-                .fluidGlassAction(circular: true, quiet: true)
+                .fluidAction(size: .icon, quiet: true)
                 .accessibilityLabel(self.asr.isRunning ? "Stop recording" : "Speak an instruction")
 
                 if self.service.isProcessing {

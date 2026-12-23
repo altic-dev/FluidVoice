@@ -30,8 +30,7 @@ struct YearReviewView: View {
                 HStack {
                     Text(cover.label).fluidText(.sectionLabel)
                     Spacer()
-                    Button("Close", systemImage: "xmark", action: self.close)
-                        .labelStyle(.iconOnly).fluidAction().help("Close")
+                    FluidCloseButton(action: self.close)
                 }.foregroundStyle(look.secondaryText)
                 ReviewCover(scene: cover)
                 Text(self.review.period.scope)
@@ -114,7 +113,7 @@ struct ReviewHomeBanner: View {
         .fluidCardButton(padding: 0)
         .overlay(alignment: .trailing) {
             Button("Dismiss", systemImage: "xmark", action: self.dismiss)
-                .labelStyle(.iconOnly).fluidGlassAction(circular: true, quiet: true)
+                .labelStyle(.iconOnly).fluidAction(size: .icon, quiet: true)
                 .help("Hide this from Home. It stays in Stats.")
                 .padding(.trailing, 14)
         }
@@ -335,9 +334,9 @@ private struct ReviewStage: View {
             let label = self.clock.finished ? "Replay highlight" : (self.paused ? "Resume" : "Pause")
             let icon = self.clock.finished ? "arrow.counterclockwise" : (self.paused ? "play.fill" : "pause.fill")
             Button(label, systemImage: icon, action: self.toggle)
-                .labelStyle(.iconOnly).fluidGlassAction(circular: true, quiet: true).help(label)
+                .labelStyle(.iconOnly).fluidAction(size: .icon, quiet: true).help(label)
             Button("Close", systemImage: "xmark", action: self.close)
-                .labelStyle(.iconOnly).fluidGlassAction(circular: true, quiet: true).help("Exit story (Esc)")
+                .labelStyle(.iconOnly).fluidAction(size: .icon, quiet: true).help("Exit story (Esc)")
         }.font(.fluidSystem(size: 17, weight: .medium))
     }
 

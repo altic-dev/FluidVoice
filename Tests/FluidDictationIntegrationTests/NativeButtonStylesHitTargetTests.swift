@@ -3,8 +3,8 @@ import AppKit
 import SwiftUI
 import XCTest
 
-/// Delivers real mouse events to buttons using the shared native button
-/// styles and asserts each style's clickable region matches its visible shape.
+/// Delivers real mouse events to the shared controls and asserts each one's clickable region
+/// matches its visible shape.
 @MainActor
 final class NativeButtonStylesHitTargetTests: XCTestCase {
     /// Empty margin around the view under test so clicks just outside its
@@ -119,31 +119,26 @@ final class NativeButtonStylesHitTargetTests: XCTestCase {
     }
 
     private let styleCases: [StyleCase] = [
-        StyleCase(name: "Primary action") { action in
-            AnyView(Button("Action", action: action).fluidGlassAction(prominent: true))
+        StyleCase(name: "Primary") { action in
+            AnyView(Button("Action", action: action).fluidAction(.primary))
         },
-        StyleCase(name: "Quiet circular action") { action in
-            AnyView(Button(action: action) { Image(systemName: "gear") }.fluidGlassAction(circular: true, quiet: true))
+        StyleCase(name: "Secondary") { action in
+            AnyView(Button("Action", action: action).fluidAction())
         },
-        StyleCase(name: "GlassButtonStyle") { action in
-            AnyView(Button("Action", action: action).buttonStyle(GlassButtonStyle()))
+        StyleCase(name: "Destructive") { action in
+            AnyView(Button("Action", action: action).fluidAction(.destructive))
         },
-        StyleCase(name: "PremiumButtonStyle") { action in
-            AnyView(Button("Action", action: action).buttonStyle(PremiumButtonStyle()).frame(width: 160))
+        StyleCase(name: "Large") { action in
+            AnyView(Button("Action", action: action).fluidAction(.primary, size: .large))
         },
-        StyleCase(name: "AccentButtonStyle") { action in
-            AnyView(Button("Action", action: action).buttonStyle(AccentButtonStyle()))
+        StyleCase(name: "Full width") { action in
+            AnyView(Button("Action", action: action).fluidAction(.primary, fillsWidth: true).frame(width: 240))
         },
-        StyleCase(name: "InlineButtonStyle") { action in
-            AnyView(Button("Action", action: action).buttonStyle(InlineButtonStyle()))
+        StyleCase(name: "Quiet icon") { action in
+            AnyView(Button(action: action) { Image(systemName: "gear") }.fluidAction(size: .icon, quiet: true))
         },
-        StyleCase(name: "SquareIconButtonStyle") { action in
-            AnyView(
-                Button(action: action) {
-                    Image(systemName: "gear").frame(width: 28, height: 28)
-                }
-                .buttonStyle(SquareIconButtonStyle())
-            )
+        StyleCase(name: "Close") { action in
+            AnyView(FluidCloseButton(action: action))
         },
     ]
 
@@ -297,25 +292,26 @@ final class NativeButtonStylesHitTargetTests: XCTestCase {
         }
     }
 
-    func testSquareIconButtonStyleEnforcesMinimumHitTarget() throws {
-        var clicks = 0
-        let button = Button {
-            clicks += 1
-        } label: {
-            Image(systemName: "xmark").font(.system(size: 8))
-        }
-        .buttonStyle(SquareIconButtonStyle())
+    func testEveryRegularActionIsAsTallAsTheIconButton() {
+        let icon = self.makeHarness(Button {} label: { Image(systemName: "xmark").font(.system(size: 8)) }.fluidAction(size: .icon))
+        defer { icon.tearDown() }
+        XCTAssertEqual(icon.targetSize, CGSize(width: 32, height: 32), "A small symbol still gets the full circle")
 
-        let harness = self.makeHarness(button)
+        for role in [FluidActionRole.primary, .secondary, .destructive] {
+            let button = self.makeHarness(Button("Action") {}.fluidAction(role))
+            defer { button.tearDown() }
+            XCTAssertEqual(button.targetSize.height, 32)
+        }
+    }
+
+    func testRemovableChipRemovesOnlyFromItsButton() throws {
+        var removals = 0
+        let harness = self.makeHarness(FluidChip(text: "umm", onRemove: { removals += 1 }).appTheme(.dark))
         defer { harness.tearDown() }
-        XCTAssertGreaterThanOrEqual(harness.targetSize.width, 24, "SquareIconButtonStyle must be at least 24pt wide")
-        XCTAssertGreaterThanOrEqual(harness.targetSize.height, 24, "SquareIconButtonStyle must be at least 24pt tall")
-
-        // Near each edge midpoint of the 24pt square, well outside the small glyph.
         let size = harness.targetSize
-        for (x, y) in [(3, size.height / 2), (size.width - 3, size.height / 2), (size.width / 2, 3), (size.width / 2, size.height - 3)] {
-            try self.simulateClick(in: harness.window, at: harness.hostPoint(x, y), in: harness.hostingView)
-        }
-        XCTAssertEqual(clicks, 4, "SquareIconButtonStyle must accept clicks across its minimum 24pt target")
+        try self.simulateClick(in: harness.window, at: harness.hostPoint(12, size.height / 2), in: harness.hostingView)
+        XCTAssertEqual(removals, 0)
+        try self.simulateClick(in: harness.window, at: harness.hostPoint(size.width - 12, size.height / 2), in: harness.hostingView)
+        XCTAssertEqual(removals, 1)
     }
 }

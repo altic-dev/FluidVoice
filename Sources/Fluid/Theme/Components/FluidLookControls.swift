@@ -4,86 +4,6 @@ import SwiftUI
 // keys, hairlines, page header and symbol tiles. Screens pass content only; colors, light and
 // sizes come from the theme.
 
-enum FluidActionRole {
-    /// The one main action in a view.
-    case primary
-    /// Every other action.
-    case secondary
-}
-
-enum FluidActionSize {
-    /// Inside cards, rows and banners.
-    case regular
-    /// Pop-up and page footers.
-    case large
-}
-
-/// Shared action geometry and feedback for buttons, action menus, and labels inside cards.
-struct FluidActionStyle: ButtonStyle {
-    var role: FluidActionRole = .secondary
-    var size: FluidActionSize = .regular
-    var minimumHeight: CGFloat?
-    var circular = false
-    var quiet = false
-    var fillsWidth = false
-    var emphasized = false
-    var tone: Color?
-
-    func makeBody(configuration: Configuration) -> some View {
-        ActionBody(configuration: configuration, style: self)
-    }
-
-    private struct ActionBody: View {
-        @Environment(\.isEnabled) private var isEnabled
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
-        @State private var isHovered = false
-        let configuration: Configuration
-        let style: FluidActionStyle
-
-        var body: some View {
-            let pressed = self.isEnabled && self.configuration.isPressed
-            self.configuration.label
-                .modifier(FluidActionPaint(style: self.style, isHovered: self.isEnabled && self.isHovered, isPressed: pressed, destructive: self.configuration.role == .destructive))
-                .contentShape(Capsule())
-                .contentShape(.focusEffect, Capsule())
-                .scaleEffect(pressed && !self.reduceMotion ? 0.97 : 1)
-                .opacity(self.isEnabled ? 1 : 0.4)
-                .onHover { self.isHovered = $0 }
-                .animation(self.reduceMotion ? nil : .easeOut(duration: 0.12), value: self.isHovered)
-                .animation(self.reduceMotion ? nil : .easeOut(duration: 0.08), value: pressed)
-        }
-    }
-}
-
-private struct FluidActionPaint: ViewModifier {
-    @Environment(\.theme) private var theme
-    let style: FluidActionStyle
-    let isHovered: Bool
-    let isPressed: Bool
-    var destructive = false
-
-    func body(content: Content) -> some View {
-        let primary = self.style.role == .primary
-        let action = primary ? self.theme.look.primaryAction : self.theme.look.secondaryAction
-        let label = primary ? action.label : (self.style.tone ?? (self.destructive ? Color(nsColor: .systemRed) : action.label))
-        let fill = primary ? (self.style.tone ?? action.body.top) : (self.style.emphasized ? self.theme.look.selection : action.body.top)
-        let wash = action.label.opacity(self.isPressed ? 0.18 : self.isHovered ? 0.10 : 0)
-        let large = self.style.size == .large
-        let height = self.style.minimumHeight ?? (large ? FluidButtonSize.large.controlHeight : FluidButtonSize.small.controlHeight)
-        content
-            .font(.fluidSystem(size: large ? 14 : 13, weight: .medium))
-            .tracking(-0.12)
-            .lineLimit(1)
-            .foregroundStyle(label)
-            .padding(.horizontal, self.style.circular ? 0 : (large ? 18 : 14))
-            .frame(minWidth: self.style.circular ? height : nil, maxWidth: self.style.fillsWidth ? .infinity : nil, minHeight: height)
-            .background {
-                Capsule().fill(self.style.quiet ? Color.clear : fill)
-                    .overlay { Capsule().fill(wash) }
-            }
-    }
-}
-
 /// Whether the clickable card around a view is hovered or pressed.
 struct FluidCardInteraction: Equatable {
     var isHovered = false
@@ -98,21 +18,6 @@ extension EnvironmentValues {
     var fluidCardInteraction: FluidCardInteraction {
         get { self[FluidCardInteractionKey.self] }
         set { self[FluidCardInteractionKey.self] = newValue }
-    }
-}
-
-/// An action pill inside a clickable card. The whole card is the control, so the pill takes its
-/// hover and press from the card instead of the pointer.
-struct FluidActionLabel: View {
-    @Environment(\.fluidCardInteraction) private var interaction
-    let title: String
-    var role: FluidActionRole = .secondary
-    var size: FluidActionSize = .regular
-
-    var body: some View {
-        Text(self.title)
-            .modifier(FluidActionPaint(style: FluidActionStyle(role: self.role, size: self.size), isHovered: self.interaction.isHovered, isPressed: self.interaction.isPressed))
-            .accessibilityHidden(true)
     }
 }
 
@@ -159,10 +64,6 @@ struct FluidCardButtonStyle: ButtonStyle {
 }
 
 extension View {
-    func fluidAction(_ role: FluidActionRole = .secondary, size: FluidActionSize = .regular) -> some View {
-        self.buttonStyle(FluidActionStyle(role: role, size: size))
-    }
-
     /// Makes a whole card one button. Put a `FluidActionLabel` inside to name the action.
     func fluidCardButton(padding: CGFloat = 14, isHighlighted: Bool = false) -> some View {
         self.buttonStyle(FluidCardButtonStyle(padding: padding, isHighlighted: isHighlighted))
@@ -290,7 +191,7 @@ private struct FluidCanvas: ViewModifier {
 
 struct FluidSurfaceCard<Content: View>: View {
     static var cornerRadius: CGFloat {
-        14
+        AppTheme.Metrics.CornerRadius.standard.card
     }
 
     /// Inner padding of an ordinary card; rows inside a padding-less card inset by the same amount.
@@ -312,22 +213,54 @@ struct FluidSurfaceCard<Content: View>: View {
     }
 }
 
-/// A neutral progress track. Callers name the measurement for accessibility.
+/// Its own view so the endless animation starts and ends with it.
+private struct FluidProgressSegment: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let trackWidth: CGFloat
+    @State private var isAtEnd = false
+
+    var body: some View {
+        Capsule()
+            .fill(self.theme.look.data)
+            .frame(width: self.trackWidth * 0.3)
+            .offset(x: self.isAtEnd ? self.trackWidth * 0.7 : 0)
+            .onAppear {
+                guard !self.reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 1.1).repeatForever()) { self.isAtEnd = true }
+            }
+    }
+}
+
+/// How far along something is. A nil fraction shows a moving segment for work of unknown length.
 struct FluidProgressBar: View {
     @Environment(\.theme) private var theme
-    let fraction: Double
+    let fraction: Double?
     var height: CGFloat = 8
+
+    private var clamped: Double? {
+        self.fraction.map { min(1, max(0, $0.isFinite ? $0 : 0)) }
+    }
 
     var body: some View {
         GeometryReader { geometry in
-            let filled = geometry.size.width * min(1, max(0, self.fraction.isFinite ? self.fraction : 0))
             Capsule()
                 .fill(self.theme.look.quietFill)
                 .overlay(alignment: .leading) {
-                    Capsule().fill(self.theme.look.data).frame(width: filled)
+                    if let clamped {
+                        Capsule()
+                            .fill(self.theme.look.data)
+                            .frame(width: geometry.size.width * clamped)
+                    } else {
+                        FluidProgressSegment(trackWidth: geometry.size.width)
+                    }
                 }
+                .clipShape(Capsule())
         }
         .frame(height: self.height)
+        .accessibilityElement()
+        .accessibilityLabel("Progress")
+        .accessibilityValue(self.clamped.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "In progress")
     }
 }
 
@@ -352,7 +285,9 @@ struct FluidSearchField: View {
     let placeholder: String
     /// Spoken instead of the placeholder when the placeholder alone is too short.
     var accessibilityLabel: String?
-    @FocusState private var isFocused: Bool
+    /// For a screen that moves focus into the field itself.
+    var focus: FocusState<Bool>.Binding?
+    @FocusState private var ownFocus: Bool
 
     var body: some View {
         let look = self.theme.look
@@ -363,20 +298,23 @@ struct FluidSearchField: View {
             TextField(self.placeholder, text: self.$text)
                 .textFieldStyle(.plain)
                 .foregroundStyle(look.text)
-                .focused(self.$isFocused)
+                .focused(self.focus ?? self.$ownFocus)
                 .accessibilityLabel(self.accessibilityLabel ?? self.placeholder)
             if !self.text.isEmpty {
-                Button { self.text = "" } label: {
+                Button {
+                    self.text = ""
+                    (self.focus ?? self.$ownFocus).wrappedValue = true
+                } label: {
                     Image(systemName: "xmark.circle.fill")
                 }
-                .fluidGlassAction(circular: true, quiet: true)
+                .fluidAction(size: .icon, quiet: true)
                 .accessibilityLabel("Clear search")
             }
         }
         .fluidText(.body)
         .padding(.leading, self.theme.metrics.spacing.sm + 2)
         .frame(height: 32)
-        .fluidFieldChrome(isFocused: self.isFocused, padding: 0)
+        .fluidFieldChrome(isFocused: self.focus?.wrappedValue ?? self.ownFocus, padding: 0)
     }
 }
 
@@ -499,6 +437,39 @@ extension View {
     /// theme's medium spacing; pass 0 when the content lays out its own insets.
     func fluidFieldChrome(isFocused: Bool, padding: CGFloat? = nil) -> some View {
         self.modifier(FluidFieldChrome(isFocused: isFocused, padding: padding))
+    }
+}
+
+/// A one-line text field, or a password field with `isSecure`. A field that manages its own focus
+/// puts `.fluidFieldChrome(isFocused:)` on a plain `TextField` instead.
+struct FluidTextField: View {
+    @Environment(\.theme) private var theme
+    @FocusState private var isFocused: Bool
+    let placeholder: String
+    @Binding var text: String
+    var isSecure = false
+
+    init(_ placeholder: String, text: Binding<String>, isSecure: Bool = false) {
+        self.placeholder = placeholder
+        self._text = text
+        self.isSecure = isSecure
+    }
+
+    var body: some View {
+        Group {
+            if self.isSecure {
+                SecureField(self.placeholder, text: self.$text)
+            } else {
+                TextField(self.placeholder, text: self.$text)
+            }
+        }
+        .textFieldStyle(.plain)
+        .fluidText(.body)
+        .foregroundStyle(self.theme.look.text)
+        .focused(self.$isFocused)
+        .padding(.horizontal, self.theme.metrics.spacing.sm + 2)
+        .frame(height: FluidActionSize.regular.height)
+        .fluidFieldChrome(isFocused: self.isFocused, padding: 0)
     }
 }
 

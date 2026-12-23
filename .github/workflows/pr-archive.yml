@@ -94,7 +94,12 @@ jobs:
           set -euo pipefail
           if ! xcrun metal --version; then
             xcodebuild -downloadComponent MetalToolchain
-            xcrun metal --version
+            # The download can finish before macOS registers the toolchain.
+            for _ in {1..24}; do
+              if xcrun --no-cache metal --version; then exit 0; fi
+              sleep 5
+            done
+            exit 1
           fi
 
       - name: Archive PR build

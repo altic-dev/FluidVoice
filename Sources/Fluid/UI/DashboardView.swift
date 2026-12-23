@@ -243,7 +243,7 @@ struct DashboardView: View {
                 Text("Recent dictations").font(self.theme.typography.sectionTitle)
                 Spacer()
                 Button("View all") { self.selectedSidebarItem = .history }
-                    .fluidGlassAction(quiet: true)
+                    .fluidAction(quiet: true)
                     .disabled(self.busy)
             }
             FluidSurfaceCard(padding: 0) {
@@ -278,7 +278,7 @@ struct DashboardView: View {
                 Text("Recent meeting transcriptions").font(self.theme.typography.sectionTitle)
                 Spacer()
                 Button("View all") { self.openMeetings(.home) }
-                    .fluidGlassAction(quiet: true)
+                    .fluidAction(quiet: true)
                     .disabled(self.busy)
                     .accessibilityLabel("View all meetings")
             }
@@ -436,15 +436,11 @@ struct DashboardView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 12)
-                Button { self.settings.fluidIntelligenceInvitationDismissed = true } label: {
-                    Image(systemName: "xmark").frame(width: 28, height: 28).contentShape(Rectangle())
-                }
-                .fluidGlassAction(circular: true, quiet: true)
-                .accessibilityLabel("Dismiss Fluid Intelligence invitation")
-                .help("Hide this invitation. You can still try it from Help.")
+                FluidCloseButton(title: "Dismiss Fluid Intelligence invitation") { self.settings.fluidIntelligenceInvitationDismissed = true }
+                    .help("Hide this invitation. You can still try it from Help.")
             }
             Button("Try it", systemImage: "arrow.up.right", action: self.openFluidIntelligenceDemo)
-                .fluidGlassAction(prominent: true)
+                .fluidAction(.primary)
                 .disabled(self.busy || DictationPromptTestCoordinator.shared.isActive)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

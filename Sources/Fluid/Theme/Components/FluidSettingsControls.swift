@@ -8,7 +8,7 @@ enum FluidSettingsLayout {
     static let rowInset: CGFloat = 16
     /// Space above and below a row's words.
     static let rowVerticalPadding: CGFloat = 12
-    static let cornerRadius: CGFloat = 12
+    static let cornerRadius = AppTheme.Metrics.CornerRadius.standard.group
     /// Space between groups on a page.
     static let groupSpacing: CGFloat = 24
 }

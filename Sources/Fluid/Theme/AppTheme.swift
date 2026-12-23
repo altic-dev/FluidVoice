@@ -99,12 +99,18 @@ struct AppTheme {
         struct CornerRadius {
             let sm: CGFloat
             let md: CGFloat
+            /// Grouped settings rows and the panels that match them.
+            let group: CGFloat
+            /// Surface cards.
+            let card: CGFloat
             let lg: CGFloat
             let pill: CGFloat
 
             static let standard = CornerRadius(
                 sm: 6,
                 md: 10,
+                group: 12,
+                card: 14,
                 lg: 16,
                 pill: 999
             )

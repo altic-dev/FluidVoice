@@ -4,7 +4,10 @@ import SwiftUI
 // Screens pass content only; every color, fill and size lives here or in AppTheme, so a
 // redesign changes this file instead of each screen.
 
-extension FluidInteractionVisuals {
+enum FluidInteractionVisuals {
+    static let hoverScale: CGFloat = 1.01
+    static let hoverAnimation: Animation = .spring(response: 0.18, dampingFraction: 0.78)
+
     /// One source for hover, press and selection fills on rows and soft controls.
     static func fill(_ palette: AppTheme.Palette, isSelected: Bool = false, isHovered: Bool = false, isPressed: Bool = false) -> Color {
         if isPressed { return palette.primaryText.opacity(0.10) }
@@ -64,32 +67,6 @@ extension View {
     }
 }
 
-/// The hover and selected fill for a list row that holds buttons of its own, so it cannot be one
-/// button itself. A row that is one button uses `fluidSelectableRow` instead.
-private struct FluidListRowFill: ViewModifier {
-    @Environment(\.theme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovered = false
-    let isSelected: Bool
-    let cornerRadius: CGFloat
-
-    func body(content: Content) -> some View {
-        content
-            .background(
-                FluidInteractionVisuals.fill(self.theme.palette, isSelected: self.isSelected, isHovered: self.isHovered),
-                in: RoundedRectangle(cornerRadius: self.cornerRadius, style: .continuous)
-            )
-            .onHover { self.isHovered = $0 }
-            .animation(self.reduceMotion ? nil : .easeOut(duration: 0.12), value: self.isHovered)
-    }
-}
-
-extension View {
-    func fluidListRowFill(isSelected: Bool, cornerRadius: CGFloat = FluidSettingsLayout.cornerRadius) -> some View {
-        self.modifier(FluidListRowFill(isSelected: isSelected, cornerRadius: cornerRadius))
-    }
-}
-
 enum FluidChipStyle {
     /// Positive mark, e.g. a supported language.
     case highlight
@@ -108,6 +85,10 @@ struct FluidChip: View {
     let text: String
     var systemImage: String?
     var style: FluidChipStyle = .neutral
+    /// What the remove button is called, when the chip shows more than its name.
+    var removeTitle: String?
+    /// Adds a small remove button after the text.
+    var onRemove: (() -> Void)?
 
     var body: some View {
         HStack(spacing: 3) {
@@ -115,6 +96,15 @@ struct FluidChip: View {
                 Image(systemName: systemImage).font(.fluidSystem(size: 9, weight: .bold))
             }
             Text(self.text)
+            if let onRemove {
+                Button(action: onRemove) {
+                    Image(systemName: "xmark")
+                }
+                .fluidAction(size: .chipIcon, quiet: true)
+                .padding(.trailing, -4)
+                .help(self.removeTitle ?? "Remove \(self.text)")
+                .accessibilityLabel(self.removeTitle ?? "Remove \(self.text)")
+            }
         }
         .font(.fluidSystem(size: 11.5, weight: self.style == .highlight || self.style == .neutral ? .regular : .medium))
         .tracking(-0.1)
@@ -162,6 +152,41 @@ struct FluidStatusLabel: View {
             .fluidText(.label)
             .foregroundStyle(self.theme.look.highlightText)
             .lineLimit(1)
+    }
+}
+
+/// A problem the user should know about or act on. The outlined triangle marks it, never a color.
+struct FluidWarningLabel: View {
+    @Environment(\.theme) private var theme
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Label(self.text, systemImage: "exclamationmark.triangle")
+            .fluidText(.label)
+            .foregroundStyle(self.theme.look.text)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// One key of a keyboard shortcut. `isActive` marks it while the app listens for the key.
+struct FluidKeycap: View {
+    @Environment(\.theme) private var theme
+    let text: String
+    var isActive = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        Text(self.text)
+            .font(self.theme.typography.bodySmall.weight(.medium))
+            .foregroundStyle(self.theme.look.text)
+            .padding(.horizontal, 6)
+            .frame(minWidth: 22, minHeight: 22)
+            .background(self.theme.look.text.opacity(self.isActive ? 0.2 : 0.1), in: shape)
+            .overlay(shape.strokeBorder(self.theme.look.text.opacity(self.isActive ? 0.6 : 0.08), lineWidth: self.isActive ? 1 : 0.5))
     }
 }
 

@@ -311,7 +311,7 @@ struct CleanupModesCard: View {
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: spacing.sm)
                         Button(notice.actionTitle, action: notice.action)
-                            .fluidGlassAction()
+                            .fluidAction()
                     }
                 }
                 if mode.kind == .custom { self.customModeActions(mode) }
@@ -355,7 +355,7 @@ struct CleanupModesCard: View {
                             .foregroundStyle(self.theme.look.secondaryText)
                     } else {
                         Button("Update", action: update.start)
-                            .fluidGlassAction()
+                            .fluidAction()
                     }
                 }
             }
@@ -475,9 +475,9 @@ struct CleanupModesCard: View {
                 self.draftName = ""
                 self.namesNewMode = true
             } label: {
-                Image(systemName: "plus").fluidToolbarIcon()
+                Image(systemName: "plus")
             }
-            .fluidGlassAction(circular: true, quiet: true)
+            .fluidAction(size: .icon, quiet: true)
             .help("New mode")
             .accessibilityLabel("New mode")
             .padding(.bottom, self.theme.metrics.spacing.xs)
@@ -507,14 +507,14 @@ struct CleanupModesCard: View {
                 self.draftName = mode.name
                 self.renamesMode = true
             }
-            .fluidGlassAction(quiet: true)
+            .fluidAction(quiet: true)
             .fluidPopover(isPresented: self.$renamesMode) {
                 self.nameEditor(title: "Rename mode", actionTitle: "Rename", excluding: mode.id) { name in
                     self.settings.renameCleanupMode(mode.id, to: name)
                 }
             }
             Button("Delete", role: .destructive) { self.confirmsDelete = true }
-                .fluidGlassAction(quiet: true)
+                .fluidAction(quiet: true)
         }
     }
 
@@ -1165,7 +1165,7 @@ private struct CleanupModeWebsiteEntry: View {
             HStack {
                 Spacer(minLength: 0)
                 Button("Add") { self.commit() }
-                    .fluidGlassAction(prominent: true)
+                    .fluidAction(.primary)
                     .disabled(!canAdd)
                     .keyboardShortcut(.defaultAction)
             }
@@ -1242,7 +1242,7 @@ private struct CleanupModeNameEditor: View {
             HStack {
                 Spacer(minLength: 0)
                 Button(self.actionTitle) { self.commit() }
-                    .fluidGlassAction(prominent: true)
+                    .fluidAction(.primary)
                     .disabled(!canSave)
                     .keyboardShortcut(.defaultAction)
             }
@@ -1258,7 +1258,7 @@ private struct CleanupModeNameEditor: View {
     }
 }
 
-/// Cleanup as one bar that fills in the theme's accent from changing nothing to changing the most. The knob follows
+/// Cleanup as one bar that fills from changing nothing to changing the most. The knob follows
 /// a drag and settles on the nearest level; clicking a level's name or the arrow keys move it too. The bar stays
 /// calm; the tone cards below show what the strength does.
 private struct CleanupLevelSlider: View {
@@ -1316,7 +1316,6 @@ private struct CleanupLevelSlider: View {
 
     private func bar(width: CGFloat) -> some View {
         let look = self.theme.look
-        let accent = self.theme.palette.accent
         let inset = self.knobSize / 2
         let length = max(width - self.knobSize, 1)
         let position = self.dragPosition ?? self.restingPosition
@@ -1331,13 +1330,13 @@ private struct CleanupLevelSlider: View {
                 .frame(width: width, height: self.trackHeight)
                 .position(x: width / 2, y: middle)
             Capsule()
-                .fill(LinearGradient(colors: [accent.opacity(0.55), accent], startPoint: .leading, endPoint: .trailing))
+                .fill(look.switchOn)
                 .frame(width: fillWidth, height: self.trackHeight)
                 .position(x: fillWidth / 2, y: middle)
             ForEach(Array(self.levels.indices.dropFirst().dropLast()), id: \.self) { stop in
                 let stopPosition = self.position(of: stop)
                 Circle()
-                    .fill(stopPosition <= position ? Color.white.opacity(0.9) : look.secondaryText.opacity(0.45))
+                    .fill(stopPosition <= position ? look.switchOnKnob : look.secondaryText.opacity(0.45))
                     .frame(width: self.stopSize, height: self.stopSize)
                     .position(x: inset + stopPosition * length, y: middle)
             }
@@ -1345,7 +1344,7 @@ private struct CleanupLevelSlider: View {
                 .fill(Color.white)
                 .overlay { Circle().strokeBorder(Color.black.opacity(0.12), lineWidth: 0.5) }
                 .shadow(color: .black.opacity(0.18), radius: 1.5, y: 1)
-                .background { Circle().fill(accent.opacity(self.isFocused ? 0.3 : 0)).padding(-4) }
+                .background { Circle().fill(look.text.opacity(self.isFocused ? 0.3 : 0)).padding(-4) }
                 .frame(width: self.knobSize, height: self.knobSize)
                 .scaleEffect(self.isHovered && self.isEnabled ? 1.08 : 1)
                 .position(x: inset + position * length, y: middle)

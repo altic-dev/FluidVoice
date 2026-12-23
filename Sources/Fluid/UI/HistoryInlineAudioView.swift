@@ -38,7 +38,7 @@ struct HistoryInlineAudioView: View {
                         } label: {
                             Image(systemName: self.isPlaying ? "pause.fill" : "play.fill")
                         }
-                        .fluidGlassAction(circular: true, quiet: true)
+                        .fluidAction(size: .icon, quiet: true)
                         .accessibilityLabel(self.isPlaying ? "Pause recording" : "Play recording")
                         Text(Self.timeLabel(self.elapsed)).fluidMonospacedDigit().frame(width: 42)
                         Slider(value: self.$elapsed, in: 0...max(self.duration, 0.01)) { editing in

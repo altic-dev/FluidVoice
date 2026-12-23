@@ -88,12 +88,9 @@ struct MeetingLiveBubbleScrollList: View {
                         self.scrollToBottom(proxy: proxy, animated: true)
                     } label: {
                         Image(systemName: "chevron.down")
-                            .font(.fluidSystem(size: 12, weight: .semibold))
-                            .foregroundStyle(self.theme.palette.primaryText)
-                            .frame(width: 28, height: 28)
-                            .background(self.theme.palette.contentBackground, in: Circle())
                     }
-                    .buttonStyle(.plain)
+                    .fluidAction(size: .icon)
+                    .accessibilityLabel("Scroll to latest")
                     .padding(6)
                 }
             }

@@ -894,7 +894,7 @@ final class MeetingHeaderActionsTests: XCTestCase {
         XCTAssertFalse(actions.showsBack)
         XCTAssertFalse(actions.showsNewRecording)
         XCTAssertTrue(actions.canStartRecording)
-        XCTAssertTrue(actions.canEditSetup)
+        XCTAssertTrue(actions.showsSettings)
         XCTAssertFalse(self.actions(.home, isQuiescent: false).canStartRecording)
         XCTAssertFalse(self.actions(.home, isSummaryRunning: true).canStartRecording)
     }
@@ -907,7 +907,7 @@ final class MeetingHeaderActionsTests: XCTestCase {
                 XCTAssertTrue(actions.showsNewRecording)
                 XCTAssertEqual(actions.canGoBack, !summaryRunning)
                 XCTAssertEqual(actions.canStartRecording, !summaryRunning)
-                XCTAssertTrue(actions.canEditSetup)
+                XCTAssertTrue(actions.showsSettings)
             }
         }
     }
@@ -916,11 +916,11 @@ final class MeetingHeaderActionsTests: XCTestCase {
         let idle = self.actions(.canvas(.setup(isStarting: false, recentSession: nil)))
         XCTAssertTrue(idle.showsBack)
         XCTAssertFalse(idle.showsNewRecording)
-        XCTAssertTrue(idle.canEditSetup)
+        XCTAssertTrue(idle.showsSettings)
 
         let starting = self.actions(.canvas(.setup(isStarting: true, recentSession: nil)))
         XCTAssertFalse(starting.showsBack)
-        XCTAssertFalse(starting.canEditSetup)
+        XCTAssertFalse(starting.showsSettings)
     }
 
     func testActiveCaptureHidesNavigation() {
@@ -935,7 +935,7 @@ final class MeetingHeaderActionsTests: XCTestCase {
             XCTAssertFalse(actions.showsBack)
             XCTAssertFalse(actions.showsNewRecording)
             XCTAssertFalse(actions.canStartRecording)
-            XCTAssertFalse(actions.canEditSetup)
+            XCTAssertFalse(actions.showsSettings)
         }
     }
 

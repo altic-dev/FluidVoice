@@ -5,6 +5,7 @@ import SwiftUI
 /// about 270 ms while a sheet slides in and has no setting for it; this opens as soon as it is built.
 struct FluidPopupPresenter: NSViewRepresentable {
     @Binding var isPresented: Bool
+    var size: FluidPopupSize = .standard
     let dismissesOnOutsideClick: Bool
     /// Gets none of the presenter's environment, so it must bring its own theme and objects.
     let content: () -> AnyView
@@ -24,6 +25,7 @@ struct FluidPopupPresenter: NSViewRepresentable {
     func updateNSView(_: NSView, context: Context) {
         let controller = context.coordinator
         let isPresented = self.$isPresented
+        controller.size = self.size
         controller.dismissesOnOutsideClick = self.dismissesOnOutsideClick
         controller.onDismiss = { isPresented.wrappedValue = false }
         if self.isPresented {
@@ -41,13 +43,17 @@ struct FluidPopupPresenter: NSViewRepresentable {
 @MainActor
 final class FluidPopupController {
     weak var anchor: NSView?
-    var dismissesOnOutsideClick = true
+    var size: FluidPopupSize = .standard
+    var dismissesOnOutsideClick = true {
+        didSet { self.scrim?.setAccessibilityElement(self.dismissesOnOutsideClick) }
+    }
+
     var onDismiss: (() -> Void)?
     private(set) var window: NSWindow?
 
     /// Asked to open before its page was in a window; opens once it is.
     private var pendingContent: AnyView?
-    private var host: NSHostingView<AnyView>?
+    private var host: FluidPopupHostingView?
     private var scrim: FluidPopupScrim?
     private var observers: [NSObjectProtocol] = []
     private var appearanceObservation: NSKeyValueObservation?
@@ -62,15 +68,15 @@ final class FluidPopupController {
             return
         }
 
-        let host = NSHostingView(rootView: content)
-        // The pop-up has a set size; measuring the content would lay every page out twice.
-        host.sizingOptions = []
+        let host = FluidPopupHostingView(rootView: content)
+        // A standard pop-up has a set size; measuring the content would lay every page out twice.
+        host.sizingOptions = self.size == .fitted ? .intrinsicContentSize : []
         host.wantsLayer = true
         host.layer?.cornerRadius = FluidPopupLayout.cornerRadius
         host.layer?.cornerCurve = .continuous
         host.layer?.masksToBounds = true
 
-        let window = FluidPopupWindow(contentRect: Self.frame(over: parent), styleMask: .borderless, backing: .buffered, defer: true)
+        let window = FluidPopupWindow(contentRect: self.frame(over: parent, fitting: host), styleMask: .borderless, backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.isOpaque = false
         window.backgroundColor = .clear
@@ -81,6 +87,7 @@ final class FluidPopupController {
         window.setAccessibilitySubrole(.dialog)
         window.setAccessibilityModal(true)
         window.contentView = host
+        window.onEscape = { [weak self] in self?.dismissFromOutside() }
         self.host = host
         self.window = window
 
@@ -88,7 +95,13 @@ final class FluidPopupController {
         parent.addChildWindow(window, ordered: .above)
         window.makeKeyAndOrderFront(nil)
         // This also shows a hidden parent, which macOS may then move or shrink to fit the screen.
-        window.setFrame(Self.frame(over: parent), display: true)
+        window.setFrame(self.frame(over: parent, fitting: host), display: true)
+        if self.size == .fitted {
+            host.onContentSizeChange = { [weak self, weak parent] in
+                guard let self, let parent else { return }
+                self.follow(parent)
+            }
+        }
         self.watch(parent)
     }
 
@@ -117,6 +130,7 @@ final class FluidPopupController {
         self.appearanceObservation = nil
         self.scrim?.removeFromSuperview()
         self.scrim = nil
+        self.host?.onContentSizeChange = nil
         self.host = nil
         self.window = nil
 
@@ -130,16 +144,29 @@ final class FluidPopupController {
         DispatchQueue.main.async { withExtendedLifetime(window) {} }
     }
 
-    /// Centered in the page area, at the shared pop-up size.
-    private static func frame(over parent: NSWindow) -> NSRect {
+    /// Centered in the page area, at the shared pop-up size or the content's own.
+    private func frame(over parent: NSWindow, fitting host: NSView) -> NSRect {
         let page = parent.convertToScreen(parent.contentLayoutRect)
         let layout = FluidPopupLayout(windowContentSize: page.size)
+        var size = NSSize(width: layout.width, height: layout.height)
+        if self.size == .fitted {
+            let content = host.fittingSize
+            // Only the window limits it, so a tall form still shows its buttons in a small window.
+            size = NSSize(width: min(content.width, page.width - 16), height: min(content.height, page.height - 16))
+        }
         return NSRect(
-            x: (page.midX - layout.width / 2).rounded(),
-            y: (page.midY - layout.height / 2).rounded(),
-            width: layout.width,
-            height: layout.height
+            x: (page.midX - size.width / 2).rounded(),
+            y: (page.midY - size.height / 2).rounded(),
+            width: size.width,
+            height: size.height
         )
+    }
+
+    private func dismissFromOutside() {
+        guard self.dismissesOnOutsideClick, let window, window.attachedSheet == nil else { return }
+        // A pop-up opened from this one closes first.
+        guard window.childWindows?.contains(where: { $0 is FluidPopupWindow }) != true else { return }
+        self.onDismiss?()
     }
 
     /// Covers the whole window, title bar included, as a sheet's dimming does.
@@ -147,9 +174,12 @@ final class FluidPopupController {
         guard let frameView = parent.contentView?.superview else { return }
         let scrim = FluidPopupScrim(frame: frameView.bounds)
         scrim.autoresizingMask = [.width, .height]
-        scrim.onClick = { [weak self] in
-            guard let self, self.dismissesOnOutsideClick, self.window?.attachedSheet == nil else { return }
-            self.onDismiss?()
+        scrim.onClick = { [weak self] in self?.dismissFromOutside() }
+        // VoiceOver must not offer a Close that does nothing.
+        scrim.setAccessibilityElement(self.dismissesOnOutsideClick)
+        if parent is FluidPopupWindow {
+            scrim.layer?.cornerRadius = FluidPopupLayout.cornerRadius
+            scrim.layer?.cornerCurve = .continuous
         }
         frameView.addSubview(scrim, positioned: .above, relativeTo: nil)
         self.scrim = scrim
@@ -184,13 +214,29 @@ final class FluidPopupController {
 
     /// Shrinks with the window at once so it never hangs outside; grows only when the drag ends.
     private func follow(_ parent: NSWindow) {
-        guard let window else { return }
-        var frame = Self.frame(over: parent)
+        guard let window, let host else { return }
+        var frame = self.frame(over: parent, fitting: host)
         if parent.inLiveResize {
             let size = NSSize(width: min(frame.width, window.frame.width), height: min(frame.height, window.frame.height))
             frame = NSRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2, width: size.width, height: size.height)
         }
         window.setFrame(frame, display: true)
+    }
+}
+
+private final class FluidPopupHostingView: NSHostingView<AnyView> {
+    var onContentSizeChange: (() -> Void)?
+    private var isUpdateScheduled = false
+
+    override func invalidateIntrinsicContentSize() {
+        super.invalidateIntrinsicContentSize()
+        guard self.onContentSizeChange != nil, !self.isUpdateScheduled else { return }
+        self.isUpdateScheduled = true
+        // Not during the layout pass that changed it.
+        DispatchQueue.main.async { [weak self] in
+            self?.isUpdateScheduled = false
+            self?.onContentSizeChange?()
+        }
     }
 }
 
@@ -205,6 +251,12 @@ private final class FluidPopupAnchor: NSView {
 
 /// A plain window, not a panel: dictation treats a focused panel as one of the app's overlays.
 private final class FluidPopupWindow: NSWindow {
+    var onEscape: (() -> Void)?
+
+    override func cancelOperation(_: Any?) {
+        self.onEscape?()
+    }
+
     override var canBecomeKey: Bool {
         true
     }
@@ -224,7 +276,6 @@ private final class FluidPopupScrim: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         self.wantsLayer = true
-        self.setAccessibilityElement(true)
         self.setAccessibilityRole(.button)
         self.setAccessibilityLabel("Close")
     }

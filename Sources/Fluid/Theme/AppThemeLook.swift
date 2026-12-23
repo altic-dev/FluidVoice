@@ -99,6 +99,8 @@ extension AppTheme {
         /// besides the accent where color carries meaning.
         let removed: Color
         let added: Color
+        /// The app's only red: the label of a destructive action, and the mark for "recording".
+        let destructive: Color
         /// The one main action in a view.
         let primaryAction: Action
         /// Every other action.
@@ -107,6 +109,8 @@ extension AppTheme {
         let glow: Glow
         /// The same accent on a lead search box or text field, kept flat: a raised edge reads odd on a field.
         let fieldGlow: Glow
+
+        private static let red = Color(nsColor: .systemRed)
 
         static let dark = Look(
             canvas: Color.black,
@@ -132,8 +136,9 @@ extension AppTheme {
             switchOnKnob: Color(white: 0.09),
             switchOff: Color.white.opacity(0.16),
             switchOffKnob: Color(white: 0.75),
-            removed: Color.red,
+            removed: Self.red,
             added: Color.green,
+            destructive: Self.red,
             primaryAction: Action(body: .flat(Color.white), label: Color.black),
             secondaryAction: Action(body: .flat(Color.white.opacity(0.08)), label: Color.white.opacity(0.9)),
             // Lit like the iPhone keyboard's dictation button: a bright, slightly white top edge that
@@ -185,8 +190,9 @@ extension AppTheme {
             switchOnKnob: Color.white,
             switchOff: Color.black.opacity(0.16),
             switchOffKnob: Color.white,
-            removed: Color.red,
+            removed: Self.red,
             added: Color.green,
+            destructive: Self.red,
             primaryAction: Action(body: .flat(Color(rgb: 0x141413)), label: Color(rgb: 0xfaf9f5)),
             secondaryAction: Action(body: .flat(Color.black.opacity(0.06)), label: Color.black.opacity(0.88)),
             glow: Self.lightGlow,

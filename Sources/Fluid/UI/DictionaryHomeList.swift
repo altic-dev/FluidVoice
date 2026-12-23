@@ -284,12 +284,8 @@ private struct DictionaryHomeRow: View {
 
             Button(action: self.onDelete) {
                 Image(systemName: "trash")
-                    .font(.system(size: 13, weight: .regular))
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
             }
-            .fluidSelectableRow(isSelected: false, cornerRadius: self.theme.metrics.corners.md, fillsWidth: false)
-            .foregroundStyle(self.theme.palette.primaryText)
+            .fluidAction(.destructive, size: .icon, quiet: true)
             .opacity(self.highlighted ? 1 : 0)
             .disabled(!self.highlighted)
             .accessibilityHidden(!self.highlighted)
@@ -298,7 +294,7 @@ private struct DictionaryHomeRow: View {
         }
         .background {
             RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                .fill(self.highlighted ? self.theme.palette.primaryText.opacity(0.06) : .clear)
+                .fill(FluidInteractionVisuals.fill(self.theme.palette, isHovered: self.highlighted))
                 .allowsHitTesting(false)
         }
         .contentShape(Rectangle())
@@ -341,21 +337,10 @@ private struct DictionaryTriggerChip: View {
 
     let text: String
 
-    @Environment(\.theme) private var theme
-
     var body: some View {
-        Text(self.text)
-            .font(self.theme.typography.caption)
-            .strikethrough(true, color: self.theme.palette.tertiaryText)
-            .foregroundStyle(self.theme.palette.secondaryText)
-            .lineLimit(1)
+        FluidChip(text: self.text)
+            .strikethrough()
             .truncationMode(.tail)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(
-                self.theme.palette.primaryText.opacity(0.06),
-                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
-            )
             .frame(maxWidth: Self.maximumWidth, alignment: .leading)
             .fixedSize(horizontal: true, vertical: false)
     }

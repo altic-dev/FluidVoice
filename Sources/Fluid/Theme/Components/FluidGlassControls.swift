@@ -1,37 +1,22 @@
 import SwiftUI
 
-struct ProviderDefaultButton: View {
-    @Environment(\.theme) private var theme
+/// One provider is always the default, so its switch turns off only when another one turns on.
+struct ProviderDefaultSwitch: View {
     let isCurrent: Bool
     let isEnabled: Bool
-    var usesFlatStyle = false
+    var isLabelHidden = false
     let action: () -> Void
 
     var body: some View {
-        if self.usesFlatStyle && self.isCurrent {
-            Text("Default")
-                .fluidText(.label)
-                .foregroundStyle(self.theme.look.secondaryText)
-                .help("Used by your main dictation shortcut. App-specific cleanup styles can override it.")
-        } else if self.usesFlatStyle {
-            self.defaultButton.fluidAction()
-        } else {
-            self.defaultButton.fluidGlassAction()
-        }
-    }
-
-    private var defaultButton: some View {
-        Button(action: self.action) {
-            HStack(spacing: 6) {
-                if self.isCurrent { Image(systemName: "checkmark.circle.fill") }
-                Text(self.isCurrent ? "Current default" : "Set as default")
-            }
-        }
-        .disabled(self.isCurrent || !self.isEnabled)
-        .help(
-            self.isCurrent ? "Used by your main dictation shortcut. App-specific cleanup styles can override it."
-                : "Use this provider for your main dictation shortcut. Choose a model and complete setup first; verification is optional."
-        )
+        Toggle("Use as default", isOn: Binding(get: { self.isCurrent }, set: { if $0 { self.action() } }))
+            .fluidSwitch()
+            .labelsVisibility(self.isLabelHidden ? .hidden : .automatic)
+            .fluidText(.label)
+            .disabled(self.isCurrent || !self.isEnabled)
+            .help(
+                self.isCurrent ? "Used by your main dictation shortcut. App-specific cleanup styles can override it."
+                    : "Use this provider for your main dictation shortcut. Choose a model and complete setup first; verification is optional."
+            )
     }
 }
 
@@ -41,26 +26,6 @@ struct FluidGlassControlGroup<Content: View>: View {
 
     var body: some View {
         self.content()
-    }
-}
-
-extension View {
-    func fluidGlassMenuAction() -> some View {
-        self.menuStyle(.button)
-            .menuIndicator(.hidden)
-            .buttonStyle(FluidActionStyle())
-            .fixedSize(horizontal: true, vertical: false)
-    }
-
-    func fluidGlassAction(prominent: Bool = false, circular: Bool = false, tone: Color? = nil, spacious: Bool = false, quiet: Bool = false) -> some View {
-        self.buttonStyle(FluidActionStyle(
-            role: prominent ? .primary : .secondary,
-            size: spacious ? .large : .regular,
-            circular: circular,
-            quiet: quiet && !prominent,
-            tone: tone
-        ))
-        .fixedSize(horizontal: true, vertical: false)
     }
 }
 

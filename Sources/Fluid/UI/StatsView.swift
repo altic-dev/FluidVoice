@@ -89,7 +89,7 @@ struct StatsView: View {
                 .disabled(self.statsStore.snapshot == nil)
                 .help("Make an image of your stats to post or send")
         }
-        .sheet(isPresented: self.$showShareSheet) {
+        .fluidPopup(isPresented: self.$showShareSheet, size: .fitted) {
             StatsShareSheet(content: self.shareContent) { self.showShareSheet = false }
         }
     }
@@ -138,7 +138,7 @@ struct StatsView: View {
                     Label("Based on \(self.settings.userTypingWPM) WPM typing", systemImage: "pencil")
                         .fluidText(.label)
                 }
-                .fluidGlassAction(quiet: true)
+                .fluidAction(quiet: true)
                 .help("Change your typing speed")
             }
         }
@@ -155,8 +155,7 @@ struct StatsView: View {
                 .foregroundStyle(look.text)
 
             HStack {
-                TextField("WPM", text: self.$editingWPM)
-                    .textFieldStyle(.roundedBorder)
+                FluidTextField("WPM", text: self.$editingWPM)
                     .frame(width: 60)
                     .multilineTextAlignment(.center)
 
@@ -286,7 +285,7 @@ struct StatsView: View {
             Button("Reset All Stats") {
                 self.showResetConfirmation = true
             }
-            .fluidGlassAction(quiet: true)
+            .fluidAction(.destructive, quiet: true)
             .disabled(self.historyStore.entries.isEmpty)
 
             Spacer()

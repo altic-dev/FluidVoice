@@ -1,62 +1,35 @@
 import SwiftUI
 
-/// Shared presentation only: callers retain dismissal guards and all settings ownership.
+/// The inside of a settings pop-up: title, Done and a scrolling page. Callers keep the dismissal
+/// guards and own the settings.
 struct FluidManagementSheet<Content: View>: View {
     @Environment(\.theme) private var theme
     let title: String
-    let subtitle: String
-    let symbol: String
     var dismissDisabled = false
-    var height: CGFloat = 650
-    var usesFlatStyle = false
     let close: () -> Void
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         VStack(spacing: 0) {
-            if self.usesFlatStyle {
-                HStack {
-                    Text(self.title).fluidText(.detailTitle)
-                        .foregroundStyle(self.theme.look.text)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    self.doneButton.fluidAction()
-                }
-                .padding(28)
-                FluidHairline()
-            } else {
-                HStack(spacing: 16) {
-                    Image(systemName: self.symbol)
-                        .font(.fluidSystem(size: 24, weight: .medium))
-                        .foregroundStyle(FluidBrandColors.blue)
-                        .frame(width: 52, height: 52)
-                        .background(FluidBrandColors.blue.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(self.title).font(self.theme.typography.title)
-                        Text(self.subtitle).font(self.theme.typography.body).foregroundStyle(self.theme.palette.secondaryText)
-                    }
-                    Spacer()
-                    self.doneButton.fluidGlassAction()
-                }
-                .padding(28)
-                Divider()
+            HStack {
+                Text(self.title).fluidText(.detailTitle)
+                    .foregroundStyle(self.theme.look.text)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("Done", action: self.close)
+                    .fluidAction()
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(self.dismissDisabled)
             }
+            .padding(28)
+            FluidHairline()
             FluidScrollView {
                 VStack(alignment: .leading, spacing: 20, content: self.content)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(28)
             }
         }
-        .frame(width: 720, height: self.height)
-        .background(self.usesFlatStyle ? self.theme.look.sheet : self.theme.palette.windowBackground)
-        .tint(self.usesFlatStyle ? self.theme.look.text : FluidBrandColors.blue)
-        .appTheme(self.theme)
-    }
-
-    private var doneButton: some View {
-        Button("Done", action: self.close)
-            .keyboardShortcut(.cancelAction)
-            .disabled(self.dismissDisabled)
+        .tint(self.theme.look.text)
     }
 }
 

@@ -284,38 +284,19 @@ struct MeetingFloatingCaptionsContent: View {
                     .foregroundStyle(self.theme.palette.primaryText)
                 Spacer(minLength: 8)
             }
-            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
             .contentShape(Rectangle())
             // Keep window dragging on the flexible header area, separate from its controls.
             .gesture(WindowDragGesture())
             .allowsWindowActivationEvents()
 
-            Button {
-                self.stopRecording()
-            } label: {
-                Label("Stop", systemImage: "stop.fill")
-                    .font(.fluidSystem(size: 11, weight: .semibold))
-                    .foregroundStyle(Color.white)
-                    .padding(.horizontal, 10)
-                    .frame(height: 24)
-                    .background(Color(red: 0.93, green: 0.23, blue: 0.23), in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .disabled(self.isStopping || !self.isRecordingActive)
-            .help("Stop recording and transcribe")
-            .accessibilityLabel("Stop meeting recording and transcribe")
-            Button {
-                MeetingRecordingPillController.shared.collapse()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.fluidSystem(size: 10, weight: .bold))
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .frame(width: 24, height: 24)
-                    .background(self.theme.palette.primaryText.opacity(0.08), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .help("Back to the small pill")
-            .accessibilityLabel("Close captions")
+            Button("Stop", systemImage: "stop.fill", action: self.stopRecording)
+                .fluidAction(.destructive)
+                .disabled(self.isStopping || !self.isRecordingActive)
+                .help("Stop recording and transcribe")
+                .accessibilityLabel("Stop meeting recording and transcribe")
+            FluidCloseButton(title: "Close captions") { MeetingRecordingPillController.shared.collapse() }
+                .help("Back to the small pill")
         }
     }
 

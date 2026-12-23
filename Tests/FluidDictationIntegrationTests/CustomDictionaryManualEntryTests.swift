@@ -615,6 +615,22 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
         XCTAssertEqual(Set(entries.first?.triggers ?? []), Set(["hello", "right now", "fluid voice"]))
     }
 
+    func testOptionsHoldTheCountdownAndLeadBackToTheChoice() {
+        let session = AutomaticDictionaryTrainingSession(
+            candidate: .init(heardText: "super base", correctedText: "Supabase"),
+            asr: AppServices.shared.asr
+        )
+        var interactions = 0
+        session.onInteraction = { interactions += 1 }
+
+        session.showOptions()
+        XCTAssertEqual(session.screen, .options)
+        XCTAssertEqual(interactions, 1)
+
+        session.returnToChoice()
+        XCTAssertEqual(session.screen, .choice)
+    }
+
     func testRepeatedCorrectionKeepsTheReviewOpenWithoutReportingSuccess() {
         let entry = SettingsStore.CustomDictionaryEntry(triggers: ["super base"], replacement: "Supabase")
         let unrelated = SettingsStore.CustomDictionaryEntry(triggers: ["other"], replacement: "Other")

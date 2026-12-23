@@ -20,7 +20,7 @@ struct DashboardRecommendationsView: View {
                             ForEach(self.controller.recommendations) { recommendation in
                                 self.card(recommendation)
                                 if recommendation.id != self.controller.recommendations.last?.id {
-                                    Divider().padding(.horizontal, 20)
+                                    FluidHairline().padding(.horizontal, 20)
                                 }
                             }
                         }
@@ -51,13 +51,9 @@ struct DashboardRecommendationsView: View {
                 }
                 Spacer(minLength: 0)
                 if !working {
-                    Button { self.controller.dismiss(recommendation) } label: {
-                        Image(systemName: "xmark").font(self.theme.typography.caption)
-                    }
-                    .fluidGlassAction(circular: true, quiet: true)
-                    .disabled(operation.isBusy)
-                    .accessibilityLabel("Dismiss \(recommendation.name) recommendation")
-                    .help("Hide this recommendation. The model remains available in Settings.")
+                    FluidCloseButton(title: "Dismiss \(recommendation.name) recommendation") { self.controller.dismiss(recommendation) }
+                        .disabled(operation.isBusy)
+                        .help("Hide this recommendation. The model remains available in Settings.")
                 }
             }
             Text(recommendation.detail)
@@ -72,9 +68,7 @@ struct DashboardRecommendationsView: View {
             }
             if working {
                 VStack(alignment: .leading, spacing: 8) {
-                    ProgressView(value: operation.fraction)
-                        .progressViewStyle(.linear)
-                        .tint(self.theme.look.data)
+                    FluidProgressBar(fraction: operation.fraction)
                         .accessibilityLabel("\(recommendation.name) progress")
                     HStack {
                         Text(operation.message).font(self.theme.typography.caption)
@@ -85,14 +79,12 @@ struct DashboardRecommendationsView: View {
                         }
                     }
                     Button("Cancel") { operation.cancel() }
-                        .fluidGlassAction()
+                        .fluidAction()
                         .disabled(operation.cancelling)
                 }
             } else {
                 if let error {
-                    Text(error).font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
+                    FluidWarningLabel(error)
                         .accessibilityLabel("Model could not be activated. \(error)")
                 }
                 if !installed, !recommendation.downloadSize.isEmpty {
@@ -104,7 +96,7 @@ struct DashboardRecommendationsView: View {
                 } label: {
                     Label(error != nil ? "Try again" : (recommendation.isFeaturedSpeech ? "Try it now" : (installed ? "Use model" : "Download & use")), systemImage: installed ? "arrow.right" : "arrow.down")
                 }
-                .fluidGlassAction(prominent: recommendation.id == self.controller.recommendations.first?.id)
+                .fluidAction(recommendation.id == self.controller.recommendations.first?.id ? .primary : .secondary)
                 .disabled(self.controller.actionsBlocked || self.content.isProcessing || (recommendation.kind == .speech && !self.installations.canUseModelActions))
                 .accessibilityLabel("\(installed ? "Use" : "Download and use") \(recommendation.name) for \(recommendation.kind == .speech ? "speech recognition" : "AI cleanup")")
             }

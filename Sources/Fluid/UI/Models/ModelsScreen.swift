@@ -175,12 +175,13 @@ struct ModelsScreen: View {
         @ViewBuilder content: () -> Content
     ) -> some View {
         let page = content()
-        return FluidScrollView {
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-                self.backButton(to: section, title: title)
-                page
+        return VStack(spacing: 0) {
+            self.backButton(to: section, title: title)
+                .fluidBackBar()
+            FluidScrollView {
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) { page }
+                    .fluidPageContent()
             }
-            .fluidPageContent()
         }
     }
 
@@ -548,7 +549,7 @@ private struct ModelsCardInfoSlot: PreferenceKey {
 /// closes on a click elsewhere or Escape.
 private struct ModelsCardInfoButton: View {
     static var size: CGFloat {
-        FluidButtonSize.small.controlHeight
+        FluidActionSize.regular.height
     }
 
     let info: ModelsCardInfo
@@ -559,9 +560,8 @@ private struct ModelsCardInfoButton: View {
             self.isPresented.toggle()
         } label: {
             Image(systemName: "info")
-                .font(.fluidSystem(size: 12, weight: .semibold))
         }
-        .fluidGlassAction(circular: true)
+        .fluidAction(size: .icon)
         .accessibilityLabel("About \(self.info.topic)")
         .fluidPopover(isPresented: self.$isPresented) {
             ModelsCardInfoNote(info: self.info)

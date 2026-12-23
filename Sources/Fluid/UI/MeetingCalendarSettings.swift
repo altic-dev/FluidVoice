@@ -40,7 +40,7 @@ struct MeetingCalendarSettings: View {
             }
             if self.connection.access == .denied {
                 Button("Open Calendar Privacy Settings") { self.connection.openPrivacySettings() }
-                    .meetingGlassAction()
+                    .fluidAction()
             }
             if self.connection.isConnected, !self.connection.calendars.isEmpty {
                 self.calendarList
@@ -68,20 +68,17 @@ struct MeetingCalendarSettings: View {
                 }
             }
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: self.theme.metrics.corners.group, style: .continuous)
                     .fill(self.theme.look.sheet)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: self.theme.metrics.corners.group, style: .continuous)
                             .stroke(self.theme.look.edge.opacity(0.7), lineWidth: 1)
                     )
             )
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: self.theme.metrics.corners.group, style: .continuous))
 
             if allOff {
-                Label("All calendars are off, so recordings won't be linked to meetings.", systemImage: "exclamationmark.triangle.fill")
-                    .fluidText(.label)
-                    .foregroundStyle(self.theme.palette.warning)
-                    .fixedSize(horizontal: false, vertical: true)
+                FluidWarningLabel("All calendars are off, so recordings won't be linked to meetings.")
             }
             Text("Drag to reorder. When two meetings match the call equally, the calendar higher in this list wins.")
                 .fluidText(.label)
@@ -130,7 +127,7 @@ struct MeetingCalendarSettings: View {
             if !isOn {
                 Text("Not matched")
                     .fluidText(.label)
-                    .foregroundStyle(self.theme.palette.warning)
+                    .foregroundStyle(self.theme.look.secondaryText)
                     .fixedSize()
             }
             Toggle("Use \(calendar.title)", isOn: self.binding(for: calendar))
