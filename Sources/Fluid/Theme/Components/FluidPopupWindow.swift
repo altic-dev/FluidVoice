@@ -44,7 +44,10 @@ struct FluidPopupPresenter: NSViewRepresentable {
 final class FluidPopupController {
     weak var anchor: NSView?
     var size: FluidPopupSize = .standard
-    var dismissesOnOutsideClick = true
+    var dismissesOnOutsideClick = true {
+        didSet { self.scrim?.setAccessibilityElement(self.dismissesOnOutsideClick) }
+    }
+
     var onDismiss: (() -> Void)?
     private(set) var window: NSWindow?
 
@@ -172,6 +175,8 @@ final class FluidPopupController {
         let scrim = FluidPopupScrim(frame: frameView.bounds)
         scrim.autoresizingMask = [.width, .height]
         scrim.onClick = { [weak self] in self?.dismissFromOutside() }
+        // VoiceOver must not offer a Close that does nothing.
+        scrim.setAccessibilityElement(self.dismissesOnOutsideClick)
         if parent is FluidPopupWindow {
             scrim.layer?.cornerRadius = FluidPopupLayout.cornerRadius
             scrim.layer?.cornerCurve = .continuous
@@ -271,7 +276,6 @@ private final class FluidPopupScrim: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         self.wantsLayer = true
-        self.setAccessibilityElement(true)
         self.setAccessibilityRole(.button)
         self.setAccessibilityLabel("Close")
     }

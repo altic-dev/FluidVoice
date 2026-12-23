@@ -19,6 +19,7 @@ final class ModelPickerTests: XCTestCase {
         controller.anchor = anchor
         var dismissals = 0
         controller.onDismiss = { dismissals += 1 }
+        controller.dismissesOnOutsideClick = false
         controller.show(AnyView(Color.black))
         let popup = try XCTUnwrap(controller.window)
         XCTAssertTrue(popup.parent === parent)
@@ -43,10 +44,11 @@ final class ModelPickerTests: XCTestCase {
             clickCount: 1,
             pressure: 1
         ))
-        controller.dismissesOnOutsideClick = false
         scrim.mouseDown(with: click)
         XCTAssertEqual(dismissals, 0)
+        XCTAssertFalse(scrim.isAccessibilityElement(), "VoiceOver must not find a Close that does nothing")
         controller.dismissesOnOutsideClick = true
+        XCTAssertTrue(scrim.isAccessibilityElement())
         scrim.mouseDown(with: click)
         XCTAssertEqual(dismissals, 1)
 
