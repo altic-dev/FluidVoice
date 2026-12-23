@@ -21,6 +21,7 @@ struct SettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var updater = SimpleUpdater.shared
+    @ObservedObject private var snowfallSeason = SnowfallSeason.shared
     let selectedSection: SettingsSection
     let searchResults: [SettingsSearchResult]
     let searchScrollRequest: Int
@@ -2396,7 +2397,7 @@ private extension SettingsView {
                 }
                 .settingsSearchTarget(.accentColor)
 
-                if SnowfallSeason.contains(Date()) {
+                if self.snowfallSeason.isActive {
                     self.switchRow(
                         title: "Snowfall",
                         description: "Snow falls behind your pages from December 15 and stops on January 15.",

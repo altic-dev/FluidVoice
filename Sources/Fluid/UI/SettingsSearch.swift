@@ -177,7 +177,7 @@ struct SettingsSearchAvailability {
     let savesAudioWithTranscriptionHistory: Bool
     let overlayAtBottom: Bool
     let privateAIAvailable: Bool
-    var isSnowfallSeason = SnowfallSeason.contains(Date())
+    let isSnowfallSeason: Bool
 
     static var current: Self {
         let settings = SettingsStore.shared
@@ -187,7 +187,8 @@ struct SettingsSearchAvailability {
             savesTranscriptionHistory: settings.saveTranscriptionHistory,
             savesAudioWithTranscriptionHistory: settings.saveAudioWithTranscriptionHistory,
             overlayAtBottom: settings.overlayPosition == .bottom,
-            privateAIAvailable: PrivateAIProviderFeature.shared.isAvailable
+            privateAIAvailable: PrivateAIProviderFeature.shared.isAvailable,
+            isSnowfallSeason: SnowfallSeason.shared.isActive
         )
     }
 
