@@ -39,8 +39,7 @@ struct ModelPickerRow: Identifiable, Equatable {
     let secondValue: Int?
     /// The model lists no languages, so its support for the user's language is unknown.
     var notListedNote = false
-    /// The model's own label, such as "New", shown after its name.
-    var badge: String?
+    var badges: [String] = []
     let isInUse: Bool
     let tag: ModelPickerTag?
 }
@@ -279,17 +278,8 @@ struct ModelPickerRowView: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
             HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
-                HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.xs + 2) {
-                    Text(self.row.name)
-                        .fluidText(.rowTitle)
-                        .foregroundStyle(self.theme.look.text)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let badge = self.row.badge {
-                        FluidChip(text: badge).fixedSize()
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                self.nameAndBadges
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 self.value(self.row.firstValue, isBest: self.row.firstValue != nil && self.row.firstValue == self.best.first)
                     .frame(width: Self.firstColumnWidth, alignment: .trailing)
                 self.value(self.row.secondValue, isBest: self.row.secondValue != nil && self.row.secondValue == self.best.second)
@@ -309,6 +299,33 @@ struct ModelPickerRowView: View {
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var nameAndBadges: some View {
+        let name = Text(self.row.name)
+            .fluidText(.rowTitle)
+            .foregroundStyle(self.theme.look.text)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+        let badges = ForEach(self.row.badges, id: \.self) { badge in
+            FluidChip(text: badge).fixedSize()
+        }
+        let inline = HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.xs + 2) {
+            name
+            badges
+        }
+        if self.row.badges.count > 1 {
+            ViewThatFits(in: .horizontal) {
+                inline.fixedSize()
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
+                    name
+                    FluidChipFlow(spacing: self.theme.metrics.spacing.xs) { badges }
+                }
+            }
+        } else {
+            inline
         }
     }
 

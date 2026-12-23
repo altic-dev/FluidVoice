@@ -264,13 +264,26 @@ final class ModelPickerTests: XCTestCase {
         return [self.cleanupModel("pico", []), self.cleanupModel("splash", five), self.cleanupModel("ripple", five), self.cleanupModel("english", ["en"])]
     }
 
-    func testNewCleanupModelsGoByTheirOwnNameAndCarryTheNewLabel() throws {
+    func testNewAndExperimentalBadgesStayTogetherOnTheFeaturedModel() {
+        var preview = self.cleanupModel(PrivateAIModelRegistry.featuredCleanupID, ["en"])
+        preview.presentation = .init(summary: "", useCase: "", badge: "Experimental")
+        XCTAssertEqual(preview.cleanupPickerBadges, ["New", "Experimental"])
+        var other = self.cleanupModel("other", ["en"])
+        other.presentation = preview.presentation
+        XCTAssertEqual(other.cleanupPickerBadges, ["Experimental"])
+        XCTAssertTrue(self.cleanupModel("fluid-1.1-splash", ["en"]).cleanupPickerBadges.isEmpty)
+        XCTAssertTrue(self.cleanupModel("fluid-1.1-ripple", ["en"]).cleanupPickerBadges.isEmpty)
+    }
+
+    func testOnlySplash12CarriesTheNewLabelInTheCleanupCatalog() throws {
         guard PrivateAIProviderFeature.shared.isAvailable else { throw XCTSkip("Needs Fluid Intelligence") }
+        let preview = try XCTUnwrap(PrivateAIModelRegistry.model(id: "fluid-1.2-splash"))
+        XCTAssertEqual(preview.cleanupPickerBadges, ["New", "Experimental"])
         for (id, name) in [("fluid-1.1-ripple", "Ripple"), ("fluid-1.1-splash", "Splash")] {
             let model = try XCTUnwrap(PrivateAIModelRegistry.model(id: id), id)
             XCTAssertEqual(model.displayName, name)
             XCTAssertTrue(model.supportedLanguageIDs.contains("en"), id)
-            XCTAssertEqual(model.presentation?.badge, "New", id)
+            XCTAssertTrue(model.cleanupPickerBadges.isEmpty, id)
         }
         for (id, name) in [("fluid-1-pico-96k-dflash", "Fluid 1 Pico"), ("fluid-1-mini-96k-dflash", "Fluid 1 Mini")] {
             let model = try XCTUnwrap(PrivateAIModelRegistry.model(id: id), id)

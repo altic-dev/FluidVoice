@@ -58,6 +58,11 @@ extension PrivateAIRegisteredModel {
     var shownPresentation: PrivateAIModelPresentation {
         self.presentation ?? .forModel(id: self.id)
     }
+
+    var cleanupPickerBadges: [String] {
+        let isNew = self.id == PrivateAIModelRegistry.featuredCleanupID
+        return [isNew ? "New" : nil, self.shownPresentation.badge].compactMap { $0 }
+    }
 }
 
 struct CleanupModelPicker<Back: View>: View {
@@ -97,7 +102,7 @@ struct CleanupModelPicker<Back: View>: View {
                 firstValue: presentation.speed,
                 secondValue: presentation.intelligence,
                 notListedNote: !self.content.hasNoListedMatch && support == .notListed,
-                badge: presentation.badge,
+                badges: model.cleanupPickerBadges,
                 isInUse: self.controller.isActive(model, installed: self.files[model.id]?.installed == true),
                 tag: model.id == self.content.suggestedModelID ? self.content.tag : nil
             )
