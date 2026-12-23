@@ -59,6 +59,8 @@ extension AppTheme {
         }
 
         let canvas: Color
+        /// Seasonal snow on the canvas.
+        let snow: Color
         /// The sidebar and the window frame around the page.
         let sidebar: Color
         let sheet: Color
@@ -114,6 +116,7 @@ extension AppTheme {
 
         static let dark = Look(
             canvas: Color.black,
+            snow: Color.white,
             sidebar: Color(red: 0.06, green: 0.06, blue: 0.06),
             sheet: Color(red: 0.071, green: 0.071, blue: 0.075),
             card: .flat(Color.white.opacity(0.04), edge: Color.white.opacity(0.08)),
@@ -166,6 +169,8 @@ extension AppTheme {
         /// Paper: warm cream surfaces with warm near-black text.
         static let light = Look(
             canvas: Color(rgb: 0xf0eee6),
+            // White vanishes on the cream page, so light mode snow is a cool grey.
+            snow: Color(rgb: 0x6f87a3),
             sidebar: Color(rgb: 0xe8e6dc),
             sheet: Color(rgb: 0xf7f5ee),
             card: .flat(Color(rgb: 0xfaf9f5), edge: Color(rgb: 0xe3e0d5)),

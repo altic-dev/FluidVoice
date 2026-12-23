@@ -18,6 +18,7 @@ enum SettingsSearchTarget: Hashable {
     case showWindowAtLogin
     case dockVisibility
     case accentColor
+    case snowfall
     case transcriptionSounds
     case automaticUpdates
     case analyticsPrivacy
@@ -86,6 +87,7 @@ enum SettingsSearchTarget: Hashable {
              .showWindowAtLogin,
              .dockVisibility,
              .accentColor,
+             .snowfall,
              .automaticUpdates:
             return .general
 
@@ -175,6 +177,7 @@ struct SettingsSearchAvailability {
     let savesAudioWithTranscriptionHistory: Bool
     let overlayAtBottom: Bool
     let privateAIAvailable: Bool
+    let isSnowfallSeason: Bool
 
     static var current: Self {
         let settings = SettingsStore.shared
@@ -184,7 +187,8 @@ struct SettingsSearchAvailability {
             savesTranscriptionHistory: settings.saveTranscriptionHistory,
             savesAudioWithTranscriptionHistory: settings.saveAudioWithTranscriptionHistory,
             overlayAtBottom: settings.overlayPosition == .bottom,
-            privateAIAvailable: PrivateAIProviderFeature.shared.isAvailable
+            privateAIAvailable: PrivateAIProviderFeature.shared.isAvailable,
+            isSnowfallSeason: SnowfallSeason.shared.isActive
         )
     }
 
@@ -220,6 +224,8 @@ struct SettingsSearchAvailability {
             return self.overlayAtBottom
         case .dictationScreenContext:
             return self.privateAIAvailable
+        case .snowfall:
+            return self.isSnowfallSeason
         default:
             return true
         }
@@ -259,6 +265,7 @@ enum SettingsSearchIndex {
             terms: ["menu bar only", "dock icon command tab cmd tab app switcher"]
         ),
         .init(target: .accentColor, title: "Accent Color", terms: ["appearance theme tint colour preset custom wheel picker"]),
+        .init(target: .snowfall, title: "Snowfall", terms: ["appearance snow winter holiday background animation"]),
         .init(
             target: .transcriptionSounds,
             title: "Transcription Sounds",

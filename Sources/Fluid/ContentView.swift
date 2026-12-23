@@ -277,6 +277,7 @@ struct ContentView: View {
     /// search match until the user searches or leaves settings.
     @State private var settingsRevealTarget: SettingsSearchTarget?
     @ObservedObject private var appSearch = AppSearchService.shared
+    @ObservedObject private var snowfallSeason = SnowfallSeason.shared
     @State private var appSearchCursor: AppSearchHit.Target?
     /// A dictionary, vocabulary, or punctuation row chosen from the sidebar
     /// search. The screen it belongs to opens that row and clears this.
@@ -1742,7 +1743,8 @@ struct ContentView: View {
                 savesTranscriptionHistory: SettingsStore.shared.saveTranscriptionHistory,
                 savesAudioWithTranscriptionHistory: SettingsStore.shared.saveAudioWithTranscriptionHistory,
                 overlayAtBottom: self.settings.overlayPosition == .bottom,
-                privateAIAvailable: PrivateAIProviderFeature.shared.isAvailable
+                privateAIAvailable: PrivateAIProviderFeature.shared.isAvailable,
+                isSnowfallSeason: self.snowfallSeason.isActive
             )
         )
     }

@@ -184,7 +184,12 @@ private struct FluidCanvas: ViewModifier {
 
     func body(content: Content) -> some View {
         content.background {
-            self.theme.look.canvas.ignoresSafeArea().allowsHitTesting(false)
+            ZStack {
+                self.theme.look.canvas
+                FluidSnowfall()
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
         }
     }
 }
