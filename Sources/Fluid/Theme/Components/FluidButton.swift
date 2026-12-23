@@ -20,20 +20,30 @@ enum FluidActionSize {
     case large
     /// A symbol alone, in a circle as tall as a regular button.
     case icon
+    /// A symbol inside a chip.
+    case chipIcon
 
     var height: CGFloat {
-        self == .large ? 44 : 32
+        switch self {
+        case .regular, .icon: 32
+        case .large: 44
+        case .chipIcon: 16
+        }
     }
 
     var fontSize: CGFloat {
-        self == .large ? 14 : 13
+        switch self {
+        case .regular, .icon: 13
+        case .large: 14
+        case .chipIcon: 8
+        }
     }
 
     var horizontalPadding: CGFloat {
         switch self {
         case .regular: 14
         case .large: 18
-        case .icon: 0
+        case .icon, .chipIcon: 0
         }
     }
 }
@@ -96,7 +106,7 @@ private struct FluidActionPaint: ViewModifier {
             .lineLimit(1)
             .foregroundStyle(self.style.role == .destructive ? look.destructive : action.label)
             .padding(.horizontal, size.horizontalPadding)
-            .frame(minWidth: size == .icon ? size.height : nil, maxWidth: self.style.fillsWidth ? .infinity : nil, minHeight: size.height)
+            .frame(minWidth: size.horizontalPadding == 0 ? size.height : nil, maxWidth: self.style.fillsWidth ? .infinity : nil, minHeight: size.height)
             .background {
                 Capsule().fill(self.style.quiet && !isPrimary ? Color.clear : action.body.top)
                     .overlay { Capsule().fill(wash) }

@@ -99,12 +99,8 @@ struct FluidChip: View {
             if let onRemove {
                 Button(action: onRemove) {
                     Image(systemName: "xmark")
-                        .font(.fluidSystem(size: 8, weight: .bold))
-                        .foregroundStyle(self.theme.look.tertiaryText)
-                        .frame(width: 16, height: 16)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .fluidAction(size: .chipIcon, quiet: true)
                 .padding(.trailing, -4)
                 .help(self.removeTitle ?? "Remove \(self.text)")
                 .accessibilityLabel(self.removeTitle ?? "Remove \(self.text)")
