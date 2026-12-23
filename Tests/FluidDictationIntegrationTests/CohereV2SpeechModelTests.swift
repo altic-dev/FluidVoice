@@ -4,6 +4,29 @@ import XCTest
 
 @MainActor
 final class CohereV2SpeechModelTests: XCTestCase {
+    func testCohereWaitsForANewDecodeBeforeSpokenSendCanCatchUp() {
+        let gate = SpokenSendQuietGate()
+        gate.restart(at: 0)
+        gate.observe(0.1, at: 0.5)
+        func receive(_ text: String?, at time: TimeInterval) {
+            let result = CohereV2Provider.previewResult(newText: text)
+            if !result.text.isEmpty {
+                gate.notePreview(capturedAt: time)
+            }
+        }
+
+        receive("Ready, send it", at: 1)
+        gate.beginCountdown(armedWords: 3)
+        gate.observe(0.9, at: 1.2)
+        XCTAssertFalse(gate.recognitionCaughtUp)
+        receive(nil, at: 1.4)
+        receive("", at: 1.6)
+        XCTAssertEqual(gate.lastPreviewCapturedAt, 1)
+        XCTAssertFalse(gate.recognitionCaughtUp)
+        receive("Ready, send it", at: 2)
+        XCTAssertTrue(gate.recognitionCaughtUp)
+    }
+
     func testPublicArchivesMatchTheirVariantAndFitTheDownloader() throws {
         for model in CohereV2SpeechModelCatalog.descriptors {
             let url = try XCTUnwrap(model.archiveURL)
