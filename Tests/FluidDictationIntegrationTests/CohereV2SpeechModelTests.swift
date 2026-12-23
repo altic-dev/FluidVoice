@@ -298,6 +298,67 @@ final class CohereV2SpeechModelTests: XCTestCase {
         XCTAssertTrue(gate.recognitionCaughtUp)
     }
 
+    func testVoiceGateSkipsOnlySoundWithoutAVoice() async {
+        let chunk = CohereVoiceGate.chunkSamples
+        // Hears a voice in every chunk that holds a full-scale sample.
+        let gate = CohereVoiceGate { { samples in
+            stride(from: 0, to: samples.count, by: chunk).map { samples[$0..<min($0 + chunk, samples.count)].contains(1) ? 0.9 : 0.1 }
+        } }
+        let silence = [Float](repeating: 0, count: CohereVoiceGate.sliceSamples)
+        let early = await gate.containsVoice(silence)
+        XCTAssertTrue(early, "Nothing may be dropped before the detector has loaded")
+        await gate.prepare().value
+        let quiet = await gate.containsVoice(silence + silence)
+        XCTAssertFalse(quiet)
+        let late = await gate.containsVoice(silence + silence + [Float](repeating: 1, count: chunk))
+        XCTAssertTrue(late, "A voice after the first slice still counts")
+    }
+
+    func testVoiceGateTrustsTheFirstReadingOnlyForAWord() async {
+        let chunk = CohereVoiceGate.chunkSamples
+        // Scores high on the first chunk alone, as the detector does for some hums.
+        let gate = CohereVoiceGate { { samples in [0.9] + [Float](repeating: 0.1, count: samples.count / chunk) } }
+        await gate.prepare().value
+        let hum = [Float](repeating: 0.2, count: 8 * chunk)
+        let steady = await gate.containsVoice(hum)
+        XCTAssertFalse(steady, "A long sound at one level is not a word")
+        let word = [Float](repeating: 0.2, count: chunk) + [Float](repeating: 0, count: 7 * chunk)
+        let spoken = await gate.containsVoice(word)
+        XCTAssertTrue(spoken)
+        let preview = await gate.containsVoice(word, isWholeRecording: false)
+        XCTAssertFalse(preview, "A live caption can wait for a second reading")
+        let tap = await gate.containsVoice(Array(hum.prefix(chunk)))
+        XCTAssertFalse(tap, "A tap too short to compare is not a word on an unsure reading")
+        let sure = CohereVoiceGate { { _ in [0.99] } }
+        await sure.prepare().value
+        let abrupt = await sure.containsVoice(Array(hum.prefix(chunk)))
+        XCTAssertTrue(abrupt)
+    }
+
+    func testVoiceGateIgnoresAHalfFilledLastChunk() async {
+        let gate = CohereVoiceGate { { _ in [0.1, 0.1, 0.9] } }
+        await gate.prepare().value
+        let samples = [Float](repeating: 0.2, count: 2 * CohereVoiceGate.chunkSamples + 100)
+        let voiced = await gate.containsVoice(samples)
+        XCTAssertFalse(voiced)
+        let sure = CohereVoiceGate { { _ in [0.1, 0.1, 0.99] } }
+        await sure.prepare().value
+        let lastWord = await sure.containsVoice(samples)
+        XCTAssertTrue(lastWord, "A word cut off at the very end still counts when the detector is sure")
+    }
+
+    func testVoiceGateDropsNothingWhenTheDetectorFails() async {
+        struct Failure: Error {}
+        let unloadable = CohereVoiceGate { throw Failure() }
+        await unloadable.prepare().value
+        let withoutDetector = await unloadable.containsVoice([0])
+        XCTAssertTrue(withoutDetector)
+        let broken = CohereVoiceGate { { _ in throw Failure() } }
+        await broken.prepare().value
+        let afterError = await broken.containsVoice([0])
+        XCTAssertTrue(afterError)
+    }
+
     func testOnlyStandardCoreMLDecodingAvoidsGPUBufferGrowth() throws {
         let units = try XCTUnwrap(CohereV2Provider.coreMLComputeUnits(for: .standard))
         XCTAssertEqual(units.decoder, .cpuAndNeuralEngine)

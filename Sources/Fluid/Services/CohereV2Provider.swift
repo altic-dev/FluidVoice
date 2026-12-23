@@ -9,6 +9,84 @@ extension CohereV2SpeechModelCatalog {
     static let fastModeIsSupported = CohereV2Engine.metalIsSupported
 }
 
+/// Cohere can write whole sentences for sounds that hold no speech, such as a loud mains hum, without answering
+/// "no speech" for them. Silero hears no voice in those, so dictation does not use what Cohere writes.
+actor CohereVoiceGate {
+    /// Gives the speech probability of each stretch of the audio.
+    typealias Detector = @Sendable ([Float]) async throws -> [Float]
+
+    /// Above what hums score once the detector has history (0.33 at most) and below most speech (0.99).
+    static let minimumProbability: Float = 0.4
+    /// The audio behind each reading.
+    static let chunkSamples = 4096
+    /// About 10 s in whole chunks, so speech is found without reading a long recording to its end.
+    static let sliceSamples = 40 * 4096
+    /// An edge reading this high counts by itself. Hums reached 0.94.
+    static let certainProbability: Float = 0.97
+
+    private let load: @Sendable () async throws -> Detector
+    private var detector: Detector?
+    private var loading: Task<Void, Never>?
+
+    init(load: @escaping @Sendable () async throws -> Detector = {
+        let manager = try await VadManager()
+        return { try await manager.process($0).map(\.probability) }
+    }) {
+        self.load = load
+    }
+
+    /// Starts loading and returns at once: a slow or blocked model download must not hold Cohere back.
+    @discardableResult
+    func prepare() -> Task<Void, Never> {
+        if let loading = self.loading { return loading }
+        let load = self.load
+        let task = Task { self.finishLoading(try? await load()) }
+        self.loading = task
+        return task
+    }
+
+    private func finishLoading(_ detector: Detector?) {
+        self.detector = detector
+        // A failed load is tried again the next time the model loads.
+        if detector == nil { self.loading = nil }
+    }
+
+    /// True whenever the detector cannot answer, so speech is never dropped for want of it.
+    ///
+    /// The first reading has no history behind it, and a last chunk the audio does not fill is padded by the
+    /// detector. A hum can score high on both, so for a whole recording they count only when all but certain, and
+    /// the first one also when the recording gets quieter afterwards, as after a word.
+    func containsVoice(_ samples: [Float], isWholeRecording: Bool = true) async -> Bool {
+        guard let detector = self.detector, !samples.isEmpty else { return true }
+        for start in stride(from: 0, to: samples.count, by: Self.sliceSamples) {
+            // A later slice starts one chunk early, so that its own first chunk has history.
+            let from = max(0, start - Self.chunkSamples)
+            let slice = Array(samples[from..<min(start + Self.sliceSamples, samples.count)])
+            guard let probabilities = try? await detector(slice), let first = probabilities.first else { return true }
+            let whole = probabilities.prefix(max(1, slice.count / Self.chunkSamples))
+            if whole.dropFirst().contains(where: { $0 >= Self.minimumProbability }) { return true }
+            guard isWholeRecording else { continue }
+            if probabilities.dropFirst(whole.count).contains(where: { $0 >= Self.certainProbability }) { return true }
+            guard start == 0 else { continue }
+            if first >= Self.certainProbability { return true }
+            if first >= Self.minimumProbability, Self.getsQuieter(samples) { return true }
+        }
+        return false
+    }
+
+    /// Whether a later stretch is clearly quieter than the first one.
+    static func getsQuieter(_ samples: [Float]) -> Bool {
+        func level(from start: Int) -> Float {
+            let chunk = samples[start..<min(start + Self.chunkSamples, samples.count)]
+            return (chunk.reduce(0) { $0 + $1 * $1 } / Float(chunk.count)).squareRoot()
+        }
+        let first = level(from: 0)
+        // A last sliver says nothing about loudness, so at least half a chunk is needed.
+        return stride(from: Self.chunkSamples, through: samples.count - Self.chunkSamples / 2, by: Self.chunkSamples)
+            .contains { level(from: $0) < 0.7 * first }
+    }
+}
+
 @available(macOS 15.0, *)
 final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreviewProvider {
     nonisolated deinit {}
@@ -71,6 +149,11 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
     private let fastModeSetup: CohereV2SpeechModelCatalog.FastModeSetup?
     private let streamStateLock = NSLock()
     private var manager: CohereV2AsrManager?
+    private let voiceGate = CohereVoiceGate()
+    /// Whether the live preview has heard a voice; captions stay empty until it has.
+    private var previewHeardVoice = false
+    /// The preview's audio so far, kept only until a voice is heard in it.
+    private var previewAudio: [Float] = []
     private var loadedEngineIsMetal: Bool = false
     private var activeStreamSampleCount: Int = 0
     private var activeStreamLanguage: String?
@@ -173,6 +256,7 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
             self.setLoadedEngineIsMetal(false)
         }
         self.setActiveStreamState(sampleCount: 0, language: nil)
+        await self.voiceGate.prepare()
         self.isReady = true
         DebugLogger.shared.info(
             "CohereV2Provider: ready for \(self.descriptor.modelID) on \(engine) in \(String(format: "%.2f", Date().timeIntervalSince(startedAt)))s",
@@ -246,7 +330,12 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
             } else {
                 partial = try await manager.appendStream(samples)
             }
-            return Self.previewResult(newText: partial?.text)
+            if !self.previewHeardVoice {
+                self.previewAudio += samples
+                self.previewHeardVoice = await self.voiceGate.containsVoice(self.previewAudio, isWholeRecording: false)
+                if self.previewHeardVoice { self.previewAudio = [] }
+            }
+            return Self.previewResult(newText: self.previewHeardVoice ? partial?.text : nil)
         } catch {
             // A failed append may have dropped audio. Drop the stream so Stop transcribes the whole recording.
             await self.cancelActiveStreamIfNeeded(manager: manager)
@@ -263,6 +352,11 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
 
     func transcribeFinal(_ samples: [Float]) async throws -> ASRTranscriptionResult {
         let manager = try self.requireManager()
+        guard await self.voiceGate.containsVoice(samples) else {
+            await self.cancelActiveStreamIfNeeded(manager: manager)
+            DebugLogger.shared.info("CohereV2Provider: no voice heard, nothing to transcribe", source: "CohereV2Provider")
+            return ASRTranscriptionResult(text: "", confidence: 0)
+        }
         let language = self.currentLanguageCode()
         let startedAt = Date()
         let finalText: String
@@ -418,6 +512,10 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
     }
 
     private func setActiveStreamState(sampleCount: Int, language: String?) {
+        if sampleCount == 0 {
+            self.previewHeardVoice = false
+            self.previewAudio = []
+        }
         self.streamStateLock.lock()
         self.activeStreamSampleCount = sampleCount
         self.activeStreamLanguage = language
