@@ -543,6 +543,8 @@ struct ContentView: View {
                     }
                 )
             }
+            // Pop-ups attached out here count toward the window's minimum size too.
+            .environment(\.fluidPopupPresence, self.popupPresence)
             .alert(
                 self.asr.errorTitle,
                 isPresented: Binding(

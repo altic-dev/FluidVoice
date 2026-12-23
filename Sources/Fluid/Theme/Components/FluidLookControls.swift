@@ -213,13 +213,30 @@ struct FluidSurfaceCard<Content: View>: View {
     }
 }
 
+/// Its own view so the endless animation starts and ends with it.
+private struct FluidProgressSegment: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let trackWidth: CGFloat
+    @State private var isAtEnd = false
+
+    var body: some View {
+        Capsule()
+            .fill(self.theme.look.data)
+            .frame(width: self.trackWidth * 0.3)
+            .offset(x: self.isAtEnd ? self.trackWidth * 0.7 : 0)
+            .onAppear {
+                guard !self.reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 1.1).repeatForever()) { self.isAtEnd = true }
+            }
+    }
+}
+
 /// How far along something is. A nil fraction shows a moving segment for work of unknown length.
 struct FluidProgressBar: View {
     @Environment(\.theme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let fraction: Double?
     var height: CGFloat = 8
-    @State private var isAtEnd = false
 
     private var clamped: Double? {
         self.fraction.map { min(1, max(0, $0.isFinite ? $0 : 0)) }
@@ -227,22 +244,20 @@ struct FluidProgressBar: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let filled = geometry.size.width * (self.clamped ?? 0.3)
             Capsule()
                 .fill(self.theme.look.quietFill)
                 .overlay(alignment: .leading) {
-                    Capsule()
-                        .fill(self.theme.look.data)
-                        .frame(width: filled)
-                        .offset(x: self.clamped == nil && self.isAtEnd ? geometry.size.width - filled : 0)
+                    if let clamped {
+                        Capsule()
+                            .fill(self.theme.look.data)
+                            .frame(width: geometry.size.width * clamped)
+                    } else {
+                        FluidProgressSegment(trackWidth: geometry.size.width)
+                    }
                 }
                 .clipShape(Capsule())
         }
         .frame(height: self.height)
-        .onAppear {
-            guard self.fraction == nil, !self.reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 1.1).repeatForever()) { self.isAtEnd = true }
-        }
         .accessibilityElement()
         .accessibilityLabel("Progress")
         .accessibilityValue(self.clamped.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "In progress")
@@ -286,7 +301,10 @@ struct FluidSearchField: View {
                 .focused(self.focus ?? self.$ownFocus)
                 .accessibilityLabel(self.accessibilityLabel ?? self.placeholder)
             if !self.text.isEmpty {
-                Button { self.text = "" } label: {
+                Button {
+                    self.text = ""
+                    (self.focus ?? self.$ownFocus).wrappedValue = true
+                } label: {
                     Image(systemName: "xmark.circle.fill")
                 }
                 .fluidAction(size: .icon, quiet: true)

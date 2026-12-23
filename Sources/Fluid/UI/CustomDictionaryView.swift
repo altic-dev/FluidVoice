@@ -254,7 +254,7 @@ struct CustomDictionaryView: View {
                     .allowsHitTesting(false)
             }
         }
-        .fluidPopup(item: self.$editingEntry, size: .fitted) { entry in
+        .fluidPopup(item: self.$editingEntry, size: .fitted, dismissesOnOutsideClick: false) { entry in
             EditDictionaryEntrySheet(
                 entry: entry,
                 existingTriggers: self.allExistingTriggers(excluding: entry.id),
@@ -2913,6 +2913,8 @@ struct EditDictionaryEntrySheet: View {
                                 onPracticeMore: nil,
                                 busy: self.$isTestBusy
                             )
+                            // Any saved change starts a fresh test, not only a new spelling.
+                            .id(self.savedEntry)
                             .id("dictionary-word-test")
                             if self.hasUnsavedChanges {
                                 Text("This tests the saved version. Choose Save and test to try your changes.")

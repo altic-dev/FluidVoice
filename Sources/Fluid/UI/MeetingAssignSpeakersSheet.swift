@@ -124,7 +124,12 @@ struct MeetingAssignSpeakersSheet: View {
                 .onAppear {
                     guard let focusedSpeakerID = self.focusedSpeakerID else { return }
                     proxy.scrollTo(focusedSpeakerID, anchor: .center)
-                    self.focusedField = focusedSpeakerID
+                }
+                .task {
+                    // The pop-up's content appears before its window can take focus.
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    self.focusedField = self.focusedSpeakerID
                 }
             }
 

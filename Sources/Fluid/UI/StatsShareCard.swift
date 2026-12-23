@@ -250,6 +250,39 @@ struct StatsShareSheet: View {
                 Button("Done", action: self.close).fluidAction()
             }
 
+            // Scrolls in a short window, so the buttons below always stay in reach.
+            ViewThatFits(in: .vertical) {
+                self.preview
+                FluidScrollView { self.preview }
+            }
+
+            HStack(spacing: spacing.sm) {
+                if let image {
+                    ShareLink(
+                        item: Image(nsImage: image),
+                        preview: SharePreview("My FluidVoice stats", image: Image(nsImage: image))
+                    ) {
+                        Text("Share…")
+                    }
+                    .fluidAction(.primary, size: .large)
+                }
+                FluidCopyButton(help: "Copy image", title: "Copy image", size: .large, copy: self.copy)
+                    // A changed card is not the one on the clipboard, so its tick goes.
+                    .id("\(self.selection.map(\.rawValue)) \(self.showsActivity)")
+                Button("Save…", action: self.save)
+                    .fluidAction(size: .large)
+                Spacer()
+            }
+        }
+        .padding(spacing.xl)
+        .frame(width: StatsShareCard.size.width + spacing.xl * 2)
+        .background(look.sheet)
+    }
+
+    private var preview: some View {
+        let look = self.theme.look
+        let spacing = self.theme.metrics.spacing
+        return VStack(alignment: .leading, spacing: spacing.lg) {
             self.card
                 .clipShape(RoundedRectangle(cornerRadius: FluidSurfaceCard<EmptyView>.cornerRadius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: FluidSurfaceCard<EmptyView>.cornerRadius, style: .continuous).strokeBorder(look.edge, lineWidth: 1))
@@ -270,26 +303,7 @@ struct StatsShareSheet: View {
                     }
                 }
             }
-
-            HStack(spacing: spacing.sm) {
-                if let image {
-                    ShareLink(
-                        item: Image(nsImage: image),
-                        preview: SharePreview("My FluidVoice stats", image: Image(nsImage: image))
-                    ) {
-                        Text("Share…")
-                    }
-                    .fluidAction(.primary, size: .large)
-                }
-                FluidCopyButton(help: "Copy image", title: "Copy image", size: .large, copy: self.copy)
-                Button("Save…", action: self.save)
-                    .fluidAction(size: .large)
-                Spacer()
-            }
         }
-        .padding(spacing.xl)
-        .frame(width: StatsShareCard.size.width + spacing.xl * 2)
-        .background(look.sheet)
     }
 
     /// An on/off chip: a tick and full ink when it is on the card, a plus when it can be added.
