@@ -269,6 +269,8 @@ protocol PrivateAIIntegrationProviding: Sendable {
     /// True when the model was trained to read the text before the cursor
     /// and on screen, so dictation only captures them for that model.
     func readsDictationContext(model: String) -> Bool
+    /// Formatting controls can work without reading the cursor or screen.
+    func offersCleanupStyles(model: String) -> Bool
     /// Whether the model's installed copy writes a dictation up as an email (greeting, paragraphs, sign-off).
     func writesEmail(model: String) -> Bool
     /// Whether the model's current release brings email writing, installed or not.
@@ -334,6 +336,10 @@ extension PrivateAIIntegrationProviding {
     }
 
     func restoreResidency(_: MeetingResidentModel) async throws {}
+
+    func offersCleanupStyles(model: String) -> Bool {
+        self.readsDictationContext(model: model)
+    }
 
     func readsDictationContext(model _: String) -> Bool {
         false

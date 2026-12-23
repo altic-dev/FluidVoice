@@ -6,7 +6,7 @@ import XCTest
 @MainActor
 final class SpokenSendTests: XCTestCase {
     func testShortCountdownWaitsForTheRemainingSilence() {
-        XCTAssertEqual(SpokenSendParser.remainingSilence(since: 0.25, now: 0.5), 0.1, accuracy: 0.00001)
+        XCTAssertEqual(SpokenSendParser.remainingSilence(since: 0.25, now: 0.5), 0.1, accuracy: 0.00_001)
         XCTAssertEqual(SpokenSendParser.remainingSilence(since: 0.25, now: 0.61), 0)
     }
 
@@ -113,9 +113,8 @@ final class SpokenSendTests: XCTestCase {
     func testEveryWaitLeavesRoomForTheSilenceCheck() {
         XCTAssertEqual(SettingsStore.SpokenSendWait.allCases.map(\.seconds), [0.5, 1.5, 3])
         for wait in SettingsStore.SpokenSendWait.allCases {
-            // A shorter wait could never see enough quiet to send, or would cancel on the phrase's own echo.
+            // A shorter wait could never see enough quiet to send.
             XCTAssertGreaterThanOrEqual(wait.seconds, SpokenSendParser.immediateStopRequiredSilenceDuration, wait.displayName)
-            XCTAssertGreaterThan(wait.seconds, SpokenSendParser.immediateStopVoiceActivityGraceDuration, wait.displayName)
         }
     }
 
@@ -422,30 +421,119 @@ final class SpokenSendTests: XCTestCase {
         )
     }
 
-    func testVoiceActivityGraceIgnoresOnlyTheRecognitionTail() {
-        let startedAt: TimeInterval = 100
-        XCTAssertFalse(
-            SpokenSendParser.shouldCancelCountdownForVoiceActivity(
-                countdownStartedAt: startedAt,
-                voiceActivityAt: startedAt + 0.05
-            )
-        )
+    /// Steady room noise used to cancel every countdown 0.35 s in, and the next identical preview
+    /// restarted it, so Spoken Send never sent. Noise must never hold a send back.
+    func testSteadyRoomNoiseNeverHoldsTheSendBack() {
+        let gate = SpokenSendQuietGate()
+        gate.restart(at: 0)
+        var time = 0.0
+        // The tail of "send it", then a fan or hum well above the old fixed threshold.
+        while time < 0.2 {
+            gate.observe(0.7, at: time)
+            time += 0.01
+        }
+        var wobble = 0
+        while time < 1.5 {
+            wobble += 1
+            gate.observe(0.25 + (wobble % 3 == 0 ? 0.02 : -0.01), at: time)
+            time += 0.01
+        }
+        XCTAssertEqual(gate.remainingQuiet(now: 1.5), 0, "Room noise is quiet")
         XCTAssertTrue(
-            SpokenSendParser.shouldCancelCountdownForVoiceActivity(
-                countdownStartedAt: startedAt,
-                voiceActivityAt: startedAt + SpokenSendParser.immediateStopVoiceActivityGraceDuration + 0.001
-            )
+            SpokenSendParser.canCompleteImmediateStop(
+                "Ready, send it.",
+                phrase: "send it",
+                spokenSendEnabled: true,
+                quietDuration: 1.5 - gate.lastVoiceAt
+            ),
+            "Unchanged words over room noise send"
+        )
+    }
+
+    /// The room is learned for the whole recording, so speech carrying on past the phrase still
+    /// counts as a voice instead of becoming the room when the countdown starts.
+    func testSpeechThatCarriesOnPastThePhraseStillHoldsTheSend() {
+        let gate = SpokenSendQuietGate()
+        gate.restart(at: 0)
+        var time = 0.0
+        while time < 3 {
+            // Words and pauses over a quiet room.
+            gate.observe(Int(time * 4) % 3 == 0 ? 0.12 : 0.7, at: time)
+            time += 0.01
+        }
+        gate.beginCountdown(armedWords: 4)
+        XCTAssertEqual(gate.armedWords, 4)
+        while time < 4 {
+            gate.observe(0.7, at: time)
+            time += 0.01
+        }
+        XCTAssertGreaterThan(gate.remainingQuiet(now: 4), 0, "Talking on after the phrase is a voice, not the room")
+        XCTAssertFalse(gate.recognitionCaughtUp, "Those words must reach a preview before anything sends")
+    }
+
+    /// A preview is published after decoding, so it can arrive after speech it doesn't contain.
+    /// Only the time its audio was taken counts; a voice after the phrase holds the send until a
+    /// preview made from later audio shows whether words were said.
+    func testOnlyPreviewsMadeFromLaterAudioLetTheSendFinish() {
+        let gate = SpokenSendQuietGate()
+        gate.restart(at: 0)
+        gate.observe(0.1, at: 0.5)
+        gate.notePreview(capturedAt: 1.0)
+        gate.beginCountdown(armedWords: 3)
+        XCTAssertTrue(gate.recognitionCaughtUp, "Nothing said since the phrase's audio: a short quiet is enough")
+        gate.observe(0.8, at: 1.2)
+        XCTAssertFalse(gate.recognitionCaughtUp, "Even a short word right after the phrase must reach a preview first")
+        gate.notePreview(capturedAt: 1.21)
+        XCTAssertTrue(gate.recognitionCaughtUp)
+
+        // Audio taken at 1.25 s, speech again at 1.49 s, the preview lands at 1.50 s.
+        gate.notePreview(capturedAt: 1.25)
+        gate.observe(0.8, at: 1.49)
+        XCTAssertFalse(gate.recognitionCaughtUp, "A late preview of earlier audio can't settle newer speech")
+        XCTAssertFalse(
+            SpokenSendParser.canCompleteImmediateStop(
+                "Ready, send it.",
+                phrase: "send it",
+                spokenSendEnabled: true,
+                quietDuration: 2,
+                recognitionCaughtUp: gate.recognitionCaughtUp
+            ),
+            "Speaking briefly and pausing never sends before those words are recognized"
+        )
+        gate.notePreview(capturedAt: 1.3)
+        XCTAssertFalse(gate.recognitionCaughtUp, "An older capture never replaces a newer one")
+        gate.notePreview(capturedAt: 1.6)
+        XCTAssertTrue(gate.recognitionCaughtUp, "A preview of later audio shows whether words were said")
+        XCTAssertTrue(
+            SpokenSendParser.canCompleteImmediateStop(
+                "Ready, send it.",
+                phrase: "send it",
+                spokenSendEnabled: true,
+                quietDuration: SpokenSendParser.immediateStopRequiredSilenceDuration,
+                recognitionCaughtUp: gate.recognitionCaughtUp
+            ),
+            "A cough with no new words still sends"
         )
         XCTAssertFalse(
-            SpokenSendParser.isMeaningfulVoiceActivity(
-                SpokenSendParser.immediateStopVoiceActivityLevelThreshold.nextDown
-            )
+            SpokenSendParser.canCompleteImmediateStop(
+                "Ready, send it and one more thing",
+                phrase: "send it",
+                spokenSendEnabled: true,
+                quietDuration: 2,
+                recognitionCaughtUp: true,
+                armedText: "Ready, send it."
+            ),
+            "New words cancel it"
         )
-        XCTAssertTrue(
-            SpokenSendParser.isMeaningfulVoiceActivity(
-                SpokenSendParser.immediateStopVoiceActivityLevelThreshold
-            )
-        )
+        XCTAssertGreaterThan(SpokenSendParser.longestWaitForRecognition, 1.0, "Longer than the slowest live-preview update")
+
+        // A countdown that gave up is not restarted by identical previews, only by new words.
+        XCTAssertTrue(gate.mayCountDown(armedWords: 3))
+        gate.setAside(armedWords: 3)
+        XCTAssertFalse(gate.mayCountDown(armedWords: 3))
+        XCTAssertTrue(gate.mayCountDown(armedWords: 5))
+        gate.restart(at: 10)
+        XCTAssertTrue(gate.mayCountDown(armedWords: 3), "A new recording starts clean")
     }
 
     func testLiteralEscapeKeepsPhraseWithoutSending() {

@@ -43,7 +43,7 @@ extension AIEnhancementSettingsView {
         let updateReady = self.privateAIController.privateAIModelUpdateStatusByID[model.id]?.state == .updateAvailable
         return CleanupModesCard(
             settings: self.settings,
-            offersStyleLevels: available && PrivateAIIntegrationService.readsDictationContext(
+            offersStyleLevels: available && PrivateAIIntegrationService.offersCleanupStyles(
                 model: PrivateAIIntegrationService.selectedModel.id
             ),
             writesEmail: writesEmail,
