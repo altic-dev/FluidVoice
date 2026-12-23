@@ -42,9 +42,15 @@ struct DashboardRecommendationsView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label(recommendation.isFeaturedSpeech ? "New speech model" : (recommendation.kind == .speech ? "Speech recognition" : "AI cleanup"), systemImage: recommendation.kind == .speech ? "waveform" : "sparkles")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                    Group {
+                        if recommendation.isCleanupPreview {
+                            Text("Experimental cleanup")
+                        } else {
+                            Label(recommendation.isFeaturedSpeech ? "New speech model" : (recommendation.kind == .speech ? "Speech recognition" : "AI cleanup"), systemImage: recommendation.kind == .speech ? "waveform" : "sparkles")
+                        }
+                    }
+                    .font(self.theme.typography.caption)
+                    .foregroundStyle(self.theme.palette.secondaryText)
                     Text(recommendation.name)
                         .font(self.theme.typography.bodyStrong)
                         .fixedSize(horizontal: false, vertical: true)
@@ -60,13 +66,18 @@ struct DashboardRecommendationsView: View {
                 .font(self.theme.typography.bodySmall)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
-            if recommendation.kind == .cleanup {
+            if recommendation.kind == .cleanup, !recommendation.isCleanupPreview {
                 Text("Research preview · Review your text before sending. Cleanup may make inaccurate changes.")
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if working {
+            if recommendation.isCleanupPreview {
+                Button("View model", systemImage: "arrow.right") { self.controller.use(recommendation) }
+                    .fluidAction(.primary)
+                    .disabled(self.controller.actionsBlocked || self.content.isProcessing)
+                    .accessibilityLabel("View \(recommendation.name)")
+            } else if working {
                 VStack(alignment: .leading, spacing: 8) {
                     FluidProgressBar(fraction: operation.fraction)
                         .accessibilityLabel("\(recommendation.name) progress")

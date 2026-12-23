@@ -486,6 +486,8 @@ enum PrivateFeatures {
 }
 
 enum PrivateAIModelRegistry {
+    nonisolated static let featuredCleanupID = "fluid-1.2-splash"
+
     nonisolated static var defaultModelID: String {
         PrivateAIProviderFeature.shared.defaultModelID
     }

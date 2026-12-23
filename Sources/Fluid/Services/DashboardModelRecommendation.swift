@@ -11,6 +11,10 @@ struct DashboardModelRecommendation: Identifiable, Equatable {
     let downloadSize: String
     let installed: Bool
     var languageID: String? = nil
+    var isCleanupPreview: Bool {
+        self.kind == .cleanup && self.modelID == PrivateAIModelRegistry.featuredCleanupID
+    }
+
     var isFeaturedSpeech: Bool {
         self.kind == .speech && self.modelID == SettingsStore.SpeechModel.cohereV2.id
     }
@@ -76,10 +80,31 @@ enum DashboardModelRecommendationPolicy {
         return VoiceEngineLanguageCatalog.boundLanguageID(settings: settings)
     }
 
-    /// Either current cleanup model is a valid choice. A saved ID alone is not activation.
+    /// This only opens the picker. The hardware recommendation and active model stay unchanged.
+    static func cleanupPreview(
+        model: PrivateAIRegisteredModel?, memoryBytes: UInt64, language: String, selectedID: String, dismissedID: String?
+    ) -> DashboardModelRecommendation? {
+        guard let model, model.id == PrivateAIModelRegistry.featuredCleanupID,
+              model.isEnabled, model.canDownload, model.supportedLanguageIDs.contains(language),
+              let presentation = model.presentation,
+              memoryBytes >= UInt64(max(0, model.recommendedMemoryGB ?? 8)) * 1_073_741_824,
+              self.shouldShow(targetID: model.id, selectedID: selectedID, dismissedID: dismissedID)
+        else { return nil }
+        return DashboardModelRecommendation(
+            kind: .cleanup,
+            modelID: model.id,
+            name: model.displayName,
+            detail: presentation.useCase,
+            downloadSize: "",
+            installed: false,
+            languageID: language
+        )
+    }
+
+    /// A saved ID alone is not activation.
     static func shouldSuggestCleanup(targetID: String, selectedID: String, enabled: Bool, ready: Bool, dismissedID: String?) -> Bool {
         guard targetID != dismissedID else { return false }
-        let currentModels: Set = ["fluid-1.1-ripple", "fluid-1.1-splash"]
+        let currentModels: Set = ["fluid-1.1-ripple", "fluid-1.1-splash", PrivateAIModelRegistry.featuredCleanupID]
         let currentChoice = selectedID == targetID || (currentModels.contains(targetID) && currentModels.contains(selectedID))
         return !enabled || !ready || !currentChoice
     }

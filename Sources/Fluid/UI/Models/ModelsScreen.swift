@@ -55,7 +55,7 @@ struct ModelsScreen: View {
                 SpeechModelPicker(viewModel: self.speech, settings: self.settings, memoryBytes: self.memoryBytes) {
                     self.backButton()
                 }
-            case .cleanupPicker where self.isCleanupAvailable:
+            case .cleanupPicker where self.isCleanupAvailable, .cleanupPreview where self.isCleanupAvailable:
                 CleanupModelPicker(
                     controller: self.cleanup,
                     content: self.cleanupPickerContent,
@@ -73,7 +73,7 @@ struct ModelsScreen: View {
                         .accessibilityAddTraits(.isHeader)
                     self.enhancementContent(.cleanupManagement)
                 }
-            case .overview, .cleanupPicker, .cleanupManagement:
+            case .overview, .cleanupPicker, .cleanupPreview, .cleanupManagement:
                 self.cardsPage
             case .cloudProviders:
                 self.modelsDetail {
@@ -87,8 +87,13 @@ struct ModelsScreen: View {
                 }
             }
         }
-        .onChange(of: self.section) { _, section in
+        .onChange(of: self.section, initial: true) { _, section in
             if section == .overview { self.highlightedCleanupModelID = nil }
+            if case let .cleanupPreview(id) = section {
+                // Consume the preview once so Manage and Back preserve later manual choices.
+                self.highlightedCleanupModelID = self.cleanupPickerContent.listed.first { $0.id == id }?.id
+                self.section = .cleanupPicker
+            }
         }
         .fluidCanvas()
         .fluidPageActions(enabled: (self.section == .overview || self.section == .cleanupPicker) && self.isCleanupAvailable) {

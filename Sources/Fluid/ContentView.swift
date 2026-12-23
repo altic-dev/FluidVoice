@@ -1223,6 +1223,8 @@ struct ContentView: View {
             self.navigateToApp(.models, modelsSection: .speechPicker)
         case .cleanupModel:
             self.navigateToApp(.models, modelsSection: .cleanupPicker)
+        case let .previewCleanupModel(id):
+            self.navigateToApp(.models, modelsSection: .cleanupPreview(id))
         case .cloudProviders:
             self.navigateToApp(.models, modelsSection: .cloudProviders)
         case .cleanupStyles:
