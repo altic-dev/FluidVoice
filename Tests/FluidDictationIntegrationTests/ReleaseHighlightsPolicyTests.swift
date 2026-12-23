@@ -144,7 +144,7 @@ final class ReleaseHighlightsPolicyTests: XCTestCase {
             XCTAssertEqual(content.features[1].preview, .speechModels)
             XCTAssertEqual(content.features[2].preview, .meeting)
             XCTAssertTrue(content.features[1].detail.contains("Core ML"))
-            XCTAssertEqual(content.notes.map(\.title), ["Your year out loud", "“Send it” in Discord"])
+            XCTAssertEqual(content.notes.map(\.title), ["Your year out loud"])
             XCTAssertTrue(content.notes.allSatisfy { !$0.detail.isEmpty })
         }
     }

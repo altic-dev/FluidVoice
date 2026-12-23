@@ -70,7 +70,6 @@ struct ReleaseHighlightsContent {
             features: [cleanup, speech, fluidMeet],
             notes: [
                 Note(title: "Your year out loud", detail: "See your 2026 highlights in Stats through January 14 if eligible."),
-                Note(title: "“Send it” in Discord", detail: "If you click or type after choosing a chat, FluidVoice skips Send."),
             ]
         )
     }
