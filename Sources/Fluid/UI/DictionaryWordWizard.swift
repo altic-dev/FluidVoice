@@ -298,9 +298,7 @@ struct DictionaryWordWizard: View {
 
     @ViewBuilder private var captureError: some View {
         if let error {
-            Text(error)
-                .fluidText(.body)
-                .foregroundStyle(self.theme.palette.warning)
+            FluidWarningLabel(error)
                 .frame(maxWidth: .infinity)
                 .multilineTextAlignment(.center)
                 .accessibilityLabel("Recording issue: \(error)")
@@ -350,7 +348,7 @@ struct DictionaryWordWizard: View {
                     .disabled(self.busy)
                 }
             }
-            .frame(minHeight: FluidButtonSize.large.controlHeight)
+            .frame(minHeight: FluidActionSize.large.height)
             if self.count >= 1 {
                 self.redoButton
                     .hidden()
@@ -389,7 +387,7 @@ struct DictionaryWordWizard: View {
 
     @ViewBuilder private var reviewButtons: some View {
         Button("Redo recordings") { self.confirmingRedo = true }
-            .buttonStyle(FluidActionStyle(size: .large, fillsWidth: true))
+            .fluidAction(size: .large, fillsWidth: true)
             .disabled(self.busy)
         Button(action: self.onSave) {
             ZStack {
@@ -397,12 +395,12 @@ struct DictionaryWordWizard: View {
                 Text(self.busy ? "Saving…" : (self.pronunciationIncomplete ? "Save spelling corrections" : "Add to dictionary"))
             }
         }
-        .fluidAction(.primary)
+        .fluidAction(.primary, size: .large, fillsWidth: true)
         .disabled(self.busy || !self.canSave)
         if self.count < CustomDictionaryTrainingMerge.maxSamples {
             VStack(spacing: self.theme.metrics.spacing.sm) {
                 Button("Record more", action: self.onRecord)
-                    .buttonStyle(FluidActionStyle(size: .large, fillsWidth: true))
+                    .fluidAction(size: .large, fillsWidth: true)
                     .disabled(self.busy)
                 if self.pronunciationIncomplete {
                     Text("Finish pronunciation learning")
@@ -458,22 +456,8 @@ struct DictionaryWordWizard: View {
             } else {
                 FlowLayout(spacing: 6) {
                     ForEach(self.capturedSpellings, id: \.self) { variant in
-                        HStack(spacing: 4) {
-                            Text(variant).fluidText(.body)
-                            if let onRemoveSpelling {
-                                Button { onRemoveSpelling(variant) } label: {
-                                    Image(systemName: "xmark").fluidText(.label)
-                                }
-                                .fluidAction()
-                                .disabled(self.busy || self.captureActive)
-                                .accessibilityLabel("Remove spelling \(variant)")
-                                .help("Remove this spelling correction; keep the voice examples")
-                            }
-                        }
-                        .padding(.leading, 10)
-                        .padding(.trailing, self.onRemoveSpelling == nil ? 10 : 0)
-                        .padding(.vertical, self.onRemoveSpelling == nil ? 6 : 0)
-                        .background(self.theme.look.quietFill, in: Capsule())
+                        FluidChip(text: variant, onRemove: self.onRemoveSpelling.map { remove in { remove(variant) } })
+                            .disabled(self.busy || self.captureActive)
                     }
                 }
             }
@@ -487,13 +471,10 @@ struct DictionaryWordWizard: View {
     private var addSpellingPopover: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
             Text("Add a spelling correction").fluidText(.groupTitle)
-            TextField("What FluidVoice types instead", text: self.$newSpelling)
-                .textFieldStyle(.roundedBorder)
+            FluidTextField("What FluidVoice types instead", text: self.$newSpelling)
                 .onSubmit { self.addSpelling() }
             if let spellingError {
-                Text(spellingError)
-                    .fluidText(.label)
-                    .foregroundStyle(self.theme.palette.warning)
+                FluidWarningLabel(spellingError)
             }
             HStack {
                 Button("Cancel") { self.showingAddSpelling = false }.fluidAction()
@@ -723,7 +704,7 @@ private struct DictionaryCaptureSlots: View {
                 if matches {
                     Image(systemName: "checkmark").accessibilityHidden(true)
                 } else if pending == "Listening…" {
-                    Circle().fill(Color(nsColor: .systemRed)).frame(width: 7, height: 7).accessibilityHidden(true)
+                    Circle().fill(self.theme.look.destructive).frame(width: 7, height: 7).accessibilityHidden(true)
                 }
                 Text(heard ?? pending ?? "—")
                     .lineLimit(1)

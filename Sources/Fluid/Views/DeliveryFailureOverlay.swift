@@ -196,18 +196,15 @@ private struct DeliveryFailureOverlayView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appeared = false
     @State private var didCopy = false
-    @State private var isCloseHovered = false
-    @State private var isCopyHovered = false
-    @State private var isSettingsHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
                 Image(systemName: "text.cursor")
                     .font(.fluidSystem(size: 11, weight: .semibold))
-                    .foregroundStyle(Color.orange.opacity(0.95))
+                    .foregroundStyle(.white.opacity(0.92))
                     .frame(width: 24, height: 24)
-                    .background(Circle().fill(Color.orange.opacity(0.14)))
+                    .background(Circle().fill(Color.white.opacity(0.12)))
 
                 Text(self.kind.title)
                     .font(.fluidSystem(size: 12, weight: .medium))
@@ -215,18 +212,7 @@ private struct DeliveryFailureOverlayView: View {
 
                 Spacer(minLength: 8)
 
-                Button(action: self.onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.fluidSystem(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(self.isCloseHovered ? 0.95 : 0.68))
-                        .frame(width: 24, height: 24)
-                        .background(Circle().fill(Color.white.opacity(self.isCloseHovered ? 0.13 : 0.06)))
-                }
-                .buttonStyle(.plain)
-                .contentShape(Circle())
-                .onHover { self.isCloseHovered = $0 }
-                .help("Dismiss")
-                .accessibilityLabel("Dismiss")
+                FluidCloseButton(title: "Dismiss", action: self.onDismiss)
             }
 
             Text(self.transcriptPreview)
@@ -245,27 +231,15 @@ private struct DeliveryFailureOverlayView: View {
                 Spacer(minLength: 8)
 
                 if self.kind.offersAccessibilitySettings {
-                    Button(action: self.openAccessibilitySettings) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "gear")
-                                .font(.fluidSystem(size: 10, weight: .semibold))
-                            Text("Open Settings")
-                        }
-                    }
-                    .buttonStyle(TransientOverlaySettingsButtonStyle(isHovered: self.isSettingsHovered))
-                    .onHover { self.isSettingsHovered = $0 }
-                    .help("Open Accessibility settings")
+                    Button("Open Settings", systemImage: "gear", action: self.openAccessibilitySettings)
+                        .fluidAction()
+                        .help("Open Accessibility settings")
                 }
 
                 Button(action: self.copy) {
-                    HStack(spacing: 5) {
-                        Image(systemName: self.didCopy ? "checkmark" : "doc.on.doc")
-                            .font(.fluidSystem(size: 10, weight: .semibold))
-                        Text(self.didCopy ? "Copied" : "Copy transcript")
-                    }
+                    Label(self.didCopy ? "Copied" : "Copy transcript", systemImage: self.didCopy ? "checkmark" : "doc.on.doc")
                 }
-                .buttonStyle(TransientOverlaySettingsButtonStyle(isHovered: self.isCopyHovered))
-                .onHover { self.isCopyHovered = $0 }
+                .fluidAction()
                 .help("Copy transcript")
             }
         }

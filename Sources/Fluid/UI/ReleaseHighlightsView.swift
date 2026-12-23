@@ -25,12 +25,8 @@ struct ReleaseHighlightsView: View {
                         .foregroundStyle(self.theme.look.secondaryText)
                 }
                 Spacer()
-                Button { self.onClose(nil) } label: {
-                    Image(systemName: "xmark")
-                }
-                .fluidGlassAction(circular: true, quiet: true)
-                .accessibilityLabel("Close what’s new")
-                .help("Close (Esc)")
+                FluidCloseButton(title: "Close what’s new") { self.onClose(nil) }
+                    .help("Close (Esc)")
             }
             HStack(alignment: .top, spacing: 18) {
                 ForEach(self.content.features) { feature in
@@ -46,8 +42,6 @@ struct ReleaseHighlightsView: View {
         }
         .padding(self.theme.metrics.spacing.xl)
         .frame(width: AppTheme.Look.releaseHighlightsWidth)
-        .background(self.theme.look.sheet)
-        .onExitCommand { self.onClose(nil) }
     }
 
     private var mobileBeta: some View {
@@ -65,11 +59,11 @@ struct ReleaseHighlightsView: View {
             FluidGlassControlGroup {
                 if let url = ReleaseHighlightsContent.iPhoneBetaURL {
                     Link(destination: url) { Label("iPhone beta", systemImage: "arrow.up.right") }
-                        .fluidGlassAction()
+                        .fluidAction()
                 }
                 if let url = ReleaseHighlightsContent.androidBetaURL {
                     Link(destination: url) { Label("Android beta", systemImage: "arrow.up.right") }
-                        .fluidGlassAction()
+                        .fluidAction()
                 }
             }
         }
@@ -103,7 +97,7 @@ struct ReleaseHighlightsView: View {
                 .frame(minHeight: 68, alignment: .topLeading)
             FluidGlassControlGroup {
                 Button(feature.action, systemImage: "arrow.up.right") { self.onClose(feature.destination) }
-                    .fluidGlassAction()
+                    .fluidAction()
                     .disabled(!self.canExplore)
             }
             .padding(.top, 18)

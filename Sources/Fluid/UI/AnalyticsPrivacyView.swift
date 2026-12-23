@@ -2,7 +2,7 @@ import SwiftUI
 
 struct AnalyticsPrivacyView: View {
     @Environment(\.theme) private var theme
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.fluidPopupClose) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -18,7 +18,7 @@ struct AnalyticsPrivacyView: View {
                 Spacer()
 
                 Button("Done") { self.dismiss() }
-                    .fluidOutlinedButton()
+                    .fluidAction()
             }
 
             FluidHairline().opacity(0.4)
@@ -47,8 +47,8 @@ struct AnalyticsPrivacyView: View {
             }
         }
         .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(self.theme.look.sheet)
+        .frame(width: 520, alignment: .topLeading)
+        .frame(minHeight: 0, idealHeight: 520, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var contactInfoView: some View {

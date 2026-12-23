@@ -57,41 +57,21 @@ struct DeliveryFailureCard: View {
     private var glyph: some View {
         Image(systemName: "text.cursor")
             .font(.fluidSystem(size: max(self.fontSize - 1, 10), weight: .semibold))
-            .foregroundStyle(Color.orange.opacity(0.95))
+            .foregroundStyle(.white.opacity(0.92))
             .frame(width: 26, height: 26)
-            .background(Circle().fill(Color.orange.opacity(0.16)))
+            .background(Circle().fill(Color.white.opacity(0.12)))
             .accessibilityHidden(true)
     }
 
     private var closeButton: some View {
-        Button(action: self.dismiss) {
-            Image(systemName: "xmark")
-                .font(.fluidSystem(size: max(self.fontSize - 3, 9), weight: .bold))
-                .foregroundStyle(.white.opacity(0.55))
-                .frame(width: 22, height: 22)
-                .background(Circle().fill(Color.white.opacity(0.08)))
-        }
-        .buttonStyle(.plain)
-        .help("Dismiss")
+        FluidCloseButton(title: "Dismiss", action: self.dismiss)
     }
 
     private func copyButton(fullWidth: Bool) -> some View {
         Button(action: self.copy) {
-            HStack(spacing: 6) {
-                Image(systemName: self.didCopy ? "checkmark" : "doc.on.doc")
-                    .font(.fluidSystem(size: max(self.fontSize - 2, 10), weight: .semibold))
-                Text(self.didCopy ? "Copied" : "Copy transcript")
-                    .font(.fluidSystem(size: max(self.fontSize - 1, 10), weight: .semibold))
-            }
-            .foregroundStyle(self.didCopy ? Color.black.opacity(0.85) : Color.white.opacity(0.92))
-            .padding(.horizontal, 14)
-            .frame(maxWidth: fullWidth ? .infinity : nil)
-            .frame(height: 30)
-            .background(Capsule().fill(self.didCopy ? Color.white.opacity(0.92) : Color.white.opacity(0.13)))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
-            .contentShape(Capsule())
+            Label(self.didCopy ? "Copied" : "Copy transcript", systemImage: self.didCopy ? "checkmark" : "doc.on.doc")
         }
-        .buttonStyle(.plain)
+        .fluidAction(fillsWidth: fullWidth)
         .help("Copy transcript")
     }
 

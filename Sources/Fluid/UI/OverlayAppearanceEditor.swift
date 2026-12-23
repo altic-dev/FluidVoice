@@ -79,7 +79,7 @@ struct OverlayAppearanceEditor: View {
                                 }
                                 .frame(width: 30, height: 30)
                         }
-                        .buttonStyle(FluidHoverIconButtonStyle())
+                        .fluidAction(size: .icon, quiet: true)
                         .accessibilityLabel(tint.rawValue.capitalized)
                         .accessibilityAddTraits(self.settings.overlayTint == tint ? .isSelected : [])
                     }
@@ -178,7 +178,7 @@ struct OverlayAppearanceEditor: View {
                 endPoint: .bottomTrailing
             )
         }
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: self.theme.metrics.corners.group, style: .continuous))
     }
 
     private func backdropOption(_ title: String, symbol: String, value: Int) -> some View {

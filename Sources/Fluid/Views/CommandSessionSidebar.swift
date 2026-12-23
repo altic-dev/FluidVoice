@@ -15,7 +15,6 @@ struct CommandSessionSidebar: View {
     @State private var rows: [SessionRow] = []
     @State private var scope = SessionScope.active
     @State private var keyboardSessionID: String?
-    @State private var newSessionHovered = false
     @FocusState private var listFocused: Bool
 
     private struct SessionRow: Identifiable, Equatable {
@@ -147,50 +146,21 @@ struct CommandSessionSidebar: View {
                 Text("New chat")
             }
             .font(self.theme.typography.bodySmall)
-            .foregroundStyle(self.newSessionHovered ? self.theme.palette.primaryText : self.theme.palette.secondaryText)
+            .foregroundStyle(self.theme.look.text)
             .padding(.horizontal, self.theme.metrics.spacing.md)
             .frame(maxWidth: .infinity, minHeight: Self.controlHeight, alignment: .leading)
-            .background(
-                self.newSessionHovered && self.canChangeSession ? self.theme.palette.cardBorder.opacity(0.25) : .clear,
-                in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm)
-            )
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .onHover { self.newSessionHovered = $0 }
+        .fluidSelectableRow(isSelected: false, cornerRadius: self.theme.metrics.corners.sm)
         .disabled(!self.canChangeSession)
         .help(self.blockingReason ?? "Start a new chat")
     }
 
     private var searchField: some View {
-        HStack(spacing: self.theme.metrics.spacing.sm) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .frame(width: Self.iconWidth)
-                .accessibilityHidden(true)
-            TextField("Search sessions", text: self.$searchText)
-                .textFieldStyle(.plain)
-                .accessibilityLabel("Search session titles and previews")
-            if !self.searchText.isEmpty {
-                Button { self.searchText = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(self.theme.palette.secondaryText)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear session search")
-            }
-        }
-        .font(self.theme.typography.bodySmall)
-        .padding(.horizontal, self.theme.metrics.spacing.md)
-        .frame(maxWidth: .infinity, minHeight: Self.controlHeight)
-        .background {
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                .fill(self.theme.palette.elevatedCardBackground)
-                .overlay {
-                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                        .strokeBorder(self.theme.palette.cardBorder)
-                }
-        }
+        FluidSearchField(
+            text: self.$searchText,
+            placeholder: "Search sessions",
+            accessibilityLabel: "Search session titles and previews"
+        )
     }
 
     private var sessionList: some View {
@@ -357,13 +327,9 @@ struct CommandSessionSidebar: View {
             .overlay(alignment: .trailing) {
                 Button(action: self.performArchiveAction) {
                     Image(systemName: self.row.isArchived ? "arrow.uturn.backward" : "archivebox")
-                        .font(self.theme.typography.body)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .fluidAction(size: .icon, quiet: true)
                 .focused(self.$focusedControl, equals: .archive)
-                .foregroundStyle(self.theme.palette.secondaryText)
                 .opacity(self.showsActions ? 1 : 0)
                 .allowsHitTesting(self.showsActions)
                 .disabled(!self.showsActions)
@@ -373,7 +339,7 @@ struct CommandSessionSidebar: View {
                 .padding(.trailing, self.theme.metrics.spacing.xs)
             }
             .background(
-                self.selected ? self.theme.palette.cardBorder.opacity(0.55) : (self.showsActions ? self.theme.palette.cardBorder.opacity(0.25) : .clear),
+                FluidInteractionVisuals.fill(self.theme.palette, isSelected: self.selected, isHovered: self.showsActions),
                 in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm)
             )
             .contentShape(Rectangle())

@@ -190,7 +190,7 @@ struct ModelPickerPage<Back: View, Header: View, Notice: View, List: View, Detai
             FluidHairline()
             // One height for every state, so the bar doesn't jump between models.
             HStack(spacing: self.theme.metrics.spacing.sm, content: self.footer)
-                .frame(maxWidth: ModelPickerLayout.detailMaxWidth, minHeight: FluidButtonSize.large.controlHeight, alignment: .leading)
+                .frame(maxWidth: ModelPickerLayout.detailMaxWidth, minHeight: FluidActionSize.large.height, alignment: .leading)
                 .padding(.horizontal, self.theme.metrics.spacing.xl)
                 .padding(.vertical, self.theme.metrics.spacing.md)
                 .frame(maxWidth: .infinity, alignment: .leading)

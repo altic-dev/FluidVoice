@@ -19,7 +19,7 @@ struct MeetingModelSettingsSection: View {
                     Spacer(minLength: self.theme.metrics.spacing.md)
                     if case .failed = self.store.state {
                         Button("Try again") { self.store.prepareInBackground() }
-                            .meetingGlassAction()
+                            .fluidAction()
                             .disabled(!CPUArchitecture.isAppleSilicon)
                     }
                 }
@@ -64,7 +64,7 @@ struct MeetingModelSettingsSection: View {
             }
         case let .downloading(fraction):
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-                ProgressView(value: fraction)
+                FluidProgressBar(fraction: fraction)
                     .frame(maxWidth: 220)
                 Text(fraction < 1 ? "Downloading · \(Int(fraction * 100))%" : "Installing…")
                     .fluidText(.label)
@@ -76,10 +76,7 @@ struct MeetingModelSettingsSection: View {
                 .fluidText(.label)
                 .foregroundStyle(self.theme.look.secondaryText)
         case let .failed(message):
-            Text(message)
-                .fluidText(.label)
-                .foregroundStyle(self.theme.palette.warning)
-                .fixedSize(horizontal: false, vertical: true)
+            FluidWarningLabel(message)
         }
     }
 }

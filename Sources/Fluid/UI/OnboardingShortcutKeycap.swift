@@ -26,6 +26,7 @@ struct OnboardingShortcutKeycaps: View {
                     .id(self.shortcuts)
             }
             .offset(y: self.isPressed ? spacing.xs : 0)
+            .environment(\.theme, .dark)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Dictation shortcut")
             .accessibilityValue(self.shortcuts.joined(separator: " or "))
@@ -41,23 +42,10 @@ struct OnboardingShortcutKeycaps: View {
                         .foregroundStyle(self.look.secondaryText)
                 }
                 ForEach(groups[index].indices, id: \.self) { key in
-                    self.keycap(groups[index][key])
+                    FluidKeycap(text: groups[index][key], isActive: self.isListening)
                 }
             }
             .fixedSize()
         }
-    }
-
-    private func keycap(_ text: String) -> some View {
-        let spacing = self.theme.metrics.spacing
-        let shape = RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm)
-
-        return Text(text)
-            .font(self.theme.typography.bodySmallStrong)
-            .foregroundStyle(self.look.text)
-            .padding(.horizontal, spacing.xs)
-            .frame(minWidth: spacing.xxl, minHeight: spacing.xxl + spacing.sm)
-            .background(self.isListening ? self.look.selection : self.look.highlightFill, in: shape)
-            .overlay(shape.strokeBorder(self.isListening ? self.look.highlight : self.look.edge))
     }
 }

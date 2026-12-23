@@ -426,16 +426,16 @@ struct MeetingRecordingPillContent: View {
                     )
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.leading, self.pill.isPillHovered ? 26 : 8)
+                .padding(.leading, self.pill.isPillHovered ? 34 : 8)
                 .allowsHitTesting(false)
 
                 self.stopButton
             }
-            .padding(.trailing, 7)
+            .padding(.trailing, 2)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             self.dismissButton
-                .padding(.leading, 7)
+                .padding(.leading, 2)
                 .opacity(self.pill.isPillHovered ? 1 : 0)
                 .allowsHitTesting(self.pill.isPillHovered)
         }
@@ -457,18 +457,8 @@ struct MeetingRecordingPillContent: View {
     }
 
     private var dismissButton: some View {
-        Button {
-            self.pill.dismissPill()
-        } label: {
-            Image(systemName: "xmark")
-                .font(.fluidSystem(size: 8, weight: .bold))
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .frame(width: 18, height: 18)
-                .background(self.theme.palette.primaryText.opacity(0.12), in: Circle())
-        }
-        .buttonStyle(.plain)
-        .help("Hide pill. Recording continues.")
-        .accessibilityHidden(true)
+        FluidCloseButton(title: "Hide pill. Recording continues.") { self.pill.dismissPill() }
+            .accessibilityHidden(true)
     }
 
     private func stopRecording() {
@@ -485,12 +475,8 @@ struct MeetingRecordingPillContent: View {
             self.stopRecording()
         } label: {
             Image(systemName: "stop.fill")
-                .font(.fluidSystem(size: 9, weight: .bold))
-                .foregroundStyle(Color.white)
-                .frame(width: 22, height: 22)
-                .background(Color(red: 0.93, green: 0.23, blue: 0.23), in: Circle())
         }
-        .buttonStyle(.plain)
+        .fluidAction(.destructive, size: .icon)
         .disabled(self.isStopping || !self.isRecordingActive)
         .accessibilityLabel("Stop meeting recording and transcribe")
     }

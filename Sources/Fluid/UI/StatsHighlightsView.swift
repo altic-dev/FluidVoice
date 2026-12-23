@@ -277,15 +277,8 @@ private struct StatsAppsCard: View {
                         .foregroundStyle(self.theme.look.secondaryText)
                         .fluidMonospacedDigit()
                 }
-                GeometryReader { geometry in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(self.theme.look.quietFill)
-                        Capsule().fill(self.theme.look.data)
-                            .frame(width: geometry.size.width * share)
-                    }
-                }
-                .frame(height: 6)
-                .accessibilityHidden(true)
+                FluidProgressBar(fraction: share)
+                    .accessibilityHidden(true)
             }
             .contentShape(Rectangle())
         }

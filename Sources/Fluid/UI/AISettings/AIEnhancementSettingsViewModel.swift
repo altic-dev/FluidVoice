@@ -71,7 +71,6 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
     // UI State
     @Published var showHelp: Bool = false
     @Published var showingSaveProvider: Bool = false
-    @Published var showAPIKeyEditor: Bool = false
     @Published var showingEditProvider: Bool = false
 
     // Provider Form State
@@ -684,12 +683,6 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
         }
     }
 
-    func handleAPIKeyButtonTapped() {
-        guard self.ensureKeychainAccessForAPIKeyEdit() else { return }
-        self.newProviderApiKey = self.providerAPIKey(for: self.selectedProviderID)
-        self.showAPIKeyEditor = true
-    }
-
     @discardableResult
     func ensureKeychainAccessForAPIKeyEdit() -> Bool {
         switch self.probeKeychainAccess() {
@@ -1238,31 +1231,6 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
         }
         self.clearEditProviderDraft()
         self.invalidateVerification(for: self.selectedProviderID)
-    }
-
-    func deleteSelectedModel() {
-        let key = self.providerKey(for: self.selectedProviderID)
-        var list = self.availableModelsByProvider[key] ?? self.availableModels
-        list.removeAll { $0 == self.selectedModel }
-        if list.isEmpty { list = ModelRepository.shared.defaultModels(for: key) }
-        self.availableModelsByProvider[key] = list
-        self.settings.availableModelsByProvider = self.availableModelsByProvider
-
-        if let providerIndex = savedProviders.firstIndex(where: { $0.id == selectedProviderID }) {
-            let updatedProvider = SettingsStore.SavedProvider(
-                id: self.savedProviders[providerIndex].id,
-                name: self.savedProviders[providerIndex].name,
-                baseURL: self.savedProviders[providerIndex].baseURL,
-                models: list
-            )
-            self.savedProviders[providerIndex] = updatedProvider
-            self.saveSavedProviders()
-        }
-
-        self.availableModels = list
-        self.selectedModel = list.first ?? ""
-        self.selectedModelByProvider[key] = self.selectedModel
-        self.settings.selectedModelByProvider = self.selectedModelByProvider
     }
 
     func fetchModelsForCurrentProvider() async {

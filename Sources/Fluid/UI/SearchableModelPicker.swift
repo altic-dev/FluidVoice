@@ -89,16 +89,10 @@ struct SearchableModelPicker: View {
             .opacity(self.selectionEnabled ? 1 : 0.55)
             .fluidPopover(isPresented: self.$isShowingPopover, arrowEdge: .bottom) {
                 VStack(spacing: 0) {
-                    // Search field
-                    HStack {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle(.secondary)
-                        TextField("Search models...", text: self.$searchText)
-                            .textFieldStyle(.plain)
-                    }
-                    .searchablePickerSearchFieldChrome()
+                    FluidSearchField(text: self.$searchText, placeholder: "Search models")
+                        .padding(self.theme.metrics.spacing.sm)
 
-                    Divider()
+                    FluidHairline()
 
                     VStack(spacing: 0) {
                         if self.models.isEmpty {
@@ -137,15 +131,14 @@ struct SearchableModelPicker: View {
                                                     Spacer()
                                                     if model == self.selectedModel {
                                                         Image(systemName: "checkmark")
-                                                            .foregroundStyle(self.theme.palette.accent)
+                                                            .foregroundStyle(self.theme.look.text)
                                                     }
                                                 }
                                                 .padding(.horizontal, 10)
                                                 .padding(.vertical, 6)
                                                 .contentShape(Rectangle())
                                             }
-                                            .buttonStyle(.plain)
-                                            .searchablePickerSelectedRowBackground(isSelected: model == self.selectedModel)
+                                            .fluidSelectableRow(isSelected: model == self.selectedModel)
                                         }
                                     }
                                 }
@@ -153,7 +146,7 @@ struct SearchableModelPicker: View {
                             .frame(maxHeight: 250)
 
                             if self.filteredModels.count > 100 {
-                                Divider()
+                                FluidHairline()
                                 Text("\(self.filteredModels.count - 100) more (use search)")
                                     .font(.fluidSystem(.caption2))
                                     .foregroundStyle(.secondary)
@@ -168,43 +161,19 @@ struct SearchableModelPicker: View {
 
             // Refresh button
             if let onRefresh = onRefresh {
-                if self.controlHeight == nil {
-                    Button(action: {
-                        Task { await onRefresh() }
-                    }) {
-                        if self.isRefreshing {
-                            ProgressView()
-                                .scaleEffect(0.6)
-                                .frame(width: 16, height: 16)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                        }
+                Button {
+                    Task { await onRefresh() }
+                } label: {
+                    if self.isRefreshing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
                     }
-                    .buttonStyle(.borderless)
-                    .disabled(self.isRefreshing || !self.refreshEnabled)
-                    .opacity(self.refreshEnabled ? 1 : 0.45)
-                    .help("Refresh model list")
-                } else {
-                    Button(action: {
-                        Task { await onRefresh() }
-                    }) {
-                        ZStack {
-                            if self.isRefreshing {
-                                ProgressView()
-                                    .scaleEffect(0.6)
-                                    .frame(width: 16, height: 16)
-                            } else {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.fluidSystem(size: 12, weight: .semibold))
-                            }
-                        }
-                        .frame(width: self.refreshButtonSize, height: self.refreshButtonSize)
-                    }
-                    .fluidCompactButton(isReady: false)
-                    .disabled(self.isRefreshing || !self.refreshEnabled)
-                    .opacity(self.refreshEnabled ? 1 : 0.45)
-                    .help("Refresh model list")
                 }
+                .fluidAction(size: .icon, quiet: true)
+                .disabled(self.isRefreshing || !self.refreshEnabled)
+                .help("Refresh model list")
+                .accessibilityLabel("Refresh model list")
             }
         }
     }

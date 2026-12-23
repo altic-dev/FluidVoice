@@ -21,36 +21,3 @@ struct FluidPencilShape: Shape {
         return path
     }
 }
-
-struct FluidHoverIconButtonStyle: ButtonStyle {
-    var padding: CGFloat = 4
-
-    func makeBody(configuration: Configuration) -> some View {
-        HoverContent(configuration: configuration, padding: self.padding)
-    }
-
-    private struct HoverContent: View {
-        let configuration: ButtonStyle.Configuration
-        let padding: CGFloat
-        @Environment(\.isEnabled) private var isEnabled
-        @Environment(\.theme) private var theme
-        @State private var isHovered = false
-
-        var body: some View {
-            self.configuration.label
-                // Grey like every other quiet control: the symbol darkens and a soft fill shows.
-                .foregroundStyle(self.isHovered && self.isEnabled ? self.theme.look.text : self.theme.look.secondaryText)
-                .padding(self.padding)
-                .background(RoundedRectangle(cornerRadius: 7).fill(
-                    FluidInteractionVisuals.fill(
-                        self.theme.palette,
-                        isHovered: self.isEnabled && self.isHovered,
-                        isPressed: self.isEnabled && self.configuration.isPressed
-                    )
-                ))
-                .contentShape(Rectangle())
-                .opacity(self.isEnabled ? 1 : 0.4)
-                .onHover { self.isHovered = $0 }
-        }
-    }
-}

@@ -18,10 +18,8 @@ struct OnboardingAIEnhancementStepView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.theme) private var theme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ObservedObject private var settings = SettingsStore.shared
     @StateObject private var carouselAutoplay = OnboardingCarouselAutoplay()
-    @State private var hoveredButtonID: String?
     @State private var showPractice = false
     @State private var introductionPlaybackID = UUID()
     @State private var practice = OnboardingPolishPractice()
@@ -50,18 +48,6 @@ struct OnboardingAIEnhancementStepView: View {
         .init(color: .clear, location: 1),
     ]
 
-    private enum ButtonTone { case primary, secondary, destructive }
-    private struct PillButtonConfiguration {
-        let id: String
-        let title: String
-        let systemImage: String?
-        let tone: ButtonTone
-        let width: CGFloat
-        let height: CGFloat
-        let fontSize: CGFloat
-        let isEnabled: Bool
-    }
-
     private var canNavigate: Bool {
         !self.isRunning && !self.isRecordingShortcut && !self.contentState.isProcessing && !self.isShowingIntroduction
     }
@@ -88,7 +74,7 @@ struct OnboardingAIEnhancementStepView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     HStack(alignment: .center, spacing: 20) {
-                        self.action(id: "back", title: "Back", tone: .secondary, width: 132) {
+                        self.action("Back") {
                             if self.isReady && self.showPractice {
                                 self.showPractice = false
                             } else {
@@ -100,10 +86,9 @@ struct OnboardingAIEnhancementStepView: View {
                         Spacer()
                         if self.isReady && self.showPractice {
                             Button("Skip practice", action: self.onFinishSetup)
-                                .buttonStyle(.plain)
-                                .foregroundStyle(.white.opacity(0.58))
+                                .fluidAction(size: .large, quiet: true)
                                 .disabled(!self.canNavigate)
-                            self.action(id: "practice-next", title: self.practice.isLast ? "Finish setup" : "Next example", tone: .primary, width: 180) {
+                            self.action(self.practice.isLast ? "Finish setup" : "Next example", role: .primary) {
                                 guard self.canNavigate, self.practice.result != nil else { return }
                                 if self.practice.isLast {
                                     self.onFinishSetup()
@@ -114,12 +99,12 @@ struct OnboardingAIEnhancementStepView: View {
                             .disabled(self.practice.result == nil)
                         } else if self.isReady && !self.isShowingIntroduction {
                             if !self.reduceMotion {
-                                self.action(id: "intro-replay", title: "Replay", tone: .secondary, width: 132) {
+                                self.action("Replay") {
                                     self.setup.introductionFinished = false
                                     self.introductionPlaybackID = UUID()
                                 }
                             }
-                            self.action(id: "intro-continue", title: "Continue", tone: .primary, width: 160) {
+                            self.action("Continue", role: .primary) {
                                 self.setup.introductionFinished = true
                                 self.showPractice = true
                             }
@@ -216,11 +201,7 @@ struct OnboardingAIEnhancementStepView: View {
                     .transition(.opacity)
             }
             if let error = self.setup.errorMessage {
-                Text(error)
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.warning)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+                FluidWarningLabel(error)
             }
             if self.setup.phase == .unavailable {
                 Text("Fluid Intelligence isn't available right now. You can finish setup and try again later.")
@@ -228,8 +209,7 @@ struct OnboardingAIEnhancementStepView: View {
                     .foregroundStyle(.white.opacity(0.64))
                     .multilineTextAlignment(.center)
                 Button("Try again") { self.setup.refresh() }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(FluidOnboardingLandingColors.blue)
+                    .fluidAction()
             }
         }
         .animation(self.reduceMotion ? nil : .easeInOut(duration: 0.32), value: self.setup.isBusy)
@@ -242,14 +222,12 @@ struct OnboardingAIEnhancementStepView: View {
                     self.setup.setUpLater()
                     self.onSkip()
                 }
-                .buttonStyle(.plain)
-                .font(.fluidSystem(size: 15, weight: .medium))
-                .foregroundStyle(.white.opacity(self.canNavigate ? 0.86 : 0.4))
+                .fluidAction(size: .large, quiet: true)
                 .disabled(!self.canNavigate)
             }
 
             if self.setup.canEnable {
-                self.action(id: "enable", title: "Enable", tone: .primary, width: 210) {
+                self.action("Enable", role: .primary) {
                     self.setup.enable { model in
                         guard self.canNavigate else {
                             throw SetupError(message: "Stop dictation, then enable Smart mode again.")
@@ -277,7 +255,7 @@ struct OnboardingAIEnhancementStepView: View {
                 if self.setup.phase == .downloading {
                     HStack(spacing: 12) {
                         if let fraction = self.setup.progress?.fraction {
-                            ProgressView(value: fraction)
+                            FluidProgressBar(fraction: fraction)
                         } else {
                             ProgressView().controlSize(.small)
                         }
@@ -304,20 +282,10 @@ struct OnboardingAIEnhancementStepView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if self.setup.phase != .cancelling {
-                Button { self.setup.cancel() } label: {
-                    Label("Cancel", systemImage: "xmark")
-                        .font(self.theme.typography.bodySmallStrong)
-                        .frame(minWidth: 80, minHeight: 32)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color(red: 1, green: 0.48, blue: 0.48))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(Color.red.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.red.opacity(0.18), lineWidth: 1))
+                Button("Cancel") { self.setup.cancel() }
+                    .fluidAction()
             }
         }
-        .tint(FluidOnboardingLandingColors.blue)
         .frame(height: 44)
         .padding(16)
         .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 18))
@@ -436,116 +404,18 @@ struct OnboardingAIEnhancementStepView: View {
         }
     }
 
-    @ViewBuilder
-    private func action(id: String, title: String, tone: ButtonTone, width: CGFloat, action: @escaping () -> Void) -> some View {
-        if #available(macOS 26, *), !self.reduceTransparency {
-            Button(action: action) {
-                Text(title)
-                    .font(.fluidSystem(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: width - 32, height: 40)
-            }
-            .fluidGlassAction(prominent: tone == .primary)
-            .font(.fluidSystem(size: 17, weight: .semibold))
-            .tint(tone == .primary ? Color(red: 0.20, green: 0.43, blue: 0.88) : nil)
-            .disabled(!self.canNavigate)
-        } else {
-            self.pillButton(PillButtonConfiguration(
-                id: id,
-                title: title,
-                systemImage: nil,
-                tone: tone,
-                width: width,
-                height: 48,
-                fontSize: 16,
-                isEnabled: self.canNavigate
-            ), action: action)
+    private func action(_ title: String, role: FluidActionRole = .secondary, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).frame(minWidth: 96)
         }
+        .fluidAction(role, size: .large)
+        .disabled(!self.canNavigate)
     }
 
     private struct SetupError: LocalizedError {
         let message: String
         var errorDescription: String? {
             self.message
-        }
-    }
-
-    private func pillButton(
-        _ configuration: PillButtonConfiguration,
-        action: @escaping () -> Void
-    ) -> some View {
-        let isDisabled = !configuration.isEnabled
-        let isHovered = self.hoveredButtonID == configuration.id && !isDisabled
-        let shape = Capsule()
-        let accentColor = configuration.tone == .destructive ? Color.red : FluidOnboardingLandingColors.blue
-        let isPrimary = configuration.tone == .primary
-        let isDestructive = configuration.tone == .destructive
-        let fillColor: Color = {
-            if isPrimary {
-                return accentColor.opacity(isDisabled ? 0.34 : 1)
-            }
-            if isDestructive {
-                return Color.red.opacity(isDisabled ? 0.045 : (isHovered ? 0.24 : 0.16))
-            }
-            return Color.white.opacity(isDisabled ? 0.045 : (isHovered ? 0.11 : 0.07))
-        }()
-        let borderColor: Color = {
-            if isPrimary {
-                return Color.white.opacity(isHovered ? 0.30 : 0)
-            }
-            if isDestructive {
-                return Color.red.opacity(isHovered ? 0.48 : 0.24)
-            }
-            return isHovered ? accentColor.opacity(0.30) : Color.white.opacity(0.07)
-        }()
-        let foregroundOpacity = isDisabled ? 0.42 : (isPrimary ? 1.0 : (isHovered ? 0.94 : 0.78))
-        let shadowOpacity = isDisabled ? 0 : (isPrimary ? (isHovered ? 0.56 : 0.26) : (isHovered ? 0.12 : 0))
-
-        return Button(action: action) {
-            HStack(spacing: configuration.systemImage == nil ? 0 : 8) {
-                if let systemImage = configuration.systemImage {
-                    Image(systemName: systemImage)
-                        .font(.fluidSystem(size: 12, weight: .bold))
-                }
-
-                Text(configuration.title)
-                    .font(.fluidSystem(size: configuration.fontSize, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
-            }
-            .foregroundStyle(.white.opacity(foregroundOpacity))
-            .frame(width: configuration.width, height: configuration.height)
-            .background(
-                shape
-                    .fill(fillColor)
-                    .overlay(shape.fill(Color.white.opacity(isPrimary && isHovered ? 0.10 : 0)))
-                    .overlay(shape.stroke(borderColor, lineWidth: isHovered ? 1.2 : 1))
-                    .overlay(
-                        shape
-                            .stroke(accentColor.opacity(isHovered ? 0.50 : 0), lineWidth: isHovered ? 1.4 : 1)
-                            .padding(-2)
-                    )
-                    .shadow(color: accentColor.opacity(shadowOpacity), radius: isHovered ? 16 : 9, x: 0, y: isHovered ? 6 : 3)
-            )
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .focusable(false)
-        .contentShape(shape)
-        .disabled(isDisabled)
-        .onHover { isHovered in
-            self.setHoveredButton(isHovered && !isDisabled ? configuration.id : nil)
-        }
-    }
-
-    private func setHoveredButton(_ buttonID: String?) {
-        guard self.hoveredButtonID != buttonID else { return }
-        if self.reduceMotion {
-            self.hoveredButtonID = buttonID
-        } else {
-            withAnimation(.easeOut(duration: 0.14)) {
-                self.hoveredButtonID = buttonID
-            }
         }
     }
 

@@ -55,6 +55,7 @@ private struct MainSidebarButtonSurface<Label: View>: View {
     let isSelected: Bool
     let isPressed: Bool
     let highlightInset: CGFloat
+    @Environment(\.theme) private var theme
     @State private var isHovered = false
 
     var body: some View {
@@ -70,8 +71,6 @@ private struct MainSidebarButtonSurface<Label: View>: View {
     /// A quiet rounded highlight. The row stays on the chrome material instead of
     /// switching to a solid accent fill.
     private var backgroundColor: Color {
-        if self.isSelected { return Color.primary.opacity(self.isPressed || self.isHovered ? 0.16 : 0.10) }
-        if self.isPressed { return Color.primary.opacity(0.14) }
-        return Color.primary.opacity(self.isHovered ? 0.07 : 0)
+        FluidInteractionVisuals.fill(self.theme.palette, isSelected: self.isSelected, isHovered: self.isHovered, isPressed: self.isPressed)
     }
 }

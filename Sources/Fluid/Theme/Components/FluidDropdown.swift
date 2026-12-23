@@ -148,18 +148,6 @@ extension View {
     }
 }
 
-struct FluidDropdown<Content: View>: View {
-    let title: String
-    var width: CGFloat = 192
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        Menu(content: self.content) { Text(self.title) }
-            .fluidDropdownStyle()
-            .frame(width: self.width)
-    }
-}
-
 /// Native menu pickers ignore custom button hit geometry. Keep the native
 /// selection/checkmark behavior inside a Menu whose entire label is clickable.
 struct FluidDropdownPicker<Selection: Hashable, Options: View>: View {

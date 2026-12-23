@@ -348,7 +348,7 @@ struct MeetingRecordingSourcePromptContent: View {
                 self.microphoneSelector(snapshot)
             }
             if let error = self.controller.errorMessage {
-                Text(error).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.warning)
+                FluidWarningLabel(error)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 Text(self.recordingDescription)
@@ -357,12 +357,12 @@ struct MeetingRecordingSourcePromptContent: View {
             Spacer(minLength: 0)
             FluidGlassControlGroup {
                 HStack {
-                    Button("Cancel") { self.controller.cancel() }.keyboardShortcut(.cancelAction).fluidGlassAction()
-                    Button("Refresh") { self.controller.refresh() }.fluidGlassAction()
+                    Button("Cancel") { self.controller.cancel() }.keyboardShortcut(.cancelAction).fluidAction()
+                    Button("Refresh") { self.controller.refresh() }.fluidAction()
                         .disabled(self.controller.isLoading || self.controller.isStarting)
                     Spacer()
                     Button(self.controller.isStarting ? "Starting…" : "Record") { self.controller.confirm() }
-                        .keyboardShortcut(.defaultAction).fluidGlassAction(prominent: true)
+                        .keyboardShortcut(.defaultAction).fluidAction(.primary)
                         .disabled(!self.controller.canConfirm)
                 }
             }

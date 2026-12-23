@@ -99,20 +99,20 @@ struct DictionaryAudioInspectionView: View {
                     playbackID: "test"
                 )
             }
-            Divider()
+            FluidHairline()
             Text("Your training recordings").font(self.theme.typography.bodyStrong)
             if let onRecordMore = self.onRecordMore {
                 Button("Record new examples") {
                     self.playback.stop()
                     onRecordMore()
-                }.fluidGlassAction()
+                }.fluidAction()
             }
             Text("Play each original or the exact section used for its saved embedding.")
                 .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             ForEach(self.enrollments.indices, id: \.self) { index in
                 self.referenceRow(index)
-                if index < self.enrollments.count - 1 { Divider() }
+                if index < self.enrollments.count - 1 { FluidHairline() }
             }
             Text("A higher similarity score does not mean a cleaner recording. Extra context can raise it. Listen to the cuts before changing how matching works.")
                 .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
@@ -134,7 +134,7 @@ struct DictionaryAudioInspectionView: View {
                 .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             if let error = self.playback.error {
-                Text(error).font(self.theme.typography.caption).foregroundStyle(.red)
+                FluidWarningLabel(error)
             }
         }
         .disabled(self.recordingBusy)
@@ -197,11 +197,11 @@ struct DictionaryAudioInspectionView: View {
                     HStack(spacing: self.theme.metrics.spacing.sm) {
                         Button(self.playback.playing == "original-\(index)" ? "Stop" : "Play original") {
                             self.playback.play(audio, cut: nil, id: "original-\(index)")
-                        }.fluidGlassAction()
+                        }.fluidAction()
                         Button(self.playback.playing == "trained-\(index)" ? "Stop" : self.editedReferences.contains(index) ? "Play edited cut" : "Play trained cut") {
                             let cut = self.editedReferences.contains(index) ? self.referenceCuts[index] : DictionaryAudioCut(start: audio.selectedStart, end: audio.selectedEnd)
                             self.playback.play(audio, cut: cut, id: "trained-\(index)")
-                        }.fluidGlassAction()
+                        }.fluidAction()
                     }
                 }
                 DisclosureGroup("Inspect this training cut") {
@@ -281,11 +281,11 @@ private struct DictionaryAudioCutView: View {
                 HStack(spacing: self.theme.metrics.spacing.sm) {
                     Button(self.playback.playing == self.playbackID + "full" ? "Stop" : "Play full") {
                         self.playback.play(self.audio, cut: nil, id: self.playbackID + "full")
-                    }.fluidGlassAction()
+                    }.fluidAction()
                     Button(self.playback.playing == self.playbackID + "cut" ? "Stop" : "Play cut") {
                         self.playback.play(self.audio, cut: self.cut, id: self.playbackID + "cut")
-                    }.fluidGlassAction()
-                    Button("Reset") { self.cut = self.initialCut }.fluidGlassAction()
+                    }.fluidAction()
+                    Button("Reset") { self.cut = self.initialCut }.fluidAction()
                 }
             }
             if let metrics = self.metrics {
@@ -294,7 +294,7 @@ private struct DictionaryAudioCutView: View {
                 Button("Try quiet-edge trim") {
                     if let suggested = metrics.suggested { self.cut = suggested }
                 }
-                .fluidGlassAction()
+                .fluidAction()
                 .disabled(metrics.suggested == nil || metrics.suggested == self.cut)
             }
             Text("Quiet means below −45 dBFS; faint speech can also be quiet. No noise removal is applied.")

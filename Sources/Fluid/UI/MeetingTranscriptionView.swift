@@ -355,7 +355,7 @@ struct MeetingTranscriptionView: View {
                     )
                     .padding(.horizontal, FluidPageLayout.inset)
                     .padding(.vertical, 12)
-                    Divider()
+                    FluidHairline()
                     self.canvas(for: state)
                 }
                 .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -1812,10 +1812,7 @@ struct MeetingTranscriptionCanvas: View {
             case let .result(session):
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
                     if let errorMessage, !errorMessage.isEmpty {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                            .font(self.theme.typography.bodySmall)
-                            .foregroundStyle(self.theme.palette.warning)
-                            .fixedSize(horizontal: false, vertical: true)
+                        FluidWarningLabel(errorMessage)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, FluidPageLayout.inset)
                             .padding(.top, FluidPageLayout.inset)
@@ -1916,7 +1913,7 @@ private struct MeetingTranscriptionHeader: View {
                     Button(action: self.onBack) {
                         Label("Meetings", systemImage: "chevron.left")
                     }
-                    .fluidGlassAction()
+                    .fluidAction()
                     .disabled(!self.actions.canGoBack)
                     .keyboardShortcut("[", modifiers: .command)
                     .help(self.actions.canGoBack ? "Back to your meetings" : "Finish or cancel the summary before returning to your meetings")
@@ -1956,10 +1953,9 @@ private struct MeetingHeaderIconButton: View {
     var body: some View {
         Button(action: self.action) {
             Label(self.label, systemImage: self.systemImage)
-                .foregroundStyle(self.theme.palette.primaryText)
         }
         .labelStyle(.iconOnly)
-        .fluidGlassAction(circular: true)
+        .fluidAction(size: .icon)
         .help(self.label)
         .accessibilityLabel(self.label)
     }
@@ -2167,15 +2163,12 @@ private struct MeetingSetupCanvas: View {
             .fixedSize(horizontal: false, vertical: true)
 
             if let errorMessage, !errorMessage.isEmpty {
-                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.warning)
-                    .fixedSize(horizontal: false, vertical: true)
+                FluidWarningLabel(errorMessage)
                     .accessibilityLabel("Could not start recording. \(errorMessage)")
             }
 
             if let recentSession {
-                Divider()
+                FluidHairline()
                 HStack(spacing: self.theme.metrics.spacing.md) {
                     Image(systemName: "clock.arrow.circlepath")
                         .foregroundStyle(self.theme.palette.secondaryText)
@@ -2208,7 +2201,7 @@ private struct MeetingSetupCanvas: View {
                 systemImage: self.readiness.showMicrophoneSettingsAction || self.readiness.showScreenRecordingSettingsAction ? "arrow.up.right" : "gearshape",
                 action: self.onRepairSetup
             )
-            .meetingGlassAction(spacious: true)
+            .fluidAction(size: .large)
             .disabled(self.isStarting)
         }
     }
@@ -2217,7 +2210,7 @@ private struct MeetingSetupCanvas: View {
         Button(action: self.onStart) {
             Label(self.isStarting ? "Starting…" : (self.draft.mode == .onlineCall && self.resolvedApplication == nil ? "Choose app…" : "Start recording"), systemImage: self.isStarting ? "hourglass" : "record.circle")
         }
-        .meetingGlassAction(prominent: true, spacious: true)
+        .fluidAction(.primary, size: .large)
         .disabled(!self.canStart || self.isStarting)
         .keyboardShortcut(.defaultAction)
     }
@@ -2228,7 +2221,7 @@ private struct MeetingSetupCanvas: View {
     }
 }
 
-/// Readiness at a glance: a single dot carries the state, the text explains it.
+/// Readiness at a glance: one mark carries the state, the text explains it.
 private struct MeetingHomeStatus: View {
     enum Kind { case checking, blocked }
 
@@ -2244,7 +2237,7 @@ private struct MeetingHomeStatus: View {
                 if self.kind == .checking {
                     ProgressView().controlSize(.mini)
                 } else {
-                    Circle().fill(self.theme.palette.warning)
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(self.theme.look.text)
                 }
             }
             .frame(width: 12, height: 12)

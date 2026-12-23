@@ -447,9 +447,6 @@ private struct MicrophoneChangeOverlayView: View {
     let onDismiss: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isCloseHovered = false
-    @State private var isDisableHovered = false
-    @State private var isSettingsHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -465,18 +462,8 @@ private struct MicrophoneChangeOverlayView: View {
 
                 Spacer(minLength: 8)
 
-                Button(action: self.onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.fluidSystem(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(self.isCloseHovered ? 0.95 : 0.68))
-                        .frame(width: 24, height: 24)
-                        .background(Circle().fill(Color.white.opacity(self.isCloseHovered ? 0.13 : 0.06)))
-                }
-                .buttonStyle(.plain)
-                .contentShape(Circle())
-                .onHover { self.isCloseHovered = $0 }
-                .help("Dismiss")
-                .accessibilityLabel("Dismiss microphone change")
+                FluidCloseButton(title: "Dismiss microphone change", action: self.onDismiss)
+                    .help("Dismiss")
             }
 
             Text(self.detailText)
@@ -495,13 +482,11 @@ private struct MicrophoneChangeOverlayView: View {
                 Spacer(minLength: 8)
 
                 Button("Do not show again", action: self.onDisable)
-                    .buttonStyle(TransientOverlaySettingsButtonStyle(isHovered: self.isDisableHovered))
-                    .onHover { self.isDisableHovered = $0 }
+                    .fluidAction()
                     .help("Turn off microphone change alerts")
 
                 Button("Settings", action: self.onSettings)
-                    .buttonStyle(TransientOverlaySettingsButtonStyle(isHovered: self.isSettingsHovered))
-                    .onHover { self.isSettingsHovered = $0 }
+                    .fluidAction()
                     .help("Open microphone settings")
             }
         }
@@ -556,31 +541,6 @@ private struct MicrophoneChangeOverlayView: View {
             return "FluidVoice selected this microphone for capture."
         }
         return "FluidVoice confirmed this microphone is capturing audio."
-    }
-}
-
-struct TransientOverlaySettingsButtonStyle: ButtonStyle {
-    let isHovered: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.fluidSystem(size: 11, weight: .semibold))
-            .foregroundStyle(.white.opacity(configuration.isPressed ? 1 : 0.9))
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.white.opacity(configuration.isPressed ? 0.20 : self.isHovered ? 0.14 : 0.09))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(
-                                Color.white.opacity(configuration.isPressed ? 0.28 : 0.12),
-                                lineWidth: 1
-                            )
-                    )
-            )
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
     }
 }
 
@@ -658,7 +618,6 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
     let onDisableSuggestions: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isDismissHovered = false
     @State private var progress: CGFloat = 1
 
     private var accent: Color {
@@ -728,27 +687,19 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
 
             HStack(spacing: 8) {
                 if self.session.candidate.negativeCorrection != nil {
-                    CorrectionOverlayActionButton(title: "That Was a Wrong Match", systemImage: "xmark.circle", style: .accent, accent: self.accent, action: self.session.confirmWrongMatch)
+                    Button("That Was a Wrong Match", systemImage: "xmark.circle", action: self.session.confirmWrongMatch)
+                        .fluidAction(.primary, fillsWidth: true)
                         .disabled(!self.pronunciationEnabled || self.session.capturePhase != .idle)
-                    CorrectionOverlayActionButton(title: "Ignore", systemImage: "minus", style: .secondary, accent: self.accent, action: self.onIgnore)
+                    Button("Ignore", systemImage: "minus", action: self.onIgnore)
+                        .fluidAction(fillsWidth: true)
                 } else {
                     if self.pronunciationEnabled {
-                        CorrectionOverlayActionButton(
-                            title: "Train by Voice",
-                            systemImage: "mic.fill",
-                            style: .secondary,
-                            accent: self.accent,
-                            action: self.session.beginTraining
-                        )
+                        Button("Train by Voice", systemImage: "mic.fill", action: self.session.beginTraining)
+                            .fluidAction(fillsWidth: true)
                     }
 
-                    CorrectionOverlayActionButton(
-                        title: "Add This Correction",
-                        systemImage: "plus",
-                        style: .accent,
-                        accent: self.accent,
-                        action: self.session.addOnlyCorrection
-                    )
+                    Button("Add This Correction", systemImage: "plus", action: self.session.addOnlyCorrection)
+                        .fluidAction(.primary, fillsWidth: true)
 
                     self.moreOptionsMenu
                 }
@@ -760,7 +711,7 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
                     .foregroundStyle(.white.opacity(0.58))
             }
             if self.session.hasError {
-                Text(self.session.statusMessage).font(.fluidSystem(size: 11)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                FluidWarningLabel(self.session.statusMessage)
             }
         }
         .transition(.opacity)
@@ -790,14 +741,8 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
             Button("Stop asking", role: .destructive, action: self.onDisableSuggestions)
         } label: {
             Image(systemName: "ellipsis")
-                .font(.fluidSystem(size: 12, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.72))
-                .frame(width: 36, height: 36)
-                .background(self.panelSurface)
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
+        .fluidActionMenu(size: .icon)
         .help("More correction options")
     }
 
@@ -842,13 +787,13 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
 
                     Spacer(minLength: 8)
 
-                    CorrectionOverlayRecordButton(
-                        title: self.session.recordButtonTitle,
-                        isStop: self.session.recordButtonIsStop,
-                        isEnabled: self.session.canUseRecordButton,
-                        accent: self.accent,
+                    Button(
+                        self.session.recordButtonTitle,
+                        systemImage: self.session.recordButtonIsStop ? "stop.fill" : "mic.fill",
                         action: self.session.toggleCapture
                     )
+                    .fluidAction(self.session.recordButtonIsStop ? .destructive : .primary)
+                    .disabled(!self.session.canUseRecordButton)
                 }
             }
             .padding(10)
@@ -861,24 +806,13 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
             }
 
             if self.session.capturePhase == .idle, self.session.hasError, !self.session.statusMessage.isEmpty {
-                Label(
-                    self.session.statusMessage,
-                    systemImage: "exclamationmark.triangle.fill"
-                )
-                .font(.fluidSystem(size: 10.5, weight: .medium))
-                .foregroundStyle(Color.red.opacity(0.9))
-                .lineLimit(1)
+                FluidWarningLabel(self.session.statusMessage)
+                    .lineLimit(1)
             }
 
-            CorrectionOverlayActionButton(
-                title: "Add Replacement",
-                systemImage: self.session.isReady ? "sparkles" : "plus",
-                style: .accent,
-                accent: self.accent,
-                isEnabled: self.session.canSave,
-                isReady: self.session.isReady,
-                action: self.session.addTrainedReplacement
-            )
+            Button("Add Replacement", systemImage: "plus", action: self.session.addTrainedReplacement)
+                .fluidAction(.primary, fillsWidth: true)
+                .disabled(!self.session.canSave)
         }
         .transition(.opacity.combined(with: .move(edge: .bottom)))
     }
@@ -928,10 +862,7 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
                     .foregroundStyle(.white.opacity(0.6))
                     .lineLimit(1)
                 if let warning = self.session.archiveWarning {
-                    Text(warning)
-                        .font(.fluidSystem(size: 11))
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
+                    FluidWarningLabel(warning)
                 }
             }
 
@@ -946,14 +877,9 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
             if allowsBack {
                 Button(action: self.session.returnToChoice) {
                     Image(systemName: "chevron.left")
-                        .font(.fluidSystem(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.72))
-                        .frame(width: 24, height: 24)
-                        .background(Circle().fill(Color.white.opacity(0.06)))
                 }
-                .buttonStyle(.plain)
+                .fluidAction(size: .icon, quiet: true)
                 .disabled(self.session.capturePhase != .idle)
-                .opacity(self.session.capturePhase == .idle ? 1 : 0.35)
                 .help("Back")
             } else {
                 Image(systemName: "mic.fill")
@@ -968,20 +894,7 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
 
             Spacer(minLength: 8)
 
-            Button(action: self.onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.fluidSystem(size: 10, weight: .semibold))
-                    .foregroundStyle(.white.opacity(self.isDismissHovered ? 0.95 : 0.68))
-                    .frame(width: 24, height: 24)
-                    .background(
-                        Circle()
-                            .fill(Color.white.opacity(self.isDismissHovered ? 0.13 : 0.06))
-                    )
-            }
-            .buttonStyle(.plain)
-            .contentShape(Circle())
-            .onHover { self.isDismissHovered = $0 }
-            .help("Dismiss")
+            FluidCloseButton(title: "Dismiss", action: self.onDismiss)
         }
     }
 
@@ -1037,9 +950,7 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
             FluidScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(self.session.variants, id: \.self) { variant in
-                        CorrectionOverlayVariantChip(variant: variant) {
-                            self.session.removeVariant(variant)
-                        }
+                        FluidChip(text: variant, onRemove: { self.session.removeVariant(variant) })
                     }
                 }
             }
@@ -1109,168 +1020,5 @@ private struct CorrectionOverlayReadinessRing: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Training progress")
         .accessibilityValue("\(self.progress) of \(self.total) correct")
-    }
-}
-
-private struct CorrectionOverlayActionButton: View {
-    enum Style {
-        case accent
-        case secondary
-    }
-
-    let title: String
-    let systemImage: String
-    let style: Style
-    let accent: Color
-    var isEnabled = true
-    var isReady = false
-    let action: () -> Void
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovered = false
-    @State private var isGlowExpanded = false
-
-    private var shouldPulse: Bool {
-        self.isReady && self.isEnabled && !self.isHovered && !self.reduceMotion
-    }
-
-    var body: some View {
-        Button(action: self.action) {
-            Label(self.title, systemImage: self.systemImage)
-                .font(.fluidSystem(size: 12, weight: .semibold))
-                .foregroundStyle(.white.opacity(self.isEnabled ? 0.94 : 0.42))
-                .frame(maxWidth: .infinity)
-                .frame(height: 36)
-                .background(self.background)
-        }
-        .buttonStyle(.plain)
-        .disabled(!self.isEnabled)
-        .onHover { self.isHovered = $0 }
-        .onAppear { self.updateGlow() }
-        .onChange(of: self.shouldPulse) { _, _ in
-            self.updateGlow()
-        }
-    }
-
-    private var background: some View {
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(self.fillColor)
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(self.borderColor, lineWidth: self.isReady ? 1.5 : 1)
-            )
-            .shadow(
-                color: self.isReady ? self.accent.opacity(self.isGlowExpanded ? 0.34 : 0.14) : .clear,
-                radius: self.isReady ? (self.isGlowExpanded ? 16 : 7) : 0,
-                y: 3
-            )
-    }
-
-    private var fillColor: Color {
-        guard self.isEnabled else {
-            return Color.white.opacity(0.045)
-        }
-        switch self.style {
-        case .accent:
-            return self.accent.opacity(self.isHovered ? 1 : 0.9)
-        case .secondary:
-            return Color.white.opacity(self.isHovered ? 0.1 : 0.045)
-        }
-    }
-
-    private var borderColor: Color {
-        guard self.isEnabled else {
-            return Color.white.opacity(0.1)
-        }
-        if self.isReady {
-            return self.accent.opacity(0.78)
-        }
-        switch self.style {
-        case .accent:
-            return Color.white.opacity(self.isEnabled ? 0.18 : 0.06)
-        case .secondary:
-            return Color.white.opacity(self.isHovered ? 0.28 : 0.16)
-        }
-    }
-
-    private func updateGlow() {
-        guard self.shouldPulse else {
-            withAnimation(.easeOut(duration: 0.16)) {
-                self.isGlowExpanded = false
-            }
-            return
-        }
-
-        self.isGlowExpanded = false
-        withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
-            self.isGlowExpanded = true
-        }
-    }
-}
-
-private struct CorrectionOverlayRecordButton: View {
-    let title: String
-    let isStop: Bool
-    let isEnabled: Bool
-    let accent: Color
-    let action: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: self.action) {
-            Label(self.title, systemImage: self.isStop ? "stop.fill" : "mic.fill")
-                .font(.fluidSystem(size: 12, weight: .semibold))
-                .foregroundStyle(.white.opacity(self.isEnabled ? 0.95 : 0.4))
-                .padding(.horizontal, 13)
-                .frame(height: 36)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(self.buttonColor.opacity(self.isEnabled ? (self.isHovered ? 1 : 0.9) : 0.25))
-                )
-        }
-        .buttonStyle(.plain)
-        .disabled(!self.isEnabled)
-        .onHover { self.isHovered = $0 }
-    }
-
-    private var buttonColor: Color {
-        self.isStop ? Color(red: 0.82, green: 0.18, blue: 0.2) : self.accent
-    }
-}
-
-private struct CorrectionOverlayVariantChip: View {
-    let variant: String
-    let onRemove: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: self.onRemove) {
-            HStack(spacing: 4) {
-                Text(self.variant)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                Image(systemName: "xmark.circle.fill")
-                    .font(.fluidSystem(size: 9))
-                    .foregroundStyle(.white.opacity(self.isHovered ? 0.72 : 0.42))
-            }
-            .font(.fluidSystem(size: 10.5, weight: .medium))
-            .foregroundStyle(.white.opacity(0.72))
-            .padding(.horizontal, 7)
-            .frame(height: 23)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.white.opacity(self.isHovered ? 0.1 : 0.06))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.1), lineWidth: 1)
-                    )
-            )
-        }
-        .buttonStyle(.plain)
-        .frame(maxWidth: 112)
-        .onHover { self.isHovered = $0 }
-        .help("Remove \(self.variant)")
     }
 }

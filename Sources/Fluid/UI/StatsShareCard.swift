@@ -219,7 +219,6 @@ struct StatsShareSheet: View {
     @Environment(\.theme) private var theme
     @AppStorage("StatsShareSelectedStats") private var storedSelection = ""
     @AppStorage("StatsShareShowsActivity") private var showsActivity = true
-    @State private var copied = false
 
     /// Kept in the enum's order so the card layout is stable however chips were tapped.
     private var selection: [StatsShareStat] {
@@ -286,8 +285,7 @@ struct StatsShareSheet: View {
                     }
                     .fluidAction(.primary, size: .large)
                 }
-                Button(self.copied ? "Copied" : "Copy image", action: self.copy)
-                    .fluidAction(size: .large)
+                FluidCopyButton(help: "Copy image", title: "Copy image", size: .large, copy: self.copy)
                 Button("Save…", action: self.save)
                     .fluidAction(size: .large)
                 Spacer()
@@ -296,8 +294,6 @@ struct StatsShareSheet: View {
         .padding(spacing.xl)
         .frame(width: StatsShareCard.size.width + spacing.xl * 2)
         .background(look.sheet)
-        .onChange(of: self.storedSelection) { _, _ in self.copied = false }
-        .onChange(of: self.showsActivity) { _, _ in self.copied = false }
     }
 
     /// An on/off chip: a tick and full ink when it is on the card, a plus when it can be added.
@@ -332,11 +328,10 @@ struct StatsShareSheet: View {
         self.storedSelection = chosen.isEmpty ? "none" : chosen.map(\.rawValue).joined(separator: ",")
     }
 
-    private func copy() {
-        guard let image else { return }
+    private func copy() -> Bool {
+        guard let image else { return false }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.writeObjects([image])
-        self.copied = true
+        return NSPasteboard.general.writeObjects([image])
     }
 
     private func save() {

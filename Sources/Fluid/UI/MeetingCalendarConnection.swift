@@ -88,20 +88,15 @@ struct MeetingCalendarConnectBanner: View {
             MeetingCalendarCard(title: "Next meeting", detail: "See your next meeting and match recordings to invites.") {
                 HStack(spacing: self.theme.metrics.spacing.sm) {
                     Button("Connect") { self.showsProviders = true }
-                        .fluidGlassAction()
+                        .fluidAction()
                         .accessibilityHint("Choose a calendar provider")
                     if !self.connection.isBlockedByPermission {
-                        Button { self.settings.meetingCalendarPromptDismissed = true } label: {
-                            Image(systemName: "xmark")
-                        }
-                        .fluidGlassAction(circular: true, quiet: true)
-                        .accessibilityLabel("Dismiss calendar prompt")
-                        .help("Dismiss calendar prompt")
+                        FluidCloseButton(title: "Dismiss calendar prompt") { self.settings.meetingCalendarPromptDismissed = true }
                     }
                 }
             }
             .accessibilityIdentifier("meeting-calendar-connect-banner")
-            .sheet(isPresented: self.$showsProviders) {
+            .fluidPopup(isPresented: self.$showsProviders, size: .fitted) {
                 MeetingCalendarProviderSheet(connection: self.connection)
             }
         }
@@ -110,7 +105,7 @@ struct MeetingCalendarConnectBanner: View {
 
 struct MeetingCalendarProviderSheet: View {
     @ObservedObject var connection: MeetingCalendarConnection
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.fluidPopupClose) private var dismiss
     @Environment(\.theme) private var theme
     @State private var connectionFailed = false
 
@@ -121,10 +116,8 @@ struct MeetingCalendarProviderSheet: View {
                     .fluidText(.detailTitle)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button { self.dismiss() } label: { Image(systemName: "xmark") }
-                    .fluidGlassAction(circular: true, quiet: true)
+                FluidCloseButton(title: "Close calendar chooser") { self.dismiss() }
                     .keyboardShortcut(.cancelAction)
-                    .accessibilityLabel("Close calendar chooser")
                     .help("Close")
             }
 
@@ -143,7 +136,7 @@ struct MeetingCalendarProviderSheet: View {
                     error: self.connectionFailed ? "Couldn’t connect. Try again." : nil
                 ) {
                     Button(self.appleActionTitle) { self.chooseApple() }
-                        .fluidGlassAction(prominent: true)
+                        .fluidAction(.primary)
                         .disabled(self.connection.isConnecting)
                         .accessibilityHint("Connect Apple Calendar on this Mac")
                 }

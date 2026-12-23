@@ -10,39 +10,8 @@ import SwiftUI
 
 // MARK: - Conditional Drawing Group Modifier
 
-/// Applies drawingGroup() only when enabled, allowing conditional GPU rasterization.
-/// Used for collapsed provider cards to improve scroll performance while
-/// preserving interactive elements in expanded cards.
-private struct ConditionalDrawingGroup: ViewModifier {
-    let enabled: Bool
-
-    func body(content: Content) -> some View {
-        if self.enabled {
-            content.drawingGroup()
-        } else {
-            content
-        }
-    }
-}
-
 extension AIEnhancementSettingsView {
     // MARK: - Helper Functions
-
-    func formLabel(_ title: String) -> some View {
-        Text(title)
-            .fontWeight(.medium)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .frame(width: AISettingsLayout.labelWidth, alignment: .leading)
-            .background(
-                LinearGradient(
-                    colors: [self.theme.palette.accent.opacity(0.15), self.theme.palette.accent.opacity(0.05)],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-            )
-            .cornerRadius(6)
-    }
 
     // MARK: - AI Configuration Card
 
@@ -82,16 +51,16 @@ extension AIEnhancementSettingsView {
                 }
             }
         }
-        .sheet(isPresented: self.$showingAddProviderSheet) {
+        .fluidPopup(isPresented: self.$showingAddProviderSheet, dismissesOnOutsideClick: false) {
             AddProviderSheet(viewModel: self.viewModel) { id, name in
                 self.providerLogoView(for: ProviderItem(id: id, name: name, isBuiltIn: true), neutralTile: true)
-            }.appTheme(self.theme)
+            }
         }
-        .sheet(isPresented: Binding(
+        .fluidPopup(isPresented: Binding(
             get: { self.managedExternalProviderID != nil },
             set: { if !$0 { self.closeExternalProviderManager() } }
-        )) {
-            self.externalProviderManager.appTheme(self.theme)
+        ), dismissesOnOutsideClick: false) {
+            self.externalProviderManager
         }
     }
 
@@ -119,10 +88,9 @@ extension AIEnhancementSettingsView {
             .fixedSize(horizontal: false, vertical: true)
         }
         let actions = HStack(spacing: self.theme.metrics.spacing.sm) {
-            ProviderDefaultButton(
+            ProviderDefaultSwitch(
                 isCurrent: self.primaryDefaultProviderID == item.id,
-                isEnabled: self.viewModel.canUseProviderWithoutVerification(item.id) && !busy,
-                usesFlatStyle: true
+                isEnabled: self.viewModel.canUseProviderWithoutVerification(item.id) && !busy
             ) {
                 self.makePrimaryDefaultProvider(item.id, isPrivateAI: false)
             }
@@ -165,11 +133,7 @@ extension AIEnhancementSettingsView {
     private var externalProviderManager: some View {
         FluidManagementSheet(
             title: self.viewModel.cachedProviderItems.first(where: { $0.id == self.managedExternalProviderID })?.name ?? "Provider",
-            subtitle: "Connection and models.",
-            symbol: "network",
             dismissDisabled: self.viewModel.isFetchingModels || self.viewModel.isTestingConnection,
-            height: 520,
-            usesFlatStyle: true,
             close: self.closeExternalProviderManager
         ) {
             if let provider = self.viewModel.cachedProviderItems.first(where: { $0.id == self.managedExternalProviderID }) {
@@ -180,7 +144,6 @@ extension AIEnhancementSettingsView {
                 }
             }
         }
-        .interactiveDismissDisabled()
         .alert("Remove provider?", isPresented: self.$showingRemoveProviderConfirmation) {
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) {
@@ -283,29 +246,12 @@ extension AIEnhancementSettingsView {
         }
     }
 
-    var apiKeyWarningView: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-                .font(.fluidSystem(size: 16))
-            Text("API key required for AI enhancement to work")
-                .font(.fluidSystem(size: 13, weight: .medium))
-                .foregroundStyle(.orange)
-            Spacer()
-        }
-        .padding(12)
-        .background(.orange.opacity(0.12))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(.orange.opacity(0.3), lineWidth: 1))
-        .padding(.horizontal, 4)
-    }
-
     var helpSectionView: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: "lightbulb.fill")
                     .font(.fluidSystem(size: 14))
-                    .foregroundStyle(.yellow)
+                    .foregroundStyle(self.theme.look.secondaryText)
                 Text("Quick Start Guide")
                     .font(.fluidSystem(size: 13, weight: .semibold))
             }
@@ -321,10 +267,10 @@ extension AIEnhancementSettingsView {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: self.theme.metrics.corners.group, style: .continuous)
                 .fill(self.theme.palette.accent.opacity(0.06))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.group, style: .continuous)
                         .stroke(self.theme.palette.accent.opacity(0.2), lineWidth: 1)
                 )
         )
@@ -391,23 +337,7 @@ extension AIEnhancementSettingsView {
                     .foregroundStyle(self.theme.palette.tertiaryText)
             }
 
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.fluidSystem(size: 11))
-                    .foregroundStyle(.secondary)
-                TextField("Search providers", text: self.$providerSearchText)
-                    .textFieldStyle(.plain)
-                    .font(.fluidSystem(size: 12))
-            }
-            .padding(8)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(self.theme.palette.contentBackground)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(self.theme.palette.cardBorder.opacity(0.3), lineWidth: 1)
-                    )
-            )
+            FluidSearchField(text: self.$providerSearchText, placeholder: "Search providers")
 
             ScrollViewReader { proxy in
                 FluidScrollView(.vertical, showsIndicators: false) {
@@ -440,10 +370,10 @@ extension AIEnhancementSettingsView {
             .padding(8)
             .background(self.theme.palette.contentBackground.opacity(0.5))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: self.theme.metrics.corners.card, style: .continuous)
                     .stroke(self.theme.palette.cardBorder.opacity(0.25), lineWidth: 1)
             )
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: self.theme.metrics.corners.card, style: .continuous))
         }
     }
 
@@ -481,10 +411,10 @@ extension AIEnhancementSettingsView {
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.group, style: .continuous)
                         .fill(self.theme.palette.contentBackground.opacity(0.5))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: self.theme.metrics.corners.group, style: .continuous)
                                 .stroke(self.theme.palette.cardBorder.opacity(0.25), lineWidth: 1)
                         )
                 )
@@ -527,7 +457,6 @@ extension AIEnhancementSettingsView {
     }
 
     /// Shared companion button for provider picker rows — identical size/style everywhere.
-    /// Uses a fixed square frame so icon-only buttons don't get horizontal padding from CompactButtonStyle.
     func companionIconButton(
         systemName: String,
         help: String,
@@ -535,10 +464,8 @@ extension AIEnhancementSettingsView {
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.fluidSystem(size: 12, weight: .semibold))
-                .frame(width: AISettingsLayout.providerRowControlHeight, height: AISettingsLayout.providerRowControlHeight)
         }
-        .buttonStyle(FluidHoverIconButtonStyle(padding: 0))
+        .fluidAction(size: .icon, quiet: true)
         .help(help)
     }
 
@@ -558,12 +485,10 @@ extension AIEnhancementSettingsView {
                         .frame(width: 16, height: 16)
                 } else {
                     Image(systemName: "arrow.clockwise")
-                        .font(.fluidSystem(size: 12, weight: .semibold))
                 }
             }
-            .frame(width: AISettingsLayout.providerRowControlHeight, height: AISettingsLayout.providerRowControlHeight)
         }
-        .buttonStyle(FluidHoverIconButtonStyle(padding: 0))
+        .fluidAction(size: .icon, quiet: true)
         .disabled(disabled)
         .opacity(opacity)
         .help(help)
@@ -623,7 +548,7 @@ extension AIEnhancementSettingsView {
             }
 
             if isExpanded {
-                Divider()
+                FluidHairline()
                     .background(self.theme.palette.separator.opacity(0.5))
                     .padding(.horizontal, 14)
 
@@ -641,11 +566,11 @@ extension AIEnhancementSettingsView {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 2)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: self.theme.metrics.corners.group, style: .continuous)
                 .fill(isExpanded ? self.theme.palette.elevatedCardBackground : self.theme.palette.cardBackground.opacity(0.7))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: self.theme.metrics.corners.group, style: .continuous)
                 .stroke(borderColor, lineWidth: isExpanded ? 1.5 : 1)
         )
     }
@@ -655,11 +580,11 @@ extension AIEnhancementSettingsView {
         case .success:
             return ("Connection verified", Color.fluidGreen, "checkmark.circle.fill")
         case .failed:
-            return ("Connection failed", .red, "exclamationmark.circle.fill")
+            return ("Connection failed", self.theme.look.text, "exclamationmark.triangle")
         case .testing:
             return ("Verifying...", self.theme.palette.accent, "arrow.triangle.2.circlepath")
         case .unknown:
-            return ("Connection not tested", .orange, "exclamationmark.circle.fill")
+            return ("Connection not tested", self.theme.look.secondaryText, "exclamationmark.triangle")
         }
     }
 
@@ -730,19 +655,7 @@ extension AIEnhancementSettingsView {
             if self.viewModel.connectionStatus(for: PrivateAIProviderFeature.shared.providerID) == .failed,
                !self.viewModel.connectionErrorMessage.isEmpty
             {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.fluidSystem(.caption))
-                    Text(self.viewModel.connectionErrorMessage)
-                        .font(.fluidSystem(.caption))
-                }
-                .foregroundStyle(.red)
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.red.opacity(0.1))
-                )
+                FluidWarningLabel(self.viewModel.connectionErrorMessage)
             }
 
             if !isInstalled {
@@ -759,10 +672,9 @@ extension AIEnhancementSettingsView {
                                     ? Self.downloadButtonText(progress: downloadProgress)
                                     : "Download \(self.privateAIBackendShortName) & Verify"
                             )
-                            .font(.fluidSystem(size: 11, weight: .semibold))
                         }
                     }
-                    .fluidButton(.accent, size: .small)
+                    .fluidAction(.primary)
                     .disabled(isBusy)
                 } else {
                     HStack(spacing: 6) {
@@ -786,10 +698,9 @@ extension AIEnhancementSettingsView {
                                 ? Self.downloadButtonText(progress: downloadProgress)
                                 : "Update & Verify"
                         )
-                        .font(.fluidSystem(size: 11, weight: .semibold))
                     }
                 }
-                .fluidButton(.accent, size: .small)
+                .fluidAction(.primary)
                 .disabled(isBusy)
             } else if canVerify {
                 Button(action: { self.privateAIController.verifyPrivateAIConnection(model) }) {
@@ -800,10 +711,9 @@ extension AIEnhancementSettingsView {
                                 .fixedSize()
                         }
                         Text(isTesting ? "Loading..." : "Verify")
-                            .font(.fluidSystem(size: 11, weight: .semibold))
                     }
                 }
-                .fluidButton(.accent, size: .small)
+                .fluidAction(.primary)
                 .disabled(isBusy)
             }
         }
@@ -913,7 +823,7 @@ extension AIEnhancementSettingsView {
             }
 
             if isDownloading {
-                self.privateAIDownloadProgressBar(progress: progress, color: status.color)
+                self.privateAIDownloadProgressBar(progress: progress)
 
                 Text(Self.downloadProgressText(progress))
                     .font(.fluidSystem(.caption2))
@@ -923,23 +833,11 @@ extension AIEnhancementSettingsView {
         .foregroundStyle(status.color)
     }
 
-    @ViewBuilder
     private func privateAIDownloadProgressBar(
-        progress: PrivateAIModelDownloadProgress?,
-        color: Color
+        progress: PrivateAIModelDownloadProgress?
     ) -> some View {
-        if let fractionCompleted = progress?.fractionCompleted {
-            ProgressView(value: fractionCompleted)
-                .controlSize(.mini)
-                .frame(maxWidth: 260)
-                .tint(color)
-        } else {
-            ProgressView()
-                .progressViewStyle(.linear)
-                .controlSize(.mini)
-                .frame(maxWidth: 260)
-                .tint(color)
-        }
+        FluidProgressBar(fraction: progress?.fractionCompleted)
+            .frame(maxWidth: 260)
     }
 
     private var privateAIPrefixCacheBinding: Binding<Bool> {
@@ -1042,7 +940,7 @@ extension AIEnhancementSettingsView {
         if let message = self.privateAIController.privateAILoadState.failureMessage(for: model.id) {
             return PrivateAIProviderModelStatus(
                 detail: message,
-                color: .red
+                color: self.theme.look.text
             )
         }
 
@@ -1079,7 +977,7 @@ extension AIEnhancementSettingsView {
 
         return PrivateAIProviderModelStatus(
             detail: "Model unavailable.",
-            color: .orange
+            color: self.theme.look.secondaryText
         )
     }
 
@@ -1134,9 +1032,7 @@ extension AIEnhancementSettingsView {
                                 .font(.fluidSystem(size: 12, weight: .medium))
                                 .foregroundStyle(.secondary)
                         }
-                        TextField("Custom Provider", text: nameBinding)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.fluidSystem(size: 13))
+                        FluidTextField("Custom Provider", text: nameBinding)
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
@@ -1148,9 +1044,7 @@ extension AIEnhancementSettingsView {
                                 .font(.fluidSystem(size: 12, weight: .medium))
                                 .foregroundStyle(.secondary)
                         }
-                        TextField("https://api.yourprovider.com/v1", text: baseURLBinding)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.fluidSystem(size: 13, design: .monospaced))
+                        FluidTextField("https://api.yourprovider.com/v1", text: baseURLBinding)
                     }
                 }
 
@@ -1159,14 +1053,8 @@ extension AIEnhancementSettingsView {
                         .font(.fluidSystem(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                     HStack(alignment: .center, spacing: 8) {
-                        SecureField("Enter API key", text: apiKeyBinding)
-                            .textFieldStyle(.plain)
-                            .font(.fluidSystem(size: 13))
-                            .padding(.horizontal, managementLayout ? 12 : 6)
-                            .frame(height: AISettingsLayout.providerRowControlHeight)
+                        FluidTextField("Enter API key", text: apiKeyBinding, isSecure: true)
                             .frame(maxWidth: managementLayout ? .infinity : 200)
-                            .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm))
-                            .overlay(RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm).strokeBorder(self.theme.palette.cardBorder))
                             .onTapGesture {
                                 self.viewModel.ensureKeychainAccessForAPIKeyEdit()
                             }
@@ -1176,24 +1064,9 @@ extension AIEnhancementSettingsView {
                             if managementLayout {
                                 Button(websiteInfo.label, systemImage: "key") { NSWorkspace.shared.open(url) }
                                     .fluidAction()
-                                    .frame(height: AISettingsLayout.providerRowControlHeight)
                             } else {
-                                Button(action: { NSWorkspace.shared.open(url) }) {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: websiteInfo.label.contains("Guide") ? "book.fill" : "key.fill")
-                                            .font(.fluidSystem(size: 10))
-                                        Text(websiteInfo.label)
-                                            .font(.fluidSystem(size: 11, weight: .medium))
-                                    }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .fill(self.theme.palette.accent)
-                                    )
-                                    .foregroundStyle(.white)
-                                }
-                                .buttonStyle(.plain)
+                                Button(websiteInfo.label, systemImage: "key") { NSWorkspace.shared.open(url) }
+                                    .fluidAction()
                             }
                         }
                     }
@@ -1326,13 +1199,9 @@ extension AIEnhancementSettingsView {
                             self.expandedProviderID = nil
                         }
                     } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "trash")
-                            Text("Remove provider")
-                        }
-                        .font(self.theme.typography.bodyStrong)
+                        Label("Remove provider", systemImage: "trash")
                     }
-                    .fluidAction()
+                    .fluidAction(.destructive)
                     .disabled(self.viewModel.isFetchingModels || self.viewModel.isTestingConnection)
                     .frame(maxWidth: .infinity, alignment: .trailing)
                 }
@@ -1361,7 +1230,7 @@ extension AIEnhancementSettingsView {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(Color.red.opacity(0.18), lineWidth: 1)
+                .stroke(self.theme.look.divider, lineWidth: 1)
         )
     }
 
@@ -1399,10 +1268,10 @@ extension AIEnhancementSettingsView {
             }
             .padding(14)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: self.theme.metrics.corners.group, style: .continuous)
                     .fill(self.theme.palette.cardBackground.opacity(0.6))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: self.theme.metrics.corners.group, style: .continuous)
                             .stroke(self.theme.palette.accent.opacity(0.25), lineWidth: 1)
                     )
             )
@@ -1458,137 +1327,128 @@ extension AIEnhancementSettingsView {
         let iconColumnWidth = AISettingsLayout.providerRowControlHeight
         let actionColumnWidth: CGFloat = 76
 
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 12) {
-                self.providerLogoView(for: item)
-                    .frame(width: 36, height: 36)
+        let identity = HStack(spacing: 12) {
+            self.providerLogoView(for: item)
+                .frame(width: 36, height: 36)
 
-                HStack(spacing: 8) {
-                    Text(item.name)
-                        .font(.fluidSystem(size: 14, weight: .semibold))
-                        .foregroundStyle(self.theme.palette.primaryText)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+            HStack(spacing: 8) {
+                Text(item.name)
+                    .font(.fluidSystem(size: 14, weight: .semibold))
+                    .foregroundStyle(self.theme.palette.primaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
 
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(.fluidSystem(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.fluidGreen)
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.fluidSystem(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.fluidGreen)
+            }
+        }
+        let defaultSwitch = ProviderDefaultSwitch(isCurrent: isDefaultProvider, isEnabled: true) {
+            self.makePrimaryDefaultProvider(item.id, isPrivateAI: isPrivateAIProvider)
+        }
+        .fixedSize()
+        // Fixed action grid: companion icon, optional reasoning, primary action.
+        let controls = HStack(spacing: 8) {
+            if isPrivateAIProvider {
+                SearchableModelPicker(
+                    models: PrivateAIModelRegistry.modelIDs(),
+                    selectedModel: self.privateAIModelBinding,
+                    selectionEnabled: !isFluidBusy,
+                    displayName: self.privateAIModelDisplayName,
+                    controlWidth: 180,
+                    controlHeight: AISettingsLayout.providerRowControlHeight
+                )
+
+                self.companionIconButton(systemName: "folder", help: "Open downloaded model folder") {
+                    self.privateAIController.revealPrivateAIModelFolder()
+                }
+                .frame(width: iconColumnWidth, height: AISettingsLayout.providerRowControlHeight)
+
+                if hasFluidUpdate {
+                    self.companionIconButton(
+                        systemName: "arrow.down.circle",
+                        help: "Update and verify model"
+                    ) {
+                        self.privateAIController.updatePrivateAIModel(fluidModel)
+                    }
+                    .disabled(isFluidBusy)
+                    .frame(width: iconColumnWidth, height: AISettingsLayout.providerRowControlHeight)
+                } else {
+                    Color.clear
+                        .frame(width: iconColumnWidth, height: AISettingsLayout.providerRowControlHeight)
                 }
 
-                Spacer()
-
-                // Fixed action grid: companion icon, optional reasoning, primary action.
-                HStack(spacing: 8) {
-                    Button {
-                        guard !isDefaultProvider else { return }
-                        self.makePrimaryDefaultProvider(item.id, isPrivateAI: isPrivateAIProvider)
-                    } label: {
-                        Label(
-                            isDefaultProvider ? "Default" : "Use as default",
-                            systemImage: isDefaultProvider ? "checkmark.circle.fill" : "circle"
-                        )
-                        .font(.fluidSystem(.caption2).weight(.semibold))
-                        .lineLimit(1)
-                        .frame(width: 92, height: AISettingsLayout.providerRowControlHeight)
-                    }
-                    .fluidCompactButton(
-                        isReady: isDefaultProvider,
-                        foreground: isDefaultProvider ? self.theme.palette.accent : nil,
-                        borderColor: isDefaultProvider ? self.theme.palette.accent.opacity(0.5) : nil
-                    )
-                    .help(
-                        isDefaultProvider
-                            ? "Used by the main dictation shortcut"
-                            : "Use this provider for the main dictation shortcut"
-                    )
-
-                    if isPrivateAIProvider {
-                        SearchableModelPicker(
-                            models: PrivateAIModelRegistry.modelIDs(),
-                            selectedModel: self.privateAIModelBinding,
-                            selectionEnabled: !isFluidBusy,
-                            displayName: self.privateAIModelDisplayName,
-                            controlWidth: 180,
-                            controlHeight: AISettingsLayout.providerRowControlHeight
-                        )
-
-                        self.companionIconButton(systemName: "folder", help: "Open downloaded model folder") {
-                            self.privateAIController.revealPrivateAIModelFolder()
-                        }
-                        .frame(width: iconColumnWidth, height: AISettingsLayout.providerRowControlHeight)
-
-                        if hasFluidUpdate {
-                            self.companionIconButton(
-                                systemName: "arrow.down.circle",
-                                help: "Update and verify model"
-                            ) {
-                                self.privateAIController.updatePrivateAIModel(fluidModel)
-                            }
-                            .disabled(isFluidBusy)
-                            .frame(width: iconColumnWidth, height: AISettingsLayout.providerRowControlHeight)
-                        } else {
-                            Color.clear
-                                .frame(width: iconColumnWidth, height: AISettingsLayout.providerRowControlHeight)
-                        }
-
-                        Button(action: {
-                            self.viewModel.configureProvider(item.id)
-                            if isEditing {
-                                self.viewModel.clearEditProviderDraft()
-                            } else {
-                                self.viewModel.startEditingProvider()
-                            }
-                        }) {
-                            Text("Edit")
-                                .font(.fluidSystem(size: 12, weight: .semibold))
-                                .frame(width: actionColumnWidth, height: AISettingsLayout.providerRowControlHeight)
-                        }
-                        .buttonStyle(SquareIconButtonStyle())
-                        .frame(width: actionColumnWidth, height: AISettingsLayout.providerRowControlHeight)
-                        .help("Edit provider")
+                Button(action: {
+                    self.viewModel.configureProvider(item.id)
+                    if isEditing {
+                        self.viewModel.clearEditProviderDraft()
                     } else {
-                        SearchableModelPicker(
-                            models: models,
-                            selectedModel: self.modelBinding(for: item.id),
-                            selectionEnabled: hasModels,
-                            controlWidth: 180,
-                            controlHeight: AISettingsLayout.providerRowControlHeight
-                        )
-
-                        self.companionIconButton(
-                            isRefreshing: isRefreshing,
-                            disabled: isRefreshing || !canFetchModels,
-                            opacity: canFetchModels ? 1 : 0.45,
-                            help: "Refresh model list"
-                        ) {
-                            self.viewModel.configureProvider(item.id)
-                            Task { await self.viewModel.fetchModelsForCurrentProvider() }
-                        }
-                        .frame(width: iconColumnWidth, height: AISettingsLayout.providerRowControlHeight)
-
-                        self.reasoningButton(for: item.id)
-                            .frame(width: iconColumnWidth, height: AISettingsLayout.providerRowControlHeight)
-
-                        Button(action: {
-                            self.viewModel.configureProvider(item.id)
-                            if isEditing {
-                                self.viewModel.clearEditProviderDraft()
-                                self.viewModel.setEditingAPIKey(false, for: item.id)
-                            } else {
-                                self.viewModel.startEditingProvider()
-                                self.viewModel.setEditingAPIKey(true, for: item.id)
-                            }
-                        }) {
-                            Text("Edit")
-                                .font(.fluidSystem(size: 12, weight: .semibold))
-                                .frame(width: actionColumnWidth, height: AISettingsLayout.providerRowControlHeight)
-                        }
-                        .buttonStyle(SquareIconButtonStyle())
-                        .frame(width: actionColumnWidth, height: AISettingsLayout.providerRowControlHeight)
-                        .help("Edit provider")
+                        self.viewModel.startEditingProvider()
                     }
+                }) {
+                    Text("Edit")
                 }
-                .fixedSize(horizontal: true, vertical: false)
+                .fluidAction()
+                .frame(width: actionColumnWidth, height: AISettingsLayout.providerRowControlHeight)
+                .help("Edit provider")
+            } else {
+                SearchableModelPicker(
+                    models: models,
+                    selectedModel: self.modelBinding(for: item.id),
+                    selectionEnabled: hasModels,
+                    controlWidth: 180,
+                    controlHeight: AISettingsLayout.providerRowControlHeight
+                )
+
+                self.companionIconButton(
+                    isRefreshing: isRefreshing,
+                    disabled: isRefreshing || !canFetchModels,
+                    opacity: canFetchModels ? 1 : 0.45,
+                    help: "Refresh model list"
+                ) {
+                    self.viewModel.configureProvider(item.id)
+                    Task { await self.viewModel.fetchModelsForCurrentProvider() }
+                }
+                .frame(width: iconColumnWidth, height: AISettingsLayout.providerRowControlHeight)
+
+                self.reasoningButton(for: item.id)
+                    .frame(width: iconColumnWidth, height: AISettingsLayout.providerRowControlHeight)
+
+                Button(action: {
+                    self.viewModel.configureProvider(item.id)
+                    if isEditing {
+                        self.viewModel.clearEditProviderDraft()
+                        self.viewModel.setEditingAPIKey(false, for: item.id)
+                    } else {
+                        self.viewModel.startEditingProvider()
+                        self.viewModel.setEditingAPIKey(true, for: item.id)
+                    }
+                }) {
+                    Text("Edit")
+                }
+                .fluidAction()
+                .frame(width: actionColumnWidth, height: AISettingsLayout.providerRowControlHeight)
+                .help("Edit provider")
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+
+        return VStack(alignment: .leading, spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    identity
+                    Spacer(minLength: 12)
+                    defaultSwitch
+                    controls
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        identity
+                        Spacer(minLength: 12)
+                        defaultSwitch
+                    }
+                    controls
+                }
             }
 
             if isPrivateAIProvider, isFluidDownloading || isFluidLoading || hasFluidLoadFailure || !isFluidInstalled {
@@ -1602,7 +1462,7 @@ extension AIEnhancementSettingsView {
             }
 
             if isPrivateAIProvider, isEditing {
-                Divider()
+                FluidHairline()
                     .background(self.theme.palette.separator.opacity(0.5))
                     .padding(.vertical, 10)
 
@@ -1613,7 +1473,7 @@ extension AIEnhancementSettingsView {
                     isVerified: isFluidVerified
                 )
             } else if !isPrivateAIProvider, isEditing {
-                Divider()
+                FluidHairline()
                     .background(self.theme.palette.separator.opacity(0.5))
                     .padding(.vertical, 10)
 
@@ -1624,7 +1484,7 @@ extension AIEnhancementSettingsView {
                self.viewModel.showingReasoningConfig,
                self.viewModel.selectedProviderID == item.id
             {
-                Divider()
+                FluidHairline()
                     .background(self.theme.palette.separator.opacity(0.5))
                     .padding(.vertical, 10)
 
@@ -1634,11 +1494,11 @@ extension AIEnhancementSettingsView {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: self.theme.metrics.corners.group, style: .continuous)
                 .fill(self.theme.palette.cardBackground.opacity(0.7))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: self.theme.metrics.corners.group, style: .continuous)
                 .stroke(self.theme.palette.cardBorder.opacity(0.25), lineWidth: 0.8)
         )
         // Verified rows always have interactive elements, don't use drawingGroup
@@ -1825,14 +1685,8 @@ extension AIEnhancementSettingsView {
             self.viewModel.openReasoningConfig()
         }) {
             Image(systemName: hasEnabledConfig ? "brain.fill" : "brain")
-                .font(.fluidSystem(size: 12, weight: .semibold))
-                .foregroundStyle(hasEnabledConfig ? self.theme.palette.accent : self.theme.palette.primaryText)
-                .frame(width: AISettingsLayout.providerRowControlHeight, height: AISettingsLayout.providerRowControlHeight)
         }
-        .buttonStyle(SquareIconButtonStyle(
-            foreground: hasEnabledConfig ? self.theme.palette.accent : nil,
-            borderColor: hasEnabledConfig ? self.theme.palette.accent.opacity(0.6) : nil
-        ))
+        .fluidAction(size: .icon)
         .help("Configure reasoning parameters")
     }
 
@@ -1967,9 +1821,8 @@ extension AIEnhancementSettingsView {
                             Image(systemName: "arrow.counterclockwise")
                             Text("Reset Verification")
                         }
-                        .font(.fluidSystem(.caption))
                     }
-                    .fluidCompactButton(foreground: .red, borderColor: .red.opacity(0.6))
+                    .fluidAction(.destructive)
                     .disabled(isBusy)
                 }
 
@@ -1982,9 +1835,8 @@ extension AIEnhancementSettingsView {
                             Image(systemName: "trash")
                             Text("Delete Model")
                         }
-                        .font(.fluidSystem(.caption))
                     }
-                    .fluidCompactButton(foreground: .red, borderColor: .red.opacity(0.6))
+                    .fluidAction(.destructive)
                     .disabled(isBusy)
                 }
 
@@ -1999,7 +1851,7 @@ extension AIEnhancementSettingsView {
                             Text("Done")
                         }
                     }
-                    .fluidButton(.glass, size: .compact)
+                    .fluidAction()
                 }
             }
         }
@@ -2025,7 +1877,7 @@ extension AIEnhancementSettingsView {
             } label: {
                 Image(systemName: "minus")
             }
-            .fluidGlassAction(circular: true, quiet: true)
+            .fluidAction(size: .icon, quiet: true)
             .disabled(isBusy || self.settings.privateAIContextTokenLimit <= SettingsStore.privateAIContextTokenLimitRange.lowerBound)
 
             Text("\(self.settings.privateAIContextTokenLimit.formatted())")
@@ -2042,7 +1894,7 @@ extension AIEnhancementSettingsView {
             } label: {
                 Image(systemName: "plus")
             }
-            .fluidGlassAction(circular: true, quiet: true)
+            .fluidAction(size: .icon, quiet: true)
             .disabled(isBusy || self.settings.privateAIContextTokenLimit >= SettingsStore.privateAIContextTokenLimitRange.upperBound)
         }
         .foregroundStyle(self.theme.look.text)
@@ -2096,9 +1948,7 @@ extension AIEnhancementSettingsView {
                                     .font(.fluidSystem(size: 12, weight: .medium))
                                     .foregroundStyle(.secondary)
                             }
-                            TextField("Provider name", text: self.$viewModel.editProviderName)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.fluidSystem(size: 13))
+                            FluidTextField("Provider name", text: self.$viewModel.editProviderName)
                         }
                         .frame(maxWidth: 200)
 
@@ -2111,9 +1961,7 @@ extension AIEnhancementSettingsView {
                                     .font(.fluidSystem(size: 12, weight: .medium))
                                     .foregroundStyle(.secondary)
                             }
-                            TextField("e.g., http://localhost:11434/v1", text: self.$viewModel.editProviderBaseURL)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.fluidSystem(size: 13, design: .monospaced))
+                            FluidTextField("e.g., http://localhost:11434/v1", text: self.$viewModel.editProviderBaseURL)
                         }
                     }
                 }
@@ -2128,9 +1976,7 @@ extension AIEnhancementSettingsView {
                             .foregroundStyle(.secondary)
                     }
                     HStack(alignment: .center, spacing: 8) {
-                        SecureField("Enter API key", text: apiKeyBinding)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.fluidSystem(size: 13))
+                        FluidTextField("Enter API key", text: apiKeyBinding, isSecure: true)
                             .frame(maxWidth: 200)
                             .onTapGesture {
                                 self.viewModel.ensureKeychainAccessForAPIKeyEdit()
@@ -2138,22 +1984,8 @@ extension AIEnhancementSettingsView {
                         if let websiteInfo = ModelRepository.shared.providerWebsiteURL(for: self.viewModel.selectedProviderID),
                            let url = URL(string: websiteInfo.url)
                         {
-                            Button(action: { NSWorkspace.shared.open(url) }) {
-                                HStack(spacing: 4) {
-                                    Image(systemName: websiteInfo.label.contains("Guide") ? "book.fill" : "key.fill")
-                                        .font(.fluidSystem(size: 10))
-                                    Text(websiteInfo.label)
-                                        .font(.fluidSystem(size: 11, weight: .medium))
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(self.theme.palette.accent)
-                                )
-                                .foregroundStyle(.white)
-                            }
-                            .buttonStyle(.plain)
+                            Button(websiteInfo.label, systemImage: "key") { NSWorkspace.shared.open(url) }
+                                .fluidAction()
                         }
                     }
                 }
@@ -2170,11 +2002,10 @@ extension AIEnhancementSettingsView {
                 }) {
                     HStack(spacing: 6) {
                         Image(systemName: "checkmark")
-                            .font(.fluidSystem(size: 12, weight: .semibold))
                         Text("Save")
                     }
                 }
-                .fluidButton(.glass, size: .compact)
+                .fluidAction()
                 .disabled(
                     !isBuiltIn &&
                         (
@@ -2186,7 +2017,7 @@ extension AIEnhancementSettingsView {
                 Button("Cancel") {
                     self.viewModel.clearEditProviderDraft()
                 }
-                .fluidButton(.compact, size: .compact)
+                .fluidAction()
             }
 
             HStack(spacing: 10) {
@@ -2195,7 +2026,7 @@ extension AIEnhancementSettingsView {
                         self.viewModel.resetVerification(for: self.viewModel.selectedProviderID)
                         self.viewModel.clearEditProviderDraft()
                     }
-                    .fluidCompactButton(foreground: .red, borderColor: .red.opacity(0.6))
+                    .fluidAction(.destructive)
                 }
 
                 if !isBuiltIn {
@@ -2208,19 +2039,18 @@ extension AIEnhancementSettingsView {
                             Image(systemName: "trash")
                             Text("Delete Provider")
                         }
-                        .font(.fluidSystem(.caption))
                     }
-                    .fluidCompactButton(foreground: .red, borderColor: .red.opacity(0.6))
+                    .fluidAction(.destructive)
                 }
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: self.theme.metrics.corners.group, style: .continuous)
                 .fill(self.theme.palette.elevatedCardBackground)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.group, style: .continuous)
                         .stroke(self.theme.palette.accent.opacity(0.35), lineWidth: 1)
                 )
                 .shadow(
@@ -2234,87 +2064,13 @@ extension AIEnhancementSettingsView {
         .transition(.opacity.combined(with: .scale(scale: 0.98)))
     }
 
-    var appleIntelligenceBadge: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "apple.logo").font(.fluidSystem(size: 14))
-            Text("On-Device").fontWeight(.medium)
-            Text("•").foregroundStyle(.secondary)
-            Image(systemName: "lock.shield.fill").font(.fluidSystem(size: 12))
-            Text("Private").fontWeight(.medium)
-        }
-        .font(.fluidSystem(.caption)).foregroundStyle(Color.fluidGreen)
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 8).fill(Color.fluidGreen.opacity(0.15))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(
-                    Color.fluidGreen.opacity(0.3),
-                    lineWidth: 1
-                ))
-        )
-    }
-
-    var appleIntelligenceModelRow: some View {
-        HStack(spacing: 12) {
-            self.formLabel("Model:")
-            Text("System Language Model").foregroundStyle(.secondary).font(.fluidSystem(.body))
-            Spacer()
-        }
-    }
-
-    var standardModelRow: some View {
-        HStack(spacing: 12) {
-            self.formLabel("Model:")
-
-            // Searchable model picker with refresh button
-            SearchableModelPicker(
-                models: self.viewModel.availableModels,
-                selectedModel: self.$viewModel.selectedModel,
-                onRefresh: { await self.viewModel.fetchModelsForCurrentProvider() },
-                isRefreshing: self.viewModel.isFetchingModels,
-                controlWidth: AISettingsLayout.pickerWidth,
-                controlHeight: AISettingsLayout.controlHeight
-            )
-
-            if !ModelRepository.shared.isBuiltIn(self.viewModel.selectedProviderID) {
-                Button(action: { self.viewModel.deleteSelectedModel() }) {
-                    HStack(spacing: 4) { Image(systemName: "trash"); Text("Delete") }.font(.fluidSystem(.caption))
-                }
-                .fluidCompactButton(foreground: .red, borderColor: .red.opacity(0.6))
-                .frame(minWidth: AISettingsLayout.compactActionMinWidth, minHeight: AISettingsLayout.controlHeight)
-            }
-
-            if !self.viewModel.showingAddModel {
-                Button("+ Add Model") {
-                    self.viewModel.showingAddModel = true
-                    self.viewModel.newModelName = ""
-                }
-                .fluidCompactButton(isReady: true)
-                .frame(minWidth: AISettingsLayout.wideActionMinWidth, minHeight: AISettingsLayout.controlHeight)
-            }
-
-            Button(action: { self.viewModel.openReasoningConfig() }) {
-                HStack(spacing: 4) {
-                    Image(systemName: self.viewModel.hasReasoningConfigForCurrentModel() ? "brain.fill" : "brain")
-                    Text("Reasoning")
-                }
-                .font(.fluidSystem(.caption))
-            }
-            .fluidCompactButton(
-                foreground: self.viewModel.hasReasoningConfigForCurrentModel() ? self.theme.palette.accent : nil,
-                borderColor: self.viewModel.hasReasoningConfigForCurrentModel() ? self.theme.palette.accent.opacity(0.6) : nil
-            )
-            .frame(minWidth: AISettingsLayout.compactActionMinWidth, minHeight: AISettingsLayout.controlHeight)
-        }
-    }
-
     func openReasoningConfig() {
         self.viewModel.openReasoningConfig()
     }
 
     var addModelSection: some View {
         HStack(spacing: 8) {
-            TextField("Enter model name", text: self.$viewModel.newModelName)
-                .textFieldStyle(.roundedBorder)
+            FluidTextField("Enter model name", text: self.$viewModel.newModelName)
                 .onSubmit {
                     if !self.viewModel.newModelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         self.viewModel.addNewModel()
@@ -2322,14 +2078,12 @@ extension AIEnhancementSettingsView {
                 }
             Button("Add") { self.viewModel.addNewModel() }
                 .fluidAction()
-                .frame(minWidth: AISettingsLayout.compactActionMinWidth, minHeight: AISettingsLayout.controlHeight)
                 .disabled(self.viewModel.newModelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Button("Cancel") {
                 self.viewModel.showingAddModel = false
                 self.viewModel.newModelName = ""
             }
             .fluidAction()
-            .frame(minWidth: AISettingsLayout.compactActionMinWidth, minHeight: AISettingsLayout.controlHeight)
         }
         .padding(.leading, AISettingsLayout.rowLeadingIndent)
     }
@@ -2341,13 +2095,7 @@ extension AIEnhancementSettingsView {
                     .font(.fluidSystem(size: 12, weight: .semibold))
                     .foregroundStyle(self.theme.palette.primaryText)
                 Spacer()
-                Button(action: { self.viewModel.showingReasoningConfig = false }) {
-                    Image(systemName: "xmark")
-                        .font(.fluidSystem(size: 10, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(FluidHoverIconButtonStyle())
-                .help("Close")
+                FluidCloseButton { self.viewModel.showingReasoningConfig = false }
             }
 
             HStack(spacing: 16) {
@@ -2414,9 +2162,7 @@ extension AIEnhancementSettingsView {
                                 .font(.fluidSystem(.caption))
                                 .foregroundStyle(.secondary)
                                 .frame(width: 70, alignment: .trailing)
-                            TextField("e.g., thinking_budget", text: self.$viewModel.editingReasoningParamName)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.fluidSystem(.caption))
+                            FluidTextField("e.g., thinking_budget", text: self.$viewModel.editingReasoningParamName)
                                 .frame(width: 140)
                         }
                     }
@@ -2456,9 +2202,7 @@ extension AIEnhancementSettingsView {
                             .labelsHidden()
                             .frame(width: 100)
                         } else {
-                            TextField("value", text: self.$viewModel.editingReasoningParamValue)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.fluidSystem(.caption))
+                            FluidTextField("value", text: self.$viewModel.editingReasoningParamValue)
                                 .frame(width: 100)
                         }
                     }
@@ -2472,11 +2216,9 @@ extension AIEnhancementSettingsView {
                         .font(.fluidSystem(size: 12, weight: .semibold))
                 }
                 .fluidAction()
-                .frame(minWidth: 60, minHeight: 26)
 
                 Button("Cancel") { self.viewModel.showingReasoningConfig = false }
                     .fluidAction()
-                    .font(.fluidSystem(size: 12))
                     .frame(minWidth: 60, minHeight: 26)
             }
         }
@@ -2487,201 +2229,6 @@ extension AIEnhancementSettingsView {
 
     func saveReasoningConfig() {
         self.viewModel.saveReasoningConfig()
-    }
-
-    var connectionTestSection: some View {
-        let selectedProviderAPIKey = self.viewModel.providerAPIKey(for: self.viewModel.selectedProviderID)
-
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
-                Button(action: { Task { await self.viewModel.testAPIConnection() } }) {
-                    Text(self.viewModel.isTestingConnection ? "Verifying…" : (self.viewModel.isModelVerified(for: self.viewModel.selectedProviderID) ? "Model verified" : "Verify model"))
-                        .font(.fluidSystem(.caption))
-                        .fontWeight(.semibold)
-                }
-                .fluidCompactButton(isReady: true)
-                .frame(minWidth: AISettingsLayout.primaryActionMinWidth, minHeight: AISettingsLayout.controlHeight)
-                .disabled(
-                    self.viewModel.isTestingConnection || self.viewModel.isModelVerified(for: self.viewModel.selectedProviderID) ||
-                        (
-                            !self.viewModel.isLocalEndpoint(self.viewModel.openAIBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)) &&
-                                selectedProviderAPIKey.isEmpty
-                        )
-                )
-            }
-
-            // Connection Status Display
-            if self.viewModel.isModelVerified(for: self.viewModel.selectedProviderID) {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.fluidGreen).font(.fluidSystem(.caption))
-                    Text("Model verified").font(.fluidSystem(.caption)).foregroundStyle(Color.fluidGreen)
-                }
-            } else if self.viewModel.connectionStatus == .failed {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red).font(.fluidSystem(.caption))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Connection failed").font(.fluidSystem(.caption)).foregroundStyle(.red)
-                        if !self.viewModel.connectionErrorMessage.isEmpty {
-                            Text(self.viewModel.connectionErrorMessage)
-                                .font(.fluidSystem(.caption2))
-                                .foregroundStyle(.red.opacity(0.8))
-                                .lineLimit(1)
-                        }
-                    }
-                }
-            } else if self.viewModel.connectionStatus == .testing {
-                HStack(spacing: 8) {
-                    ProgressView().frame(width: 16, height: 16)
-                    Text("Verifying...").font(.fluidSystem(.caption)).foregroundStyle(self.theme.palette.accent)
-                }
-            }
-
-            // API Key Editor Sheet
-            Color.clear.frame(height: 0)
-                .sheet(isPresented: self.$viewModel.showAPIKeyEditor) {
-                    self.apiKeyEditorSheet
-                }
-        }
-    }
-
-    var apiKeyManagementRow: some View {
-        HStack(spacing: 8) {
-            Button(action: { self.viewModel.handleAPIKeyButtonTapped() }) {
-                Label("Add or Modify API Key", systemImage: "key.fill")
-                    .labelStyle(.titleAndIcon).font(.fluidSystem(.caption))
-            }
-            .fluidCompactButton(isReady: true)
-            .frame(minWidth: AISettingsLayout.primaryActionMinWidth, minHeight: AISettingsLayout.controlHeight)
-
-            if let websiteInfo = ModelRepository.shared.providerWebsiteURL(for: self.viewModel.selectedProviderID),
-               let url = URL(string: websiteInfo.url)
-            {
-                Button(action: { NSWorkspace.shared.open(url) }) {
-                    Label(websiteInfo.label, systemImage: websiteInfo.label.contains("Download") ? "arrow.down.circle.fill" : (websiteInfo.label.contains("Guide") ? "book.fill" : "link"))
-                        .labelStyle(.titleAndIcon).font(.fluidSystem(.caption))
-                }
-                .fluidButton(.compact, size: .compact)
-                .frame(minWidth: AISettingsLayout.actionMinWidth, minHeight: AISettingsLayout.controlHeight)
-            }
-        }
-    }
-
-    var apiKeyEditorSheet: some View {
-        VStack(spacing: 14) {
-            Text("Enter \(self.viewModel.providerDisplayName(for: self.viewModel.selectedProviderID)) API Key")
-                .font(.fluidSystem(.headline))
-            SecureField("API Key (optional for local endpoints)", text: self.$viewModel.newProviderApiKey)
-                .textFieldStyle(.roundedBorder).frame(width: 300)
-                .onTapGesture {
-                    self.viewModel.ensureKeychainAccessForAPIKeyEdit()
-                }
-            HStack(spacing: 12) {
-                Button("Cancel") { self.viewModel.showAPIKeyEditor = false }
-                    .fluidButton(.compact, size: .compact)
-                    .frame(minWidth: AISettingsLayout.actionMinWidth, minHeight: AISettingsLayout.controlHeight)
-                Button("OK") {
-                    let trimmedKey = self.viewModel.newProviderApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-                    self.viewModel.updateProviderAPIKey(trimmedKey, for: self.viewModel.selectedProviderID)
-                    guard self.viewModel.saveProviderAPIKeys() else { return }
-                    if self.viewModel.connectionStatus != .unknown {
-                        self.viewModel.connectionStatus = .unknown
-                        self.viewModel.connectionErrorMessage = ""
-                    }
-                    self.viewModel.showAPIKeyEditor = false
-                }
-                .fluidButton(.glass, size: .compact)
-                .frame(minWidth: AISettingsLayout.actionMinWidth, minHeight: AISettingsLayout.controlHeight)
-                .disabled(
-                    !self.viewModel.isLocalEndpoint(self.viewModel.openAIBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)) &&
-                        self.viewModel.newProviderApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                )
-            }
-        }
-        .padding()
-        .frame(minWidth: 350, minHeight: 150)
-    }
-
-    var addProviderSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                Image(systemName: "plus.circle.fill")
-                    .font(.fluidSystem(size: 14))
-                    .foregroundStyle(self.theme.palette.accent)
-                Text("Add Custom Provider")
-                    .font(.fluidSystem(size: 14, weight: .semibold))
-            }
-
-            VStack(alignment: .leading, spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "link")
-                            .font(.fluidSystem(.caption))
-                            .foregroundStyle(.secondary)
-                        Text("OpenAI-compatible base URL")
-                            .font(.fluidSystem(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
-                    TextField("https://api.yourprovider.com/v1", text: self.$viewModel.newProviderBaseURL)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.fluidSystem(size: 13, design: .monospaced))
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "key")
-                            .font(.fluidSystem(.caption))
-                            .foregroundStyle(.secondary)
-                        Text("API Key (optional for local endpoints)")
-                            .font(.fluidSystem(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
-                    SecureField("Enter API key", text: self.$viewModel.newProviderApiKey)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.fluidSystem(size: 13))
-                        .onTapGesture {
-                            self.viewModel.ensureKeychainAccessForAPIKeyEdit()
-                        }
-                }
-            }
-
-            HStack(spacing: 10) {
-                Button(action: { self.saveNewProvider() }) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "checkmark")
-                            .font(.fluidSystem(size: 12, weight: .semibold))
-                        Text("Save Provider")
-                    }
-                }
-                .fluidButton(.glass, size: .compact)
-                .disabled(self.viewModel.newProviderBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                Button("Cancel") {
-                    self.viewModel.showingSaveProvider = false
-                    self.viewModel.newProviderName = ""
-                    self.viewModel.newProviderBaseURL = ""
-                    self.viewModel.newProviderApiKey = ""
-                    self.viewModel.newProviderModels = ""
-                }
-                .fluidButton(.compact, size: .compact)
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(self.theme.palette.elevatedCardBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(self.theme.palette.accent.opacity(0.35), lineWidth: 1)
-                )
-                .shadow(
-                    color: self.theme.metrics.cardShadow.color.opacity(self.theme.metrics.cardShadow.opacity * 0.6),
-                    radius: 8,
-                    x: 0,
-                    y: 4
-                )
-        )
-        .transition(.opacity.combined(with: .scale(scale: 0.98)))
     }
 
     func saveNewProvider() {

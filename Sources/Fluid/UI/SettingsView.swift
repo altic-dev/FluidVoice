@@ -165,13 +165,11 @@ struct SettingsView: View {
             }
         }
         .id(self.selectedSection)
-        .sheet(isPresented: self.$showAnalyticsPrivacy) {
+        .fluidPopup(isPresented: self.$showAnalyticsPrivacy, size: .fitted) {
             AnalyticsPrivacyView()
-                .frame(minWidth: 520, minHeight: 520)
-                .appTheme(self.theme)
         }
-        .sheet(item: self.$analyticsOptOut) { report in
-            self.analyticsOptOutConfirmation(for: report).appTheme(self.theme)
+        .fluidPopup(item: self.$analyticsOptOut, size: .fitted) { report in
+            self.analyticsOptOutConfirmation(for: report)
         }
         .task(id: self.selectedSection) {
             await self.prepareSelectedSection()
@@ -536,6 +534,7 @@ struct SettingsView: View {
                             }
                             self.overlaySliderLine(low: "More", high: "Less", value: String(format: "%.2f", self.visualizerNoiseThreshold)) {
                                 Slider(value: self.$visualizerNoiseThreshold, in: 0.01...0.8, step: 0.01)
+                                    .fluidSlider()
                                     .accessibilityLabel("Sensitivity")
                             }
                         }
@@ -560,6 +559,7 @@ struct SettingsView: View {
                                     in: Double(SettingsStore.transcriptionPreviewCharLimitRange.lowerBound)...Double(SettingsStore.transcriptionPreviewCharLimitRange.upperBound),
                                     step: Double(SettingsStore.transcriptionPreviewCharLimitStep)
                                 )
+                                .fluidSlider()
                                 .accessibilityLabel("Transcription preview length")
                             }
                         }
@@ -877,9 +877,7 @@ struct SettingsView: View {
                 )
                 .fluidText(.body)
                 .foregroundStyle(self.theme.look.secondaryText)
-                ProgressView(value: self.audioHistoryUsageFraction())
-                    .progressViewStyle(.linear)
-                    .tint(self.theme.look.data)
+                FluidProgressBar(fraction: self.audioHistoryUsageFraction())
                     .frame(maxWidth: 220)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -888,13 +886,9 @@ struct SettingsView: View {
                 Text("Budget")
                     .fluidText(.label)
                     .foregroundStyle(self.theme.look.secondaryText)
-                TextField("4", text: self.$audioHistoryBudgetText)
-                    .textFieldStyle(.plain)
-                    .fluidText(.body)
+                FluidTextField("4", text: self.$audioHistoryBudgetText)
                     .multilineTextAlignment(.trailing)
-                    .padding(.horizontal, 8)
-                    .frame(width: 58, height: 28)
-                    .fluidDropdownSurface(cornerRadius: 8)
+                    .frame(width: 58)
                     .accessibilityLabel("Audio budget in gigabytes")
                 Text("GB")
                     .fluidText(.label)
@@ -1082,9 +1076,8 @@ struct SettingsView: View {
                     self.removeDictationPackage(package)
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.fluidSystem(size: 12, weight: .semibold))
                 }
-                .fluidGlassAction(circular: true, quiet: true)
+                .fluidAction(size: .icon, quiet: true)
                 .disabled(self.isRecordingAnyShortcut || isLastShortcut)
                 .accessibilityLabel("Remove \(package.key.displayString) shortcut")
                 .help(isLastShortcut ? "You need at least one dictation shortcut" : "Remove shortcut")
@@ -1363,10 +1356,8 @@ private extension SettingsView {
                     self.removeMicrophonePriorityEntry(entry)
                 } label: {
                     Image(systemName: "trash")
-                        .font(.fluidSystem(size: 11, weight: .semibold))
-                        .frame(width: 24, height: 24)
                 }
-                .buttonStyle(FluidHoverIconButtonStyle())
+                .fluidAction(size: .icon, quiet: true)
                 .disabled(self.isMicrophonePriorityEditingDisabled)
                 .help("Remove \(entry.name) from microphone priority")
                 .accessibilityLabel("Remove \(entry.name)")
@@ -1614,34 +1605,13 @@ struct FillerWordsEditor: View {
 
             FlowLayout(spacing: 6) {
                 ForEach(self.fillerWords, id: \.self) { word in
-                    HStack(spacing: 2) {
-                        Text(word)
-                            .fluidText(.body)
-                            .foregroundStyle(self.theme.look.text)
-                        Button {
-                            self.removeWord(word)
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.fluidSystem(size: 9, weight: .semibold))
-                                .frame(width: 16, height: 16)
-                        }
-                        .buttonStyle(FluidHoverIconButtonStyle())
-                        .accessibilityLabel("Remove \(word)")
-                    }
-                    .padding(.leading, 10)
-                    .padding(.trailing, 4)
-                    .padding(.vertical, 3)
-                    .background(self.theme.look.quietFill, in: Capsule())
+                    FluidChip(text: word) { self.removeWord(word) }
                 }
             }
 
             HStack(spacing: 8) {
-                TextField("Add word", text: self.$newWord)
-                    .textFieldStyle(.plain)
-                    .fluidText(.body)
-                    .padding(.horizontal, 10)
-                    .frame(width: 140, height: 28)
-                    .fluidDropdownSurface(cornerRadius: 8)
+                FluidTextField("Add word", text: self.$newWord)
+                    .frame(width: 140)
                     .onSubmit { self.addWord() }
 
                 Button("Add") { self.addWord() }
@@ -1829,18 +1799,14 @@ private extension SettingsView {
                         description: "Say “literal \(self.settings.spokenSendPhrase)” to type it instead.",
                         indent: Self.shortcutsSubRowIndent
                     ) {
-                        TextField(
+                        FluidTextField(
                             "send it",
                             text: Binding(
                                 get: { self.settings.spokenSendPhrase },
                                 set: { self.settings.spokenSendPhrase = $0 }
                             )
                         )
-                        .textFieldStyle(.plain)
-                        .fluidText(.body)
-                        .padding(.horizontal, 10)
-                        .frame(width: ShortcutKeyField.width, height: ShortcutKeyField.height)
-                        .fluidDropdownSurface(cornerRadius: 10)
+                        .frame(width: ShortcutKeyField.width)
                         .accessibilityLabel("Spoken Send phrase")
                     }
 
@@ -2349,13 +2315,13 @@ private extension SettingsView {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: spacing.sm) {
                 Button("Cancel") { self.analyticsOptOut = nil }
-                    .buttonStyle(FluidActionStyle(size: .large, fillsWidth: true))
+                    .fluidAction(size: .large, fillsWidth: true)
                     .keyboardShortcut(.cancelAction)
                 Button("Turn Off") {
                     self.settings.setSharing(false, for: report)
                     self.analyticsOptOut = nil
                 }
-                .buttonStyle(FluidActionStyle(role: .primary, size: .large, fillsWidth: true))
+                .fluidAction(.primary, size: .large, fillsWidth: true)
                 .keyboardShortcut(.defaultAction)
             }
         }
@@ -2448,7 +2414,7 @@ private extension SettingsView {
                         isSelected: isSelected
                     )
                 }
-                .buttonStyle(FluidHoverIconButtonStyle())
+                .fluidAction(size: .icon, quiet: true)
                 .accessibilityLabel(option.rawValue)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .help(option.rawValue)
@@ -2465,7 +2431,7 @@ private extension SettingsView {
                     isSelected: isCustom
                 )
             }
-            .buttonStyle(FluidHoverIconButtonStyle())
+            .fluidAction(size: .icon, quiet: true)
             .accessibilityLabel("Custom")
             .accessibilityAddTraits(isCustom ? .isSelected : [])
             .help("Custom")
@@ -2809,7 +2775,7 @@ private struct ShortcutListenerStatusRow: View {
             }
         case .unavailable:
             FluidSettingsRow(title: "Keyboard shortcuts are unavailable", description: "Check FluidVoice in macOS Accessibility settings, then try again.") {
-                Button("Try again") { self.manager.reinitialize() }.fluidGlassAction()
+                Button("Try again") { self.manager.reinitialize() }.fluidAction()
             }
         }
     }

@@ -34,11 +34,9 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
     @Published var providerFilter: SpeechProviderFilter = .all
     @Published var englishOnlyFilter: Bool = false
     @Published var installedOnlyFilter: Bool = false
-    @Published var showSpeechFilters: Bool = false
 
     @Published var selectedSpeechProvider: SettingsStore.SpeechModel.Provider
     @Published var previewSpeechModel: SettingsStore.SpeechModel
-    @Published var showAdvancedSpeechInfo: Bool = false
 
     var downloadingModel: SettingsStore.SpeechModel? {
         guard let modelID = self.asr.downloadingModelId else { return nil }
@@ -128,11 +126,6 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
             try? await Task.sleep(for: .milliseconds(600))
             self.installations.refresh()
         }
-    }
-
-    func handleSelectedSpeechModelChange(_ newValue: SettingsStore.SpeechModel) {
-        self.previewSpeechModel = newValue
-        self.setSelectedSpeechProvider(newValue.provider)
     }
 
     var filteredSpeechModels: [SettingsStore.SpeechModel] {
@@ -318,28 +311,6 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
         }
     }
 
-    /// The analyzer provider binds its locale during preparation, so a new locale needs a
-    /// provider reset. Preparation downloads the locale's model when it isn't installed.
-    func selectAppleSpeechLocale(_ localeIdentifier: String) {
-        guard !self.areSpeechModelActionsBlocked,
-              localeIdentifier != self.settings.selectedAppleSpeechLocaleIdentifier
-        else { return }
-        self.settings.selectedAppleSpeechLocaleIdentifier = localeIdentifier
-        self.asr.resetTranscriptionProvider()
-        Task {
-            do {
-                try await self.asr.ensureAsrReady(source: .settings)
-            } catch is CancellationError {
-                DebugLogger.shared.info("Apple Speech locale change cancelled: \(localeIdentifier)", source: "AISettingsView")
-            } catch {
-                DebugLogger.shared.error("Failed to prepare Apple Speech locale \(localeIdentifier): \(error)", source: "AISettingsView")
-                self.asr.errorTitle = "Language Change Failed"
-                self.asr.errorMessage = error.localizedDescription
-                self.asr.showError = true
-            }
-        }
-    }
-
     func downloadSpeechModel(_ model: SettingsStore.SpeechModel, updateWeights: Bool = false) {
         guard !self.areSpeechModelActionsBlocked else { return }
         Task { [weak self] in
@@ -378,10 +349,6 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
         }
     }
 
-    func isActiveSpeechModel(_ model: SettingsStore.SpeechModel) -> Bool {
-        self.settings.selectedSpeechModel == model
-    }
-
     func isSpeechModelInstalled(_ model: SettingsStore.SpeechModel) -> Bool {
         self.installations.isInstalled(modelID: model.id)
     }
@@ -392,38 +359,6 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
 
     func speechModelDownloadSize(_ model: SettingsStore.SpeechModel) -> String {
         self.installations.downloadSize(for: model)
-    }
-
-    var modelDescriptionText: String {
-        let model = self.settings.selectedSpeechModel
-        switch model {
-        case .appleSpeech:
-            return "Apple Speech (Legacy) uses built-in macOS speech recognition. No model download required, works on Intel and Apple Silicon."
-        case .appleSpeechAnalyzer:
-            return "Apple Speech uses advanced on-device recognition with fast, accurate transcription. Requires macOS 26+."
-        case .parakeetTDT:
-            return "Parakeet TDT v3 uses CoreML and Neural Engine for fastest transcription (25 languages) on Apple Silicon."
-        case .parakeetTDTv2:
-            return "Parakeet TDT v2 is an English-only model optimized for accuracy and consistency on Apple Silicon."
-        case .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro:
-            return "\(model.cardDescription) Requires Apple silicon."
-        case .parakeetRealtime:
-            return "Parakeet Flash uses FluidAudio's true streaming EOU pipeline for low-latency English dictation. Best when you want words to appear live as you speak."
-        case .qwen3Asr:
-            return "Qwen3 ASR is a multilingual FluidAudio model with strong quality, but higher memory usage. Requires macOS 15+."
-        case .qwen3Asr17B:
-            return "On-device dictation for Apple Silicon. Automatically detects 30 languages and produces text after you stop recording."
-        case .cohereTranscribeSixBit:
-            return "Cohere Transcribe downloads a CoreML pipeline from Hugging Face and caches it locally. Select the language manually before dictation. Best on Apple Silicon with 8GB+ RAM."
-        case .cohereV2, .cohereV2Nano:
-            return "\(model.cardDescription) Supports 14 languages with automatic or manual language selection."
-        case .nemotronOffline:
-            return "Nemotron 3.5 Multilingual is slower but more accurate. Supports around 40 languages with auto or manual language selection. Best on Apple Silicon with 8GB+ RAM."
-        case .nemotronStreaming, .nemotronStreaming320:
-            return "Nemotron Speech 3.5 Streaming Capable uses NVIDIA's streaming CoreML pipeline. Supports around 40 languages with auto or manual language selection."
-        default:
-            return "Whisper models support 99 languages and work on any Mac."
-        }
     }
 
     func downloadModels() async {
@@ -455,11 +390,6 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
 
     func setSelectedSpeechProvider(_ provider: SettingsStore.SpeechModel.Provider) {
         self.selectedSpeechProvider = provider
-    }
-
-    func openExternalModelSource(for model: SettingsStore.SpeechModel) {
-        guard let url = model.externalCoreMLSpec?.sourceURL else { return }
-        NSWorkspace.shared.open(url)
     }
 }
 
