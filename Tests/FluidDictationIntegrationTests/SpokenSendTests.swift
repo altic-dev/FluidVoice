@@ -601,6 +601,118 @@ final class SpokenSendTests: XCTestCase {
         XCTAssertFalse(GlobalHotkeyManager.isSynthesizedTypingEvent(physicalEvent))
     }
 
+    func testSendIsRejectedAfterAnyInputSinceTheDestinationWasChosen() {
+        func allowed(observedSince: TimeInterval? = 5, key: TimeInterval = 0, click: TimeInterval = 0) -> Bool {
+            TypingService.userInputAllowsSend(
+                since: 20,
+                keyDownsObservedSince: observedSince,
+                lastKeyDownAt: key,
+                lastMouseDownAt: click
+            )
+        }
+        XCTAssertTrue(allowed())
+        XCTAssertTrue(allowed(key: 12, click: 19.99), "Input before the stop request chose the destination")
+        XCTAssertFalse(allowed(click: 20.05), "A click right after stop can switch chats")
+        XCTAssertFalse(allowed(key: 20.05), "A key press right after stop can switch chats")
+        XCTAssertFalse(allowed(key: 12, click: 21))
+        XCTAssertFalse(allowed(observedSince: nil), "Unobserved key presses are not proof of no input")
+        XCTAssertFalse(allowed(observedSince: 20.5), "Observation restarted after the destination was chosen")
+    }
+
+    @MainActor
+    func testKeyPressesThatReachTheAppAreRecordedOnEveryPath() throws {
+        let previous = TypingService.lastKeyDownPassedToAppAt
+        defer { TypingService.lastKeyDownPassedToAppAt = previous }
+        let shortcut = HotkeyShortcut(keyCode: 29, modifierFlags: [.control, .command])
+        var isEditingShortcut = false
+        let manager = GlobalHotkeyManager(
+            asrService: ASRService(),
+            primaryShortcuts: [shortcut],
+            promptModeShortcut: shortcut,
+            commandModeShortcut: nil,
+            rewriteModeShortcut: shortcut,
+            promptModeShortcutEnabled: false,
+            commandModeShortcutEnabled: false,
+            rewriteModeShortcutEnabled: false,
+            isShortcutCaptureActiveProvider: { isEditingShortcut },
+            isSessionLockedProvider: { false }
+        )
+        func isRecorded(flags: CGEventFlags = [], isSynthesized: Bool = false) throws -> Bool {
+            TypingService.lastKeyDownPassedToAppAt = 0
+            let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 29, keyDown: true))
+            event.flags = flags
+            if isSynthesized {
+                event.setIntegerValueField(.eventSourceUserData, value: TypingService.synthesizedEventUserData)
+            }
+            _ = manager.handleKeyEvent(type: .keyDown, event: event)
+            return TypingService.lastKeyDownPassedToAppAt > 0
+        }
+        XCTAssertTrue(try isRecorded())
+        XCTAssertFalse(try isRecorded(isSynthesized: true), "FluidVoice's own typing is not user input")
+        XCTAssertFalse(try isRecorded(flags: [.maskControl, .maskCommand]), "A consumed shortcut never reaches the app")
+        isEditingShortcut = true
+        XCTAssertTrue(try isRecorded(), "Keys still reach other apps while a shortcut is being edited")
+    }
+
+    @MainActor
+    func testSendDestinationTimeFollowsTheFieldThatReceivesTheText() {
+        func chosenAt(readsContextFromFocusedField: Bool) -> TimeInterval {
+            DictationStopSnapshot.capture(
+                target: nil,
+                appInfo: (name: "Discord", bundleId: "com.hnc.Discord", windowTitle: ""),
+                slot: .primary,
+                precedingText: "",
+                readsContextFromFocusedField: readsContextFromFocusedField
+            ).destinationChosenAt(recordingStartedAt: 10, stopRequestedAt: 20)
+        }
+        XCTAssertEqual(chosenAt(readsContextFromFocusedField: true), 20)
+        XCTAssertEqual(chosenAt(readsContextFromFocusedField: false), 10, "The starting field was chosen when recording started")
+    }
+
+    func testSendObservationEndsWithItsOwnRecordingOnly() async {
+        let monitor = SecureInputMonitor()
+        let old = monitor.start(enabled: true, isRecording: true)
+        let current = monitor.start(enabled: true, isRecording: true)
+        monitor.stop(startedAt: old)
+        if !IsSecureEventInputEnabled() { XCTAssertNotNil(monitor.clearSince()) }
+        monitor.stop(startedAt: current)
+        XCTAssertNil(monitor.clearSince())
+        _ = monitor.start(enabled: false, isRecording: true)
+        XCTAssertNil(monitor.clearSince())
+        let unknown = await TypingService.needsSendInputCheck(pid: nil)
+        XCTAssertTrue(unknown)
+    }
+
+    func testSecureInputHistoryRemembersInterruptionsThatEndedBeforeDelivery() {
+        func clearSince(_ samples: [(at: TimeInterval, isEnabled: Bool)]) -> TimeInterval? {
+            var history = SecureInputMonitor.History()
+            samples.forEach { history.record(isEnabled: $0.isEnabled, at: $0.at) }
+            return history.clearSince
+        }
+        XCTAssertNil(clearSince([]))
+        XCTAssertEqual(clearSince([(10, false), (10.05, false), (10.1, false)]), 10)
+        XCTAssertNil(clearSince([(10, false), (10.05, true)]))
+        XCTAssertEqual(clearSince([(10, false), (10.05, true), (10.1, false), (10.15, false)]), 10.1, "It was on, then off again")
+        XCTAssertEqual(clearSince([(10, true), (10.05, false)]), 10.05, "It was on when the recording started")
+        XCTAssertEqual(clearSince([(10, false), (11, false)]), 11, "A sampling gap could hide an interruption")
+    }
+
+    func testProcessIDIsResolvedOnlyFromOneExactExecutable() async {
+        let discord = "/Users/me/Library/Application Support/discord/app-1/Discord.app/Contents/MacOS/Discord"
+        func resolve(_ processes: [(pid: pid_t, path: String)]) -> pid_t? {
+            DictationAccessibilityPreparationWorker.processID(executablePath: discord, in: processes)
+        }
+        XCTAssertEqual(resolve([(1, "/sbin/launchd"), (42, discord), (43, discord + " Helper")]), 42)
+        XCTAssertNil(resolve([(1, "/sbin/launchd")]))
+        XCTAssertNil(resolve([(42, discord), (43, discord)]), "Two copies are ambiguous")
+
+        let worker = DictationAccessibilityPreparationWorker()
+        let reported = await worker.processID(reported: 7, executablePath: nil)
+        XCTAssertEqual(reported, 7, "A valid PID is used unchanged")
+        let unknown = await worker.processID(reported: -1, executablePath: nil)
+        XCTAssertNil(unknown)
+    }
+
     func testPostInsertionActionRequiresExactNonSecureFocus() {
         XCTAssertTrue(
             TypingService.canDispatchPostInsertionAction(

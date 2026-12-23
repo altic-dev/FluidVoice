@@ -292,6 +292,7 @@ struct ContentView: View {
     @State private var recordingPrecedingText: String = ""
     @State private var dictationContextCapture: DictationContextCapture?
     @State private var recordingFocusTarget: TypingService.CapturedFocusTarget? = nil
+    @State private var recordingFocusCapturedAt: TimeInterval = 0
 
     // Command Mode State
     // @State private var showCommandMode: Bool = false
@@ -2285,6 +2286,7 @@ struct ContentView: View {
         stopSnapshot: DictationStopSnapshot? = nil,
         sendKey: SettingsStore.SpokenSendKey? = nil,
         waitsBeforeAutoSend: Bool = false,
+        rejectsSendAfterInputSince: TimeInterval? = nil,
         isOutputValid: @escaping @MainActor () -> Bool = { true }
     ) async -> TypingService.DeliveryOutcome {
         let sendsExistingDraft = outputPlan.plainText.isEmpty
@@ -2310,6 +2312,7 @@ struct ContentView: View {
             postInsertionKey: sendKey ?? self.settings.spokenSendKey,
             beforePostInsertionAction: beforeSend,
             requiredFocusTarget: stopSnapshot == nil ? self.recordingFocusTarget : stopSnapshot?.focusTarget,
+            rejectsSendAfterInputSince: rejectsSendAfterInputSince,
             preserveTranscriptOnClipboard: preserveTranscriptOnClipboard,
             isOutputValid: isOutputValid
         )
@@ -2351,6 +2354,10 @@ struct ContentView: View {
     private func captureRecordingTargetContext() {
         // Capture the focused target PID BEFORE any overlay/UI changes.
         // Used to restore focus when the user interacts with overlay dropdowns.
+        self.recordingFocusCapturedAt = SecureInputMonitor.shared.start(
+            enabled: self.settings.spokenSendEnabled || self.activeDictationAutoSend,
+            isRecording: self.asr.isRunning
+        )
         let targetContext = TypingService.captureRecordingTargetContext()
         if let targetContext, let element = targetContext.element {
             self.recordingFocusTarget = TypingService.CapturedFocusTarget(
@@ -2972,7 +2979,9 @@ struct ContentView: View {
     // swiftlint:disable:next function_body_length
     private func processStoppedTranscription(route: DictationOutputRoute, pipelineID: String, toggleStopRequestedAt: TimeInterval?) async {
         let contextCapture = self.dictationContextCapture
+        let focusCapturedAt = self.recordingFocusCapturedAt
         defer {
+            SecureInputMonitor.shared.stop(startedAt: focusCapturedAt)
             contextCapture?.cancel()
             if self.dictationContextCapture === contextCapture { self.dictationContextCapture = nil }
         }
@@ -3485,6 +3494,16 @@ struct ContentView: View {
                 && targetMatchesRecordingFocus
                 && (typingTarget.shouldRestoreOriginalFocus || sendFocus.map { TypingService.isExactFocusTargetActive($0) } == true)
                 && !self.isSpokenSendBlockedApp(appInfo)
+            let sendDestinationChosenAt = stopSnapshot?.destinationChosenAt(
+                recordingStartedAt: focusCapturedAt,
+                stopRequestedAt: toggleStopRequestedAt ?? pipelineStartedAt
+            ) ?? focusCapturedAt
+            let rejectsSendAfterInputSince: TimeInterval?
+            if spokenSendAllowed, await TypingService.needsSendInputCheck(pid: typingTarget.pid) {
+                rejectsSendAfterInputSince = sendDestinationChosenAt
+            } else {
+                rejectsSendAfterInputSince = nil
+            }
             // Dispatch insertion as soon as the destination app is ready; the
             // overlay hides asynchronously after output so it cannot delay paste.
             let focusReady = await self.prepareStoppedDictationDelivery(
@@ -3522,6 +3541,7 @@ struct ContentView: View {
                     stopSnapshot: stopSnapshot,
                     sendKey: autoSendRequested ? self.settings.spokenSendKey : nil,
                     waitsBeforeAutoSend: autoSendRequested,
+                    rejectsSendAfterInputSince: rejectsSendAfterInputSince,
                     isOutputValid: { self.cancelledOutputLifecycleID != expectedOverlayLifecycleID }
                 )
                 self.logPipelineCompletion(
@@ -4944,6 +4964,7 @@ struct ContentView: View {
             }
             if startOutcome == .failed {
                 if self.overlayLifecycleID == captureOverlayLifecycleID {
+                    SecureInputMonitor.shared.stop(startedAt: self.recordingFocusCapturedAt)
                     self.activeDictationAutoSend = false
                     NotchContentState.shared.isAutoSendArmed = false
                 }
@@ -4981,6 +5002,7 @@ struct ContentView: View {
               !self.asr.isRunningOrStarting,
               self.activeRecordingMode == mode || self.activeRecordingMode == .none
         else { return }
+        SecureInputMonitor.shared.stop(startedAt: self.recordingFocusCapturedAt)
         self.cancelPrewarmDictationIfNeeded()
         self.cancelDictationContextCapture()
         self.clearActiveRecordingMode()
@@ -5741,6 +5763,7 @@ extension ContentView {
             }
             if startOutcome == .failed {
                 if self.overlayLifecycleID == captureOverlayLifecycleID {
+                    SecureInputMonitor.shared.stop(startedAt: self.recordingFocusCapturedAt)
                     self.activeDictationAutoSend = false
                     NotchContentState.shared.isAutoSendArmed = false
                 }
