@@ -1,11 +1,25 @@
 import Foundation
 
 #if arch(arm64)
+import CoreML
 import FluidAudio
 
 extension CohereV2SpeechModelCatalog {
     /// Whether this Mac can run Fast mode (macOS 26, an M3 or later GPU). Checked once; it compiles nothing.
     static let fastModeIsSupported = CohereV2Engine.metalIsSupported
+}
+
+extension CohereV2SpeechModelCatalog.Descriptor {
+    /// On macOS 27.2.1 the 2B Core ML decoder retains an IOSurface per GPU step (#1516).
+    /// Keep the encoder and timing heads GPU-enabled. Elsewhere, use the model's defaults.
+    func coreMLComputeUnits(on version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> CohereV2ComputeUnits? {
+        guard self.variant == .standard, self.engine == .coreML,
+              version.majorVersion == 27, version.minorVersion == 2, version.patchVersion == 1
+        else { return nil }
+        var units = CohereV2ComputeUnits.gpu
+        units.decoder = .cpuOnly
+        return units
+    }
 }
 
 @available(macOS 15.0, *)
@@ -121,7 +135,7 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
             }
         }
         let coreMLDirectory = try await self.ensureFiles(self.descriptor, in: modelsRoot, relay: relay)
-        try await self.load(from: coreMLDirectory, engine: .coreML(nil), relay: relay)
+        try await self.load(from: coreMLDirectory, engine: .coreML(self.descriptor.coreMLComputeUnits()), relay: relay)
     }
 
     /// The descriptor's folder, downloading its pinned archive when the files are not there yet.
