@@ -1781,7 +1781,6 @@ struct MeetingTranscriptionCanvas: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(self.theme.palette.windowBackground)
     }
 
     private var canvasContent: some View {

@@ -2986,6 +2986,14 @@ final class SettingsStore: ObservableObject {
         }
     }
 
+    var snowfallEnabled: Bool {
+        get { self.defaults.object(forKey: Keys.snowfallEnabled) as? Bool ?? true }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue, forKey: Keys.snowfallEnabled)
+        }
+    }
+
     var showUpdatePopups: Bool {
         get { self.defaults.object(forKey: Keys.showUpdatePopups) as? Bool ?? true }
         set {
@@ -3897,6 +3905,7 @@ final class SettingsStore: ObservableObject {
             showMainWindowAtLoginLaunch: self.showMainWindowAtLoginLaunch,
             accentColorOption: self.accentColorOption,
             customAccentColorHex: self.customAccentColorHex,
+            snowfallEnabled: self.snowfallEnabled,
             transcriptionStartSound: self.transcriptionStartSound,
             transcriptionSoundVolume: self.transcriptionSoundVolume,
             transcriptionSoundIndependentVolume: false,
@@ -4072,6 +4081,9 @@ final class SettingsStore: ObservableObject {
         self.showMainWindowAtLoginLaunch = payload.showMainWindowAtLoginLaunch ?? true
         self.accentColorOption = payload.accentColorOption
         self.customAccentColorHex = payload.customAccentColorHex
+        if let snowfallEnabled = payload.snowfallEnabled {
+            self.snowfallEnabled = snowfallEnabled
+        }
         self.transcriptionStartSound = payload.transcriptionStartSound
         self.transcriptionSoundVolume = payload.transcriptionSoundVolume
         self.autoUpdateCheckEnabled = payload.autoUpdateCheckEnabled
@@ -6335,6 +6347,7 @@ private extension SettingsStore {
         static let showInDock = "ShowInDock"
         static let accentColorOption = "AccentColorOption"
         static let customAccentColorHex = "CustomAccentColorHex"
+        static let snowfallEnabled = "SnowfallEnabled"
         static let themePreference = "ThemePreference"
         static let enableTranscriptionSounds = "EnableTranscriptionSounds"
         static let transcriptionStartSound = "TranscriptionStartSound"

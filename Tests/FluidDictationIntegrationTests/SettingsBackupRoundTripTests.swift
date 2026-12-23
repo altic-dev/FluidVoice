@@ -137,6 +137,29 @@ final class SettingsBackupRoundTripTests: XCTestCase {
         }
     }
 
+    func testSnowfallRoundTripsAndOlderBackupsKeepTheCurrentChoice() throws {
+        try self.withSavedDefaults {
+            let settings = SettingsStore.shared
+            settings.snowfallEnabled = false
+            let encoded = try JSONEncoder().encode(settings.makeBackupPayload())
+
+            settings.snowfallEnabled = true
+            try settings.restore(
+                from: JSONDecoder().decode(SettingsBackupPayload.self, from: encoded),
+                promptProfiles: settings.dictationPromptProfiles,
+                appPromptBindings: []
+            )
+            XCTAssertFalse(settings.snowfallEnabled)
+
+            try settings.restore(
+                from: self.payload(removing: ["snowfallEnabled"]),
+                promptProfiles: settings.dictationPromptProfiles,
+                appPromptBindings: []
+            )
+            XCTAssertFalse(settings.snowfallEnabled)
+        }
+    }
+
     func testCustomAccentColorRoundTripsAndPresetClearsIt() throws {
         try self.withSavedDefaults {
             let settings = SettingsStore.shared

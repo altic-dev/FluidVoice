@@ -18,6 +18,7 @@ enum SettingsSearchTarget: Hashable {
     case showWindowAtLogin
     case dockVisibility
     case accentColor
+    case snowfall
     case transcriptionSounds
     case automaticUpdates
     case analyticsPrivacy
@@ -86,6 +87,7 @@ enum SettingsSearchTarget: Hashable {
              .showWindowAtLogin,
              .dockVisibility,
              .accentColor,
+             .snowfall,
              .automaticUpdates:
             return .general
 
@@ -259,6 +261,7 @@ enum SettingsSearchIndex {
             terms: ["menu bar only", "dock icon command tab cmd tab app switcher"]
         ),
         .init(target: .accentColor, title: "Accent Color", terms: ["appearance theme tint colour preset custom wheel picker"]),
+        .init(target: .snowfall, title: "Snowfall", terms: ["appearance snow winter holiday background animation"]),
         .init(
             target: .transcriptionSounds,
             title: "Transcription Sounds",

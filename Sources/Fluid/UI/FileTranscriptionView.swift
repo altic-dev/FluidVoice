@@ -117,7 +117,7 @@ struct FileTranscriptionView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(self.pageAnimation, value: isShowingHome)
-        .background(self.theme.palette.windowBackground)
+        .fluidCanvas()
         .clipped()
         .overlay(alignment: .topTrailing) {
             if self.showingCopyConfirmation {
@@ -572,7 +572,6 @@ struct FileTranscriptionView: View {
             .padding(.horizontal, FluidPageLayout.inset)
             .padding(.top, FluidPageLayout.inset)
         }
-        .background(self.theme.palette.windowBackground)
     }
 
     private func transcriptMetadata(entry: FileTranscriptionEntry) -> some View {

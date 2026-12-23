@@ -2395,6 +2395,16 @@ private extension SettingsView {
                     self.accentColorSwatches
                 }
                 .settingsSearchTarget(.accentColor)
+
+                self.switchRow(
+                    title: "Snowfall",
+                    description: "Snow falls behind your pages from December 1 and stops on January 15.",
+                    isOn: Binding(
+                        get: { SettingsStore.shared.snowfallEnabled },
+                        set: { SettingsStore.shared.snowfallEnabled = $0 }
+                    )
+                )
+                .settingsSearchTarget(.snowfall)
             }
 
             self.updatesGroup
