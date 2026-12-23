@@ -209,6 +209,7 @@ struct ReleaseHighlightsPresenter: ViewModifier {
             case .dashboard: self.onExplore(.welcome)
             case .aiProviders: self.onExplore(.models)
             case .voiceEngine: AppNavigationRouter.shared.request(.speechModel)
+            case .cleanupModel: AppNavigationRouter.shared.request(.previewCleanupModel(PrivateAIModelRegistry.featuredCleanupID))
             case .cleanupStyles: AppNavigationRouter.shared.request(.cleanupStyles)
             }
         } else if result != nil {

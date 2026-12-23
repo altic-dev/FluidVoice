@@ -6,7 +6,7 @@ import XCTest
 @MainActor
 final class SpokenSendTests: XCTestCase {
     func testShortCountdownWaitsForTheRemainingSilence() {
-        XCTAssertEqual(SpokenSendParser.remainingSilence(since: 0.25, now: 0.5), 0.1, accuracy: 0.00001)
+        XCTAssertEqual(SpokenSendParser.remainingSilence(since: 0.25, now: 0.5), 0.1, accuracy: 0.00_001)
         XCTAssertEqual(SpokenSendParser.remainingSilence(since: 0.25, now: 0.61), 0)
     }
 
@@ -113,9 +113,8 @@ final class SpokenSendTests: XCTestCase {
     func testEveryWaitLeavesRoomForTheSilenceCheck() {
         XCTAssertEqual(SettingsStore.SpokenSendWait.allCases.map(\.seconds), [0.5, 1.5, 3])
         for wait in SettingsStore.SpokenSendWait.allCases {
-            // A shorter wait could never see enough quiet to send, or would cancel on the phrase's own echo.
+            // A shorter wait could never see enough quiet to send.
             XCTAssertGreaterThanOrEqual(wait.seconds, SpokenSendParser.immediateStopRequiredSilenceDuration, wait.displayName)
-            XCTAssertGreaterThan(wait.seconds, SpokenSendParser.immediateStopVoiceActivityGraceDuration, wait.displayName)
         }
     }
 
@@ -422,30 +421,119 @@ final class SpokenSendTests: XCTestCase {
         )
     }
 
-    func testVoiceActivityGraceIgnoresOnlyTheRecognitionTail() {
-        let startedAt: TimeInterval = 100
-        XCTAssertFalse(
-            SpokenSendParser.shouldCancelCountdownForVoiceActivity(
-                countdownStartedAt: startedAt,
-                voiceActivityAt: startedAt + 0.05
-            )
-        )
+    /// Steady room noise used to cancel every countdown 0.35 s in, and the next identical preview
+    /// restarted it, so Spoken Send never sent. Noise must never hold a send back.
+    func testSteadyRoomNoiseNeverHoldsTheSendBack() {
+        let gate = SpokenSendQuietGate()
+        gate.restart(at: 0)
+        var time = 0.0
+        // The tail of "send it", then a fan or hum well above the old fixed threshold.
+        while time < 0.2 {
+            gate.observe(0.7, at: time)
+            time += 0.01
+        }
+        var wobble = 0
+        while time < 1.5 {
+            wobble += 1
+            gate.observe(0.25 + (wobble % 3 == 0 ? 0.02 : -0.01), at: time)
+            time += 0.01
+        }
+        XCTAssertEqual(gate.remainingQuiet(now: 1.5), 0, "Room noise is quiet")
         XCTAssertTrue(
-            SpokenSendParser.shouldCancelCountdownForVoiceActivity(
-                countdownStartedAt: startedAt,
-                voiceActivityAt: startedAt + SpokenSendParser.immediateStopVoiceActivityGraceDuration + 0.001
-            )
+            SpokenSendParser.canCompleteImmediateStop(
+                "Ready, send it.",
+                phrase: "send it",
+                spokenSendEnabled: true,
+                quietDuration: 1.5 - gate.lastVoiceAt
+            ),
+            "Unchanged words over room noise send"
+        )
+    }
+
+    /// The room is learned for the whole recording, so speech carrying on past the phrase still
+    /// counts as a voice instead of becoming the room when the countdown starts.
+    func testSpeechThatCarriesOnPastThePhraseStillHoldsTheSend() {
+        let gate = SpokenSendQuietGate()
+        gate.restart(at: 0)
+        var time = 0.0
+        while time < 3 {
+            // Words and pauses over a quiet room.
+            gate.observe(Int(time * 4) % 3 == 0 ? 0.12 : 0.7, at: time)
+            time += 0.01
+        }
+        gate.beginCountdown(armedWords: 4)
+        XCTAssertEqual(gate.armedWords, 4)
+        while time < 4 {
+            gate.observe(0.7, at: time)
+            time += 0.01
+        }
+        XCTAssertGreaterThan(gate.remainingQuiet(now: 4), 0, "Talking on after the phrase is a voice, not the room")
+        XCTAssertFalse(gate.recognitionCaughtUp, "Those words must reach a preview before anything sends")
+    }
+
+    /// A preview is published after decoding, so it can arrive after speech it doesn't contain.
+    /// Only the time its audio was taken counts; a voice after the phrase holds the send until a
+    /// preview made from later audio shows whether words were said.
+    func testOnlyPreviewsMadeFromLaterAudioLetTheSendFinish() {
+        let gate = SpokenSendQuietGate()
+        gate.restart(at: 0)
+        gate.observe(0.1, at: 0.5)
+        gate.notePreview(capturedAt: 1.0)
+        gate.beginCountdown(armedWords: 3)
+        XCTAssertTrue(gate.recognitionCaughtUp, "Nothing said since the phrase's audio: a short quiet is enough")
+        gate.observe(0.8, at: 1.2)
+        XCTAssertFalse(gate.recognitionCaughtUp, "Even a short word right after the phrase must reach a preview first")
+        gate.notePreview(capturedAt: 1.21)
+        XCTAssertTrue(gate.recognitionCaughtUp)
+
+        // Audio taken at 1.25 s, speech again at 1.49 s, the preview lands at 1.50 s.
+        gate.notePreview(capturedAt: 1.25)
+        gate.observe(0.8, at: 1.49)
+        XCTAssertFalse(gate.recognitionCaughtUp, "A late preview of earlier audio can't settle newer speech")
+        XCTAssertFalse(
+            SpokenSendParser.canCompleteImmediateStop(
+                "Ready, send it.",
+                phrase: "send it",
+                spokenSendEnabled: true,
+                quietDuration: 2,
+                recognitionCaughtUp: gate.recognitionCaughtUp
+            ),
+            "Speaking briefly and pausing never sends before those words are recognized"
+        )
+        gate.notePreview(capturedAt: 1.3)
+        XCTAssertFalse(gate.recognitionCaughtUp, "An older capture never replaces a newer one")
+        gate.notePreview(capturedAt: 1.6)
+        XCTAssertTrue(gate.recognitionCaughtUp, "A preview of later audio shows whether words were said")
+        XCTAssertTrue(
+            SpokenSendParser.canCompleteImmediateStop(
+                "Ready, send it.",
+                phrase: "send it",
+                spokenSendEnabled: true,
+                quietDuration: SpokenSendParser.immediateStopRequiredSilenceDuration,
+                recognitionCaughtUp: gate.recognitionCaughtUp
+            ),
+            "A cough with no new words still sends"
         )
         XCTAssertFalse(
-            SpokenSendParser.isMeaningfulVoiceActivity(
-                SpokenSendParser.immediateStopVoiceActivityLevelThreshold.nextDown
-            )
+            SpokenSendParser.canCompleteImmediateStop(
+                "Ready, send it and one more thing",
+                phrase: "send it",
+                spokenSendEnabled: true,
+                quietDuration: 2,
+                recognitionCaughtUp: true,
+                armedText: "Ready, send it."
+            ),
+            "New words cancel it"
         )
-        XCTAssertTrue(
-            SpokenSendParser.isMeaningfulVoiceActivity(
-                SpokenSendParser.immediateStopVoiceActivityLevelThreshold
-            )
-        )
+        XCTAssertGreaterThan(SpokenSendParser.longestWaitForRecognition, 1.0, "Longer than the slowest live-preview update")
+
+        // A countdown that gave up is not restarted by identical previews, only by new words.
+        XCTAssertTrue(gate.mayCountDown(armedWords: 3))
+        gate.setAside(armedWords: 3)
+        XCTAssertFalse(gate.mayCountDown(armedWords: 3))
+        XCTAssertTrue(gate.mayCountDown(armedWords: 5))
+        gate.restart(at: 10)
+        XCTAssertTrue(gate.mayCountDown(armedWords: 3), "A new recording starts clean")
     }
 
     func testLiteralEscapeKeepsPhraseWithoutSending() {
@@ -511,6 +599,118 @@ final class SpokenSendTests: XCTestCase {
             )
         )
         XCTAssertFalse(GlobalHotkeyManager.isSynthesizedTypingEvent(physicalEvent))
+    }
+
+    func testSendIsRejectedAfterAnyInputSinceTheDestinationWasChosen() {
+        func allowed(observedSince: TimeInterval? = 5, key: TimeInterval = 0, click: TimeInterval = 0) -> Bool {
+            TypingService.userInputAllowsSend(
+                since: 20,
+                keyDownsObservedSince: observedSince,
+                lastKeyDownAt: key,
+                lastMouseDownAt: click
+            )
+        }
+        XCTAssertTrue(allowed())
+        XCTAssertTrue(allowed(key: 12, click: 19.99), "Input before the stop request chose the destination")
+        XCTAssertFalse(allowed(click: 20.05), "A click right after stop can switch chats")
+        XCTAssertFalse(allowed(key: 20.05), "A key press right after stop can switch chats")
+        XCTAssertFalse(allowed(key: 12, click: 21))
+        XCTAssertFalse(allowed(observedSince: nil), "Unobserved key presses are not proof of no input")
+        XCTAssertFalse(allowed(observedSince: 20.5), "Observation restarted after the destination was chosen")
+    }
+
+    @MainActor
+    func testKeyPressesThatReachTheAppAreRecordedOnEveryPath() throws {
+        let previous = TypingService.lastKeyDownPassedToAppAt
+        defer { TypingService.lastKeyDownPassedToAppAt = previous }
+        let shortcut = HotkeyShortcut(keyCode: 29, modifierFlags: [.control, .command])
+        var isEditingShortcut = false
+        let manager = GlobalHotkeyManager(
+            asrService: ASRService(),
+            primaryShortcuts: [shortcut],
+            promptModeShortcut: shortcut,
+            commandModeShortcut: nil,
+            rewriteModeShortcut: shortcut,
+            promptModeShortcutEnabled: false,
+            commandModeShortcutEnabled: false,
+            rewriteModeShortcutEnabled: false,
+            isShortcutCaptureActiveProvider: { isEditingShortcut },
+            isSessionLockedProvider: { false }
+        )
+        func isRecorded(flags: CGEventFlags = [], isSynthesized: Bool = false) throws -> Bool {
+            TypingService.lastKeyDownPassedToAppAt = 0
+            let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 29, keyDown: true))
+            event.flags = flags
+            if isSynthesized {
+                event.setIntegerValueField(.eventSourceUserData, value: TypingService.synthesizedEventUserData)
+            }
+            _ = manager.handleKeyEvent(type: .keyDown, event: event)
+            return TypingService.lastKeyDownPassedToAppAt > 0
+        }
+        XCTAssertTrue(try isRecorded())
+        XCTAssertFalse(try isRecorded(isSynthesized: true), "FluidVoice's own typing is not user input")
+        XCTAssertFalse(try isRecorded(flags: [.maskControl, .maskCommand]), "A consumed shortcut never reaches the app")
+        isEditingShortcut = true
+        XCTAssertTrue(try isRecorded(), "Keys still reach other apps while a shortcut is being edited")
+    }
+
+    @MainActor
+    func testSendDestinationTimeFollowsTheFieldThatReceivesTheText() {
+        func chosenAt(readsContextFromFocusedField: Bool) -> TimeInterval {
+            DictationStopSnapshot.capture(
+                target: nil,
+                appInfo: (name: "Discord", bundleId: "com.hnc.Discord", windowTitle: ""),
+                slot: .primary,
+                precedingText: "",
+                readsContextFromFocusedField: readsContextFromFocusedField
+            ).destinationChosenAt(recordingStartedAt: 10, stopRequestedAt: 20)
+        }
+        XCTAssertEqual(chosenAt(readsContextFromFocusedField: true), 20)
+        XCTAssertEqual(chosenAt(readsContextFromFocusedField: false), 10, "The starting field was chosen when recording started")
+    }
+
+    func testSendObservationEndsWithItsOwnRecordingOnly() async {
+        let monitor = SecureInputMonitor()
+        let old = monitor.start(enabled: true, isRecording: true)
+        let current = monitor.start(enabled: true, isRecording: true)
+        monitor.stop(startedAt: old)
+        if !IsSecureEventInputEnabled() { XCTAssertNotNil(monitor.clearSince()) }
+        monitor.stop(startedAt: current)
+        XCTAssertNil(monitor.clearSince())
+        _ = monitor.start(enabled: false, isRecording: true)
+        XCTAssertNil(monitor.clearSince())
+        let unknown = await TypingService.needsSendInputCheck(pid: nil)
+        XCTAssertTrue(unknown)
+    }
+
+    func testSecureInputHistoryRemembersInterruptionsThatEndedBeforeDelivery() {
+        func clearSince(_ samples: [(at: TimeInterval, isEnabled: Bool)]) -> TimeInterval? {
+            var history = SecureInputMonitor.History()
+            samples.forEach { history.record(isEnabled: $0.isEnabled, at: $0.at) }
+            return history.clearSince
+        }
+        XCTAssertNil(clearSince([]))
+        XCTAssertEqual(clearSince([(10, false), (10.05, false), (10.1, false)]), 10)
+        XCTAssertNil(clearSince([(10, false), (10.05, true)]))
+        XCTAssertEqual(clearSince([(10, false), (10.05, true), (10.1, false), (10.15, false)]), 10.1, "It was on, then off again")
+        XCTAssertEqual(clearSince([(10, true), (10.05, false)]), 10.05, "It was on when the recording started")
+        XCTAssertEqual(clearSince([(10, false), (11, false)]), 11, "A sampling gap could hide an interruption")
+    }
+
+    func testProcessIDIsResolvedOnlyFromOneExactExecutable() async {
+        let discord = "/Users/me/Library/Application Support/discord/app-1/Discord.app/Contents/MacOS/Discord"
+        func resolve(_ processes: [(pid: pid_t, path: String)]) -> pid_t? {
+            DictationAccessibilityPreparationWorker.processID(executablePath: discord, in: processes)
+        }
+        XCTAssertEqual(resolve([(1, "/sbin/launchd"), (42, discord), (43, discord + " Helper")]), 42)
+        XCTAssertNil(resolve([(1, "/sbin/launchd")]))
+        XCTAssertNil(resolve([(42, discord), (43, discord)]), "Two copies are ambiguous")
+
+        let worker = DictationAccessibilityPreparationWorker()
+        let reported = await worker.processID(reported: 7, executablePath: nil)
+        XCTAssertEqual(reported, 7, "A valid PID is used unchanged")
+        let unknown = await worker.processID(reported: -1, executablePath: nil)
+        XCTAssertNil(unknown)
     }
 
     func testPostInsertionActionRequiresExactNonSecureFocus() {

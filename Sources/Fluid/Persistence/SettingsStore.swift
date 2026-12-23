@@ -744,6 +744,12 @@ final class SettingsStore: ObservableObject {
         return self.dictationPromptProfiles.first(where: { $0.id == id && $0.mode.normalized == .dictate })
     }
 
+    /// “Use this model” picks the primary shortcut's built-in style. The custom style list
+    /// still limits external prompts and the independently configured second shortcut.
+    private func usesCleanupStylesOutsideAppRules(for slot: DictationShortcutSlot) -> Bool {
+        slot == .primary || self.promptRoutingScope(for: .dictate) == .allApps
+    }
+
     func resolvedDictationPromptSelection(for slot: DictationShortcutSlot, appBundleID: String?, privateAIAvailable: Bool? = nil) -> DictationPromptSelection {
         if let manual = DictationAppSession.shared.choice(for: slot, appID: appBundleID) { return manual }
         let selection = self.dictationPromptSelection(for: slot, privateAIAvailable: privateAIAvailable)
@@ -751,10 +757,10 @@ final class SettingsStore: ObservableObject {
         let appOnly = self.promptRoutingScope(for: .dictate) == .selectedAppsOnly
         guard appOnly || Self.dictationSelectionSupportsAppOverride(selection) else { return selection }
         guard let binding = self.appPromptBinding(for: .dictate, appBundleID: appBundleID) else {
-            if appOnly { return .off }
-            // On-device cleanup follows the app's mode; a mode set to No cleanup turns it off for that app.
-            if selection == .privateAI, !self.cleansUp(forApp: appBundleID) { return .off }
-            return selection
+            if selection == .privateAI {
+                return self.usesCleanupStylesOutsideAppRules(for: slot) && self.cleansUp(forApp: appBundleID) ? .privateAI : .off
+            }
+            return appOnly ? .off : selection
         }
         guard let id = binding.promptID,
               self.dictationPromptProfiles.contains(where: { $0.id == id && $0.mode.normalized == .dictate })
@@ -771,7 +777,7 @@ final class SettingsStore: ObservableObject {
         return selection == .off
             && DictationAppSession.shared.choice(for: slot, appID: appBundleID) == nil
             && self.dictationPromptSelection(for: slot, privateAIAvailable: privateAIAvailable) == .privateAI
-            && self.promptRoutingScope(for: .dictate) != .selectedAppsOnly
+            && self.usesCleanupStylesOutsideAppRules(for: slot)
             && self.appPromptBinding(for: .dictate, appBundleID: appBundleID) == nil
             && !self.cleansUp(forApp: appBundleID)
     }

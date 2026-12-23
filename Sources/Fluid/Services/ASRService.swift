@@ -600,6 +600,7 @@ final class ASRService: ObservableObject {
 
     @Published var isRunning: Bool = false {
         didSet {
+            SecureInputMonitor.shared.setRecording(self.isRunning)
             if !self.isRunning {
                 self.dictationMuteGeneration &+= 1
                 self.clearDictationMuteIndicator()
@@ -630,6 +631,9 @@ final class ASRService: ObservableObject {
 
     @Published var finalText: String = ""
     @Published var partialTranscription: String = ""
+    /// When the audio behind the latest live preview was taken (system uptime). A preview is
+    /// published after decoding, so it can arrive later than speech it doesn't contain yet.
+    private(set) var partialTranscriptionCapturedAt: TimeInterval = 0
     @Published var wordBoostStatusText: String = "Word boost: off"
     @Published var micStatus: AVAuthorizationStatus = .notDetermined
     @Published var isAsrReady: Bool = false
@@ -7236,6 +7240,7 @@ final class ASRService: ObservableObject {
 
         // Thread-safe count check
         let currentSampleCount = self.audioBuffer.count
+        let capturedAt = ProcessInfo.processInfo.systemUptime
         // Most ASR models require at least 1 second of 16kHz audio (16,000 samples) to transcribe
         let minSamples = self.minimumStreamingPreviewSamples
         guard currentSampleCount >= minSamples else {
@@ -7382,6 +7387,7 @@ final class ASRService: ObservableObject {
             if !newText.isEmpty {
                 // Smart diff: only show truly new words
                 let updatedText = self.smartDiffUpdate(previous: self.previousFullTranscription, current: newText)
+                self.partialTranscriptionCapturedAt = capturedAt
                 self.partialTranscription = updatedText
                 self.previousFullTranscription = newText
 
@@ -7541,6 +7547,7 @@ final class ASRService: ObservableObject {
         postInsertionKey: SettingsStore.SpokenSendKey? = nil,
         beforePostInsertionAction: (@MainActor () async -> Void)? = nil,
         requiredFocusTarget: TypingService.CapturedFocusTarget? = nil,
+        rejectsSendAfterInputSince: TimeInterval? = nil,
         preserveTranscriptOnClipboard: Bool = false,
         isOutputValid: @escaping @MainActor () -> Bool = { true }
     ) async -> TypingService.DeliveryOutcome {
@@ -7562,6 +7569,7 @@ final class ASRService: ObservableObject {
                 postInsertionKey: postInsertionKey,
                 beforePostInsertionAction: beforePostInsertionAction,
                 requiredFocusTarget: requiredFocusTarget,
+                rejectsSendAfterInputSince: rejectsSendAfterInputSince,
                 preserveTranscriptOnClipboard: preserveTranscriptOnClipboard,
                 isOutputValid: isOutputValid
             ) { outcome in

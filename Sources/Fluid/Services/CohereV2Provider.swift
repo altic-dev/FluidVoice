@@ -1,6 +1,7 @@
 import Foundation
 
 #if arch(arm64)
+import CoreML
 import FluidAudio
 
 extension CohereV2SpeechModelCatalog {
@@ -40,6 +41,14 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
         self.isLoadedEngineMetal() || self.descriptor.variant == .standard
     }
 
+    /// The standard Core ML decoder retains GPU surfaces on every token even with
+    /// reusable output buffers. The encoder still uses the GPU. Nano has its own
+    /// compute plan in its manifest, and Fast mode bypasses Core ML entirely.
+    static func coreMLComputeUnits(for variant: CohereV2SpeechModelCatalog.Variant) -> CohereV2ComputeUnits? {
+        guard variant == .standard else { return nil }
+        return CohereV2ComputeUnits(encoder: .cpuAndGPU, timingHeads: .cpuAndGPU, decoder: .cpuAndNeuralEngine)
+    }
+
     var activeDescriptor: CohereV2SpeechModelCatalog.Descriptor {
         if self.isLoadedEngineMetal(), let metal = self.descriptor.metal {
             return metal
@@ -65,7 +74,6 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
     private var loadedEngineIsMetal: Bool = false
     private var activeStreamSampleCount: Int = 0
     private var activeStreamLanguage: String?
-    private var lastStreamPartialText: String = ""
 
     init(
         model: SettingsStore.SpeechModel,
@@ -121,7 +129,8 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
             }
         }
         let coreMLDirectory = try await self.ensureFiles(self.descriptor, in: modelsRoot, relay: relay)
-        try await self.load(from: coreMLDirectory, engine: .coreML(nil), relay: relay)
+        let units = Self.coreMLComputeUnits(for: self.descriptor.variant)
+        try await self.load(from: coreMLDirectory, engine: .coreML(units), relay: relay)
     }
 
     /// The descriptor's folder, downloading its pinned archive when the files are not there yet.
@@ -164,7 +173,6 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
             self.setLoadedEngineIsMetal(false)
         }
         self.setActiveStreamState(sampleCount: 0, language: nil)
-        self.lastStreamPartialText = ""
         self.isReady = true
         DebugLogger.shared.info(
             "CohereV2Provider: ready for \(self.descriptor.modelID) on \(engine) in \(String(format: "%.2f", Date().timeIntervalSince(startedAt)))s",
@@ -213,25 +221,7 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
         }
 
         self.setActiveStreamState(sampleCount: totalSampleCount, language: language)
-        if !newSamples.isEmpty {
-            do {
-                let partial: CohereV2Partial?
-                if self.usesGPUDuringTranscription {
-                    partial = try await DictationGPUCoordinator.shared.withExclusiveASR(isFinal: false) {
-                        try await manager.appendStream(newSamples)
-                    }
-                } else {
-                    partial = try await manager.appendStream(newSamples)
-                }
-                if let partial {
-                    self.lastStreamPartialText = partial.text
-                }
-            } catch {
-                await self.cancelActiveStreamIfNeeded(manager: manager)
-                throw error
-            }
-        }
-        return ASRTranscriptionResult(text: self.lastStreamPartialText, confidence: self.lastStreamPartialText.isEmpty ? 0 : 1)
+        return try await self.appendPreview(newSamples, manager: manager)
     }
 
     func transcribeStreaming(_ samples: [Float]) async throws -> ASRTranscriptionResult {
@@ -242,26 +232,33 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
         let acceptedSamples = self.activeStreamStateSnapshot().sampleCount
         let delta = Array(samples.dropFirst(acceptedSamples))
         self.setActiveStreamState(sampleCount: samples.count, language: language)
-        if !delta.isEmpty {
-            do {
-                let partial: CohereV2Partial?
-                if self.usesGPUDuringTranscription {
-                    partial = try await DictationGPUCoordinator.shared.withExclusiveASR(isFinal: false) {
-                        try await manager.appendStream(delta)
-                    }
-                } else {
-                    partial = try await manager.appendStream(delta)
+        return try await self.appendPreview(delta, manager: manager)
+    }
+
+    private func appendPreview(_ samples: [Float], manager: CohereV2AsrManager) async throws -> ASRTranscriptionResult {
+        guard !samples.isEmpty else { return Self.previewResult(newText: nil) }
+        do {
+            let partial: CohereV2Partial?
+            if self.usesGPUDuringTranscription {
+                partial = try await DictationGPUCoordinator.shared.withExclusiveASR(isFinal: false) {
+                    try await manager.appendStream(samples)
                 }
-                if let partial {
-                    self.lastStreamPartialText = partial.text
-                }
-            } catch {
-                // A failed append may have dropped audio. Drop the stream so Stop transcribes the whole recording.
-                await self.cancelActiveStreamIfNeeded(manager: manager)
-                throw error
+            } else {
+                partial = try await manager.appendStream(samples)
             }
+            return Self.previewResult(newText: partial?.text)
+        } catch {
+            // A failed append may have dropped audio. Drop the stream so Stop transcribes the whole recording.
+            await self.cancelActiveStreamIfNeeded(manager: manager)
+            throw error
         }
-        return ASRTranscriptionResult(text: self.lastStreamPartialText, confidence: self.lastStreamPartialText.isEmpty ? 0 : 1)
+    }
+
+    /// An empty result leaves the last caption visible without telling Spoken Send that
+    /// recognition covered new speech. A fresh decode can legitimately repeat the same words.
+    static func previewResult(newText: String?) -> ASRTranscriptionResult {
+        guard let newText, !newText.isEmpty else { return ASRTranscriptionResult(text: "", confidence: 0) }
+        return ASRTranscriptionResult(text: newText)
     }
 
     func transcribeFinal(_ samples: [Float]) async throws -> ASRTranscriptionResult {
@@ -274,7 +271,6 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
         if streamState.language == language, streamState.sampleCount > 0, samples.count >= streamState.sampleCount {
             let remaining = Array(samples.dropFirst(streamState.sampleCount))
             self.setActiveStreamState(sampleCount: 0, language: nil)
-            self.lastStreamPartialText = ""
             if self.usesGPUDuringTranscription {
                 finalText = try await DictationGPUCoordinator.shared.withExclusiveASR(isFinal: true) {
                     try await manager.finishStream(appending: remaining, timed: false).text
@@ -350,7 +346,6 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
     func cancelStreamingSession() async {
         guard let manager = self.manager else {
             self.setActiveStreamState(sampleCount: 0, language: nil)
-            self.lastStreamPartialText = ""
             return
         }
         await self.cancelActiveStreamIfNeeded(manager: manager)
@@ -365,7 +360,6 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
         self.isReady = false
         self.setLoadedEngineIsMetal(false)
         self.setActiveStreamState(sampleCount: 0, language: nil)
-        self.lastStreamPartialText = ""
         if let manager = self.manager {
             await manager.cancelStream()
             await manager.unload()
@@ -394,7 +388,6 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
                 partialIntervalSeconds: self.activeDescriptor.streamPartialIntervalSeconds
             )
             self.setActiveStreamState(sampleCount: 0, language: language)
-            self.lastStreamPartialText = ""
         }
     }
 
@@ -404,7 +397,6 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
             await manager.cancelStream()
         }
         self.setActiveStreamState(sampleCount: 0, language: nil)
-        self.lastStreamPartialText = ""
     }
 
     private func isLoadedEngineMetal() -> Bool {

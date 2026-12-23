@@ -1,9 +1,44 @@
 @testable import FluidVoice_Debug
 import Foundation
+import SwiftUI
 import XCTest
 
 @MainActor
 final class ReleaseHighlightsPolicyTests: XCTestCase {
+    func testReleaseCardsFitBothAppearancesAndBuilds() {
+        for scheme in [ColorScheme.light, .dark] {
+            for hasPrivateAI in [false, true] {
+                let content = ReleaseHighlightsContent.current(hasPrivateAI: hasPrivateAI)
+                for expanded in [false, true] {
+                    let view = ReleaseHighlightsView(
+                        canExplore: expanded,
+                        showsIllustrations: expanded,
+                        version: content.release,
+                        content: content,
+                        onClose: { _ in }
+                    )
+                    .appTheme(.adaptive(accent: FluidBrandColors.blue, colorScheme: scheme))
+                    .environment(\.colorScheme, scheme)
+                    let host = NSHostingView(rootView: view)
+                    let size = host.fittingSize
+                    XCTAssertEqual(size.width, AppTheme.Look.releaseHighlightsWidth, accuracy: 1)
+                    XCTAssertGreaterThan(size.height, AppTheme.Look.releaseIllustrationHeight)
+                    XCTAssertLessThanOrEqual(size.height, AppTheme.Look.releaseHighlightsExpandedHeight - 16)
+                    guard !expanded else { continue }
+                    let narrow = NSHostingView(rootView: view)
+                    narrow.frame = NSRect(x: 0, y: 0, width: 784, height: 432)
+                    narrow.layoutSubtreeIfNeeded()
+                    func hasScrollView(_ parent: NSView) -> Bool {
+                        parent is NSScrollView || parent.subviews.contains(where: hasScrollView)
+                    }
+                    if size.height > narrow.bounds.height {
+                        XCTAssertTrue(hasScrollView(narrow))
+                    }
+                }
+            }
+        }
+    }
+
     func testVersionLedgerOwnershipInterruptionPersistenceAndReleaseContent() throws {
         let owner = UUID()
         let other = UUID()
@@ -91,26 +126,26 @@ final class ReleaseHighlightsPolicyTests: XCTestCase {
 
         let version = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
         XCTAssertFalse(version.isEmpty)
-        XCTAssertEqual(ReleaseHighlightsContent.iPhoneBetaURL?.absoluteString, "https://fluidvoice.com/ios/download")
-        XCTAssertEqual(ReleaseHighlightsContent.androidBetaURL?.absoluteString, "https://fluidvoice.com/android")
         for privateAI in [false, true] {
             let content = ReleaseHighlightsContent.current(hasPrivateAI: privateAI)
             XCTAssertEqual(content.release, version, "Update What’s New for the version being shipped")
             XCTAssertEqual(content.features.count, 3)
             XCTAssertEqual(Set(content.features.map(\.id)).count, content.features.count)
-            XCTAssertEqual(content.features.map(\.destination), [.cleanupStyles, .voiceEngine, .meetings])
+            XCTAssertEqual(content.features.map(\.destination), [privateAI ? .cleanupModel : .cleanupStyles, .voiceEngine, .meetings])
             for feature in content.features {
                 XCTAssertFalse(feature.title.isEmpty)
                 XCTAssertFalse(feature.detail.isEmpty)
                 XCTAssertFalse(feature.action.isEmpty)
             }
-            let stylesFeature = try XCTUnwrap(content.features.first { $0.destination == .cleanupStyles })
-            XCTAssertEqual(stylesFeature.detail.contains("Fluid Intelligence"), privateAI)
-            let fastMode = try XCTUnwrap(content.features.first { $0.destination == .voiceEngine })
-            XCTAssertTrue(fastMode.title.contains("5×"))
-            XCTAssertTrue(fastMode.detail.contains("Cohere v2"))
-            XCTAssertTrue(fastMode.detail.contains("Nano"))
-            XCTAssertTrue(fastMode.detail.contains("battery"))
+            let firstFeature = try XCTUnwrap(content.features.first)
+            XCTAssertEqual(content.title.contains("Splash 1.2"), privateAI)
+            XCTAssertEqual(firstFeature.detail.contains("16 languages"), privateAI)
+            XCTAssertEqual(firstFeature.eyebrow == "EXPERIMENTAL", privateAI)
+            XCTAssertEqual(content.features[1].preview, .speechModels)
+            XCTAssertEqual(content.features[2].preview, .meeting)
+            XCTAssertTrue(content.features[1].detail.contains("Core ML"))
+            XCTAssertEqual(content.notes.map(\.title), ["Your year out loud"])
+            XCTAssertTrue(content.notes.allSatisfy { !$0.detail.isEmpty })
         }
     }
 }

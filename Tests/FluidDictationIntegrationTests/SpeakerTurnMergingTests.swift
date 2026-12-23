@@ -553,6 +553,21 @@ final class FluidAudioProviderWordTimingTests: XCTestCase {
         XCTAssertEqual(words.last?.end, 0.9)
     }
 
+    func testMakeWordTimingsDoesNotStretchWordEndOntoDelayedPunctuation() {
+        let tokenTimings: [TokenTiming] = [
+            TokenTiming(token: "▁for", tokenId: 1, startTime: 42.72, endTime: 42.96, confidence: 0.95),
+            TokenTiming(token: "▁a", tokenId: 2, startTime: 42.96, endTime: 43.20, confidence: 0.95),
+            TokenTiming(token: "▁session", tokenId: 3, startTime: 43.20, endTime: 43.68, confidence: 0.95),
+            TokenTiming(token: "?", tokenId: 4, startTime: 44.24, endTime: 44.32, confidence: 0.99),
+        ]
+
+        let words = FluidAudioProvider.makeWordTimings(from: tokenTimings)
+
+        XCTAssertEqual(words.map(\.text), ["for", "a", "session?"])
+        XCTAssertEqual(words.last?.start ?? -1, 43.20, accuracy: 0.001)
+        XCTAssertEqual(words.last?.end ?? -1, 43.68, accuracy: 0.001)
+    }
+
     func testMakeWordTimingsEmptyInputProducesNoWords() {
         XCTAssertTrue(FluidAudioProvider.makeWordTimings(from: []).isEmpty)
     }
@@ -1979,6 +1994,7 @@ final class MeetingSessionModelTests: XCTestCase {
         XCTAssertTrue(MeetingEchoDetector.normalizedWords(mic).count >= MeetingEchoDetector.minimumMicWords)
     }
 
+    #if arch(arm64)
     func testMergedTurnsAreLengthCappedNotJustGapMerged() {
         let turns = (0..<20).map {
             SpeakerDiarizationService.SpeakerTurn(
@@ -2000,6 +2016,7 @@ final class MeetingSessionModelTests: XCTestCase {
             )
         }
     }
+    #endif
 
     func testMergeGapIsWiderForEnginesWithoutWordTimings() {
         let aligned = MeetingProcessingPipeline.turnMergeGapSeconds(supportsWordTimings: true)

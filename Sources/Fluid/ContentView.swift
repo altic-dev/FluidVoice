@@ -292,6 +292,7 @@ struct ContentView: View {
     @State private var recordingPrecedingText: String = ""
     @State private var dictationContextCapture: DictationContextCapture?
     @State private var recordingFocusTarget: TypingService.CapturedFocusTarget? = nil
+    @State private var recordingFocusCapturedAt: TimeInterval = 0
 
     // Command Mode State
     // @State private var showCommandMode: Bool = false
@@ -334,9 +335,7 @@ struct ContentView: View {
     @State private var spokenSendAutoStopTask: Task<Void, Never>?
     @State private var spokenSendAutoStopTriggered = false
     @State private var spokenSendArming = SpokenSendArmingState()
-    @State private var spokenSendCountdownStartedAt: TimeInterval?
-    @State private var spokenSendLastVoiceActivityAt: TimeInterval = 0
-    @State private var spokenSendVoiceActivityCancellable: AnyCancellable?
+    @State private var spokenSendQuietGate = SpokenSendQuietGate()
 
     private var isRecordingAnyShortcutCapture: Bool {
         self.activeShortcutRecordingTarget != nil
@@ -1224,6 +1223,8 @@ struct ContentView: View {
             self.navigateToApp(.models, modelsSection: .speechPicker)
         case .cleanupModel:
             self.navigateToApp(.models, modelsSection: .cleanupPicker)
+        case let .previewCleanupModel(id):
+            self.navigateToApp(.models, modelsSection: .cleanupPreview(id))
         case .cloudProviders:
             self.navigateToApp(.models, modelsSection: .cloudProviders)
         case .cleanupStyles:
@@ -2287,6 +2288,7 @@ struct ContentView: View {
         stopSnapshot: DictationStopSnapshot? = nil,
         sendKey: SettingsStore.SpokenSendKey? = nil,
         waitsBeforeAutoSend: Bool = false,
+        rejectsSendAfterInputSince: TimeInterval? = nil,
         isOutputValid: @escaping @MainActor () -> Bool = { true }
     ) async -> TypingService.DeliveryOutcome {
         let sendsExistingDraft = outputPlan.plainText.isEmpty
@@ -2312,6 +2314,7 @@ struct ContentView: View {
             postInsertionKey: sendKey ?? self.settings.spokenSendKey,
             beforePostInsertionAction: beforeSend,
             requiredFocusTarget: stopSnapshot == nil ? self.recordingFocusTarget : stopSnapshot?.focusTarget,
+            rejectsSendAfterInputSince: rejectsSendAfterInputSince,
             preserveTranscriptOnClipboard: preserveTranscriptOnClipboard,
             isOutputValid: isOutputValid
         )
@@ -2353,6 +2356,10 @@ struct ContentView: View {
     private func captureRecordingTargetContext() {
         // Capture the focused target PID BEFORE any overlay/UI changes.
         // Used to restore focus when the user interacts with overlay dropdowns.
+        self.recordingFocusCapturedAt = SecureInputMonitor.shared.start(
+            enabled: self.settings.spokenSendEnabled || self.activeDictationAutoSend,
+            isRecording: self.asr.isRunning
+        )
         let targetContext = TypingService.captureRecordingTargetContext()
         if let targetContext, let element = targetContext.element {
             self.recordingFocusTarget = TypingService.CapturedFocusTarget(
@@ -2950,6 +2957,8 @@ struct ContentView: View {
         guard self.processingDictationLifecycleID == nil else { return }
         let outputLifecycleID = self.overlayLifecycleID
         self.processingDictationLifecycleID = outputLifecycleID
+        // The recording is ending: Spoken Send needs no more of the room.
+        self.stopSpokenSendVoiceActivityMonitoring()
         defer {
             if self.processingDictationLifecycleID == outputLifecycleID {
                 self.processingDictationLifecycleID = nil
@@ -2972,7 +2981,9 @@ struct ContentView: View {
     // swiftlint:disable:next function_body_length
     private func processStoppedTranscription(route: DictationOutputRoute, pipelineID: String, toggleStopRequestedAt: TimeInterval?) async {
         let contextCapture = self.dictationContextCapture
+        let focusCapturedAt = self.recordingFocusCapturedAt
         defer {
+            SecureInputMonitor.shared.stop(startedAt: focusCapturedAt)
             contextCapture?.cancel()
             if self.dictationContextCapture === contextCapture { self.dictationContextCapture = nil }
         }
@@ -3485,6 +3496,16 @@ struct ContentView: View {
                 && targetMatchesRecordingFocus
                 && (typingTarget.shouldRestoreOriginalFocus || sendFocus.map { TypingService.isExactFocusTargetActive($0) } == true)
                 && !self.isSpokenSendBlockedApp(appInfo)
+            let sendDestinationChosenAt = stopSnapshot?.destinationChosenAt(
+                recordingStartedAt: focusCapturedAt,
+                stopRequestedAt: toggleStopRequestedAt ?? pipelineStartedAt
+            ) ?? focusCapturedAt
+            let rejectsSendAfterInputSince: TimeInterval?
+            if spokenSendAllowed, await TypingService.needsSendInputCheck(pid: typingTarget.pid) {
+                rejectsSendAfterInputSince = sendDestinationChosenAt
+            } else {
+                rejectsSendAfterInputSince = nil
+            }
             // Dispatch insertion as soon as the destination app is ready; the
             // overlay hides asynchronously after output so it cannot delay paste.
             let focusReady = await self.prepareStoppedDictationDelivery(
@@ -3522,6 +3543,7 @@ struct ContentView: View {
                     stopSnapshot: stopSnapshot,
                     sendKey: autoSendRequested ? self.settings.spokenSendKey : nil,
                     waitsBeforeAutoSend: autoSendRequested,
+                    rejectsSendAfterInputSince: rejectsSendAfterInputSince,
                     isOutputValid: { self.cancelledOutputLifecycleID != expectedOverlayLifecycleID }
                 )
                 self.logPipelineCompletion(
@@ -3904,8 +3926,7 @@ struct ContentView: View {
         self.stopSpokenSendVoiceActivityMonitoring()
         self.spokenSendAutoStopTriggered = false
         self.spokenSendArming.reset()
-        self.spokenSendCountdownStartedAt = nil
-        self.spokenSendLastVoiceActivityAt = ProcessInfo.processInfo.systemUptime
+        self.spokenSendQuietGate.restart(at: ProcessInfo.processInfo.systemUptime)
         self.overlayLifecycleID &+= 1
         NotchContentState.shared.clearAIProcessingFailure()
         NotchContentState.shared.clearTextDeliveryFailure()
@@ -3924,12 +3945,15 @@ struct ContentView: View {
             isEligible: isEligible,
             phrase: self.settings.spokenSendPhrase
         )
+        if isEligible {
+            // Learn the room for the whole recording, not only once the phrase is heard.
+            self.startSpokenSendVoiceActivityMonitoring()
+            self.spokenSendQuietGate.notePreview(capturedAt: self.asr.partialTranscriptionCapturedAt)
+        }
 
         guard isArmed else {
             self.spokenSendAutoStopTask?.cancel()
             self.spokenSendAutoStopTask = nil
-            self.stopSpokenSendVoiceActivityMonitoring()
-            self.spokenSendCountdownStartedAt = nil
             if !self.spokenSendAutoStopTriggered,
                NotchContentState.shared.spokenSendIndicatorState == .countingDown
             {
@@ -3938,15 +3962,19 @@ struct ContentView: View {
             return
         }
 
-        guard self.spokenSendAutoStopTask == nil else {
-            return
+        let armedWords = SpokenSendParser.wordCount(self.spokenSendArming.armedText ?? text)
+        // A phrase whose countdown gave up stays aside until new words arrive.
+        guard self.spokenSendQuietGate.mayCountDown(armedWords: armedWords) else { return }
+        if self.spokenSendAutoStopTask != nil {
+            // Keep one countdown across refinements; a message that grew and ends in the phrase
+            // again counts down afresh from its new end.
+            guard armedWords > self.spokenSendQuietGate.armedWords else { return }
+            self.spokenSendAutoStopTask?.cancel()
+            self.spokenSendAutoStopTask = nil
         }
 
         let expectedOverlayLifecycleID = self.overlayLifecycleID
-        let countdownStartedAt = ProcessInfo.processInfo.systemUptime
-        self.spokenSendCountdownStartedAt = countdownStartedAt
-        self.spokenSendLastVoiceActivityAt = countdownStartedAt
-        self.startSpokenSendVoiceActivityMonitoring()
+        self.spokenSendQuietGate.beginCountdown(armedWords: armedWords)
         // Read once, so changing the setting mid-countdown can't make the ring and the send disagree.
         let wait = self.settings.spokenSendWait.seconds
         let expectedCountdownID = NotchContentState.shared.beginSpokenSendCountdown(duration: wait)
@@ -3954,11 +3982,38 @@ struct ContentView: View {
             // Keep one countdown across harmless streaming refinements such as punctuation or casing.
             try? await Task.sleep(for: .seconds(wait))
             guard !Task.isCancelled else { return }
-            // Audio at the tail of the phrase can overlap the shortest wait.
-            let silenceStillNeeded = SpokenSendParser.remainingSilence(since: self.spokenSendLastVoiceActivityAt, now: ProcessInfo.processInfo.systemUptime)
-            if silenceStillNeeded > 0 { try? await Task.sleep(for: .seconds(silenceStillNeeded)) }
-            let quietDuration = ProcessInfo.processInfo.systemUptime - self.spokenSendLastVoiceActivityAt
+            // Send after a short quiet once every voice heard is in a live preview: words said then
+            // either cancel the send or it still ends in the phrase. If previews never catch up,
+            // give up rather than send unseen words, and set this phrase aside.
+            let waitEndedAt = ProcessInfo.processInfo.systemUptime
+            let gate = self.spokenSendQuietGate
+            var gaveUp = false
+            while !Task.isCancelled {
+                let now = ProcessInfo.processInfo.systemUptime
+                // The deadline comes first: a preview landing after it must not turn a give-up
+                // into a send.
+                if now - waitEndedAt >= SpokenSendParser.longestWaitForRecognition {
+                    gaveUp = true
+                    break
+                }
+                let quietNeeded = gate.remainingQuiet(now: now)
+                if quietNeeded <= 0, gate.recognitionCaughtUp { break }
+                try? await Task.sleep(for: .seconds(max(min(quietNeeded, 0.25), 0.05)))
+            }
+            if gaveUp, self.overlayLifecycleID == expectedOverlayLifecycleID,
+               NotchContentState.shared.spokenSendCountdownID == expectedCountdownID
+            {
+                gate.setAside(armedWords: armedWords)
+                self.spokenSendAutoStopTask = nil
+                if NotchContentState.shared.spokenSendIndicatorState == .countingDown {
+                    NotchContentState.shared.setSpokenSendIndicatorState(.hidden)
+                }
+                return
+            }
+            let checkedAt = ProcessInfo.processInfo.systemUptime
+            let quietDuration = checkedAt - self.spokenSendQuietGate.lastVoiceAt
             guard !Task.isCancelled,
+                  !gaveUp,
                   self.overlayLifecycleID == expectedOverlayLifecycleID,
                   NotchContentState.shared.spokenSendCountdownID == expectedCountdownID,
                   self.asr.isRunning,
@@ -3970,6 +4025,7 @@ struct ContentView: View {
                       phrase: self.settings.spokenSendPhrase,
                       spokenSendEnabled: self.settings.spokenSendEnabled,
                       quietDuration: quietDuration,
+                      recognitionCaughtUp: gate.recognitionCaughtUp,
                       armedText: self.spokenSendArming.armedText
                   )
             else {
@@ -3977,8 +4033,6 @@ struct ContentView: View {
                    NotchContentState.shared.spokenSendCountdownID == expectedCountdownID
                 {
                     self.spokenSendAutoStopTask = nil
-                    self.stopSpokenSendVoiceActivityMonitoring()
-                    self.spokenSendCountdownStartedAt = nil
                     if NotchContentState.shared.spokenSendIndicatorState == .countingDown {
                         NotchContentState.shared.setSpokenSendIndicatorState(.hidden)
                     }
@@ -3988,7 +4042,6 @@ struct ContentView: View {
 
             self.spokenSendAutoStopTask = nil
             self.stopSpokenSendVoiceActivityMonitoring()
-            self.spokenSendCountdownStartedAt = nil
             self.spokenSendAutoStopTriggered = true
             NotchContentState.shared.setSpokenSendIndicatorState(.sending)
             DebugLogger.shared.info("Spoken Send countdown completed; stopping dictation", source: "ContentView")
@@ -3996,42 +4049,23 @@ struct ContentView: View {
         }
     }
 
-    private func handleSpokenSendAudioLevel(_ level: CGFloat) {
-        guard SpokenSendParser.isMeaningfulVoiceActivity(level) else { return }
-
-        let activityAt = ProcessInfo.processInfo.systemUptime
-        self.spokenSendLastVoiceActivityAt = activityAt
-        guard let countdownStartedAt = self.spokenSendCountdownStartedAt,
-              SpokenSendParser.shouldCancelCountdownForVoiceActivity(
-                  countdownStartedAt: countdownStartedAt,
-                  voiceActivityAt: activityAt
-              ),
-              self.spokenSendAutoStopTask != nil
-        else {
-            return
-        }
-
-        self.spokenSendAutoStopTask?.cancel()
-        self.spokenSendAutoStopTask = nil
-        self.stopSpokenSendVoiceActivityMonitoring()
-        self.spokenSendCountdownStartedAt = nil
-        if NotchContentState.shared.spokenSendIndicatorState == .countingDown {
-            NotchContentState.shared.setSpokenSendIndicatorState(.hidden)
-        }
+    /// Sound alone never cancels a send: steady room noise used to cancel every countdown and the
+    /// next identical preview restarted it, forever. New words cancel it; the voice only holds it.
+    /// The gate keeps its own subscription, so starting and stopping it redraws nothing here.
+    /// Spoken Send learns the room from the first audio of every dictation, notch or bottom, so
+    /// speech carrying on past the phrase is never taken for the room. Runs once capture has
+    /// started, so it never delays the first words.
+    private func startSpokenSendRoomListeningIfNeeded() {
+        guard self.settings.spokenSendEnabled else { return }
+        self.startSpokenSendVoiceActivityMonitoring()
     }
 
     private func startSpokenSendVoiceActivityMonitoring() {
-        guard self.spokenSendVoiceActivityCancellable == nil else { return }
-        self.spokenSendVoiceActivityCancellable = self.asr.audioLevelPublisher
-            .receive(on: RunLoop.main)
-            .sink { level in
-                self.handleSpokenSendAudioLevel(level)
-            }
+        self.spokenSendQuietGate.listen(to: self.asr.audioLevelPublisher)
     }
 
     private func stopSpokenSendVoiceActivityMonitoring() {
-        self.spokenSendVoiceActivityCancellable?.cancel()
-        self.spokenSendVoiceActivityCancellable = nil
+        self.spokenSendQuietGate.stopListening()
     }
 
     private func hideOverlayAsync(reason: String) {
@@ -4243,7 +4277,6 @@ struct ContentView: View {
                 self.spokenSendAutoStopTask?.cancel()
                 self.spokenSendAutoStopTask = nil
                 self.stopSpokenSendVoiceActivityMonitoring()
-                self.spokenSendCountdownStartedAt = nil
                 self.hotkeyManager?.resetModifierOnlyShortcutTracking(reason: .cancel)
                 await self.asr.stopWithoutTranscription()
                 // Escape during the teardown above marks this reserved lifecycle
@@ -4920,6 +4953,7 @@ struct ContentView: View {
                 self.captureRecordingContext()
                 self.startDictationContextCaptureIfNeeded(for: .primary)
                 self.prewarmPrivateAIDictationIfNeeded(for: .primary)
+                self.startSpokenSendRoomListeningIfNeeded()
                 DebugLogger.shared.benchmark(
                     "APP_BENCH",
                     message: "overlay_phase phase=recording trigger=first_pcm",
@@ -4932,6 +4966,7 @@ struct ContentView: View {
             }
             if startOutcome == .failed {
                 if self.overlayLifecycleID == captureOverlayLifecycleID {
+                    SecureInputMonitor.shared.stop(startedAt: self.recordingFocusCapturedAt)
                     self.activeDictationAutoSend = false
                     NotchContentState.shared.isAutoSendArmed = false
                 }
@@ -4969,6 +5004,7 @@ struct ContentView: View {
               !self.asr.isRunningOrStarting,
               self.activeRecordingMode == mode || self.activeRecordingMode == .none
         else { return }
+        SecureInputMonitor.shared.stop(startedAt: self.recordingFocusCapturedAt)
         self.cancelPrewarmDictationIfNeeded()
         self.cancelDictationContextCapture()
         self.clearActiveRecordingMode()
@@ -5449,7 +5485,6 @@ struct ContentView: View {
             self.spokenSendAutoStopTask?.cancel()
             self.spokenSendAutoStopTask = nil
             self.stopSpokenSendVoiceActivityMonitoring()
-            self.spokenSendCountdownStartedAt = nil
             self.hotkeyManager?.resetModifierOnlyShortcutTracking(reason: .cancel)
         }
         return handled ? .cancelled : .unhandled
@@ -5721,6 +5756,7 @@ extension ContentView {
                 self.captureRecordingContext()
                 self.startDictationContextCaptureIfNeeded(for: slot)
                 self.prewarmPrivateAIDictationIfNeeded(for: slot)
+                self.startSpokenSendRoomListeningIfNeeded()
                 self.appBench("overlay_phase phase=recording trigger=first_pcm")
             })
             guard !Task.isCancelled else {
@@ -5729,6 +5765,7 @@ extension ContentView {
             }
             if startOutcome == .failed {
                 if self.overlayLifecycleID == captureOverlayLifecycleID {
+                    SecureInputMonitor.shared.stop(startedAt: self.recordingFocusCapturedAt)
                     self.activeDictationAutoSend = false
                     NotchContentState.shared.isAutoSendArmed = false
                 }

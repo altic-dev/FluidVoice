@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 struct SpokenSendParseResult: Equatable {
@@ -35,10 +36,101 @@ struct SpokenSendArmingState: Equatable {
     }
 }
 
+/// Decides when a spoken send may finish. The words decide: only new words cancel a send.
+/// - It sends after a short quiet, once the newest live preview was made from audio taken after
+///   the last voice heard. Any word said, however short, is then in that preview, so it either
+///   cancels the send or the preview still ends in the phrase.
+/// - Previews don't catch up: it gives up rather than send words it never saw, and that phrase
+///   stays put aside until new words arrive or a new recording starts.
+/// Only a voice clearly above the room counts, so a fan, a hum or typing never holds it back. The
+/// room is learned for the whole recording. Not observed by SwiftUI, so ~94 level ticks a second
+/// redraw nothing.
+final class SpokenSendQuietGate {
+    /// How far above the room, as a share of the voice's recent range, counts as speaking.
+    static let speakingShare = 0.35
+
+    private var voice = VoiceLevelResponse()
+    private var lastSample: TimeInterval?
+    private var listening: AnyCancellable?
+    private(set) var lastVoiceAt: TimeInterval = 0
+    /// When the audio behind the newest live preview was taken. Previews are published after
+    /// decoding, so their arrival says nothing about which speech they contain.
+    private(set) var lastPreviewCapturedAt: TimeInterval = 0
+    /// How many words the running countdown was armed with.
+    private(set) var armedWords = 0
+    /// A phrase whose countdown gave up waiting for recognition, by its word count: identical
+    /// previews must not start it again and again.
+    private(set) var setAsideWords: Int?
+
+    var isListening: Bool {
+        self.listening != nil
+    }
+
+    /// Whether every voice heard so far is in a live preview, the phrase's own last sound included.
+    var recognitionCaughtUp: Bool {
+        self.lastPreviewCapturedAt >= self.lastVoiceAt
+    }
+
+    /// Whether a phrase armed with this many words may start a countdown.
+    func mayCountDown(armedWords: Int) -> Bool {
+        self.setAsideWords.map { armedWords > $0 } ?? true
+    }
+
+    /// A new recording: a new room.
+    func restart(at time: TimeInterval) {
+        self.voice.reset()
+        self.lastSample = nil
+        self.lastVoiceAt = time
+        self.lastPreviewCapturedAt = time
+        self.armedWords = 0
+        self.setAsideWords = nil
+    }
+
+    func listen(to levels: AnyPublisher<CGFloat, Never>) {
+        guard self.listening == nil else { return }
+        self.listening = levels
+            .receive(on: RunLoop.main)
+            .sink { [weak self] level in
+                self?.observe(Double(level), at: ProcessInfo.processInfo.systemUptime)
+            }
+    }
+
+    func stopListening() {
+        self.listening = nil
+    }
+
+    /// A countdown starts; the room learned so far stays.
+    func beginCountdown(armedWords: Int) {
+        self.armedWords = armedWords
+    }
+
+    /// Recognition never caught up: put this phrase aside until the message grows.
+    func setAside(armedWords: Int) {
+        self.setAsideWords = armedWords
+    }
+
+    func notePreview(capturedAt time: TimeInterval) {
+        self.lastPreviewCapturedAt = max(self.lastPreviewCapturedAt, time)
+    }
+
+    func observe(_ level: Double, at time: TimeInterval) {
+        let dt = self.lastSample.map { min(max(time - $0, 0), 0.25) } ?? 0
+        self.lastSample = time
+        if self.voice.shown(level, dt: dt) >= Self.speakingShare {
+            self.lastVoiceAt = time
+        }
+    }
+
+    func remainingQuiet(now: TimeInterval) -> TimeInterval {
+        SpokenSendParser.remainingSilence(since: self.lastVoiceAt, now: now)
+    }
+}
+
 enum SpokenSendParser {
     static let immediateStopRequiredSilenceDuration: TimeInterval = 0.35
-    static let immediateStopVoiceActivityGraceDuration: TimeInterval = 0.35
-    static let immediateStopVoiceActivityLevelThreshold: CGFloat = 0.12
+    /// If live previews don't catch up with the voice by then (they arrive at least every second),
+    /// the countdown gives up rather than send words it never saw.
+    static let longestWaitForRecognition: TimeInterval = 4
 
     static func remainingSilence(since lastActivity: TimeInterval, now: TimeInterval) -> TimeInterval {
         max(0, self.immediateStopRequiredSilenceDuration - (now - lastActivity))
@@ -58,9 +150,10 @@ enum SpokenSendParser {
         phrase: String,
         spokenSendEnabled: Bool,
         quietDuration: TimeInterval,
+        recognitionCaughtUp: Bool = true,
         armedText: String? = nil
     ) -> Bool {
-        quietDuration >= self.immediateStopRequiredSilenceDuration &&
+        quietDuration >= self.immediateStopRequiredSilenceDuration && recognitionCaughtUp &&
             self.shouldStopImmediately(
                 text,
                 phrase: phrase,
@@ -112,17 +205,6 @@ enum SpokenSendParser {
             return SpokenSendParseResult(text: self.polishCommandPrefix(prefix), shouldSend: true)
         }
         return strict
-    }
-
-    static func shouldCancelCountdownForVoiceActivity(
-        countdownStartedAt: TimeInterval,
-        voiceActivityAt: TimeInterval
-    ) -> Bool {
-        voiceActivityAt - countdownStartedAt >= self.immediateStopVoiceActivityGraceDuration
-    }
-
-    static func isMeaningfulVoiceActivity(_ level: CGFloat) -> Bool {
-        level >= self.immediateStopVoiceActivityLevelThreshold
     }
 
     static func parse(_ text: String, phrase: String, enabled: Bool) -> SpokenSendParseResult {

@@ -6,8 +6,8 @@ enum CohereFastModeCopy {
 
 /// Edit this definition for each release. The renderer and acknowledgement logic stay unchanged.
 struct ReleaseHighlightsContent {
-    enum Destination { case meetings, dashboard, aiProviders, voiceEngine, cleanupStyles }
-    enum Preview { case cohere, cleanupStyles, meeting }
+    enum Destination { case meetings, dashboard, aiProviders, voiceEngine, cleanupModel, cleanupStyles }
+    enum Preview { case speechModels, cleanupStyles, meeting }
 
     struct Feature: Identifiable {
         let id: String
@@ -19,48 +19,60 @@ struct ReleaseHighlightsContent {
         let destination: Destination
     }
 
+    struct Note: Identifiable {
+        let title: String
+        let detail: String
+        var id: String {
+            self.title
+        }
+    }
+
     let release: String
     let title: String
     let subtitle: String
-    static let iPhoneBetaURL = URL(string: "https://fluidvoice.com/ios/download")
-    static let androidBetaURL = URL(string: "https://fluidvoice.com/android")
     let features: [Feature]
+    let notes: [Note]
 
     static func current(hasPrivateAI: Bool) -> Self {
-        let dictation = Feature(
-            id: "dictation",
+        let cleanup = Feature(
+            id: "cleanup",
             preview: .cleanupStyles,
-            eyebrow: "DICTATION",
-            title: "Less waiting",
+            eyebrow: hasPrivateAI ? "EXPERIMENTAL" : "DICTATION",
+            title: hasPrivateAI ? "On-device cleanup" : "Cleanup styles",
             detail: hasPrivateAI
-                ? "Text appears sooner after you release the shortcut, even with Fluid Intelligence cleanup on."
-                : "Text appears sooner after you release the shortcut, even with AI cleanup on.",
-            action: "Explore cleanup styles",
-            destination: .cleanupStyles
+                ? "Clean up dictation in 16 languages. You keep your current model until you switch."
+                : "Choose how much to tidy up your dictation in each app.",
+            action: hasPrivateAI ? "Choose cleanup model" : "Explore cleanup styles",
+            destination: hasPrivateAI ? .cleanupModel : .cleanupStyles
         )
-        let cohere = Feature(
-            id: "cohere-v2",
-            preview: .cohere,
-            eyebrow: "FAST MODE",
-            title: "Up to \(CohereFastModeCopy.speedup) faster",
-            detail: "Speed up transcription with Cohere v2 or Nano on supported Macs. Fast mode uses more battery.",
-            action: "Explore Speech & AI",
+        let speech = Feature(
+            id: "speech-models",
+            preview: .speechModels,
+            eyebrow: "SPEECH & AI",
+            title: "Cohere v2 memory fix",
+            detail: "Fixed a leak that used more memory with each dictation in Core ML mode.",
+            action: "See speech models",
             destination: .voiceEngine
         )
         let fluidMeet = Feature(
             id: "fluidmeet",
             preview: .meeting,
             eyebrow: "FLUIDMEET",
-            title: "Less background activity",
-            detail: "Meeting detection does less work while idle. Recordings now show the right audio source.",
+            title: "Clearer speaker labels",
+            detail: "See your next meeting and keep the last words of each turn with the right speaker.",
             action: "Open FluidMeet",
             destination: .meetings
         )
         return Self(
-            release: "1.6.15",
-            title: "From your voice to your app, faster",
-            subtitle: "Pasting is more reliable in browsers and desktop apps.",
-            features: [dictation, cohere, fluidMeet]
+            release: "1.6.16",
+            title: hasPrivateAI ? "Meet Splash 1.2" : "Find your speech model",
+            subtitle: hasPrivateAI
+                ? "Choose your cleanup model in Speech & AI."
+                : "Browse speech models and choose how your dictation is formatted.",
+            features: [cleanup, speech, fluidMeet],
+            notes: [
+                Note(title: "Your year out loud", detail: "See your 2026 highlights in Stats through January 14 if eligible."),
+            ]
         )
     }
 }

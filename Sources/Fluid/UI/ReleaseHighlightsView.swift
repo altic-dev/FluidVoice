@@ -28,45 +28,40 @@ struct ReleaseHighlightsView: View {
                 FluidCloseButton(title: "Close what’s new") { self.onClose(nil) }
                     .help("Close (Esc)")
             }
-            HStack(alignment: .top, spacing: 18) {
+            ViewThatFits(in: .vertical) {
+                self.details.fixedSize(horizontal: false, vertical: true)
+                ScrollView { self.details }
+            }
+        }
+        .padding(self.theme.metrics.spacing.xl)
+        .frame(idealWidth: AppTheme.Look.releaseHighlightsWidth, maxWidth: AppTheme.Look.releaseHighlightsWidth)
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+            HStack(alignment: .top, spacing: self.theme.metrics.spacing.lg) {
                 ForEach(self.content.features) { feature in
                     self.feature(feature)
                 }
             }
             FluidHairline()
-            self.mobileBeta
-            Text("Always here in Help → What’s new.")
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.look.tertiaryText)
-                .frame(maxWidth: .infinity)
-        }
-        .padding(self.theme.metrics.spacing.xl)
-        .frame(width: AppTheme.Look.releaseHighlightsWidth)
-    }
-
-    private var mobileBeta: some View {
-        HStack(spacing: self.theme.metrics.spacing.md) {
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-                Text("Get early access to FluidVoice on your phone")
-                    .fluidText(.groupTitle)
-                    .foregroundStyle(self.theme.look.text)
-                Text("Use on-device dictation anywhere you type.")
-                    .fluidText(.body)
-                    .foregroundStyle(self.theme.look.secondaryText)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            FluidGlassControlGroup {
-                if let url = ReleaseHighlightsContent.iPhoneBetaURL {
-                    Link(destination: url) { Label("iPhone beta", systemImage: "arrow.up.right") }
-                        .fluidAction()
-                }
-                if let url = ReleaseHighlightsContent.androidBetaURL {
-                    Link(destination: url) { Label("Android beta", systemImage: "arrow.up.right") }
-                        .fluidAction()
+            HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.lg) {
+                ForEach(self.content.notes) { note in
+                    VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
+                        Text(note.title)
+                            .fluidText(.rowTitle)
+                            .foregroundStyle(self.theme.look.text)
+                        Text(note.detail)
+                            .font(self.theme.typography.bodySmall)
+                            .foregroundStyle(self.theme.look.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
                 }
             }
         }
+        .frame(maxWidth: .infinity)
     }
 
     private func feature(_ feature: ReleaseHighlightsContent.Feature) -> some View {

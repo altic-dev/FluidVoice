@@ -275,6 +275,38 @@ final class CohereV2SpeechModelTests: XCTestCase {
     }
 
     #if arch(arm64)
+    func testCohereWaitsForANewDecodeBeforeSpokenSendCanCatchUp() {
+        let gate = SpokenSendQuietGate()
+        gate.restart(at: 0)
+        gate.observe(0.1, at: 0.5)
+        func receive(_ text: String?, at time: TimeInterval) {
+            let result = CohereV2Provider.previewResult(newText: text)
+            if !result.text.isEmpty {
+                gate.notePreview(capturedAt: time)
+            }
+        }
+
+        receive("Ready, send it", at: 1)
+        gate.beginCountdown(armedWords: 3)
+        gate.observe(0.9, at: 1.2)
+        XCTAssertFalse(gate.recognitionCaughtUp)
+        receive(nil, at: 1.4)
+        receive("", at: 1.6)
+        XCTAssertEqual(gate.lastPreviewCapturedAt, 1)
+        XCTAssertFalse(gate.recognitionCaughtUp)
+        receive("Ready, send it", at: 2)
+        XCTAssertTrue(gate.recognitionCaughtUp)
+    }
+
+    func testOnlyStandardCoreMLDecodingAvoidsGPUBufferGrowth() throws {
+        let units = try XCTUnwrap(CohereV2Provider.coreMLComputeUnits(for: .standard))
+        XCTAssertEqual(units.decoder, .cpuAndNeuralEngine)
+        XCTAssertEqual(units.encoder, .cpuAndGPU)
+        XCTAssertEqual(units.timingHeads, .cpuAndGPU)
+        XCTAssertNil(CohereV2Provider.coreMLComputeUnits(for: .nano))
+        XCTAssertTrue(CohereV2Provider(model: .cohereV2).usesGPUDuringTranscription)
+    }
+
     func testFastActivationCannotFallBackToCoreMLOrDownloadWithoutApproval() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -2027,13 +2027,8 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
 
     func selectPrivateAIPromptIfAvailable() {
         guard self.isPrivateAIPromptAvailable() else { return }
+        // The custom style scope is shared with the other shortcut. Keep it even for an empty list.
         self.settings.setDictationPromptSelection(.privateAI)
-        // "Only in listed apps" with an empty list would silently keep every app on Basic.
-        if self.settings.promptRoutingScope(for: .dictate) == .selectedAppsOnly,
-           self.settings.appPromptBindings(for: .dictate).isEmpty
-        {
-            self.settings.setPromptRoutingScope(.allApps, for: .dictate)
-        }
         self.refreshPromptSelectionState()
     }
 
