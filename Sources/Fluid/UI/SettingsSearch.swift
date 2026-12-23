@@ -177,6 +177,7 @@ struct SettingsSearchAvailability {
     let savesAudioWithTranscriptionHistory: Bool
     let overlayAtBottom: Bool
     let privateAIAvailable: Bool
+    var isSnowfallSeason = SnowfallSeason.contains(Date())
 
     static var current: Self {
         let settings = SettingsStore.shared
@@ -222,6 +223,8 @@ struct SettingsSearchAvailability {
             return self.overlayAtBottom
         case .dictationScreenContext:
             return self.privateAIAvailable
+        case .snowfall:
+            return self.isSnowfallSeason
         default:
             return true
         }

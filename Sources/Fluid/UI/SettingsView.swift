@@ -2396,15 +2396,17 @@ private extension SettingsView {
                 }
                 .settingsSearchTarget(.accentColor)
 
-                self.switchRow(
-                    title: "Snowfall",
-                    description: "Snow falls behind your pages from December 1 and stops on January 15.",
-                    isOn: Binding(
-                        get: { SettingsStore.shared.snowfallEnabled },
-                        set: { SettingsStore.shared.snowfallEnabled = $0 }
+                if SnowfallSeason.contains(Date()) {
+                    self.switchRow(
+                        title: "Snowfall",
+                        description: "Snow falls behind your pages from December 15 and stops on January 15.",
+                        isOn: Binding(
+                            get: { SettingsStore.shared.snowfallEnabled },
+                            set: { SettingsStore.shared.snowfallEnabled = $0 }
+                        )
                     )
-                )
-                .settingsSearchTarget(.snowfall)
+                    .settingsSearchTarget(.snowfall)
+                }
             }
 
             self.updatesGroup

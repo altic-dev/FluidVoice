@@ -8,7 +8,7 @@ enum SnowfallSeason {
         calendar.timeZone = timeZone
         let day = calendar.dateComponents([.month, .day], from: date)
         guard let month = day.month, let dayOfMonth = day.day else { return false }
-        return month == 12 || (month == 1 && dayOfMonth < 15)
+        return (month == 12 && dayOfMonth >= 15) || (month == 1 && dayOfMonth < 15)
     }
 }
 
