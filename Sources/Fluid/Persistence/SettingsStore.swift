@@ -100,11 +100,11 @@ final class SettingsStore: ObservableObject {
     private static func estimatedPrivateAIInputTokens(for inputText: String) -> Int {
         let segments = inputText.split { $0.isWhitespace || $0.isNewline }
         let wordBasedEstimate = Int((Double(segments.count) / 0.75).rounded(.up))
-        // Keep the existing prose estimate, but charge long unbroken input by UTF-8 size so
-        // URLs, identifiers, and languages without whitespace cannot look like a single token.
+        // Short words with multibyte characters can also span several tokens.
+        // Keep the prose estimate for ordinary ASCII words.
         let denseSegmentEstimate = segments.reduce(into: 0) { estimate, segment in
             let byteCount = segment.utf8.count
-            if byteCount > Self.privateAIDenseSegmentByteThreshold {
+            if byteCount > Self.privateAIDenseSegmentByteThreshold || !segment.unicodeScalars.allSatisfy(\.isASCII) {
                 estimate += (byteCount + Self.privateAIDenseBytesPerToken - 1)
                     / Self.privateAIDenseBytesPerToken
             } else {

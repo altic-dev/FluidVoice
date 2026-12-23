@@ -108,6 +108,22 @@ private struct PrivateAITestIntegrationProvider: PrivateAIIntegrationProviding {
 
 @MainActor
 final class PrivateAIDictationTokenBudgetTests: XCTestCase {
+    func testPrivateAIDictationBudgetsForShortMultibyteWords() {
+        let transcript = String(repeating: "Później będę mógł wrócić do domu. ", count: 20)
+        let budget = SettingsStore.privateAIDictationTokenBudget(
+            forInputText: transcript,
+            contextTokenLimit: 4096
+        )
+        XCTAssertTrue(budget.hasSufficientHeadroom)
+        XCTAssertGreaterThanOrEqual(budget.maxOutputTokens, 3 * transcript.split(separator: " ").count)
+
+        let longBudget = SettingsStore.privateAIDictationTokenBudget(
+            forInputText: String(repeating: transcript, count: 6),
+            contextTokenLimit: 4096
+        )
+        XCTAssertFalse(longBudget.hasSufficientHeadroom)
+    }
+
     func testPrivateAIDictationTokenBudgetFallsBackBeforeLongInputCanTruncate() {
         let shortTranscript = Array(repeating: "word", count: 600).joined(separator: " ")
         let longTranscript = Array(repeating: "word", count: 3385).joined(separator: " ")
