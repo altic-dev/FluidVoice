@@ -155,7 +155,7 @@ private struct ReviewPlayer: View {
             } else {
                 HStack {
                     ProgressView("Preparing your highlights…")
-                    Button("Cancel", action: self.close)
+                    Button("Cancel", action: self.close).fluidAction()
                 }.frame(maxWidth: .infinity, minHeight: 240)
             }
         }
@@ -317,20 +317,15 @@ private struct ReviewStage: View {
     private func progress(fraction: Double) -> some View {
         HStack(spacing: 5) {
             ForEach(0..<self.total, id: \.self) { step in
-                let fill = step == self.position ? fraction : (step < self.position ? 1.0 : 0.0)
-                Capsule().fill(self.theme.look.text.opacity(0.16))
-                    .overlay {
-                        Capsule().fill(self.theme.look.text)
-                            .scaleEffect(x: fill, anchor: .leading)
-                    }
+                FluidProgressBar(fraction: step == self.position ? fraction : (step < self.position ? 1 : 0), height: 4)
             }
-        }.frame(height: 4).accessibilityHidden(true)
+        }.accessibilityHidden(true)
     }
 
     private var header: some View {
         HStack(spacing: 18) {
             Text(self.slide.scene.label).font(.fluidSystem(size: 17, weight: .semibold))
-            Text("\(self.position + 1) / \(self.total)").monospacedDigit()
+            Text("\(self.position + 1) / \(self.total)").fluidMonospacedDigit()
                 .foregroundStyle(self.theme.look.secondaryText)
             Spacer()
             if !self.last {

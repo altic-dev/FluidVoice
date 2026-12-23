@@ -511,7 +511,7 @@ struct YearReviewArt: View {
                 HistoryAppIcon(appName: title, size: 34, standardRange: true)
                 Text(title).lineLimit(1)
                 Spacer()
-                Text(value).monospacedDigit().fixedSize()
+                Text(value).fluidMonospacedDigit().fixedSize()
             }
             Capsule().fill(self.look.quietFill).frame(height: 8)
                 .overlay(alignment: .leading) {
