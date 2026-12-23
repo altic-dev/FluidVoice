@@ -28,20 +28,42 @@ struct ReleaseHighlightsView: View {
                 FluidCloseButton(title: "Close what’s new") { self.onClose(nil) }
                     .help("Close (Esc)")
             }
-            HStack(alignment: .top, spacing: 18) {
+            ViewThatFits(in: .vertical) {
+                self.details.fixedSize(horizontal: false, vertical: true)
+                ScrollView { self.details }
+            }
+        }
+        .padding(self.theme.metrics.spacing.xl)
+        .frame(idealWidth: AppTheme.Look.releaseHighlightsWidth, maxWidth: AppTheme.Look.releaseHighlightsWidth)
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+            HStack(alignment: .top, spacing: self.theme.metrics.spacing.lg) {
                 ForEach(self.content.features) { feature in
                     self.feature(feature)
                 }
             }
             FluidHairline()
+            HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.lg) {
+                ForEach(self.content.notes) { note in
+                    VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
+                        Text(note.title)
+                            .fluidText(.rowTitle)
+                            .foregroundStyle(self.theme.look.text)
+                        Text(note.detail)
+                            .font(self.theme.typography.bodySmall)
+                            .foregroundStyle(self.theme.look.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            FluidHairline()
             self.mobileBeta
-            Text("Always here in Help → What’s new.")
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.look.tertiaryText)
-                .frame(maxWidth: .infinity)
         }
-        .padding(self.theme.metrics.spacing.xl)
-        .frame(width: AppTheme.Look.releaseHighlightsWidth)
+        .frame(maxWidth: .infinity)
     }
 
     private var mobileBeta: some View {

@@ -19,12 +19,19 @@ struct ReleaseHighlightsContent {
         let destination: Destination
     }
 
+    struct Note: Identifiable {
+        let title: String
+        let detail: String
+        var id: String { self.title }
+    }
+
     let release: String
     let title: String
     let subtitle: String
     static let iPhoneBetaURL = URL(string: "https://fluidvoice.com/ios/download")
     static let androidBetaURL = URL(string: "https://fluidvoice.com/android")
     let features: [Feature]
+    let notes: [Note]
 
     static func current(hasPrivateAI: Bool) -> Self {
         let cleanup = Feature(
@@ -33,7 +40,7 @@ struct ReleaseHighlightsContent {
             eyebrow: hasPrivateAI ? "EXPERIMENTAL" : "DICTATION",
             title: hasPrivateAI ? "On-device cleanup" : "Cleanup styles",
             detail: hasPrivateAI
-                ? "Clean up text in 16 languages. Your current model stays selected until you switch."
+                ? "Clean up dictation in 16 languages. You keep your current model until you switch."
                 : "Choose how much to tidy up your dictation in each app.",
             action: hasPrivateAI ? "Choose cleanup model" : "Explore cleanup styles",
             destination: hasPrivateAI ? .cleanupModel : .cleanupStyles
@@ -42,8 +49,8 @@ struct ReleaseHighlightsContent {
             id: "speech-models",
             preview: .speechModels,
             eyebrow: "SPEECH & AI",
-            title: "Compare speech models",
-            detail: "Compare speed, accuracy and language support before you download a model.",
+            title: "Cohere v2 memory fix",
+            detail: "Repeated dictation in Core ML mode no longer causes memory use to keep climbing.",
             action: "See speech models",
             destination: .voiceEngine
         )
@@ -52,7 +59,7 @@ struct ReleaseHighlightsContent {
             preview: .meeting,
             eyebrow: "FLUIDMEET",
             title: "Clearer speaker labels",
-            detail: "When speakers change, the last words of a turn stay with the person who said them.",
+            detail: "See your next meeting and keep the last words of each turn with the right speaker.",
             action: "Open FluidMeet",
             destination: .meetings
         )
@@ -60,9 +67,14 @@ struct ReleaseHighlightsContent {
             release: "1.6.16",
             title: hasPrivateAI ? "Meet Splash 1.2" : "Find your speech model",
             subtitle: hasPrivateAI
-                ? "Try the new cleanup model in Speech & AI."
+                ? "Compare speech and cleanup models in Speech & AI."
                 : "Browse speech models and choose how your dictation is formatted.",
-            features: [cleanup, speech, fluidMeet]
+            features: [cleanup, speech, fluidMeet],
+            notes: [
+                Note(title: "Your year out loud", detail: "Open Stats to see and share your dictation highlights."),
+                Note(title: "“Send it” in Discord", detail: "If you click or type after choosing a chat, FluidVoice skips Send."),
+                Note(title: "Analytics controls", detail: "Turning off analytics now stops daily usage reports too."),
+            ]
         )
     }
 }
