@@ -63,6 +63,12 @@ final class AnalyticsService {
         }
     }
 
+    func recordReview(_ event: AnalyticsReviewEvent) {
+        self.submit { core, context in
+            await core.recordReview(event, context: context)
+        }
+    }
+
     /// Beta builds aggregate Fluid Intelligence throughput locally and emit one summary per day.
     func recordBetaDictationPerformance(
         fluidModel: AnalyticsFluidIntelligenceModel?,
@@ -306,6 +312,12 @@ actor AnalyticsCore {
     ) async {
         await self.write(context: context) { database, date in
             try database.recordModelUsage(role: role, mode: mode, descriptor: descriptor, at: date)
+        }
+    }
+
+    func recordReview(_ event: AnalyticsReviewEvent, context: AnalyticsContext) async {
+        await self.write(context: context) { database, date in
+            try database.recordReview(event, at: date)
         }
     }
 

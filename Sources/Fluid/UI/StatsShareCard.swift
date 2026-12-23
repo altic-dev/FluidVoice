@@ -107,9 +107,7 @@ struct StatsShareCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Image(nsImage: NSImage(named: "AppIcon") ?? NSApp.applicationIconImage)
-                    .resizable()
-                    .frame(width: 22, height: 22)
+                FluidVoiceBrandIcon(size: 22)
                     .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 Text("FluidVoice")
                     .font(.fluidSystem(size: 14, weight: .semibold))

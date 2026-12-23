@@ -303,6 +303,43 @@ final class AnalyticsDatabaseTests: XCTestCase {
         XCTAssertEqual(try self.events(in: database).count, 1)
     }
 
+    func testYearReviewActivityJoinsTheDailySummary() throws {
+        let database = try self.makeDatabase()
+        let day = Date(timeIntervalSince1970: 1_735_689_600)
+        let events: [AnalyticsReviewEvent] = [
+            .available, .available, .played(.home), .played(.home), .played(.notification), .finished,
+            .closed(.meetings), .closed(.meetings), .closed(.finale), .shareOpened(.words),
+        ]
+        for event in events {
+            try database.recordReview(event, at: day)
+        }
+        XCTAssertTrue(try self.events(in: database).isEmpty)
+        try database.finalizeDays(before: day.addingTimeInterval(24 * 60 * 60))
+
+        let summaries = try self.events(in: database)
+        XCTAssertEqual(summaries.map(\.name), [AnalyticsEvent.dailySummary.rawValue])
+        let properties = try XCTUnwrap(summaries.first).properties
+        XCTAssertEqual(properties["year_review_available"] as? Bool, true)
+        XCTAssertEqual(properties["year_review_plays"] as? Int, 3)
+        XCTAssertEqual(properties["year_review_plays_home"] as? Int, 2)
+        XCTAssertEqual(properties["year_review_plays_notification"] as? Int, 1)
+        XCTAssertNil(properties["year_review_plays_stats"])
+        XCTAssertEqual(properties["year_review_finishes"] as? Int, 1)
+        XCTAssertEqual(properties["year_review_closed_on"] as? [String], ["finale", "meetings", "meetings"])
+        XCTAssertEqual(properties["year_review_share_opens"] as? Int, 1)
+        XCTAssertEqual(properties["year_review_shared_slides"] as? [String], ["words"])
+        XCTAssertNil(properties["dictation_count"])
+    }
+
+    func testOptOutClearsPendingYearReviewActivity() throws {
+        let database = try self.makeDatabase()
+        let day = Date(timeIntervalSince1970: 1_735_689_600)
+        try database.recordReview(.played(.stats), at: day)
+        try database.purgeAll()
+        try database.finalizeDays(before: day.addingTimeInterval(24 * 60 * 60))
+        XCTAssertTrue(try self.events(in: database).isEmpty)
+    }
+
     func testInsertionLatencyIsAggregatedUntilTheDayIsFinalized() throws {
         let database = try self.makeDatabase()
         let firstDay = Date(timeIntervalSince1970: 1_735_689_600) // 2025-01-01 UTC

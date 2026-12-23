@@ -1,8 +1,11 @@
 import SwiftUI
 
 struct StatsView: View {
+    @Binding var playingYear: Int?
     @ObservedObject private var historyStore = TranscriptionHistoryStore.shared
     @ObservedObject private var statsStore = StatsSnapshotStore.shared
+    @ObservedObject private var invitation = YearReviewInvitation.shared
+    @State private var presented = false
     @State private var statsOwner = UUID()
     @ObservedObject private var settings = SettingsStore.shared
     @Environment(\.theme) private var theme
@@ -16,12 +19,44 @@ struct StatsView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            self.statsPage
+                .onChange(of: self.readyRequest, initial: true) { _, request in
+                    guard let request else { return }
+                    let year = request.year
+                    self.invitation.request = nil
+                    guard self.stats.yearReview?.period.year == year else { return }
+                    self.playingYear = year
+                    AnalyticsService.shared.recordReview(.played(request.source))
+                    proxy.scrollTo(year, anchor: .top)
+                    self.invitation.consume(year: year)
+                }
+        }
+        .onAppear { self.statsStore.activate(self.statsOwner) }
+        .onFluidPagePresented { self.presented = true }
+        .onDisappear {
+            self.presented = false
+            self.statsStore.deactivate(self.statsOwner)
+        }
+    }
+
+    private var readyRequest: YearReviewRequest? {
+        guard self.presented, self.historyStore.hasLoaded, !self.statsStore.isUpdating, self.statsStore.snapshot != nil else { return nil }
+        return self.invitation.request
+    }
+
+    private var statsPage: some View {
         ScrollView(.vertical, showsIndicators: false) {
             if self.statsStore.snapshot == nil {
                 ProgressView("Loading statistics…")
                     .frame(maxWidth: .infinity, minHeight: 240)
             } else {
                 VStack(spacing: self.theme.metrics.spacing.lg) {
+                    if let review = self.stats.yearReview {
+                        YearReviewView(review: review, playingYear: self.$playingYear)
+                            .id(review.period.year)
+                    }
+
                     self.todayHeaderCard
 
                     StatsActivityView(snapshot: self.stats)
@@ -57,8 +92,6 @@ struct StatsView: View {
         .sheet(isPresented: self.$showShareSheet) {
             StatsShareSheet(content: self.shareContent) { self.showShareSheet = false }
         }
-        .onAppear { self.statsStore.activate(self.statsOwner) }
-        .onDisappear { self.statsStore.deactivate(self.statsOwner) }
     }
 
     private var shareContent: StatsShareContent {
@@ -303,7 +336,7 @@ private struct StatCard<Content: View>: View {
 }
 
 #Preview {
-    StatsView()
+    StatsView(playingYear: .constant(nil))
         .frame(width: 600, height: 800)
         .environment(\.theme, AppTheme.dark)
 }

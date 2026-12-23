@@ -6,6 +6,7 @@ enum AppNavigationDestination {
     case cloudProviders
     case cleanupStyles
     case history
+    case yearReview(YearReviewRequest)
     case dictationShortcuts
     case meetingTranscription
 }

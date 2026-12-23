@@ -35,6 +35,7 @@ struct AnalyticsPrivacyView: View {
                     self.sectionTitle("Detailed analytics")
                     self.bullet("Which version of FluidVoice you use and what it runs on.")
                     self.bullet("How often you use each feature and model.")
+                    self.bullet("Year in Review plays, where you stopped and which slides you opened to share.")
                     self.bullet("Setup progress, model downloads and text insertion speed.")
                     self.bullet("Beta versions also share performance stats and macOS version.")
 

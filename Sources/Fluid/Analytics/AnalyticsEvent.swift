@@ -58,6 +58,42 @@ enum AnalyticsUsageMode: String {
     case meeting
 }
 
+enum AnalyticsReviewSource: String {
+    case home, stats, notification, popup
+}
+
+/// Year in Review activity. Carries which slide, never what the slide says.
+enum AnalyticsReviewEvent {
+    case available
+    case played(AnalyticsReviewSource)
+    case finished
+    case closed(ReviewScene.Kind)
+    case shareOpened(ReviewScene.Kind)
+
+    enum Metric: String {
+        case available, played, finished, closed
+        case shareOpened = "share_opened"
+    }
+
+    var metric: Metric {
+        switch self {
+        case .available: .available
+        case .played: .played
+        case .finished: .finished
+        case .closed: .closed
+        case .shareOpened: .shareOpened
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .available, .finished: ""
+        case let .played(source): source.rawValue
+        case let .closed(slide), let .shareOpened(slide): slide.rawValue
+        }
+    }
+}
+
 enum AnalyticsModelRole: String {
     case transcription
     case aiPostProcessing = "ai_post_processing"
