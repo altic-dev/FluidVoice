@@ -121,7 +121,11 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
             relay.report(.loading)
             let startedAt = Date()
             do {
-                let engine = try await NanoAttentionEngine.load(from: directory)
+                // Loading ends with a warm-up pass on the GPU, so it takes a turn like any other pass.
+                let engine = try await DictationGPUCoordinator.shared.withExclusiveASR(isFinal: false) {
+                    try Task.checkCancellation()
+                    return try await NanoAttentionEngine.load(from: directory)
+                }
                 try Task.checkCancellation()
                 self.nano = engine
                 self.isReady = true
@@ -440,7 +444,6 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
     }
 
     func clearCache() async throws {
-        let keepFiles = self.usesNanoAttention
         self.isReady = false
         self.setLoadedEngineIsMetal(false)
         self.setActiveStreamState(sampleCount: 0, language: nil)
@@ -454,9 +457,13 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
             await manager.unload()
         }
         self.manager = nil
-        guard !keepFiles, let modelsRoot = self.modelsRootDirectory() else { return }
+        guard let modelsRoot = self.modelsRootDirectory() else { return }
         // Removing the model removes its Fast mode files too.
-        let directories = [self.descriptor, self.descriptor.metal].compactMap { $0?.cacheDirectory(in: modelsRoot) }
+        // Only what the app downloaded: a nanoattention checkpoint is left alone, wherever it was put.
+        let checkpoint = NanoAttention.modelDirectory.map { $0.resolvingSymlinksInPath().path + "/" }
+        let directories = [self.descriptor, self.descriptor.metal]
+            .compactMap { $0?.cacheDirectory(in: modelsRoot) }
+            .filter { checkpoint?.hasPrefix($0.resolvingSymlinksInPath().path + "/") != true }
         try await Task.detached(priority: .userInitiated) {
             for directory in directories where FileManager.default.fileExists(atPath: directory.path) {
                 try FileManager.default.removeItem(at: directory)

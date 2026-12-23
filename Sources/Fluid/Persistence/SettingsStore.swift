@@ -5524,8 +5524,11 @@ final class SettingsStore: ObservableObject {
         case qwen3Asr17B = "qwen3-asr-1.7b"
 
         var canRemoveDownloadedFiles: Bool {
-            // nanoattention's checkpoint is managed outside the app, so there is nothing here to delete.
-            !self.usesAppleLogo && self != .qwen3Asr && !(self == .cohereV2 && NanoAttention.isEnabled)
+            // nanoattention's checkpoint is managed outside the app. Files the app downloaded stay removable.
+            if self == .cohereV2, NanoAttention.isEnabled {
+                return self.cohereV2Descriptor?.hasDownloadedFiles() ?? false
+            }
+            return !self.usesAppleLogo && self != .qwen3Asr
         }
 
         var parakeetDescriptor: ParakeetSpeechModelCatalog.Descriptor? {

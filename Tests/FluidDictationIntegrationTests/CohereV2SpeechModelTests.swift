@@ -470,3 +470,45 @@ final class NanoAttentionTextTests: XCTestCase {
         )
     }
 }
+
+@MainActor
+final class NanoAttentionFilesTests: XCTestCase {
+    private let standard = CohereV2SpeechModelCatalog.standard
+
+    private func makeFolder(_ url: URL) throws {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    }
+
+    func testDownloadedFilesAreFoundForEitherEngine() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        XCTAssertFalse(self.standard.hasDownloadedFiles(in: root))
+        try self.makeFolder(XCTUnwrap(self.standard.metal).cacheDirectory(in: root))
+        XCTAssertTrue(self.standard.hasDownloadedFiles(in: root))
+    }
+
+    func testRemovingTheModelDeletesAppDownloadsButNeverTheCheckpoint() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let previous = UserDefaults.standard.string(forKey: NanoAttention.modelDirectoryKey)
+        defer {
+            UserDefaults.standard.set(previous, forKey: NanoAttention.modelDirectoryKey)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let coreML = self.standard.cacheDirectory(in: root)
+        let fast = try XCTUnwrap(self.standard.metal).cacheDirectory(in: root)
+        // A checkpoint that someone put inside one of the app's own model folders.
+        let checkpoint = fast.appendingPathComponent("checkpoint")
+        try self.makeFolder(coreML)
+        try self.makeFolder(checkpoint)
+        for name in ["model.safetensors", "config.json"] {
+            try Data().write(to: checkpoint.appendingPathComponent(name))
+        }
+        UserDefaults.standard.set(checkpoint.path, forKey: NanoAttention.modelDirectoryKey)
+        try XCTSkipUnless(NanoAttention.isEnabled, "built without the nanoattention library")
+
+        try await CohereV2Provider(model: .cohereV2, modelsDirectory: root).clearCache()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: coreML.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: checkpoint.appendingPathComponent("model.safetensors").path))
+    }
+}
