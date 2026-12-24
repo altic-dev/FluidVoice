@@ -92,6 +92,43 @@ final class MeetingAudioChunkSinkTests: XCTestCase {
         XCTAssertEqual(stopped.chunks.filter { $0.finalizationState == .finalized }.count, 1)
     }
 
+    func testFailedChunkStartDoesNotLeaveASequenceGap() async throws {
+        let root = try self.makeDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let timebase = MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil)
+        let track = MeetingAudioTrack(
+            id: UUID(),
+            kind: .microphone,
+            sourceIdentifier: "test",
+            sourceDisplayName: "Test",
+            format: nil,
+            timebase: timebase,
+            health: .waiting,
+            chunks: []
+        )
+        let writer = try MeetingAudioChunkWriter(track: track, sessionDirectory: root, chunkDuration: 60) { _ in }
+        // A regular file where the ledger directory belongs makes the intent write throw.
+        let ledgerURL = root.appendingPathComponent("chunk-ledger")
+        try Data().write(to: ledgerURL)
+        writer.enqueue(try self.makeRawSampleBuffer(channelCount: 1, layoutTag: nil, frameCount: 480, pts: 1))
+        let failed = await writer.snapshot()
+        XCTAssertEqual(failed.health.status, .degraded)
+        try FileManager.default.removeItem(at: ledgerURL)
+
+        writer.enqueue(try self.makeRawSampleBuffer(channelCount: 1, layoutTag: nil, frameCount: 480, pts: 1.01))
+        let stopped = await writer.stop()
+        XCTAssertEqual(stopped.chunks.map(\.sequence), [0])
+
+        var session = MeetingSession(
+            id: UUID(),
+            configuration: MeetingCaptureConfiguration(mode: .inRoom, title: "Sequence", microphone: MeetingMicrophoneIdentity(captureDeviceID: "test", displayName: "Test")),
+            startedAt: Date(),
+            timebase: timebase
+        )
+        session.audioTracks = [stopped]
+        XCTAssertNoThrow(try session.validateForPersistence())
+    }
+
     func testLayoutlessThreeChannelMicrophoneResolvesCopiesConvertsAndWrites() async throws {
         let root = try self.makeDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
