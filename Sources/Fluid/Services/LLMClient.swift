@@ -117,6 +117,8 @@ final nonisolated class LLMClient: @unchecked Sendable {
         let id: String
         let name: String
         let arguments: [String: Any]
+        /// Opaque Gemini token that must be returned with this call on the next request (nil for other providers)
+        var thoughtSignature: String? = nil
 
         /// Get a string argument by key
         func getString(_ key: String) -> String? {
@@ -128,6 +130,22 @@ final nonisolated class LLMClient: @unchecked Sendable {
             guard let value = arguments[key] as? String, !value.isEmpty else { return nil }
             return value
         }
+
+        /// Builds the Chat Completions `tool_calls` entry that replays a call in the assistant message.
+        static func chatCompletionsPayload(id: String, name: String, argumentsJSON: String, thoughtSignature: String?) -> [String: Any] {
+            var payload: [String: Any] = [
+                "id": id,
+                "type": "function",
+                "function": [
+                    "name": name,
+                    "arguments": argumentsJSON,
+                ],
+            ]
+            if let thoughtSignature {
+                payload["extra_content"] = ["google": ["thought_signature": thoughtSignature]]
+            }
+            return payload
+        }
     }
 
     /// Collects one streamed tool call from either the Chat Completions or Responses stream.
@@ -136,6 +154,7 @@ final nonisolated class LLMClient: @unchecked Sendable {
         var callID: String?
         var name: String?
         var arguments: String = ""
+        var thoughtSignature: String?
 
         static func toolCalls(from calls: [Int: Self]) -> [ToolCall] {
             calls.keys.sorted().compactMap { calls[$0]?.toolCall() }
@@ -153,7 +172,12 @@ final nonisolated class LLMClient: @unchecked Sendable {
                 )
                 return nil
             }
-            return ToolCall(id: self.callID ?? self.id ?? "call_\(UUID().uuidString.prefix(8))", name: name, arguments: args)
+            return ToolCall(
+                id: self.callID ?? self.id ?? "call_\(UUID().uuidString.prefix(8))",
+                name: name,
+                arguments: args,
+                thoughtSignature: self.thoughtSignature
+            )
         }
     }
 
@@ -887,6 +911,10 @@ final nonisolated class LLMClient: @unchecked Sendable {
                     if let id = tc["id"] as? String {
                         toolCallsByIndex[index, default: ToolCallAccumulator()].id = id
                     }
+                    // Read before `function`, which a chunk carrying only the signature may omit.
+                    if let signature = Self.thoughtSignature(in: tc) {
+                        toolCallsByIndex[index, default: ToolCallAccumulator()].thoughtSignature = signature
+                    }
                     guard let function = tc["function"] as? [String: Any] else { continue }
                     if let name = function["name"] as? String, !name.isEmpty, toolCallsByIndex[index]?.name == nil {
                         toolCallsByIndex[index, default: ToolCallAccumulator()].name = name
@@ -936,6 +964,14 @@ final nonisolated class LLMClient: @unchecked Sendable {
         )
         self.benchmark(config, "response_decoded")
         return parsed
+    }
+
+    /// Reads the signature Gemini's OpenAI-compatible endpoint attaches to a `tool_calls` entry.
+    private static func thoughtSignature(in toolCall: [String: Any]) -> String? {
+        let extraContent = toolCall["extra_content"] as? [String: Any]
+        let google = extraContent?["google"] as? [String: Any]
+        guard let signature = google?["thought_signature"] as? String, !signature.isEmpty else { return nil }
+        return signature
     }
 
     // MARK: - Parse Non-Streaming Message
@@ -1005,7 +1041,7 @@ final nonisolated class LLMClient: @unchecked Sendable {
                     return nil
                 }
                 let id = tc["id"] as? String ?? "call_\(UUID().uuidString.prefix(8))"
-                return ToolCall(id: id, name: name, arguments: args)
+                return ToolCall(id: id, name: name, arguments: args, thoughtSignature: Self.thoughtSignature(in: tc))
             }
             // Empty tool calls are fine, no action needed
         }
