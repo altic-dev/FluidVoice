@@ -148,6 +148,7 @@ struct MeetingSummaryView: View {
                     }
                 }
                 .disabled(self.busy)
+                .opacity(self.busy ? 0.5 : 1)
                 if self.usesOnDevice {
                     self.thinkingRow.disabled(self.busy)
                 }
