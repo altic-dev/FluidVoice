@@ -5,7 +5,7 @@ import CoreML
 import FluidAudio
 
 extension CohereV2SpeechModelCatalog {
-    /// Whether this Mac can run Fast mode (macOS 26, an M3 or later GPU). Checked once; it compiles nothing.
+    /// Whether this Mac can run Fast mode (macOS 26 or later on Apple silicon). Checked once; it compiles nothing.
     static let fastModeIsSupported = CohereV2Engine.metalIsSupported
 }
 
