@@ -1799,6 +1799,7 @@ struct CustomDictionaryView: View {
         let entry = updatedEntries.first {
             $0.caseSensitive == false && $0.replacement.caseInsensitiveCompare(replacementText) == .orderedSame
         }
+        var savedPronunciation = false
         if savePronunciation, let entry, let modelKey = enrollments.first?.modelKey {
             do {
                 try await PronunciationDictionaryStore.shared.upsert(
@@ -1813,6 +1814,7 @@ struct CustomDictionaryView: View {
                             SettingsStore.shared.customDictionaryEntries == originalEntries
                     }
                 )
+                savedPronunciation = true
             } catch {
                 guard self.trainingSaveID == saveID, !Task.isCancelled else { return }
                 self.trainingHasError = true
@@ -1836,6 +1838,9 @@ struct CustomDictionaryView: View {
         }
         self.entries = updatedEntries
         self.saveEntries()
+        if savedPronunciation, pronunciationGeneration == DictionaryMatcherExperiment.generation {
+            self.asr.prepareSavedPronunciations()
+        }
         self.wizardSavedWord = replacementText
         self.resetTraining()
         self.wizardStep = .saved

@@ -2516,6 +2516,13 @@ final class ASRService: ObservableObject {
         self.resetTranscriptionProvider()
     }
 
+    /// A trained word needs its recordings prepared, but never a new speech model.
+    func prepareSavedPronunciations() {
+        #if arch(arm64)
+        self.fluidAudioProvider?.prepareSavedPronunciations()
+        #endif
+    }
+
     private func refreshWordBoostStatus() {
         let model = SettingsStore.shared.selectedSpeechModel
         guard model.supportsCustomVocabulary,

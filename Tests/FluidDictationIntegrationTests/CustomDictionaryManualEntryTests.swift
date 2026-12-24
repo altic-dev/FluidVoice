@@ -470,6 +470,45 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
         XCTAssertEqual(final.text, baseline.result.text)
     }
 
+    func testSavedPronunciationIsPreparedBeforeFirstDictationWithoutPreview() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = PronunciationDictionaryStore(fileURL: directory.appendingPathComponent("profiles.json"))
+        let entry = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "TestWord")
+        let provider = FluidAudioProvider(
+            modelOverride: .parakeetTDTv2,
+            configureWordBoosting: false,
+            enhancementOptions: .init(experimentalUnifiedFinalEnabled: false, pronunciationMatchingEnabled: true, customDictionaryEntries: [entry]),
+            pronunciationStore: store
+        )
+        provider.prepareSavedPronunciations()
+        XCTAssertNil(provider.pronunciationReferencePreparationTask, "Saving must not load a model")
+        try await provider.prepare()
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("Resources/dictation_fixture.wav")
+        let samples = try AudioConverter().resampleAudioFile(path: fixture.path)
+        let training = try await provider.transcribeDictionaryTraining(samples, capturePronunciation: true)
+        let capture = try XCTUnwrap(training.pronunciationEnrollment)
+        try await store.upsert(
+            dictionaryEntryID: entry.id,
+            label: entry.replacement,
+            modelKey: capture.modelKey,
+            enrollments: Array(repeating: capture, count: 3),
+            automaticMatchingEnabled: true
+        )
+        XCTAssertFalse(provider.pronunciationReferencesReady)
+        provider.prepareSavedPronunciations()
+        provider.prepareSavedPronunciations()
+        let preparation = try XCTUnwrap(provider.pronunciationReferencePreparationTask)
+        await preparation.value
+        XCTAssertTrue(provider.isReady)
+        XCTAssertTrue(provider.pronunciationReferencesReady, "Voice references must be ready before any preview or final transcription")
+        provider.resetStreamingPreviewCache()
+        let first = try await provider.transcribeFinal(samples)
+        XCTAssertTrue(first.text.localizedCaseInsensitiveContains(entry.replacement), "The first short dictation must use the voice-only word")
+        XCTAssertTrue(provider.pronunciationReferencesReady)
+    }
+
     func testTrainingTranscribesSpellingsAcrossPronunciationToggle() async throws {
         let provider = FluidAudioProvider(modelOverride: .parakeetTDTv2, configureWordBoosting: false)
         try await provider.prepare()
