@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 @testable import FluidVoice_Debug
 import Foundation
 import SwiftUI
@@ -959,6 +960,44 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
         XCTAssertEqual(state.replacements.first, untouched)
         self.withRestoredDictionary(state.replacements) {
             XCTAssertEqual(ASRService.applyCustomDictionary("US, us, Us"), "United States, ourselves, Us")
+        }
+    }
+
+    func testReplacingAndDeletingSpellingsKeepsDictationReady() async throws {
+        try await self.withRestoredDictionaryAsync {
+            let settings = SettingsStore.shared
+            let originalModel = settings.selectedSpeechModel
+            defer { settings.selectedSpeechModel = originalModel }
+            settings.selectedSpeechModel = .parakeetTDTv2
+            settings.customDictionaryEntries = []
+            let asr = ASRService()
+            asr.isAsrReady = true
+            let trigger = "fvtestspelling"
+            XCTAssertEqual(ASRService.applyCustomDictionary(trigger), trigger)
+            var changes: [Notification.Name] = []
+            let center = NotificationCenter.default
+            let subscription = center.publisher(for: .dictionaryReplacementsDidChange)
+                .merge(with: center.publisher(for: .parakeetVocabularyDidChange))
+                .sink { changes.append($0.name) }
+            defer { subscription.cancel() }
+
+            settings.customDictionaryEntries = [.init(triggers: [trigger], replacement: "First")]
+            XCTAssertEqual(ASRService.applyCustomDictionary(trigger), "First")
+            let controller = DictionaryAPIController()
+            let payload = try JSONSerialization.data(withJSONObject: ["mode": "replace", "entries": [["triggers": [trigger], "replacement": "Second"]]])
+            let response = await controller.handle(.init(method: "POST", path: "/v1/dictionary/replacements", query: [:], headers: [:], body: payload))
+            XCTAssertEqual(response.status, 200)
+            XCTAssertEqual(ASRService.applyCustomDictionary(trigger), "Second")
+            settings.customDictionaryEntries = []
+            XCTAssertEqual(ASRService.applyCustomDictionary(trigger), trigger)
+            let invalid = await controller.handle(.init(method: "POST", path: "/v1/dictionary/replacements", query: [:], headers: [:], body: Data("{".utf8)))
+            XCTAssertEqual(invalid.status, 400)
+            XCTAssertEqual(changes, Array(repeating: .dictionaryReplacementsDidChange, count: 3))
+            try await Task { @MainActor in
+                let lease = try asr.acquireExclusiveActivity(.dictation)
+                asr.releaseExclusiveActivity(lease)
+            }.value
+            XCTAssertTrue(asr.isAsrReady)
         }
     }
 

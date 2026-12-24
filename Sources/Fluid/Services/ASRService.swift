@@ -4096,6 +4096,8 @@ final class ASRService: ObservableObject {
             )
         }
 
+        // API requests bypass microphone startup. Read current pronunciations once per request too.
+        (self.transcriptionProvider as? FluidAudioProvider)?.resetStreamingPreviewCache()
         let result = try await transcriptionExecutor.run { [provider = self.transcriptionProvider] in
             try await provider.transcribeFinal(samples)
         }
@@ -4146,6 +4148,7 @@ final class ASRService: ObservableObject {
             return (result, sampleCount: estimatedSamples)
         }
 
+        (provider as? FluidAudioProvider)?.resetStreamingPreviewCache()
         guard provider.prefersNativeFileTranscription else {
             let reader = try LocalAPIAudioDecoder.ChunkReader(fileURL: fileURL)
             let (combinedText, confidence, processedSampleCount) = try await transcriptionExecutor.run { [provider] in

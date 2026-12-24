@@ -5494,6 +5494,9 @@ final class SettingsStore: ObservableObject {
             objectWillChange.send()
             if let encoded = try? JSONEncoder().encode(newValue) {
                 self.defaults.set(encoded, forKey: Keys.customDictionaryEntries)
+                // Replacements run after recognition and never change the speech model's boost terms.
+                ASRService.invalidateDictionaryCache()
+                NotificationCenter.default.post(name: .dictionaryReplacementsDidChange, object: nil)
             }
         }
     }
@@ -7011,5 +7014,6 @@ extension SettingsStore {
 }
 
 extension Notification.Name {
+    static let dictionaryReplacementsDidChange = Notification.Name("DictionaryReplacementsDidChange")
     static let fluidMeetEnabledChanged = Notification.Name("FluidMeetEnabledChanged")
 }

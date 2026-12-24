@@ -319,9 +319,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     private var incrementalSharedFeatures = false
     private var incrementalSharedEvidence: [Int: [(Range<Int>, DictionaryAcousticEvidence)]] = [:]
     private var temporalModels: AsrModels?
-    /// Prepared word recordings, per speech model. Saving a dictionary word replaces this provider, so the
-    /// cache lives outside it: otherwise every voice word would be re-encoded after each save, and the next
-    /// dictation would wait for all of them instead of only the new word.
+    /// Reuse prepared word recordings when switching models or changing boost terms.
     private static var sharedTemporalReferenceCaches: [String: TemporalReferenceCache] = [:]
     private var temporalReferenceCache: TemporalReferenceCache {
         get { Self.sharedTemporalReferenceCaches[self.pronunciationModelKey] ?? TemporalReferenceCache() }

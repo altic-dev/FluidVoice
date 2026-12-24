@@ -92,6 +92,7 @@ final class AppSearchService: ObservableObject {
     private var token: ZeppelinCancellationToken?
     private var tokenID: UUID?
     private var chatAvailabilitySubscription: AnyCancellable?
+    private var replacementSubscription: AnyCancellable?
     private var vocabularySubscription: AnyCancellable?
     private var snowfallSeasonSubscription: AnyCancellable?
     private var vocabularyTerms: [ParakeetVocabularyStore.VocabularyConfig.Term] = []
@@ -114,6 +115,9 @@ final class AppSearchService: ObservableObject {
         self.retryPreparation = retryPreparation
         self.performSearch = performSearch
         self.readVocabulary = readVocabulary
+        self.replacementSubscription = notificationCenter.publisher(for: .dictionaryReplacementsDidChange)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refresh() }
         self.vocabularySubscription = notificationCenter.publisher(for: .parakeetVocabularyDidChange)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in

@@ -298,6 +298,9 @@ struct CustomDictionaryView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .parakeetVocabularyDidChange)) { _ in
             self.reloadTracker.needsReload = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .dictionaryReplacementsDidChange)) { _ in
+            self.reloadTracker.needsReload = true
             guard !self.formattingOnly else { return }
             self.entries = SettingsStore.shared.customDictionaryEntries
             self.pronunciationRevisionNoticeRefresh &+= 1
@@ -1280,9 +1283,6 @@ struct CustomDictionaryView: View {
 
     private func saveEntries() {
         SettingsStore.shared.customDictionaryEntries = self.entries
-        // Invalidate cached regex patterns so changes take effect immediately
-        ASRService.invalidateDictionaryCache()
-        NotificationCenter.default.post(name: .parakeetVocabularyDidChange, object: nil)
     }
 
     private func addReplacementEntry(_ entry: SettingsStore.CustomDictionaryEntry) {
