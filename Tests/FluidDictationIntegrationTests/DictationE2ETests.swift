@@ -4595,6 +4595,63 @@ extension DictationE2ETests {
             XCTAssertEqual(ASRService.applyCustomDictionary("ask claud"), "ask Claude", "Other built-ins still apply")
         }
     }
+
+    func testBuiltInDictionaryLeavesLinksAndOtherLiteralSpansUnchanged() {
+        defer { ASRService.invalidateDictionaryCache() }
+        self.withRestoredDefaults(keys: [self.customDictionaryEntriesKey]) {
+            SettingsStore.shared.customDictionaryEntries = []
+            ASRService.invalidateDictionaryCache()
+            for literal in [
+                "🧪 https://example.org/Claud/API?q=clawed&v=2",
+                "https://huggingface.co/meta-llama",
+                "HTTP://example.org/CLAUD#clawed.",
+                "claud@example.org",
+                "`claud --help`",
+            ] {
+                XCTAssertEqual(ASRService.applyCustomDictionary(literal), literal)
+            }
+            XCTAssertEqual(
+                ASRService.applyCustomDictionary("Claud https://example.org/Claud?q=Claud Claud"),
+                "Claude https://example.org/Claud?q=Claud Claude"
+            )
+            XCTAssertEqual(
+                ASRService.applyCustomDictionary("clawed 🧪 https://example.org/claud, https://huggingface.co/a and `claud` for claud@example.org in post hoc."),
+                "Claude 🧪 https://example.org/claud, https://huggingface.co/a and `claud` for claud@example.org in PostHog."
+            )
+            XCTAssertEqual(
+                ASRService.applyCustomDictionary("claud `clawed then claud"),
+                "Claude `clawed then claud",
+                "Unclosed code stays literal through the end, as in text normalization"
+            )
+        }
+    }
+
+    func testUserRulesStillApplyInsideLinksThatBuiltInsSkip() {
+        defer { ASRService.invalidateDictionaryCache() }
+        self.withRestoredDefaults(keys: [self.customDictionaryEntriesKey]) {
+            // User matches before, inside and after the link must not end its protection early.
+            SettingsStore.shared.customDictionaryEntries = [.init(triggers: ["notes"], replacement: "memo")]
+            ASRService.invalidateDictionaryCache()
+            XCTAssertEqual(
+                ASRService.applyCustomDictionary("notes claud https://example.org/notes/Claud?q=clawed claud notes"),
+                "memo Claude https://example.org/memo/Claud?q=clawed Claude memo"
+            )
+
+            SettingsStore.shared.customDictionaryEntries = [.init(triggers: ["claud"], replacement: "Chosen")]
+            ASRService.invalidateDictionaryCache()
+            XCTAssertEqual(
+                ASRService.applyCustomDictionary("Claud https://example.org/Claud?q=clawed clawed"),
+                "Chosen https://example.org/Chosen?q=clawed Claude"
+            )
+
+            SettingsStore.shared.customDictionaryEntries = [.init(triggers: ["Claud"], replacement: "Chosen", caseSensitive: true)]
+            ASRService.invalidateDictionaryCache()
+            XCTAssertEqual(
+                ASRService.applyCustomDictionary("CLAUD https://example.org/Claud?q=claud"),
+                "Claude https://example.org/Chosen?q=claud"
+            )
+        }
+    }
 }
 
 extension DictationE2ETests {
