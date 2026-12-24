@@ -21,9 +21,15 @@ final class SettingsSearchScrollCoordinator {
     private var anchors: [SettingsSearchTarget: WeakAnchor] = [:]
     private var requestedTarget: SettingsSearchTarget?
     private var requestedID: Int?
+    /// Where the current request left the page, or nil until its match is revealed. Views attach and
+    /// register on every redraw, so once the page is anywhere else, the user's position wins.
+    private var revealedOffset: CGFloat?
 
     func attach(_ scrollView: NSScrollView) {
-        self.scrollView = scrollView
+        if self.scrollView !== scrollView {
+            self.scrollView = scrollView
+            self.revealedOffset = nil
+        }
         self.scheduleRequestedScroll()
     }
 
@@ -38,6 +44,7 @@ final class SettingsSearchScrollCoordinator {
         guard self.requestedTarget != target || self.requestedID != requestID else { return }
         self.requestedTarget = target
         self.requestedID = requestID
+        self.revealedOffset = nil
         self.scheduleRequestedScroll()
     }
 
@@ -55,15 +62,18 @@ final class SettingsSearchScrollCoordinator {
               anchorView.window != nil
         else { return }
 
+        let clipView = scrollView.contentView
+        if let revealedOffset = self.revealedOffset, abs(clipView.bounds.origin.y - revealedOffset) > 0.5 { return }
+
         // Scroll the match to just below the toolbar. scrollToVisible ignores the
         // toolbar inset, which left matches hidden under the glass.
         let targetRect = anchorView.convert(anchorView.bounds, to: documentView)
-        let clipView = scrollView.contentView
         let topInset = scrollView.contentInsets.top
         let maxY = max(documentView.bounds.height - clipView.bounds.height + topInset, -topInset)
         let y = min(max(targetRect.minY - topInset - 16, -topInset), maxY)
         clipView.scroll(to: NSPoint(x: clipView.bounds.origin.x, y: y))
         scrollView.reflectScrolledClipView(clipView)
+        self.revealedOffset = clipView.bounds.origin.y
     }
 }
 
