@@ -97,6 +97,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
 
         // Initialize app settings (dock visibility, etc.)
         SettingsStore.shared.initializeAppSettings()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(self.mainWindowWillClose(_:)),
+            name: NSWindow.willCloseNotification,
+            object: nil
+        )
         DictationAppSession.shared.start()
         Task.detached(priority: .utility) {
             let installed = CleanupMode.installedDefaultAppIDs()
@@ -260,9 +266,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             return true
         }
 
-        // LaunchServices can restore the bundle's regular activation policy when
-        // reopening a running app, so reapply the user's Dock preference first.
-        self.applyDockVisibilityPolicy()
+        // LaunchServices makes a reopened app regular. Hiding it from the Dock again here would hand
+        // focus back to the previous app, which can then keep it. applicationDidResignActive and
+        // mainWindowWillClose reapply the user's Dock preference instead.
         sender.activate(ignoringOtherApps: true)
 
         return !self.bringMainWindowToFrontIfPresent()
@@ -270,6 +276,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
 
     func applicationDidResignActive(_ notification: Notification) {
         self.applyMainWindowRestorability()
+        self.applyDockVisibilityPolicy()
+    }
+
+    @objc private func mainWindowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, self.isMainWindow(window) else { return }
+        // A second main window can still be in use. Closed ones can stay in NSApp.windows.
+        let hasOtherOpenMainWindow = NSApp.windows.contains {
+            $0 !== window && self.isMainWindow($0) && ($0.isVisible || $0.isMiniaturized)
+        }
+        guard !hasOtherOpenMainWindow else { return }
+        self.applyDockVisibilityPolicy()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -460,6 +477,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             // the configured policy so login launches honor the setting (#396). The completion
             // runs off the main thread, so hop back before touching NSApp.
             DispatchQueue.main.async {
+                // Hiding the frontmost app gives up focus; applicationDidResignActive covers that case.
+                guard !NSApp.isActive else { return }
                 self?.applyDockVisibilityPolicy()
             }
         }

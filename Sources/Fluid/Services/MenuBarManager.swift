@@ -1621,6 +1621,8 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
             defer: false
         )
         window.title = "FluidVoice"
+        // The selected page replaces the title, so MainWindowIdentity needs an identifier.
+        window.identifier = NSUserInterfaceItemIdentifier("main-AppWindow-hosted")
         // Match the SwiftUI main scene when recreating a closed window.
         window.toolbarStyle = .unified
         window.animationBehavior = .none
