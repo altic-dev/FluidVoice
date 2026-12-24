@@ -512,8 +512,6 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
         }
 
         SettingsStore.shared.customDictionaryEntries = mergedEntries
-        ASRService.invalidateDictionaryCache()
-        NotificationCenter.default.post(name: .parakeetVocabularyDidChange, object: nil)
         self.archiveThenCompleteSave(title: updatedExisting ? "Dictionary Updated" : "Added to Dictionary")
     }
 

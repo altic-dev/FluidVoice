@@ -319,17 +319,20 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     private var incrementalSharedFeatures = false
     private var incrementalSharedEvidence: [Int: [(Range<Int>, DictionaryAcousticEvidence)]] = [:]
     private var temporalModels: AsrModels?
-    /// Prepared word recordings, per speech model. Saving a dictionary word replaces this provider, so the
-    /// cache lives outside it: otherwise every voice word would be re-encoded after each save, and the next
-    /// dictation would wait for all of them instead of only the new word.
+    /// Reuse prepared word recordings when switching models or changing boost terms.
     private static var sharedTemporalReferenceCaches: [String: TemporalReferenceCache] = [:]
     private var temporalReferenceCache: TemporalReferenceCache {
         get { Self.sharedTemporalReferenceCaches[self.pronunciationModelKey] ?? TemporalReferenceCache() }
         set { Self.sharedTemporalReferenceCaches[self.pronunciationModelKey] = newValue }
     }
 
+    private enum WarmupSource {
+        case saved
+        case active([PronunciationDictionaryProfile])
+    }
+
     private var temporalWarmTask: Task<Void, Never>?
-    private var temporalWarmRequest: (profiles: [PronunciationDictionaryProfile], generation: String)?
+    private var temporalWarmRequest: (source: WarmupSource, generation: String)?
     private var pronunciationProfilesToWarm: [PronunciationDictionaryProfile] = []
 
     /// Optional model override - if set, uses this model instead of the global setting.
@@ -435,12 +438,17 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         let activeProfiles = Self.matchingProfiles(stored, entries: self.effectiveCustomDictionaryEntries, includeManual: self.explicitPronunciationMatchingEnabled)
         // The switch allows matching; only eligible saved words should change dictation routing.
         self.hasEligibleExplicitPronunciationProfiles = self.explicitPronunciationMatchingEnabled && !activeProfiles.isEmpty
+        self.updatePronunciationReferences(activeProfiles)
+        if warmReferences { self.scheduleTemporalWarmup(activeProfiles) }
+    }
+
+    /// Free space for retrained words before checking either cache's limit.
+    private func updatePronunciationReferences(_ activeProfiles: [PronunciationDictionaryProfile]) {
         let activeKeys = Set(activeProfiles.map(DictionaryNegativeEvidenceResolver.profileKey))
         self.temporalReferenceCache.retain(keys: activeKeys)
         let inspectionIDs = Set(activeProfiles.flatMap(\.enrollments).compactMap(\.inspectionID))
         self.edgeReferenceCache = self.edgeReferenceCache.filter { inspectionIDs.contains($0.key) }
         self.pronunciationProfilesToWarm = activeProfiles
-        if warmReferences { self.scheduleTemporalWarmup(activeProfiles) }
     }
 
     static func matchingProfiles(
@@ -683,9 +691,9 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         }
 
         if DictionaryMatcherExperiment.sharedFeaturesEnabled, self.meetingOptions == nil {
-            let stored = await self.pronunciationStore.sharedProfiles(modelKey: self.pronunciationModelKey, hiddenSize: self.temporalModels?.version.encoderHiddenSize)
-            let eligible = Self.matchingProfiles(stored, entries: self.effectiveCustomDictionaryEntries, includeManual: self.explicitPronunciationMatchingEnabled)
-            self.scheduleTemporalWarmup(eligible)
+            let profiles = await self.savedPronunciationProfiles()
+            self.updatePronunciationReferences(profiles)
+            self.scheduleTemporalWarmup(profiles)
         }
         self.streamingAsrManager = streamingManager
         self.finalAsrManager = finalManager
@@ -1609,6 +1617,11 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         self.temporalWarmTask
     }
 
+    func hasCachedReferences(for profile: PronunciationDictionaryProfile) -> Bool {
+        self.temporalReferenceCache[DictionaryNegativeEvidenceResolver.profileKey(profile)] != nil
+            || profile.enrollments.compactMap(\.inspectionID).contains { self.edgeReferenceCache[$0] != nil }
+    }
+
     var pronunciationReferencesReady: Bool {
         !self.pronunciationProfilesToWarm.isEmpty
             && self.pronunciationProfilesToWarm.allSatisfy {
@@ -1618,18 +1631,45 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     }
     #endif
 
-    /// Preparation runs independently; a cache miss never adds model inference to final matching.
+    private func savedPronunciationProfiles() async -> [PronunciationDictionaryProfile] {
+        let stored = await self.pronunciationStore.sharedProfiles(modelKey: self.pronunciationModelKey, hiddenSize: self.temporalModels?.version.encoderHiddenSize)
+        return Self.matchingProfiles(stored, entries: self.effectiveCustomDictionaryEntries, includeManual: self.explicitPronunciationMatchingEnabled)
+    }
+
+    /// A short dictation can finish without ever requesting a streaming preview.
+    func prepareSavedPronunciations() {
+        guard self.isReady, self.meetingOptions == nil else { return }
+        self.enqueueTemporalWarmup(.saved)
+    }
+
     private func scheduleTemporalWarmup(_ profiles: [PronunciationDictionaryProfile]) {
-        guard DictionaryMatcherExperiment.sharedFeaturesEnabled, !profiles.isEmpty,
-              let models = self.temporalModels else { return }
-        self.temporalWarmRequest = (profiles, DictionaryMatcherExperiment.generation)
+        guard !profiles.isEmpty else { return }
+        self.enqueueTemporalWarmup(.active(profiles))
+    }
+
+    /// Coalesce saves in the existing worker. An older recording must not replace a pending store read.
+    private func enqueueTemporalWarmup(_ source: WarmupSource) {
+        guard DictionaryMatcherExperiment.sharedFeaturesEnabled, let models = self.temporalModels else { return }
+        let generation = DictionaryMatcherExperiment.generation
+        if let pending = self.temporalWarmRequest, pending.generation == generation, case .saved = pending.source { return }
+        self.temporalWarmRequest = (source, generation)
         guard self.temporalWarmTask == nil else { return }
         self.temporalWarmTask = Task(priority: .utility) { [weak self] in
             guard let self else { return }
             defer { self.temporalWarmTask = nil }
             while let request = self.temporalWarmRequest, !Task.isCancelled {
                 self.temporalWarmRequest = nil
-                for profile in request.profiles {
+                let profiles: [PronunciationDictionaryProfile]
+                switch request.source {
+                case let .active(active):
+                    profiles = active
+                case .saved:
+                    profiles = await self.savedPronunciationProfiles()
+                    guard !Task.isCancelled, DictionaryMatcherExperiment.sharedFeaturesEnabled,
+                          request.generation == DictionaryMatcherExperiment.generation else { continue }
+                    self.updatePronunciationReferences(profiles)
+                }
+                for profile in profiles {
                     guard !Task.isCancelled, DictionaryMatcherExperiment.sharedFeaturesEnabled,
                           request.generation == DictionaryMatcherExperiment.generation else { break }
                     let key = DictionaryNegativeEvidenceResolver.profileKey(profile)

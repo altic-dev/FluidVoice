@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 @testable import FluidVoice_Debug
 import Foundation
 import SwiftUI
@@ -467,6 +468,55 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
         XCTAssertEqual(defaultOn.words.map(\.text), baseline.words.map(\.text))
         let final = try await provider.transcribeFinal(samples)
         XCTAssertEqual(final.text, baseline.result.text)
+    }
+
+    func testSavedPronunciationIsPreparedBeforeFirstDictationWithoutPreview() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = PronunciationDictionaryStore(fileURL: directory.appendingPathComponent("profiles.json"))
+        let entry = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "TestWord")
+        let provider = FluidAudioProvider(
+            modelOverride: .parakeetTDTv2,
+            configureWordBoosting: false,
+            enhancementOptions: .init(experimentalUnifiedFinalEnabled: false, pronunciationMatchingEnabled: true, customDictionaryEntries: [entry]),
+            pronunciationStore: store
+        )
+        provider.prepareSavedPronunciations()
+        XCTAssertNil(provider.pronunciationReferencePreparationTask, "Saving must not load a model")
+        try await provider.prepare()
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("Resources/dictation_fixture.wav")
+        let samples = try AudioConverter().resampleAudioFile(path: fixture.path)
+        let training = try await provider.transcribeDictionaryTraining(samples, capturePronunciation: true)
+        let capture = try XCTUnwrap(training.pronunciationEnrollment)
+        func saveAndPrepare() async throws {
+            try await store.upsert(
+                dictionaryEntryID: entry.id,
+                label: entry.replacement,
+                modelKey: capture.modelKey,
+                enrollments: Array(repeating: capture, count: 3),
+                automaticMatchingEnabled: true
+            )
+            provider.prepareSavedPronunciations()
+            provider.prepareSavedPronunciations()
+            let preparation = try XCTUnwrap(provider.pronunciationReferencePreparationTask)
+            await preparation.value
+            XCTAssertTrue(provider.isReady)
+            XCTAssertTrue(provider.pronunciationReferencesReady, "Voice references must be ready without a preview or final transcription")
+        }
+
+        XCTAssertFalse(provider.pronunciationReferencesReady)
+        try await saveAndPrepare()
+        let original = await store.allProfiles()
+        let previous = try XCTUnwrap(original.first)
+        XCTAssertTrue(provider.hasCachedReferences(for: previous))
+        try await store.delete(dictionaryEntryID: entry.id)
+        try await saveAndPrepare()
+        XCTAssertFalse(provider.hasCachedReferences(for: previous), "Re-recording must free both old caches before dictation starts")
+        provider.resetStreamingPreviewCache()
+        let first = try await provider.transcribeFinal(samples)
+        XCTAssertTrue(first.text.localizedCaseInsensitiveContains(entry.replacement), "The first short dictation must use the voice-only word")
+        XCTAssertTrue(provider.pronunciationReferencesReady)
     }
 
     func testTrainingTranscribesSpellingsAcrossPronunciationToggle() async throws {
@@ -959,6 +1009,44 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
         XCTAssertEqual(state.replacements.first, untouched)
         self.withRestoredDictionary(state.replacements) {
             XCTAssertEqual(ASRService.applyCustomDictionary("US, us, Us"), "United States, ourselves, Us")
+        }
+    }
+
+    func testReplacingAndDeletingSpellingsKeepsDictationReady() async throws {
+        try await self.withRestoredDictionaryAsync {
+            let settings = SettingsStore.shared
+            let originalModel = settings.selectedSpeechModel
+            defer { settings.selectedSpeechModel = originalModel }
+            settings.selectedSpeechModel = .parakeetTDTv2
+            settings.customDictionaryEntries = []
+            let asr = ASRService()
+            asr.isAsrReady = true
+            let trigger = "fvtestspelling"
+            XCTAssertEqual(ASRService.applyCustomDictionary(trigger), trigger)
+            var changes: [Notification.Name] = []
+            let center = NotificationCenter.default
+            let subscription = center.publisher(for: .dictionaryReplacementsDidChange)
+                .merge(with: center.publisher(for: .parakeetVocabularyDidChange))
+                .sink { changes.append($0.name) }
+            defer { subscription.cancel() }
+
+            settings.customDictionaryEntries = [.init(triggers: [trigger], replacement: "First")]
+            XCTAssertEqual(ASRService.applyCustomDictionary(trigger), "First")
+            let controller = DictionaryAPIController()
+            let payload = try JSONSerialization.data(withJSONObject: ["mode": "replace", "entries": [["triggers": [trigger], "replacement": "Second"]]])
+            let response = await controller.handle(.init(method: "POST", path: "/v1/dictionary/replacements", query: [:], headers: [:], body: payload))
+            XCTAssertEqual(response.status, 200)
+            XCTAssertEqual(ASRService.applyCustomDictionary(trigger), "Second")
+            settings.customDictionaryEntries = []
+            XCTAssertEqual(ASRService.applyCustomDictionary(trigger), trigger)
+            let invalid = await controller.handle(.init(method: "POST", path: "/v1/dictionary/replacements", query: [:], headers: [:], body: Data("{".utf8)))
+            XCTAssertEqual(invalid.status, 400)
+            XCTAssertEqual(changes, Array(repeating: .dictionaryReplacementsDidChange, count: 3))
+            try await Task { @MainActor in
+                let lease = try asr.acquireExclusiveActivity(.dictation)
+                asr.releaseExclusiveActivity(lease)
+            }.value
+            XCTAssertTrue(asr.isAsrReady)
         }
     }
 

@@ -371,6 +371,24 @@ final class AppSearchServiceTests: XCTestCase {
         }
     }
 
+    func testReplacementRefreshesCurrentSearchWithoutReadingBoostTermsAgain() async throws {
+        try await self.withVocabularyProbe { service, loader, center in
+            let settings = SettingsStore.shared
+            let saved = settings.customDictionaryEntries
+            defer { settings.customDictionaryEntries = saved }
+            let query = "fvsearchnewspellingfixture"
+            settings.customDictionaryEntries = []
+            service.query = query
+            try await self.waitUntil { !service.isSearching }
+            let entry = SettingsStore.CustomDictionaryEntry(triggers: [query], replacement: "Updated")
+            settings.customDictionaryEntries = [entry]
+            center.post(name: .dictionaryReplacementsDidChange, object: nil)
+            try await self.waitUntil { service.groups.flatMap(\.hits).contains { $0.target == .dictionaryEntry(entry.id) } }
+            let reads = await loader.readCount()
+            XCTAssertEqual(reads, 1)
+        }
+    }
+
     func testVocabularyChangeInvalidatesOnlyTheSuccessfulSearchSnapshot() async throws {
         try await self.withVocabularyProbe { service, loader, center in
             let first = ParakeetVocabularyStore.VocabularyConfig.Term(text: "fvsearchvocabfixture alpha", weight: 2)

@@ -298,6 +298,9 @@ struct CustomDictionaryView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .parakeetVocabularyDidChange)) { _ in
             self.reloadTracker.needsReload = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .dictionaryReplacementsDidChange)) { _ in
+            self.reloadTracker.needsReload = true
             guard !self.formattingOnly else { return }
             self.entries = SettingsStore.shared.customDictionaryEntries
             self.pronunciationRevisionNoticeRefresh &+= 1
@@ -1280,9 +1283,6 @@ struct CustomDictionaryView: View {
 
     private func saveEntries() {
         SettingsStore.shared.customDictionaryEntries = self.entries
-        // Invalidate cached regex patterns so changes take effect immediately
-        ASRService.invalidateDictionaryCache()
-        NotificationCenter.default.post(name: .parakeetVocabularyDidChange, object: nil)
     }
 
     private func addReplacementEntry(_ entry: SettingsStore.CustomDictionaryEntry) {
@@ -1799,6 +1799,7 @@ struct CustomDictionaryView: View {
         let entry = updatedEntries.first {
             $0.caseSensitive == false && $0.replacement.caseInsensitiveCompare(replacementText) == .orderedSame
         }
+        var savedPronunciation = false
         if savePronunciation, let entry, let modelKey = enrollments.first?.modelKey {
             do {
                 try await PronunciationDictionaryStore.shared.upsert(
@@ -1813,6 +1814,7 @@ struct CustomDictionaryView: View {
                             SettingsStore.shared.customDictionaryEntries == originalEntries
                     }
                 )
+                savedPronunciation = true
             } catch {
                 guard self.trainingSaveID == saveID, !Task.isCancelled else { return }
                 self.trainingHasError = true
@@ -1836,6 +1838,9 @@ struct CustomDictionaryView: View {
         }
         self.entries = updatedEntries
         self.saveEntries()
+        if savedPronunciation, pronunciationGeneration == DictionaryMatcherExperiment.generation {
+            self.asr.prepareSavedPronunciations()
+        }
         self.wizardSavedWord = replacementText
         self.resetTraining()
         self.wizardStep = .saved
