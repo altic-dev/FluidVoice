@@ -489,20 +489,30 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
         let samples = try AudioConverter().resampleAudioFile(path: fixture.path)
         let training = try await provider.transcribeDictionaryTraining(samples, capturePronunciation: true)
         let capture = try XCTUnwrap(training.pronunciationEnrollment)
-        try await store.upsert(
-            dictionaryEntryID: entry.id,
-            label: entry.replacement,
-            modelKey: capture.modelKey,
-            enrollments: Array(repeating: capture, count: 3),
-            automaticMatchingEnabled: true
-        )
+        func saveAndPrepare() async throws {
+            try await store.upsert(
+                dictionaryEntryID: entry.id,
+                label: entry.replacement,
+                modelKey: capture.modelKey,
+                enrollments: Array(repeating: capture, count: 3),
+                automaticMatchingEnabled: true
+            )
+            provider.prepareSavedPronunciations()
+            provider.prepareSavedPronunciations()
+            let preparation = try XCTUnwrap(provider.pronunciationReferencePreparationTask)
+            await preparation.value
+            XCTAssertTrue(provider.isReady)
+            XCTAssertTrue(provider.pronunciationReferencesReady, "Voice references must be ready without a preview or final transcription")
+        }
+
         XCTAssertFalse(provider.pronunciationReferencesReady)
-        provider.prepareSavedPronunciations()
-        provider.prepareSavedPronunciations()
-        let preparation = try XCTUnwrap(provider.pronunciationReferencePreparationTask)
-        await preparation.value
-        XCTAssertTrue(provider.isReady)
-        XCTAssertTrue(provider.pronunciationReferencesReady, "Voice references must be ready before any preview or final transcription")
+        try await saveAndPrepare()
+        let original = await store.allProfiles()
+        let previous = try XCTUnwrap(original.first)
+        XCTAssertTrue(provider.hasCachedReferences(for: previous))
+        try await store.delete(dictionaryEntryID: entry.id)
+        try await saveAndPrepare()
+        XCTAssertFalse(provider.hasCachedReferences(for: previous), "Re-recording must free both old caches before dictation starts")
         provider.resetStreamingPreviewCache()
         let first = try await provider.transcribeFinal(samples)
         XCTAssertTrue(first.text.localizedCaseInsensitiveContains(entry.replacement), "The first short dictation must use the voice-only word")

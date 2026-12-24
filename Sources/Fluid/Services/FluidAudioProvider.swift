@@ -438,12 +438,17 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         let activeProfiles = Self.matchingProfiles(stored, entries: self.effectiveCustomDictionaryEntries, includeManual: self.explicitPronunciationMatchingEnabled)
         // The switch allows matching; only eligible saved words should change dictation routing.
         self.hasEligibleExplicitPronunciationProfiles = self.explicitPronunciationMatchingEnabled && !activeProfiles.isEmpty
+        self.updatePronunciationReferences(activeProfiles)
+        if warmReferences { self.scheduleTemporalWarmup(activeProfiles) }
+    }
+
+    /// Free space for retrained words before checking either cache's limit.
+    private func updatePronunciationReferences(_ activeProfiles: [PronunciationDictionaryProfile]) {
         let activeKeys = Set(activeProfiles.map(DictionaryNegativeEvidenceResolver.profileKey))
         self.temporalReferenceCache.retain(keys: activeKeys)
         let inspectionIDs = Set(activeProfiles.flatMap(\.enrollments).compactMap(\.inspectionID))
         self.edgeReferenceCache = self.edgeReferenceCache.filter { inspectionIDs.contains($0.key) }
         self.pronunciationProfilesToWarm = activeProfiles
-        if warmReferences { self.scheduleTemporalWarmup(activeProfiles) }
     }
 
     static func matchingProfiles(
@@ -686,7 +691,9 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         }
 
         if DictionaryMatcherExperiment.sharedFeaturesEnabled, self.meetingOptions == nil {
-            self.scheduleTemporalWarmup(await self.savedPronunciationProfiles())
+            let profiles = await self.savedPronunciationProfiles()
+            self.updatePronunciationReferences(profiles)
+            self.scheduleTemporalWarmup(profiles)
         }
         self.streamingAsrManager = streamingManager
         self.finalAsrManager = finalManager
@@ -1610,6 +1617,11 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         self.temporalWarmTask
     }
 
+    func hasCachedReferences(for profile: PronunciationDictionaryProfile) -> Bool {
+        self.temporalReferenceCache[DictionaryNegativeEvidenceResolver.profileKey(profile)] != nil
+            || profile.enrollments.compactMap(\.inspectionID).contains { self.edgeReferenceCache[$0] != nil }
+    }
+
     var pronunciationReferencesReady: Bool {
         !self.pronunciationProfilesToWarm.isEmpty
             && self.pronunciationProfilesToWarm.allSatisfy {
@@ -1655,7 +1667,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                     profiles = await self.savedPronunciationProfiles()
                     guard !Task.isCancelled, DictionaryMatcherExperiment.sharedFeaturesEnabled,
                           request.generation == DictionaryMatcherExperiment.generation else { continue }
-                    self.pronunciationProfilesToWarm = profiles
+                    self.updatePronunciationReferences(profiles)
                 }
                 for profile in profiles {
                     guard !Task.isCancelled, DictionaryMatcherExperiment.sharedFeaturesEnabled,
