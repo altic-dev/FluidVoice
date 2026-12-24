@@ -32,13 +32,25 @@ nonisolated extension MeetingAudioAssetRole: Codable {
 
 nonisolated enum MeetingAudioEncoding: Equatable, Hashable {
     case linearPCMFloat32CAFV1
+    case alac16kMonoCAFV1
     case aacLCM4AV1
     case legacyAACUnknownPrimingV1
     case unknown(String)
 
+    /// True for frame-exact lossless CAF capture encodings with zero codec priming delay.
+    var isLosslessCaptureAnalysis: Bool {
+        switch self {
+        case .linearPCMFloat32CAFV1, .alac16kMonoCAFV1:
+            return true
+        case .aacLCM4AV1, .legacyAACUnknownPrimingV1, .unknown:
+            return false
+        }
+    }
+
     var rawValue: String {
         switch self {
         case .linearPCMFloat32CAFV1: return "linearPCMFloat32CAFV1"
+        case .alac16kMonoCAFV1: return "alac16kMonoCAFV1"
         case .aacLCM4AV1: return "aacLCM4AV1"
         case .legacyAACUnknownPrimingV1: return "legacyAACUnknownPrimingV1"
         case let .unknown(
@@ -50,6 +62,7 @@ nonisolated enum MeetingAudioEncoding: Equatable, Hashable {
     init(rawValue: String) {
         switch rawValue {
         case "linearPCMFloat32CAFV1": self = .linearPCMFloat32CAFV1
+        case "alac16kMonoCAFV1": self = .alac16kMonoCAFV1
         case "aacLCM4AV1": self = .aacLCM4AV1
         case "legacyAACUnknownPrimingV1": self = .legacyAACUnknownPrimingV1
         default: self =
@@ -145,11 +158,11 @@ nonisolated struct MeetingAudioAsset: Codable, Equatable {
         if self.relativeFilePath.isEmpty { issues.append(.emptyRelativeFilePath) }
         if self.byteCount < 0 { issues.append(.negativeByteCount) }
         switch (self.role, self.encoding) {
-        case (.captureAnalysis, .linearPCMFloat32CAFV1): break
+        case (.captureAnalysis, .linearPCMFloat32CAFV1), (.captureAnalysis, .alac16kMonoCAFV1): break
         case (.playbackArchive, .aacLCM4AV1): break
         case (.playbackArchive, .legacyAACUnknownPrimingV1): break
         case (.captureAnalysis, .aacLCM4AV1), (.captureAnalysis, .legacyAACUnknownPrimingV1): issues.append(.encodingRoleContradiction)
-        case (.playbackArchive, .linearPCMFloat32CAFV1): issues.append(.encodingRoleContradiction)
+        case (.playbackArchive, .linearPCMFloat32CAFV1), (.playbackArchive, .alac16kMonoCAFV1): issues.append(.encodingRoleContradiction)
         default: break
         }
         if self.presence == .ready {

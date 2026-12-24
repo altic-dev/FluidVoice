@@ -2332,6 +2332,25 @@ private enum MeetingModelFixture {
 
 @MainActor
 final class MeetingSessionCoordinatorTests: XCTestCase {
+    private var previousRetentionPolicy: MeetingAudioRetentionPolicy?
+
+    override func setUp() {
+        super.setUp()
+        MainActor.assumeIsolated {
+            self.previousRetentionPolicy = SettingsStore.shared.meetingAudioRetentionPolicy
+            SettingsStore.shared.meetingAudioRetentionPolicy = .days7
+        }
+    }
+
+    override func tearDown() {
+        if let previous = self.previousRetentionPolicy {
+            MainActor.assumeIsolated {
+                SettingsStore.shared.meetingAudioRetentionPolicy = previous
+            }
+        }
+        super.tearDown()
+    }
+
     func testConcurrentStartCreatesExactlyOneSessionAndCapture() async throws {
         let harness = self.makeHarness(blockStart: true)
         let configuration = MeetingModelFixture.makeOnlineConfiguration()

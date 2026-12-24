@@ -352,7 +352,7 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
         cache: MaterializationCache
     ) async throws -> MeetingMaterializedEpoch {
         let isPCMFirst = !work.spans.isEmpty && work.spans.allSatisfy {
-            $0.chunk.analysisEncoding == .linearPCMFloat32CAFV1
+            $0.chunk.analysisEncoding?.isLosslessCaptureAnalysis == true
         }
         if isPCMFirst, let cached = cache.value(for: work.epoch.id) {
             return cached

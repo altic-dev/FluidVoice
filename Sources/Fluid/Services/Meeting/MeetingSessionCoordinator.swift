@@ -390,8 +390,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         resolvingSourceID: MeetingSessionID?
     ) async throws -> MeetingSession {
         guard SettingsStore.shared.fluidMeetEnabled else { throw MeetingCoordinatorError.featureDisabled }
-        guard self.startReservation == nil else { throw MeetingCoordinatorError.recordingAlreadyActive }
-        guard !self.hasBlockingActivityTask,
+        guard self.startReservation == nil,
+              !self.hasBlockingActivityTask,
               self.canBeginNewRecording, !self.isDeleting
         else { throw MeetingCoordinatorError.recordingAlreadyActive }
         let reservation = UUID()
@@ -672,10 +672,8 @@ final class MeetingSessionCoordinator: ObservableObject {
     func stopAndTranscribe() async throws -> MeetingSession {
         if let stopTask = self.stopTask { return try await stopTask.value }
         guard let session = self.activeSession else { throw MeetingCoordinatorError.noActiveMeeting }
-        guard self.interruptionTask == nil, self.terminationTask == nil else {
-            throw MeetingCoordinatorError.activityInProgress
-        }
-        guard [.preparing, .recording, .recordingDegraded, .stopping].contains(session.state),
+        guard self.interruptionTask == nil, self.terminationTask == nil,
+              [.preparing, .recording, .recordingDegraded, .stopping].contains(session.state),
               let generation = self.operationGeneration
         else { throw MeetingCoordinatorError.activityInProgress }
 
@@ -1413,6 +1411,34 @@ final class MeetingSessionCoordinator: ObservableObject {
         Task { @MainActor [weak self] in await self?.sweepExpiredAudio() }
     }
 
+    /// Read-only startup check for expired or leftover `tracks/` audio on disk so `AppServices`
+    /// only materializes `MeetingSessionCoordinator` (and runs its gated `sweepExpiredAudio()`)
+    /// when there is actually expired audio to purge. Never mutates session manifests or files.
+    static func hasExpiredAudioOnDisk(
+        store: any MeetingSessionStoring = MeetingSessionStore.shared,
+        policy: MeetingAudioRetentionPolicy = SettingsStore.shared.meetingAudioRetentionPolicy,
+        now: Date = Date()
+    ) async -> Bool {
+        guard let sessions = try? await store.loadHistory() else { return false }
+        for session in sessions {
+            if session.retention.audioDeletedAt != nil,
+               let directory = try? await store.existingSessionDirectory(for: session.id)
+            {
+                let tracksPath = directory.appendingPathComponent("tracks", isDirectory: true).path
+                if let contents = try? FileManager.default.contentsOfDirectory(atPath: tracksPath), !contents.isEmpty {
+                    return true
+                }
+                continue
+            }
+            guard Self.isSweepEligible(session),
+                  let deadline = policy.deadline(endedAt: session.endedAt, startedAt: session.startedAt),
+                  deadline.timeIntervalSinceReferenceDate <= now.timeIntervalSinceReferenceDate
+            else { continue }
+            return true
+        }
+        return false
+    }
+
     /// Skips (pending) while another mutation holds the gate; the releasing op reschedules it.
     func sweepExpiredAudio() async {
         guard !self.isMutatingSession else {
@@ -1442,9 +1468,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         for session in sessions {
             await self.healLeftoverAudio(for: session)
 
-            guard session.retention.audioDeletedAt == nil else { continue }
-            guard Self.isSweepEligible(session) else { continue }
-            guard let deadline = policy.deadline(endedAt: session.endedAt, startedAt: session.startedAt) else { continue }
+            guard session.retention.audioDeletedAt == nil, Self.isSweepEligible(session), let deadline = policy.deadline(endedAt: session.endedAt, startedAt: session.startedAt) else { continue }
 
             guard deadline.timeIntervalSinceReferenceDate <= now.timeIntervalSinceReferenceDate else {
                 if nextDeadline.map({ deadline < $0 }) ?? true { nextDeadline = deadline }
