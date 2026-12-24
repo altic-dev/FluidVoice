@@ -35,7 +35,11 @@ final class DockVisibilityTests: XCTestCase {
     }
 
     /// The test host's own AppDelegate observes these closes, registered when the host launched.
-    func testClosingLastMainWindowHidesReopenedAppFromDock() {
+    func testClosingLastMainWindowHidesReopenedAppFromDock() throws {
+        let environment = ProcessInfo.processInfo.environment
+        if environment["FLUIDVOICE_MIC_PHASE1"] != nil || environment["FLUIDVOICE_VPIO_ACOUSTIC"] == "1" {
+            throw XCTSkip("The hardware probe launch does not register the window close observer")
+        }
         let hostWindows = NSApp.windows.filter { $0.isVisible && MainWindowIdentity.matches($0) }
         hostWindows.forEach { $0.orderOut(nil) }
         defer { hostWindows.forEach { $0.orderFront(nil) } }
