@@ -491,7 +491,7 @@ final class DictationContextCaptureTests: XCTestCase {
             savesAudioWithTranscriptionHistory: true,
             overlayAtBottom: false,
             privateAIAvailable: privateAIAvailable,
-            isSnowfallSeason: false
+            seasonalTheme: nil
         )
     }
 

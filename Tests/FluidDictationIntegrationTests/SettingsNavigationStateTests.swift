@@ -299,7 +299,7 @@ final class SettingsNavigationStateTests: XCTestCase {
             savesAudioWithTranscriptionHistory: false,
             overlayAtBottom: false,
             privateAIAvailable: false,
-            isSnowfallSeason: false
+            seasonalTheme: nil
         )
 
         let permissionTargets = SettingsSearchIndex.results(
@@ -354,7 +354,7 @@ final class SettingsNavigationStateTests: XCTestCase {
                 savesAudioWithTranscriptionHistory: false,
                 overlayAtBottom: false,
                 privateAIAvailable: false,
-                isSnowfallSeason: false
+                seasonalTheme: nil
             )
             for query in ["Share daily usage", "Share Analytics", "Share Detailed Analytics", "detailed anonymous analytics", "GeoIP", "RAM", "approximate location"] {
                 XCTAssertTrue(
@@ -374,7 +374,7 @@ final class SettingsNavigationStateTests: XCTestCase {
             savesAudioWithTranscriptionHistory: true,
             overlayAtBottom: true,
             privateAIAvailable: false,
-            isSnowfallSeason: false
+            seasonalTheme: nil
         )
         let gatedTargets: [(SettingsSearchTarget, String)] = [
             (.primaryDictationShortcuts, "primary dictation shortcuts"),

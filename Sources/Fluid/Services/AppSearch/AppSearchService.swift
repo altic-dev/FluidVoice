@@ -94,7 +94,7 @@ final class AppSearchService: ObservableObject {
     private var chatAvailabilitySubscription: AnyCancellable?
     private var replacementSubscription: AnyCancellable?
     private var vocabularySubscription: AnyCancellable?
-    private var snowfallSeasonSubscription: AnyCancellable?
+    private var seasonalThemeSubscription: AnyCancellable?
     private var vocabularyTerms: [ParakeetVocabularyStore.VocabularyConfig.Term] = []
     private var hasVocabularySnapshot = false
     private var vocabularyGeneration: UInt64 = 0
@@ -127,7 +127,7 @@ final class AppSearchService: ObservableObject {
                 self.hasVocabularySnapshot = false
                 self.refresh()
             }
-        self.snowfallSeasonSubscription = SnowfallSeason.shared.$isActive.dropFirst()
+        self.seasonalThemeSubscription = SeasonalTheme.shared.$current.dropFirst()
             .sink { [weak self] _ in self?.refresh() }
         self.chatAvailabilitySubscription = ChatHistoryStore.shared.$sessions
             .map { Set($0.filter { !$0.isArchived }.map(\.id)) }

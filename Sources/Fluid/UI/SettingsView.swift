@@ -21,7 +21,7 @@ struct SettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var updater = SimpleUpdater.shared
-    @ObservedObject private var snowfallSeason = SnowfallSeason.shared
+    @ObservedObject private var seasonalTheme = SeasonalTheme.shared
     let selectedSection: SettingsSection
     let searchResults: [SettingsSearchResult]
     let searchScrollRequest: Int
@@ -2397,16 +2397,18 @@ private extension SettingsView {
                 }
                 .settingsSearchTarget(.accentColor)
 
-                if self.snowfallSeason.isActive {
+                if let theme = self.seasonalTheme.current {
                     self.switchRow(
-                        title: "Snowfall",
-                        description: "Snow falls behind your pages from December 15 and stops on January 15.",
+                        title: theme == .snow ? "Snowfall" : "Summer Sun",
+                        description: theme == .snow
+                            ? "Snow falls behind your pages from December 15 and stops on January 15."
+                            : "Sunlight glows behind your pages from December 15 and stops on January 15.",
                         isOn: Binding(
-                            get: { SettingsStore.shared.snowfallEnabled },
-                            set: { SettingsStore.shared.snowfallEnabled = $0 }
+                            get: { SettingsStore.shared.seasonalThemeEnabled },
+                            set: { SettingsStore.shared.seasonalThemeEnabled = $0 }
                         )
                     )
-                    .settingsSearchTarget(.snowfall)
+                    .settingsSearchTarget(theme == .snow ? .snowfall : .summerSun)
                 }
             }
 
