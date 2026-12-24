@@ -186,7 +186,7 @@ private struct FluidCanvas: ViewModifier {
         content.background {
             ZStack {
                 self.theme.look.canvas
-                FluidSnowfall()
+                FluidSeasonalBackdrop()
             }
             .ignoresSafeArea()
             .allowsHitTesting(false)

@@ -137,26 +137,26 @@ final class SettingsBackupRoundTripTests: XCTestCase {
         }
     }
 
-    func testSnowfallRoundTripsAndOlderBackupsKeepTheCurrentChoice() throws {
+    func testSeasonalThemeRoundTripsAndOlderBackupsKeepTheCurrentChoice() throws {
         try self.withSavedDefaults {
             let settings = SettingsStore.shared
-            settings.snowfallEnabled = false
+            settings.seasonalThemeEnabled = false
             let encoded = try JSONEncoder().encode(settings.makeBackupPayload())
 
-            settings.snowfallEnabled = true
+            settings.seasonalThemeEnabled = true
             try settings.restore(
                 from: JSONDecoder().decode(SettingsBackupPayload.self, from: encoded),
                 promptProfiles: settings.dictationPromptProfiles,
                 appPromptBindings: []
             )
-            XCTAssertFalse(settings.snowfallEnabled)
+            XCTAssertFalse(settings.seasonalThemeEnabled)
 
             try settings.restore(
-                from: self.payload(removing: ["snowfallEnabled"]),
+                from: self.payload(removing: ["seasonalThemeEnabled"]),
                 promptProfiles: settings.dictationPromptProfiles,
                 appPromptBindings: []
             )
-            XCTAssertFalse(settings.snowfallEnabled)
+            XCTAssertFalse(settings.seasonalThemeEnabled)
         }
     }
 

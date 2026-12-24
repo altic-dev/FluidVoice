@@ -19,6 +19,7 @@ enum SettingsSearchTarget: Hashable {
     case dockVisibility
     case accentColor
     case snowfall
+    case summerSun
     case transcriptionSounds
     case automaticUpdates
     case analyticsPrivacy
@@ -88,6 +89,7 @@ enum SettingsSearchTarget: Hashable {
              .dockVisibility,
              .accentColor,
              .snowfall,
+             .summerSun,
              .automaticUpdates:
             return .general
 
@@ -177,7 +179,7 @@ struct SettingsSearchAvailability {
     let savesAudioWithTranscriptionHistory: Bool
     let overlayAtBottom: Bool
     let privateAIAvailable: Bool
-    let isSnowfallSeason: Bool
+    let seasonalTheme: SeasonalTheme.Kind?
 
     static var current: Self {
         let settings = SettingsStore.shared
@@ -188,7 +190,7 @@ struct SettingsSearchAvailability {
             savesAudioWithTranscriptionHistory: settings.saveAudioWithTranscriptionHistory,
             overlayAtBottom: settings.overlayPosition == .bottom,
             privateAIAvailable: PrivateAIProviderFeature.shared.isAvailable,
-            isSnowfallSeason: SnowfallSeason.shared.isActive
+            seasonalTheme: SeasonalTheme.shared.current
         )
     }
 
@@ -225,7 +227,9 @@ struct SettingsSearchAvailability {
         case .dictationScreenContext:
             return self.privateAIAvailable
         case .snowfall:
-            return self.isSnowfallSeason
+            return self.seasonalTheme == .snow
+        case .summerSun:
+            return self.seasonalTheme == .summer
         default:
             return true
         }
@@ -266,6 +270,7 @@ enum SettingsSearchIndex {
         ),
         .init(target: .accentColor, title: "Accent Color", terms: ["appearance theme tint colour preset custom wheel picker"]),
         .init(target: .snowfall, title: "Snowfall", terms: ["appearance snow winter holiday background animation"]),
+        .init(target: .summerSun, title: "Summer Sun", terms: ["appearance summer sunshine sunlight holiday background animation"]),
         .init(
             target: .transcriptionSounds,
             title: "Transcription Sounds",
