@@ -49,6 +49,7 @@ final class MeetingAutoDetector {
         if host.hasPrefix("teams.") { return "Microsoft Teams" }
         if host.contains("whereby.com") { return "Whereby" }
         if host == "meet.jit.si" { return "Jitsi" }
+        if host == "app.slack.com" || host.hasSuffix(".slack.com") { return "Slack Huddle" }
         return nil
     }
 
@@ -382,6 +383,11 @@ final class MeetingAutoDetector {
         let frontmostPID = self.workspaceEvents.frontmostProcessID
         for pid in self.records.keys {
             guard var record = self.records[pid] else { continue }
+            // System-daemon call apps (FaceTime, Continuity Phone) require verified daemon audio
+            // so unrelated background mic opens never trigger prompts against an idle window.
+            if MeetingAppRegistry.usesSystemCallAudioDaemon(bundleIdentifier: record.bundleIdentifier) {
+                continue
+            }
             // A browser the user has been sitting in for minutes (Calendar → Meet) never re-activates;
             // being in front at the moment the mic opens is equally strong evidence because the tab
             // URL still gates confirmation. Native apps keep the activation rule: Teams and Webex
@@ -776,7 +782,16 @@ final class MeetingAutoDetector {
             self.logConfirmRejected("coincidence", record: record)
             return
         }
-        let frontmostPasses = audioEvidenceSource == .process ? record.lastFrontmostAt != nil : self.isFrontmostNearEdge(record, edge: audioEvidenceAt)
+        let frontmostPasses: Bool
+        if audioEvidenceSource == .process {
+            // System-daemon-routed call apps (FaceTime, Phone.app) only drive `avconferenced` /
+            // `callservicesd` input during an active call, including calls answered from a macOS
+            // notification banner while another app stays frontmost.
+            frontmostPasses = record.lastFrontmostAt != nil
+                || MeetingAppRegistry.usesSystemCallAudioDaemon(bundleIdentifier: record.bundleIdentifier)
+        } else {
+            frontmostPasses = self.isFrontmostNearEdge(record, edge: audioEvidenceAt)
+        }
         guard frontmostPasses else {
             self.logConfirmRejected("frontmost", record: record)
             return

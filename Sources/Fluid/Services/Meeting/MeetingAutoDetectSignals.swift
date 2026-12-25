@@ -89,9 +89,22 @@ nonisolated struct AudioProcessActivitySnapshot: Equatable {
 /// Maps HAL process objects to the registered application that owns them. Native meeting apps by
 /// default; browsers only when asked, to read whether a browser still holds the microphone. Bundle IDs from
 /// HAL are advisory: helpers frequently report their own (or stale) IDs. Ownership is accepted
-/// only when the live executable is contained in the owning app bundle after symlink resolution.
+/// only when the live executable is contained in the owning app bundle after symlink resolution,
+/// or when a trusted macOS system call daemon (`avconferenced` / `callservicesd`) is handling audio
+/// for a live FaceTime or Continuity Phone application.
 /// Ambiguous, missing, or malformed data is deliberately rejected.
 nonisolated enum MeetingAudioProcessResolver {
+    private static let systemCallDaemonBundleIdentifiers: Set<String> = [
+        "com.apple.avconferenced",
+        "com.apple.telephonyutilities.callservicesd",
+        "com.apple.callservices",
+    ]
+
+    private static let systemCallDaemonExecutables: Set<String> = [
+        "avconferenced",
+        "callservicesd",
+    ]
+
     // nil means unavailable; an empty result means available with no values.
     // swiftlint:disable discouraged_optional_collection
     static func activeOwnerInputByPID(
@@ -105,23 +118,46 @@ nonisolated enum MeetingAudioProcessResolver {
             guard let path = canonicalPath(process.executablePath), process.processID > 0 else { return nil }
             let candidates = snapshot.owners.filter { owner in
                 guard isOwner(owner.bundleIdentifier),
-                      let ownerPath = canonicalPath(owner.bundlePath), ownerPath.hasSuffix(".app")
-                else { return false }
-                guard path.hasPrefix(ownerPath + "/Contents/") else { return false }
+                      let ownerPath = canonicalPath(owner.bundlePath), ownerPath.hasSuffix(".app"),
+                      path.hasPrefix(ownerPath + "/Contents/") else { return false }
                 // The owner list is built from live NSRunningApplication instances; requiring a
                 // positive PID prevents stale/placeholder identities from matching.
                 return owner.processID > 0
             }
             guard candidates.count <= 1 else { return nil }
-            guard let owner = candidates.first else { continue }
-            matches[owner.processID] = (matches[owner.processID] ?? false) || process.isInputRunning
+            if let owner = candidates.first {
+                matches[owner.processID] = (matches[owner.processID] ?? false) || process.isInputRunning
+                continue
+            }
+            if Self.isTrustedSystemCallAudioDaemon(process, canonicalPath: path) {
+                let daemonOwners = snapshot.owners.filter { owner in
+                    owner.processID > 0
+                        && isOwner(owner.bundleIdentifier)
+                        && MeetingAppRegistry.usesSystemCallAudioDaemon(bundleIdentifier: owner.bundleIdentifier)
+                }
+                guard daemonOwners.count <= 1 else { return nil }
+                if let daemonOwner = daemonOwners.first {
+                    matches[daemonOwner.processID] = (matches[daemonOwner.processID] ?? false) || process.isInputRunning
+                }
+            }
         }
         return matches
     }
 
+    private static func isTrustedSystemCallAudioDaemon(_ process: AudioProcessDescriptor, canonicalPath path: String) -> Bool {
+        let isSystemLocation = path.hasPrefix("/usr/libexec/") || path.hasPrefix("/System/")
+        guard isSystemLocation else { return false }
+        if let bundleID = process.bundleIdentifier?.lowercased(),
+           Self.systemCallDaemonBundleIdentifiers.contains(bundleID)
+        {
+            return true
+        }
+        let executableName = URL(fileURLWithPath: path).lastPathComponent.lowercased()
+        return Self.systemCallDaemonExecutables.contains(executableName)
+    }
+
     private static func canonicalPath(_ path: String?) -> String? {
-        guard let path, !path.isEmpty else { return nil }
-        guard path.hasPrefix("/") else { return nil }
+        guard let path, !path.isEmpty, path.hasPrefix("/") else { return nil }
         let url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
         return url.path.hasPrefix("/") ? url.path : nil
     }
@@ -942,11 +978,11 @@ final class CGWindowSnapshotProvider: WindowSnapshotProviding {
 final class AXBrowserTabReader: BrowserTabReading {
     private static let messagingTimeoutSeconds: Float = 0.3
     /// Safari nests its web area about six levels below the window (split group, tab group,
-    /// groups, scroll area); Chrome and Edge sit shallower. Chrome-side subtrees are skipped by role.
-    private static let maxDepth = 9
+    /// groups, scroll area); Arc and Dia wrap Chromium inside additional SwiftUI/AppKit splits.
+    private static let maxDepth = 14
     private static let maxChildrenPerLevel = 24
     /// Upper bound on elements visited per read; keeps a sprawling window from stalling the poll loop.
-    private static let maxVisitedElements = 300
+    private static let maxVisitedElements = 450
     private nonisolated static let skippedRoles: Set<String> = ["AXToolbar", "AXMenuBar", "AXMenu", "AXPopUpButton", "AXButton", "AXTextField", "AXStaticText", "AXImage"]
     private static let circuitBreakerThreshold = 2
 
@@ -1101,7 +1137,7 @@ nonisolated enum MeetingStorageReadiness {
     static func hasSufficientFreeSpace() -> Bool {
         guard let applicationSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
               let capacity = try? applicationSupport.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-              .volumeAvailableCapacityForImportantUsage
+                  .volumeAvailableCapacityForImportantUsage
         else { return false }
         // Auto-detection can arm an online-call capture, so budget for the largest supported
         // topology until the user chooses an explicit in-room mode.

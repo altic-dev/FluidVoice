@@ -368,6 +368,12 @@ final class AppServices: ObservableObject {
         }
     }
 
+    /// System-daemon call apps (FaceTime, Continuity Phone) emit remote audio from `avconferenced` /
+    /// `callservicesd` outside the app process, so ScreenCaptureKit must capture `.systemAudio`.
+    nonisolated static func autoDetectedCaptureMode(forBundleIdentifier bundleIdentifier: String) -> MeetingCaptureMode {
+        MeetingAppRegistry.usesSystemCallAudioDaemon(bundleIdentifier: bundleIdentifier) ? .systemAudio : .onlineCall
+    }
+
     private func startAutoDetectedRecording(episodeID: UUID) async throws {
         guard SettingsStore.shared.fluidMeetEnabled,
               let detector = self._meetingAutoDetector,
@@ -377,13 +383,14 @@ final class AppServices: ObservableObject {
             throw MeetingAutoDetector.StartError.cannotStart
         }
         let coordinator = self.meetingSessionCoordinator
+        let usesSystemDaemon = MeetingAppRegistry.usesSystemCallAudioDaemon(bundleIdentifier: target.bundleIdentifier)
         let configuration = try await coordinator.defaultConfiguration(
-            mode: .onlineCall,
+            mode: Self.autoDetectedCaptureMode(forBundleIdentifier: target.bundleIdentifier),
             title: MeetingTranscriptionSetupDraft.defaultTitle(mode: .onlineCall, applicationDisplayName: nil),
-            preferredBundleIdentifier: target.bundleIdentifier,
-            preferredWindowID: target.windowID,
-            preferredProcessID: target.pid,
-            requirePreferredApplication: true
+            preferredBundleIdentifier: usesSystemDaemon ? nil : target.bundleIdentifier,
+            preferredWindowID: usesSystemDaemon ? nil : target.windowID,
+            preferredProcessID: usesSystemDaemon ? nil : target.pid,
+            requirePreferredApplication: !usesSystemDaemon
         )
         try Task.checkCancellation()
         guard detector.canStart(episodeID: episodeID) else {
