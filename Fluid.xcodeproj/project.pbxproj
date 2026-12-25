@@ -44,6 +44,7 @@
 		7C91B0012F42AA0100C0DEF0 /* HotkeyShortcutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C91B0022F42AA0100C0DEF0 /* HotkeyShortcutTests.swift */; };
 		DAB600000000000000000001 /* DashboardLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAB600000000000000000002 /* DashboardLayoutTests.swift */; };
 		DAB650000000000000000001 /* SeasonalThemeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAB650000000000000000002 /* SeasonalThemeTests.swift */; };
+		D0C71B100000000000000001 /* DockVisibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0C71B100000000000000002 /* DockVisibilityTests.swift */; };
 		B0DE1E00000000000000A001 /* ModelPickerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0DE1E00000000000000A002 /* ModelPickerTests.swift */; };
 		C02E2E00000000000000A001 /* CohereV2SpeechModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02E2E00000000000000A002 /* CohereV2SpeechModelTests.swift */; };
 		1D1C0000000000000000A001 /* IndicSpeechModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D1C0000000000000000A002 /* IndicSpeechModelTests.swift */; };
@@ -273,6 +274,7 @@
 		7C91B0022F42AA0100C0DEF0 /* HotkeyShortcutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotkeyShortcutTests.swift; sourceTree = "<group>"; };
 		DAB600000000000000000002 /* DashboardLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardLayoutTests.swift; sourceTree = "<group>"; };
 		DAB650000000000000000002 /* SeasonalThemeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeasonalThemeTests.swift; sourceTree = "<group>"; };
+		D0C71B100000000000000002 /* DockVisibilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockVisibilityTests.swift; sourceTree = "<group>"; };
 		B0DE1E00000000000000A002 /* ModelPickerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelPickerTests.swift; sourceTree = "<group>"; };
 		C02E2E00000000000000A002 /* CohereV2SpeechModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CohereV2SpeechModelTests.swift; sourceTree = "<group>"; };
 		1D1C0000000000000000A002 /* IndicSpeechModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IndicSpeechModelTests.swift; sourceTree = "<group>"; };
@@ -446,6 +448,7 @@
 				7E5C000000000000000000B1 /* LLMClientStreamingToolCallTests.swift */,
 				DAB600000000000000000002 /* DashboardLayoutTests.swift */,
 				DAB650000000000000000002 /* SeasonalThemeTests.swift */,
+				D0C71B100000000000000002 /* DockVisibilityTests.swift */,
 				B0DE1E00000000000000A002 /* ModelPickerTests.swift */,
 				C02E2E00000000000000A002 /* CohereV2SpeechModelTests.swift */,
 				1D1C0000000000000000A002 /* IndicSpeechModelTests.swift */,
@@ -782,6 +785,7 @@
 				7E5C000000000000000000B2 /* LLMClientStreamingToolCallTests.swift in Sources */,
 				DAB600000000000000000001 /* DashboardLayoutTests.swift in Sources */,
 				DAB650000000000000000001 /* SeasonalThemeTests.swift in Sources */,
+				D0C71B100000000000000001 /* DockVisibilityTests.swift in Sources */,
 				B0DE1E00000000000000A001 /* ModelPickerTests.swift in Sources */,
 				C02E2E00000000000000A001 /* CohereV2SpeechModelTests.swift in Sources */,
 				1D1C0000000000000000A001 /* IndicSpeechModelTests.swift in Sources */,
