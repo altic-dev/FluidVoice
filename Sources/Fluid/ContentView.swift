@@ -61,6 +61,17 @@ nonisolated enum DictationAIFailurePresentationPolicy {
     }
 }
 
+nonisolated enum HistoryActionOutputPolicy {
+    static func isOutputValid(discardLifecycleID: UInt64?, cancelledOutputLifecycleID: UInt64?) -> Bool {
+        guard let discardLifecycleID else { return true }
+        return cancelledOutputLifecycleID != discardLifecycleID
+    }
+
+    static func isCancelledDelivery(result: TextDeliveryResult, isOutputValid: Bool) -> Bool {
+        result == .cancelled || !isOutputValid
+    }
+}
+
 nonisolated enum DictationStreamingFallbackPolicy {
     static func shouldRetryWithoutStreaming(after error: Error) -> Bool {
         if error is CancellationError || error is URLError {
@@ -4420,13 +4431,88 @@ struct ContentView: View {
         }
     }
 
+    /// What a history action (Use Raw Text, Process Again) should do about an
+    /// active recording before it applies its output.
+    private enum HistoryActionRecordingOutcome {
+        /// No recording was discarded, or it was discarded. In the discard case the
+        /// caller keeps `discardLifecycleID` reserved until its delivery completes.
+        case proceed(discardLifecycleID: UInt64?)
+        /// A normal stop is already delivering the recording. Applying the action
+        /// too would insert a second output on top of it.
+        case skip
+    }
+
+    /// Discards an active or starting recording the way Escape does, so history
+    /// actions leave no recording state behind. The caller owns releasing the
+    /// reservation (with a defer) once its output has been delivered.
+    private func discardActiveRecordingForHistoryAction() async -> HistoryActionRecordingOutcome {
+        // The menu's history actions share Insert Last's overlay-menu decision.
+        switch PasteLastRecordingPolicy.decision(
+            trigger: .overlayMenu,
+            isRecording: self.asr.isRunningOrStarting,
+            isStopInFlight: self.processingDictationLifecycleID != nil
+        ) {
+        case .insert:
+            return .proceed(discardLifecycleID: nil)
+        case .stopRecordingThenInsert:
+            break
+        case .skip:
+            DebugLogger.shared.info("Actions: history action skipped - recording already being processed", source: "ContentView")
+            return .skip
+        }
+
+        // Reserve the stop lifecycle and run the Escape cleanup before awaiting
+        // capture teardown, matching Insert Last. A hold-to-talk key-up landing
+        // during the await must not enter stopAndProcessTranscription and deliver
+        // the recording this action is discarding.
+        let discardLifecycleID = self.overlayLifecycleID
+        self.processingDictationLifecycleID = discardLifecycleID
+        DebugLogger.shared.info("Actions: stopping active recording before history action", source: "ContentView")
+        if self.activeRecordingMode == .edit || self.isRecordingForRewrite {
+            self.rewriteModeService.clearState()
+        }
+        self.clearActiveRecordingMode()
+        self.cancelPrewarmDictationIfNeeded()
+        self.cancelDictationContextCapture()
+        self.spokenSendAutoStopTask?.cancel()
+        self.spokenSendAutoStopTask = nil
+        self.stopSpokenSendVoiceActivityMonitoring()
+        self.spokenSendCountdownStartedAt = nil
+        self.hotkeyManager?.resetModifierOnlyShortcutTracking(reason: .cancel)
+        await self.asr.stopWithoutTranscription()
+        // Escape during teardown marks the reserved lifecycle cancelled. Respect
+        // that instead of applying output the user just cancelled.
+        guard self.cancelledOutputLifecycleID != discardLifecycleID else {
+            DebugLogger.shared.info("Actions: history action skipped - recording cancelled while stopping", source: "ContentView")
+            if self.processingDictationLifecycleID == discardLifecycleID {
+                self.processingDictationLifecycleID = nil
+            }
+            return .skip
+        }
+        return .proceed(discardLifecycleID: discardLifecycleID)
+    }
+
     private func applyHistoryTextOutput(_ text: String, saveToHistory: Bool) async {
         // Keep hotkey/recording state deterministic before applying output text.
-        if self.asr.isRunning {
-            DebugLogger.shared.info("Actions: stopping active recording before history action output", source: "ContentView")
-            await self.asr.stopWithoutTranscription()
-            self.cancelPrewarmDictationIfNeeded()
-            self.cancelDictationContextCapture()
+        let discardLifecycleID: UInt64?
+        switch await self.discardActiveRecordingForHistoryAction() {
+        case .skip:
+            return
+        case let .proceed(lifecycleID):
+            discardLifecycleID = lifecycleID
+        }
+        // Keep a discard reservation registered until delivery completes so an
+        // Escape in the meantime still marks this output cancelled.
+        defer {
+            if let discardLifecycleID, self.processingDictationLifecycleID == discardLifecycleID {
+                self.processingDictationLifecycleID = nil
+            }
+        }
+        let isOutputValid: @MainActor () -> Bool = {
+            HistoryActionOutputPolicy.isOutputValid(
+                discardLifecycleID: discardLifecycleID,
+                cancelledOutputLifecycleID: self.cancelledOutputLifecycleID
+            )
         }
 
         let appInfo = self.getCurrentAppInfo()
@@ -4475,7 +4561,15 @@ struct ContentView: View {
         if shouldTypeExternally {
             let typingTarget = self.resolveTypingTargetPID()
             if typingTarget.shouldRestoreOriginalFocus {
-                guard await self.prepareRecordingTargetForDelivery(finalText, keepBackup: SettingsStore.shared.copyTranscriptionToClipboard) else {
+                guard await self.prepareRecordingTargetForDelivery(
+                    finalText,
+                    keepBackup: SettingsStore.shared.copyTranscriptionToClipboard,
+                    isOutputValid: isOutputValid
+                ) else {
+                    guard isOutputValid() else {
+                        DebugLogger.shared.info("Actions: history action output skipped - recording cancelled while restoring focus", source: "ContentView")
+                        return
+                    }
                     self.showTextDeliveryFailure(.targetRestoreFailed, transcript: finalText)
                     return
                 }
@@ -4483,28 +4577,52 @@ struct ContentView: View {
             let result = await self.asr.typeOutputPlanToActiveField(
                 outputPlan,
                 preferredTargetPID: typingTarget.pid,
-                preserveTranscriptOnClipboard: SettingsStore.shared.copyTranscriptionToClipboard
+                preserveTranscriptOnClipboard: SettingsStore.shared.copyTranscriptionToClipboard,
+                isOutputValid: isOutputValid
             )
+            if HistoryActionOutputPolicy.isCancelledDelivery(result: result, isOutputValid: isOutputValid()) {
+                DebugLogger.shared.info("Actions: history action output skipped - cancelled during delivery", source: "ContentView")
+                return
+            }
             if case let .recoverableFailure(failure) = result {
                 self.showTextDeliveryFailure(failure, transcript: finalText)
             }
         } else {
-            await PasteDeliveryCoordinator.shared.copyBackup(finalText, enabled: SettingsStore.shared.copyTranscriptionToClipboard)
+            await PasteDeliveryCoordinator.shared.copyBackup(
+                finalText,
+                enabled: SettingsStore.shared.copyTranscriptionToClipboard,
+                isOutputValid: isOutputValid
+            )
         }
     }
 
     private func reprocessDictationText(_ transcribedText: String, initialDictionaryRule: DictionaryReplacementRule? = nil) async {
-        // If live recording is still active, stop it first so reprocess does not
+        // If live recording is still active, discard it first so reprocess does not
         // leave ASR running in the background (which causes the next hotkey press
         // to behave like a stop instead of start).
-        if self.asr.isRunning {
-            DebugLogger.shared.info("Actions: stopping active recording before reprocess", source: "ContentView")
-            await self.asr.stopWithoutTranscription()
-            self.cancelPrewarmDictationIfNeeded()
-            self.cancelDictationContextCapture()
+        let discardLifecycleID: UInt64?
+        switch await self.discardActiveRecordingForHistoryAction() {
+        case .skip:
+            return
+        case let .proceed(lifecycleID):
+            discardLifecycleID = lifecycleID
+        }
+        // Keep a discard reservation registered until delivery completes so an
+        // Escape in the meantime still marks this output cancelled.
+        defer {
+            if let discardLifecycleID, self.processingDictationLifecycleID == discardLifecycleID {
+                self.processingDictationLifecycleID = nil
+            }
+        }
+        let isOutputValid: @MainActor () -> Bool = {
+            HistoryActionOutputPolicy.isOutputValid(
+                discardLifecycleID: discardLifecycleID,
+                cancelledOutputLifecycleID: self.cancelledOutputLifecycleID
+            )
         }
 
         self.setActiveRecordingMode(.dictate)
+        defer { self.clearActiveRecordingMode() }
         self.menuBarManager.setProcessing(true)
         NotchOverlayManager.shared.updateTranscriptionText("Reprocessing...")
 
@@ -4550,6 +4668,13 @@ struct ContentView: View {
             aiProcessingDurationMilliseconds = Int(
                 ((ProcessInfo.processInfo.systemUptime - postProcessingStart) * 1000).rounded()
             )
+        }
+
+        // Escape during AI processing marks the reserved discard lifecycle
+        // cancelled. Respect that instead of delivering output the user cancelled.
+        guard isOutputValid() else {
+            DebugLogger.shared.info("Actions: Reprocess skipped - recording cancelled while processing", source: "ContentView")
+            return
         }
 
         finalText = textNormalizer.preservingLiteralCommands(in: finalText, from: normalizedTranscribedText)
@@ -4611,7 +4736,15 @@ struct ContentView: View {
         if shouldTypeExternally {
             let typingTarget = self.resolveTypingTargetPID()
             if typingTarget.shouldRestoreOriginalFocus {
-                guard await self.prepareRecordingTargetForDelivery(finalText, keepBackup: SettingsStore.shared.copyTranscriptionToClipboard) else {
+                guard await self.prepareRecordingTargetForDelivery(
+                    finalText,
+                    keepBackup: SettingsStore.shared.copyTranscriptionToClipboard,
+                    isOutputValid: isOutputValid
+                ) else {
+                    guard isOutputValid() else {
+                        DebugLogger.shared.info("Actions: Reprocess skipped - recording cancelled while restoring focus", source: "ContentView")
+                        return
+                    }
                     self.showTextDeliveryFailure(.targetRestoreFailed, transcript: finalText)
                     return
                 }
@@ -4619,14 +4752,28 @@ struct ContentView: View {
             let result = await self.asr.typeOutputPlanToActiveField(
                 outputPlan,
                 preferredTargetPID: typingTarget.pid,
-                preserveTranscriptOnClipboard: SettingsStore.shared.copyTranscriptionToClipboard
+                preserveTranscriptOnClipboard: SettingsStore.shared.copyTranscriptionToClipboard,
+                isOutputValid: isOutputValid
             )
+            if HistoryActionOutputPolicy.isCancelledDelivery(result: result, isOutputValid: isOutputValid()) {
+                DebugLogger.shared.info("Actions: Reprocess output skipped - cancelled during delivery", source: "ContentView")
+                return
+            }
             if case let .recoverableFailure(failure) = result {
                 self.showTextDeliveryFailure(failure, transcript: finalText)
                 return
             }
         } else {
-            await PasteDeliveryCoordinator.shared.copyBackup(finalText, enabled: SettingsStore.shared.copyTranscriptionToClipboard)
+            await PasteDeliveryCoordinator.shared.copyBackup(
+                finalText,
+                enabled: SettingsStore.shared.copyTranscriptionToClipboard,
+                isOutputValid: isOutputValid
+            )
+        }
+
+        guard isOutputValid() else {
+            DebugLogger.shared.info("Actions: Reprocess skipped - cancelled during delivery", source: "ContentView")
+            return
         }
 
         NotchOverlayManager.shared.updateTranscriptionText("")
@@ -4640,8 +4787,6 @@ struct ContentView: View {
         } else {
             self.hideOverlayAfterOutput()
         }
-
-        self.clearActiveRecordingMode()
     }
 
     // MARK: - Rewrite Mode Voice Processing
