@@ -913,6 +913,15 @@ nonisolated struct MeetingSpeakerEdits: Equatable {
     }
 }
 
+/// A topic chapter within a meeting, persisted on `MeetingSession` and exposed via CLI & MCP.
+nonisolated struct MeetingChapter: Codable, Identifiable, Equatable {
+    var id: UUID = .init()
+    var title: String
+    var summary: String
+    var startSeconds: TimeInterval
+    var endSeconds: TimeInterval
+}
+
 nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     static let currentSchemaVersion = 1
 
@@ -972,6 +981,9 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     /// Set when the transcript named a meeting that still had its automatic name.
     /// Optional so sessions saved before generated titles still decode.
     var generatedTitle: MeetingGeneratedTitle? = nil
+    /// Topic chapters generated live during the meeting and refined post-meeting.
+    /// Optional so earlier manifests decode cleanly.
+    var chapters: [MeetingChapter]? = nil // swiftlint:disable:this discouraged_optional_collection
 
     /// What a default title adds after its base: the start date and time.
     static func defaultTitleStamp(_ startedAt: Date) -> String {

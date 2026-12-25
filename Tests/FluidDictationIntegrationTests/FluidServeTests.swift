@@ -983,3 +983,116 @@ final class FluidServeTests: XCTestCase {
         return session
     }
 }
+
+final class MeetingChapterEngineTests: XCTestCase {
+    func testLiveChapteringEnforcesHysteresisAndOpensPendingOnClose() {
+        var acc = MeetingLiveChaptering()
+
+        // First topic always opens Chapter 1 at 0s.
+        XCTAssertTrue(acc.merge(
+            GeneratedMeetingChapter(title: "Audio Storage Compression", summary: "Reviewed ALAC CAF compression.", sameTopic: false),
+            windowStart: 0,
+            windowEnd: 180
+        ))
+        XCTAssertEqual(acc.rawChapters.count, 1)
+        XCTAssertEqual(acc.rawChapters[0].startSeconds, 0)
+
+        // Same-topic wording drift stays in Chapter 1 without splitting.
+        XCTAssertFalse(acc.merge(
+            GeneratedMeetingChapter(title: "Audio Storage Savings", summary: "Checked disk savings.", sameTopic: true),
+            windowStart: 180,
+            windowEnd: 360
+        ))
+        XCTAssertEqual(acc.rawChapters.count, 1)
+
+        // First departure holds pending (requires 2 consecutive passes or close()).
+        XCTAssertFalse(acc.merge(
+            GeneratedMeetingChapter(title: "MCP Server Launch", summary: "Planned stdio MCP tools.", sameTopic: false),
+            windowStart: 360,
+            windowEnd: 540
+        ))
+        XCTAssertEqual(acc.rawChapters.count, 1)
+
+        // Second departing pass confirms Chapter 2 starting at 360s.
+        XCTAssertTrue(acc.merge(
+            GeneratedMeetingChapter(title: "MCP Server Tools", summary: "Reviewed search and transcript tools.", sameTopic: false),
+            windowStart: 540,
+            windowEnd: 720
+        ))
+        XCTAssertEqual(acc.rawChapters.count, 2)
+        XCTAssertEqual(acc.rawChapters[1].title, "MCP Server Launch")
+        XCTAssertEqual(acc.rawChapters[1].startSeconds, 360)
+
+        // Final departure promoted cleanly on close().
+        XCTAssertFalse(acc.merge(
+            GeneratedMeetingChapter(title: "Speaker Ring Detection", summary: "Explored AX speaking rings.", sameTopic: false),
+            windowStart: 720,
+            windowEnd: 900
+        ))
+        XCTAssertTrue(acc.close())
+        let finalized = acc.chapters(meetingEndSeconds: 950)
+        XCTAssertEqual(finalized.count, 3)
+        XCTAssertEqual(finalized[0].startSeconds, 0)
+        XCTAssertEqual(finalized[0].endSeconds, 360)
+        XCTAssertEqual(finalized[1].startSeconds, 360)
+        XCTAssertEqual(finalized[1].endSeconds, 720)
+        XCTAssertEqual(finalized[2].startSeconds, 720)
+        XCTAssertEqual(finalized[2].endSeconds, 950)
+    }
+
+    func testPostMeetingChapterGenerationAndBackwardCompatibleCodable() async throws {
+        let mic = MeetingMicrophoneIdentity(captureDeviceID: "mic", displayName: "Mic")
+        let config = MeetingCaptureConfiguration(mode: .inRoom, title: "Planning", microphone: mic)
+        let tb = MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil)
+        var session = MeetingSession(configuration: config, timebase: tb)
+        let trackID = UUID()
+        func seg(_ start: TimeInterval, _ end: TimeInterval, _ text: String) -> MeetingTranscriptSegment {
+            MeetingTranscriptSegment(
+                id: UUID(),
+                start: MeetingMediaTime(value: Int64(start), timescale: 1),
+                end: MeetingMediaTime(value: Int64(end), timescale: 1),
+                sourceTrackID: trackID,
+                speakerID: nil,
+                text: text,
+                revision: 0,
+                status: .final,
+                overlap: .none,
+                completeness: .complete
+            )
+        }
+        let fillerA = Array(repeating: "storage compression bandwidth latency benchmark", count: 12).joined(separator: " ")
+        let fillerB = Array(repeating: "calendar notifications automation rollout timeline", count: 12).joined(separator: " ")
+        session.transcriptSegments = [
+            seg(0, 60, fillerA),
+            seg(65, 190, fillerA),
+            seg(200, 320, fillerB),
+            seg(330, 480, fillerB),
+        ]
+        session.endedAt = session.startedAt.addingTimeInterval(500)
+
+        let chapters = await MeetingChapterEngine.generateChapters(for: session) { _, current in
+            if current == nil {
+                return GeneratedMeetingChapter(title: "Storage Compression", summary: "Reviewed ALAC storage.", sameTopic: false)
+            }
+            return GeneratedMeetingChapter(title: "Calendar Automation", summary: "Planned calendar rollout.", sameTopic: false)
+        }
+        XCTAssertGreaterThanOrEqual(chapters.count, 2)
+        session.chapters = chapters
+
+        // Round-trip encode/decode with chapters.
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let encoded = try encoder.encode(session)
+        let decoded = try decoder.decode(MeetingSession.self, from: encoded)
+        XCTAssertEqual(decoded.chapters, chapters)
+
+        // Verify backward compatibility when `chapters` key is absent.
+        var dict = try XCTUnwrap(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        dict.removeValue(forKey: "chapters")
+        let legacyData = try JSONSerialization.data(withJSONObject: dict)
+        let legacyDecoded = try decoder.decode(MeetingSession.self, from: legacyData)
+        XCTAssertNil(legacyDecoded.chapters)
+    }
+}
