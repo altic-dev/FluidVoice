@@ -17,8 +17,8 @@ struct FluidSeasonalBackdrop: View {
                         .transition(.opacity)
                 case .summer:
                     ZStack {
-                        Sunlight(color: NSColor(self.theme.look.sun))
-                        SeasonalParticles(style: .sunMotes, color: NSColor(self.theme.look.sun))
+                        Sunlight(sun: self.theme.look.sun)
+                        SeasonalParticles(style: .sunMotes, color: NSColor(self.theme.look.sun.color))
                     }
                     .transition(.opacity)
                 case nil:
@@ -46,13 +46,13 @@ private struct SeasonalParticles: NSViewRepresentable {
 }
 
 private struct Sunlight: NSViewRepresentable {
-    let color: NSColor
+    let sun: AppTheme.Look.Sun
 
     func makeNSView(context _: Context) -> SunlightLayerView {
-        SunlightLayerView(color: self.color)
+        SunlightLayerView(sun: self.sun)
     }
 
     func updateNSView(_ view: SunlightLayerView, context _: Context) {
-        view.color = self.color
+        view.sun = self.sun
     }
 }

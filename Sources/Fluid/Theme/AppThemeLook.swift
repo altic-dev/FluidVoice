@@ -58,11 +58,20 @@ extension AppTheme {
             static let shineFade = [Stop(at: 0, share: 1), Stop(at: 0.3, share: 0)]
         }
 
+        struct Sun: Equatable {
+            let color: Color
+            let core: Color
+            let rim: Color
+            let washOpacity: Double
+            let primaryRayOpacity: Double
+            let secondaryRayOpacity: Double
+        }
+
         let canvas: Color
         /// Seasonal snow on the canvas.
         let snow: Color
         /// Seasonal sunlight on the canvas.
-        let sun: Color
+        let sun: Sun
         /// The sidebar and the window frame around the page.
         let sidebar: Color
         let sheet: Color
@@ -119,7 +128,14 @@ extension AppTheme {
         static let dark = Look(
             canvas: Color.black,
             snow: Color.white,
-            sun: Color(rgb: 0xffc561),
+            sun: Sun(
+                color: Color(rgb: 0xffc561),
+                core: Color(rgb: 0xfff7e0),
+                rim: Color(rgb: 0xffd684),
+                washOpacity: 0.42,
+                primaryRayOpacity: 0.46,
+                secondaryRayOpacity: 0.22
+            ),
             sidebar: Color(red: 0.06, green: 0.06, blue: 0.06),
             sheet: Color(red: 0.071, green: 0.071, blue: 0.075),
             card: .flat(Color.white.opacity(0.04), edge: Color.white.opacity(0.08)),
@@ -174,7 +190,14 @@ extension AppTheme {
             canvas: Color(rgb: 0xf0eee6),
             // White vanishes on the cream page, so light mode snow is a cool grey.
             snow: Color(rgb: 0x6f87a3),
-            sun: Color(rgb: 0xeb9a1c),
+            sun: Sun(
+                color: Color(rgb: 0xeb9a1c),
+                core: Color(rgb: 0xffe08a),
+                rim: Color(rgb: 0xeb9a1c),
+                washOpacity: 0.34,
+                primaryRayOpacity: 0.52,
+                secondaryRayOpacity: 0.24
+            ),
             sidebar: Color(rgb: 0xe8e6dc),
             sheet: Color(rgb: 0xf7f5ee),
             card: .flat(Color(rgb: 0xfaf9f5), edge: Color(rgb: 0xe3e0d5)),
