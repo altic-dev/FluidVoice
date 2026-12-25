@@ -298,6 +298,78 @@ final class CohereV2SpeechModelTests: XCTestCase {
         XCTAssertTrue(gate.recognitionCaughtUp)
     }
 
+    func testVoiceGateSkipsOnlySoundWithoutAVoice() async {
+        let chunk = CohereVoiceGate.chunkSamples
+        // Hears a voice in every chunk that holds a full-scale sample.
+        let gate = CohereVoiceGate { { samples in
+            stride(from: 0, to: samples.count, by: chunk).map { samples[$0..<min($0 + chunk, samples.count)].contains(1) ? 0.9 : 0.1 }
+        } }
+        let noise = [Float](repeating: 0.1, count: CohereVoiceGate.sliceSamples)
+        let early = await gate.containsVoice(noise)
+        XCTAssertNil(early, "The detector has not loaded")
+        await gate.prepare().value
+        let quiet = await gate.containsVoice(noise + noise)
+        XCTAssertEqual(quiet, false)
+        let late = await gate.containsVoice(noise + noise + [Float](repeating: 1, count: chunk))
+        XCTAssertEqual(late, true, "A voice after the first slice still counts")
+        let muted = await gate.containsVoice([0, 0, 0])
+        XCTAssertEqual(muted, false)
+    }
+
+    func testVoiceGateTrustsTheFirstReadingOnlyForAWord() async {
+        let chunk = CohereVoiceGate.chunkSamples
+        // Scores high on the first chunk alone, as the detector does for some hums.
+        let gate = CohereVoiceGate { { samples in [0.9] + [Float](repeating: 0.1, count: samples.count / chunk) } }
+        await gate.prepare().value
+        let hum = [Float](repeating: 0.2, count: 8 * chunk)
+        let steady = await gate.containsVoice(hum)
+        XCTAssertEqual(steady, false, "A long sound at one level is not a word")
+        let word = [Float](repeating: 0.2, count: chunk) + [Float](repeating: 0.01, count: 7 * chunk)
+        let spoken = await gate.containsVoice(word)
+        XCTAssertEqual(spoken, true)
+        let preview = await gate.containsVoice(word, isWholeRecording: false)
+        XCTAssertEqual(preview, false, "A live caption can wait for a second reading")
+        let tap = await gate.containsVoice(Array(hum.prefix(chunk)))
+        XCTAssertEqual(tap, false, "A tap too short to compare is not a word on an unsure reading")
+        let padded = await gate.containsVoice(Array(hum.prefix(chunk)) + [Float](repeating: 0, count: 3 * chunk))
+        XCTAssertEqual(padded, false, "Silence the app adds to a short recording is not a word ending")
+        let sure = CohereVoiceGate { { _ in [0.99] } }
+        await sure.prepare().value
+        let abrupt = await sure.containsVoice(Array(hum.prefix(chunk)))
+        XCTAssertEqual(abrupt, true)
+    }
+
+    func testVoiceGateIgnoresAHalfFilledLastChunk() async {
+        let gate = CohereVoiceGate { { _ in [0.1, 0.1, 0.9] } }
+        await gate.prepare().value
+        let samples = [Float](repeating: 0.2, count: 2 * CohereVoiceGate.chunkSamples + 100)
+        let voiced = await gate.containsVoice(samples)
+        XCTAssertEqual(voiced, false)
+        let sure = CohereVoiceGate { { _ in [0.1, 0.1, 0.99] } }
+        await sure.prepare().value
+        let lastWord = await sure.containsVoice(samples)
+        XCTAssertEqual(lastWord, true, "A word cut off at the very end still counts when the detector is sure")
+    }
+
+    func testVoiceGatePreviewKeepsOnlyWhatItHasYetToRead() {
+        let chunk = CohereVoiceGate.chunkSamples
+        let samples = (0..<3 * chunk + 100).map(Float.init)
+        XCTAssertEqual(CohereVoiceGate.unread(samples), Array(samples.dropFirst(2 * chunk)))
+        XCTAssertEqual(CohereVoiceGate.unread(Array(samples.prefix(chunk + 100))).count, chunk + 100)
+    }
+
+    func testVoiceGateDropsNothingWhenTheDetectorFails() async {
+        struct Failure: Error {}
+        let unloadable = CohereVoiceGate { throw Failure() }
+        await unloadable.prepare().value
+        let withoutDetector = await unloadable.containsVoice([1])
+        XCTAssertNil(withoutDetector)
+        let broken = CohereVoiceGate { { _ in throw Failure() } }
+        await broken.prepare().value
+        let afterError = await broken.containsVoice([1])
+        XCTAssertNil(afterError)
+    }
+
     func testOnlyStandardCoreMLDecodingAvoidsGPUBufferGrowth() throws {
         let units = try XCTUnwrap(CohereV2Provider.coreMLComputeUnits(for: .standard))
         XCTAssertEqual(units.decoder, .cpuAndNeuralEngine)
