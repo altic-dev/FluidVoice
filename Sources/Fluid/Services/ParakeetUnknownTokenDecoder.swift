@@ -34,10 +34,7 @@ nonisolated struct ParakeetUnknownTokenDecoder {
         let parts = result.text.components(separatedBy: Self.unknown)
         guard !indices.isEmpty, indices.count == parts.count - 1 else { return result }
 
-        var replacements = [Int: String]()
-        for i in indices.indices where self.completesWord(left: parts[i], right: parts[i + 1]) {
-            replacements[i] = self.letter
-        }
+        var replacements = self.restoredLetters(in: parts)
         self.restoreQuotes(in: parts, replacements: &replacements)
         guard !replacements.isEmpty else { return result }
         for (offset, piece) in replacements {
@@ -75,17 +72,25 @@ nonisolated struct ParakeetUnknownTokenDecoder {
     private func restoreQuotes(in parts: [String], replacements: inout [Int: String]) {
         guard let begin = Self.locale.quotationBeginDelimiter, let end = Self.locale.quotationEndDelimiter else { return }
         var opening: Int?
+        var directSpeech = false
         var closing: (index: Int, kind: QuoteEnding)?
 
         func finishPair() {
             defer {
                 opening = nil
+                directSpeech = false
                 closing = nil
             }
             guard let start = opening, let pending = closing else { return }
             let stop = pending.index
+            // Prefer a quoted single capital ("«Ж»", "«Ч»") to adding a letter.
+            if stop == start + 1, parts[stop].count == 1, parts[stop].first?.isUppercase == true {
+                replacements[start] = begin
+                replacements[stop] = end
+                return
+            }
             replacements[start] = begin + (replacements[start]?.uppercased() ?? "")
-            replacements[stop] = pending.kind == .delimiter ? end : self.letter + end
+            replacements[stop] = pending.kind == .delimiter ? end : (replacements[stop] ?? "") + end
             if parts[start + 1].isEmpty {
                 replacements[start + 1] = replacements[start + 1]?.uppercased()
             }
@@ -94,16 +99,16 @@ nonisolated struct ParakeetUnknownTokenDecoder {
         for i in parts.indices.dropLast() {
             let left = parts[i]
             let right = parts[i + 1]
-            // A period inside an abbreviation (e.g. "5 ч. вечера" or "г. Москве")
-            // does not separate the opening and closing tokens.
-            if opening != nil, left.range(of: #"\n|[!?]\s|(?<!\s\p{L})\.\s+(?=\p{Lu}|\p{N}|$)"#, options: .regularExpression) != nil {
+            let atEnd = right.isEmpty || right.first?.isPunctuation == true
+            // Direct speech can span sentences or abbreviations. A separate
+            // closing token outweighs an apparent sentence break on the same line.
+            let explicitEnd = directSpeech && replacements[i] == nil && (atEnd || right.first?.isWhitespace == true)
+            if opening != nil, left.contains("\n") || (!explicitEnd && Self.containsSentenceBreak(left)) {
                 finishPair()
             }
             // A following verb favors a short title, but in direct speech
             // it can belong to the quote ("Он сказал: «Всё будет хорошо…»").
-            if closing?.kind == .singleWordTitle, replacements[i] != nil, let start = opening,
-               !Self.introducesDirectSpeech(parts[start]), Self.lexicalClasses(in: left).contains(.verb)
-            {
+            if closing?.kind == .singleWordTitle, !directSpeech, replacements[i] != nil, Self.lexicalClasses(in: left).contains(.verb) {
                 closing?.kind = .titleBeforeClause
             }
             let startsWord = right.first?.isLetter == true || right.first?.isNumber == true
@@ -118,7 +123,13 @@ nonisolated struct ParakeetUnknownTokenDecoder {
                     case .singleWordTitle, .titleBeforeClause:
                         // Keep the title ending as a fallback. An explicit closer
                         // can still extend the quote across both restored letters.
-                        guard i == pending.index + 1, Self.separatesTitles(left) else { continue }
+                        guard !directSpeech, Self.separatesTitles(left) else { continue }
+                        if i > pending.index + 1 {
+                            // A later word can end a multiword title ("«ВСЁ ЕЩЁ» и «ЁЛКИ»").
+                            guard pending.kind == .singleWordTitle, replacements[i - 1] != nil,
+                                  parts[i - 1].last?.isLetter == true, left.first?.isLetter != true else { continue }
+                            closing = (i - 1, .wordFinalLetter)
+                        }
                     case .delimiter:
                         break
                     }
@@ -126,25 +137,29 @@ nonisolated struct ParakeetUnknownTokenDecoder {
                 if closing != nil { finishPair() }
                 if let start = opening, replacements[i] != nil {
                     // Only a tentative letter can yield to a later merged opener.
-                    guard replacements[start] != nil, afterPunctuation || Self.startsNewClause(left, after: parts[start]) else { continue }
+                    guard !directSpeech, replacements[start] != nil, afterPunctuation || Self.startsNewClause(left, after: parts[start]) else { continue }
                 }
                 opening = i
+                directSpeech = Self.introducesDirectSpeech(left)
                 continue
             }
             let endsWord = left.last?.isLetter == true || left.last?.isNumber == true || left.last?.isPunctuation == true
             guard let start = opening,
                   endsWord || left.isEmpty && replacements[i - 1] != nil,
-                  right.isEmpty || right.first?.isWhitespace == true || right.first?.isPunctuation == true else { continue }
+                  atEnd || right.first?.isWhitespace == true else { continue }
 
             // SentencePiece can merge a quote and a letter. Keep a possible
             // merged ending pending in case a separate closing token follows.
             if replacements[i] == nil {
                 closing = (i, .delimiter)
                 finishPair()
-            } else if replacements[start] == nil, closing?.kind != .delimiter, closing?.kind != .titleBeforeClause,
-                      closing == nil || right.isEmpty || right.first?.isPunctuation == true
+            } else if replacements[start] == nil || (directSpeech && atEnd),
+                      closing?.kind != .delimiter, closing?.kind != .titleBeforeClause,
+                      closing == nil || atEnd
             {
-                if i == start + 1, left.first?.isLowercase == true, self.isRussianWord(left) {
+                if i == start + 1, self.isRussianWord(left),
+                   left.first?.isLowercase == true || Self.lexicalClasses(in: left) == [.particle]
+                {
                     closing = (i, .delimiter)
                 } else if i == start + 1, left.first?.isUppercase == true, left.allSatisfy(\.isLetter) {
                     closing = (i, .singleWordTitle)
@@ -156,10 +171,15 @@ nonisolated struct ParakeetUnknownTokenDecoder {
         finishPair()
     }
 
+    private static func containsSentenceBreak(_ text: String) -> Bool {
+        // Exclude abbreviations such as "5 ч. вечера" and "г. Москве".
+        text.range(of: #"[!?]\s|(?<!\s\p{L})\.\s+(?=\p{Lu}|\p{N}|$)"#, options: .regularExpression) != nil
+    }
+
     private static func introducesDirectSpeech(_ prefix: String) -> Bool {
         let text = prefix.trimmingCharacters(in: .whitespaces)
         guard text.last == ":", let word = text.dropLast().split(whereSeparator: \.isWhitespace).last else { return false }
-        return Self.lexicalClasses(in: word.lowercased()) == [.verb]
+        return Self.lexicalClasses(in: String(word)) == [.verb]
     }
 
     private static func startsNewClause(_ text: String, after prefix: String) -> Bool {
@@ -179,7 +199,7 @@ nonisolated struct ParakeetUnknownTokenDecoder {
         // still be part of a title ("Ёжик увидел ночью ёлку").
         guard words.count == 2, pair.last == .noun,
               let previous = prefix.split(whereSeparator: \.isWhitespace).last,
-              Self.lexicalClasses(in: previous.lowercased()) == [.preposition] else { return false }
+              Self.lexicalClasses(in: String(previous)) == [.preposition] else { return false }
         return Self.lexicalClasses(in: String(words[0])) == [.verb]
     }
 
@@ -187,11 +207,13 @@ nonisolated struct ParakeetUnknownTokenDecoder {
         let text = separator.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return false }
         if text.allSatisfy(\.isPunctuation) { return true }
-        return text.allSatisfy(\.isLetter) && Self.lexicalClasses(in: text).contains(.conjunction)
+        let tags = Self.lexicalClasses(in: text)
+        return tags == [.conjunction] || tags == [.conjunction, .noun] || tags == [.conjunction, .verb]
     }
 
     private static func lexicalClasses(in text: String) -> [NLTag] {
         guard text.contains(where: \.isLetter) else { return [] }
+        let text = text.lowercased()
         let tagger = NLTagger(tagSchemes: [.lexicalClass])
         tagger.string = text
         let range = text.startIndex..<text.endIndex
@@ -204,27 +226,71 @@ nonisolated struct ParakeetUnknownTokenDecoder {
         // Language detection often misclassifies isolated titles. Limit the
         // spelling fallback to short phrases and require every word to match.
         let words = text.split(whereSeparator: { !$0.isLetter })
-        return (1...3).contains(words.count) && words.allSatisfy { self.isRussianWord(String($0)) }
+        return (1...3).contains(words.count) && words.allSatisfy { self.isRussianWord(String($0), allowName: true) }
     }
 
-    private func completesWord(left: String, right: String) -> Bool {
-        let prefix = left.reversed().prefix(while: \.isLetter).reversed()
-        let suffix = right.prefix(while: \.isLetter)
-        guard !prefix.isEmpty || !suffix.isEmpty, suffix.first?.isUppercase != true else { return false }
-        return self.isRussianWord(String(prefix) + self.letter + suffix)
+    private func restoredLetters(in parts: [String]) -> [Int: String] {
+        var replacements = [Int: String]()
+        var i = 0
+        while i + 1 < parts.count {
+            let start = i
+            let prefix = String(parts[i].reversed().prefix(while: \.isLetter).reversed())
+            let suffix = String(parts[i + 1].prefix(while: \.isLetter))
+            i += 1
+            guard !prefix.isEmpty || !suffix.isEmpty else { continue }
+
+            // Validate all gaps inside a word together (e.g. "трёхколёсный").
+            // A quote next to an internal gap must not complete a partial word.
+            var fragments = [prefix, suffix]
+            if prefix.isEmpty {
+                if i + 1 < parts.count, suffix == parts[i], parts[i + 1].first?.isLetter == true { continue }
+            } else if suffix.isEmpty {
+                if start > 0, prefix == parts[start], parts[start - 1].last?.isLetter == true { continue }
+            } else {
+                while i + 1 < parts.count, parts[i].allSatisfy(\.isLetter), parts[i + 1].first?.isLetter == true {
+                    fragments.append(String(parts[i + 1].prefix(while: \.isLetter)))
+                    i += 1
+                }
+            }
+
+            // A single leading capital can just be sentence case ("Её").
+            let visible = fragments.joined()
+            let uppercase = visible.allSatisfy(\.isUppercase)
+                && (visible.count > 1 || prefix.isEmpty || Self.hasUppercaseContext(parts, at: start))
+            guard uppercase || suffix.first?.isUppercase != true,
+                  self.isRussianWord(fragments.joined(separator: self.letter), allowName: !prefix.isEmpty && !suffix.isEmpty) else { continue }
+            let letter = uppercase ? self.letter.uppercased() : self.letter
+            for index in start..<i {
+                replacements[index] = letter
+            }
+        }
+        return replacements
     }
 
-    private func isRussianWord(_ word: String) -> Bool {
+    private static func hasUppercaseContext(_ parts: [String], at index: Int) -> Bool {
+        // Look past a gap in the next word. Two isolated initials are
+        // insufficient evidence of all caps ("Её Пётр" vs "ЕЁ ПЁТР").
+        let words = parts[index...].prefix(3).joined().split(whereSeparator: { !$0.isLetter })
+        return words.contains { $0.count > 1 } && words.allSatisfy { $0.allSatisfy(\.isUppercase) }
+    }
+
+    private func isRussianWord(_ word: String, allowName: Bool = false) -> Bool {
         guard word.unicodeScalars.allSatisfy(self.alphabet.contains) else { return false }
         let checker = NSSpellChecker.shared
-        return checker.availableLanguages.contains(Self.locale.identifier) && checker.checkSpelling(
-            of: word.lowercased(),
-            startingAt: 0,
-            language: Self.locale.identifier,
-            wrap: false,
-            inSpellDocumentWithTag: 0,
-            wordCount: nil
-        ).location == NSNotFound
+        guard checker.availableLanguages.contains(Self.locale.identifier) else { return false }
+        func matches(_ candidate: String) -> Bool {
+            checker.checkSpelling(
+                of: candidate,
+                startingAt: 0,
+                language: Self.locale.identifier,
+                wrap: false,
+                inSpellDocumentWithTag: 0,
+                wordCount: nil
+            ).location == NSNotFound
+        }
+        // The system dictionary requires capitals for some proper names,
+        // but the spell checker can skip unknown words written in all caps.
+        return matches(word.lowercased()) || (allowName && word.first?.isUppercase == true && matches(word.capitalized))
     }
 }
 #endif
