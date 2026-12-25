@@ -113,7 +113,54 @@ final class ParakeetUnknownTokenTests: XCTestCase {
             ([" Слово ", "<unk>", "не", "<unk>", " пишется отдельно."], "Слово «не» пишется отдельно."),
             ([" Песня ", "<unk>", "Ещ", "<unk>", " понравилась всем."], "Песня «Ещё» понравилась всем."),
             (["<unk>", "Вс", "<unk>", " и ", "<unk>", "лки", "<unk>", "."], "«Всё» и «Ёлки»."),
+            ([" Выбери ", "<unk>", "Ещ", "<unk>", " или ", "<unk>", "лки", "<unk>", "."], "Выбери «Ещё» или «Ёлки»."),
+            ([" Фильмы ", "<unk>", "Вс", "<unk>", ", ", "<unk>", "лки", "<unk>", "."], "Фильмы «Всё», «Ёлки»."),
             ([" Он сказал: ", "<unk>", "вс", "<unk>", " хорошо", "<unk>", "."], "Он сказал: «всё хорошо»."),
+        ]
+        for (pieces, expected) in cases {
+            let decoded = await decoder.decode(self.result(pieces))
+            XCTAssertEqual(decoded.text, expected)
+        }
+    }
+
+    func testWordFinalAndInitialLettersStayInsideOneQuote() async throws {
+        let decoder = try XCTUnwrap(ParakeetUnknownTokenDecoder(vocabulary: self.vocabulary))
+        let cases = [
+            ([" Он сказал: ", "<unk>", "Купи ещ", "<unk>", " ", "<unk>", "лку", "<unk>", "."], "Он сказал: «Купи ещё ёлку»."),
+            ([" Он попросил: ", "<unk>", "Принеси ещ", "<unk>", " ", "<unk>", "лку", "<unk>", "."], "Он попросил: «Принеси ещё ёлку»."),
+            ([" Он сказал: ", "<unk>", "Купи ещ", "<unk>", " одну ", "<unk>", "лку", "<unk>", " и вышел."], "Он сказал: «Купи ещё одну ёлку» и вышел."),
+            ([" Он сказал: ", "<unk>", "Напиши вс", "<unk>", " ", "<unk>", "мко", "<unk>", "."], "Он сказал: «Напиши всё ёмко»."),
+            ([" Он сказал: ", "<unk>", "Купи ещ", "<unk>", " и ", "<unk>", "лку", "<unk>", "."], "Он сказал: «Купи ещё и ёлку»."),
+            ([" Книга ", "<unk>", "Вс", "<unk>", " про ", "<unk>", "лку", "<unk>", "."], "Книга «Всё про ёлку»."),
+        ]
+        for (pieces, expected) in cases {
+            let raw = self.result(pieces)
+            let decoded = await decoder.decode(raw)
+            XCTAssertEqual(decoded.text, expected)
+            let tokens = try XCTUnwrap(decoded.tokenTimings)
+            XCTAssertEqual(tokens.filter { $0.tokenId == 0 }.map(\.token), ["«", "ё", "ё", "»"])
+            XCTAssertEqual(tokens.map(\.tokenId), raw.tokenTimings?.map(\.tokenId))
+        }
+    }
+
+    func testPartialQuoteDoesNotCloseAtAnInteriorLetter() async throws {
+        let decoder = try XCTUnwrap(ParakeetUnknownTokenDecoder(vocabulary: self.vocabulary))
+        let raw = self.result([" Он попросил: ", "<unk>", "Принеси ещ", "<unk>", " ", "<unk>", "лку"])
+        let decoded = await decoder.decode(raw)
+        XCTAssertEqual(decoded.text, "Он попросил: <unk>Принеси ещё ёлку")
+    }
+
+    func testMergedClosingQuoteAtTheEndOfAPhrase() async throws {
+        let decoder = try XCTUnwrap(ParakeetUnknownTokenDecoder(vocabulary: self.vocabulary))
+        let cases = [
+            (["<unk>", "Вс", "<unk>", " ещ", "<unk>"], "«Всё ещё»"),
+            (["<unk>", "Ещ", "<unk>", " и ещ", "<unk>"], "«Ещё и ещё»"),
+            ([" Он сказал: ", "<unk>", "Вот и вс", "<unk>", "."], "Он сказал: «Вот и всё»."),
+            ([" Он сказал: ", "<unk>", "Дай ещ", "<unk>", " и вс", "<unk>", "."], "Он сказал: «Дай ещё и всё»."),
+            ([" Слово ", "<unk>", "не", "<unk>", " и ещ", "<unk>", " одно слово."], "Слово «не» и ещё одно слово."),
+            ([" Слово ", "<unk>", "не", "<unk>", " встречается ещ", "<unk>", "."], "Слово «не» встречается ещё."),
+            ([" Слово ", "<unk>", "не", "<unk>", " и ", "<unk>", "лка."], "Слово «не» и ёлка."),
+            ([" Песня ", "<unk>", "Ещ", "<unk>", " вс", "<unk>", " ещ", "<unk>", " популярна."], "Песня «Ещё» всё ещё популярна."),
         ]
         for (pieces, expected) in cases {
             let decoded = await decoder.decode(self.result(pieces))

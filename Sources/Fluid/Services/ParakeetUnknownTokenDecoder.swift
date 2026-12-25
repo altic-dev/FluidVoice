@@ -68,23 +68,17 @@ nonisolated struct ParakeetUnknownTokenDecoder {
     private func restoreQuotes(in parts: [String], replacements: inout [Int: String]) {
         guard let begin = Self.locale.quotationBeginDelimiter, let end = Self.locale.quotationEndDelimiter else { return }
         var opening: Int?
-        var closing: Int?
+        var closing: (index: Int, preservesWord: Bool)?
 
         func finishPair() {
             defer {
                 opening = nil
                 closing = nil
             }
-            guard let start = opening, let stop = closing else { return }
-            // Prefer a complete lowercase word over appending a letter, as in «не» vs «неё».
-            if replacements[stop] != nil {
-                let word = String(parts[stop].reversed().prefix(while: \.isLetter).reversed())
-                if word.first?.isLowercase == true, self.isRussianWord(word) {
-                    replacements[stop] = nil
-                }
-            }
+            guard let start = opening, let pending = closing else { return }
+            let stop = pending.index
             replacements[start] = begin + (replacements[start]?.uppercased() ?? "")
-            replacements[stop] = (replacements[stop] ?? "") + end
+            replacements[stop] = pending.preservesWord ? end : (replacements[stop] ?? "") + end
             if parts[start + 1].isEmpty {
                 replacements[start + 1] = replacements[start + 1]?.uppercased()
             }
@@ -100,6 +94,16 @@ nonisolated struct ParakeetUnknownTokenDecoder {
             if i == 0 && left.isEmpty || left.last?.isWhitespace == true,
                right.first?.isLetter == true || right.first?.isNumber == true || right.isEmpty
             {
+                // Two validated letters inside a quote usually belong to the same phrase.
+                // Only infer two merged delimiters for a separate title, as in «Всё» и «Ёлки».
+                if let start = opening, let pending = closing, !pending.preservesWord, replacements[i] != nil {
+                    guard pending.index == start + 1, i == pending.index + 1,
+                          Self.separatesTitles(first: parts[pending.index], separator: left)
+                    else {
+                        closing = nil
+                        continue
+                    }
+                }
                 if closing != nil { finishPair() }
                 if opening == nil || replacements[i] == nil { opening = i }
                 continue
@@ -112,13 +116,30 @@ nonisolated struct ParakeetUnknownTokenDecoder {
             // SentencePiece can merge a quote and a letter. Keep a possible
             // merged ending pending in case a separate closing token follows.
             if replacements[i] == nil {
-                closing = i
+                closing = (i, false)
                 finishPair()
-            } else if replacements[start] == nil, closing == nil {
-                closing = i
+            } else if replacements[start] == nil, closing?.preservesWord != true,
+                      closing == nil || right.isEmpty || right.first?.isPunctuation == true
+            {
+                // Prefer a phrase boundary unless the quote already encloses a complete
+                // lowercase word. A fragment in a longer phrase can be an abbreviation.
+                let wholeWord = i == start + 1 && left.first?.isLowercase == true && self.isRussianWord(left)
+                closing = (i, wholeWord)
             }
         }
         finishPair()
+    }
+
+    private static func separatesTitles(first: String, separator: String) -> Bool {
+        guard first.first?.isUppercase == true, first.allSatisfy(\.isLetter) else { return false }
+        let text = separator.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return false }
+        if text.allSatisfy(\.isPunctuation) { return true }
+        guard text.allSatisfy(\.isLetter) else { return false }
+        let tagger = NLTagger(tagSchemes: [.lexicalClass])
+        tagger.string = text
+        tagger.setLanguage(.russian, range: text.startIndex..<text.endIndex)
+        return tagger.tag(at: text.startIndex, unit: .word, scheme: .lexicalClass).0 == .conjunction
     }
 
     private func isRussian(_ text: String) -> Bool {
