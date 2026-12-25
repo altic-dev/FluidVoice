@@ -368,6 +368,60 @@ final class AppServices: ObservableObject {
         }
     }
 
+    /// Builds a capture configuration for an auto-detected call.
+    /// Matches `(bundleID, pid)` first, then falls back only to an unambiguous (`count == 1`)
+    /// case-insensitive `bundleID` or parent browser (for PWAs). Never silently widens capture
+    /// to system-wide audio or guesses between multiple running copies of the same bundle.
+    nonisolated static func resolveAutoDetectedCaptureConfiguration(
+        target: MeetingAutoDetector.ResolvedTarget,
+        applications: [MeetingApplicationIdentity],
+        microphone: MeetingMicrophoneIdentity,
+        languageCode: String = "en"
+    ) throws -> MeetingCaptureConfiguration {
+        var resolvedMicrophone = microphone
+        resolvedMicrophone.role = .unknown
+
+        func matchingApplication(bundleIdentifier: String, processID: Int32?) -> MeetingApplicationIdentity? {
+            if let processID, processID > 0,
+               let exact = applications.first(where: {
+                   $0.bundleIdentifier.caseInsensitiveCompare(bundleIdentifier) == .orderedSame && $0.processID == processID
+               })
+            {
+                return exact
+            }
+            let byBundle = applications.filter {
+                $0.bundleIdentifier.caseInsensitiveCompare(bundleIdentifier) == .orderedSame
+            }
+            guard byBundle.count == 1 else { return nil }
+            return byBundle[0]
+        }
+
+        var resolvedApp = matchingApplication(bundleIdentifier: target.bundleIdentifier, processID: target.pid)
+        if resolvedApp == nil,
+           let parentBrowser = MeetingAppRegistry.parentBrowser(ofWebApp: target.bundleIdentifier)
+        {
+            resolvedApp = matchingApplication(bundleIdentifier: parentBrowser, processID: nil)
+        }
+
+        guard var application = resolvedApp else {
+            throw MeetingCaptureError.applicationUnavailable(target.bundleIdentifier)
+        }
+        if let windowID = target.windowID,
+           application.bundleIdentifier.caseInsensitiveCompare(target.bundleIdentifier) == .orderedSame
+        {
+            application.windowID = windowID
+        }
+        return MeetingCaptureConfiguration(
+            mode: .onlineCall,
+            title: MeetingTranscriptionSetupDraft.defaultTitle(mode: .onlineCall, applicationDisplayName: application.displayName),
+            languageCode: languageCode,
+            platform: MeetingPlatformProfile(identifier: application.bundleIdentifier, displayName: application.displayName),
+            application: application,
+            microphone: resolvedMicrophone,
+            timestampDefaultTitle: true
+        )
+    }
+
     private func startAutoDetectedRecording(episodeID: UUID) async throws {
         guard SettingsStore.shared.fluidMeetEnabled,
               let detector = self._meetingAutoDetector,
@@ -377,18 +431,22 @@ final class AppServices: ObservableObject {
             throw MeetingAutoDetector.StartError.cannotStart
         }
         let coordinator = self.meetingSessionCoordinator
-        let configuration = try await coordinator.defaultConfiguration(
-            mode: .onlineCall,
-            title: MeetingTranscriptionSetupDraft.defaultTitle(mode: .onlineCall, applicationDisplayName: nil),
-            preferredBundleIdentifier: target.bundleIdentifier,
-            preferredWindowID: target.windowID,
-            preferredProcessID: target.pid,
-            requirePreferredApplication: true
-        )
+        let preferredUID = self.microphonePreferenceCoordinator.inputDeviceForCapture()?.uid
+            ?? SettingsStore.shared.preferredInputDeviceUID
+        let microphone = try await MeetingCaptureSourceCatalog.defaultMicrophone(preferredCoreAudioUID: preferredUID)
+        let applications = try await MeetingCaptureSourceCatalog.availableApplications()
         try Task.checkCancellation()
-        guard detector.canStart(episodeID: episodeID) else {
+        guard SettingsStore.shared.fluidMeetEnabled,
+              !self.hasActiveMeetingSessionActivity
+        else {
             throw MeetingAutoDetector.StartError.cannotStart
         }
+        let configuration = try Self.resolveAutoDetectedCaptureConfiguration(
+            target: target,
+            applications: applications,
+            microphone: microphone,
+            languageCode: SettingsStore.shared.meetingRecordingDefaults.languageCode ?? "en"
+        )
         _ = try await coordinator.startRecording(configuration: configuration)
         detector.adoptStartedEpisode(episodeID: episodeID)
         AppNavigationRouter.shared.request(.meetingTranscription)

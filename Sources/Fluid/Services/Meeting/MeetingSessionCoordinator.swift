@@ -180,6 +180,8 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     private var sweepPending = false
+    private var isSweepingExpiredAudio = false
+    private var sweepWaiters: [CheckedContinuation<Void, Never>] = []
     private var retentionTimerTask: Task<Void, Never>?
 
     private enum TranscriptCorrection {
@@ -436,6 +438,9 @@ final class MeetingSessionCoordinator: ObservableObject {
         else {
             throw MeetingCoordinatorError.recordingAlreadyActive
         }
+        if self.isSweepingExpiredAudio {
+            await self.waitForActiveSweepIfNeeded()
+        }
         guard !self.isMutatingSession else {
             throw MeetingCoordinatorError.maintenanceInProgress
         }
@@ -454,6 +459,9 @@ final class MeetingSessionCoordinator: ObservableObject {
               self.canBeginNewRecording, !self.isDeleting
         else {
             throw MeetingCoordinatorError.recordingAlreadyActive
+        }
+        if self.isSweepingExpiredAudio {
+            await self.waitForActiveSweepIfNeeded()
         }
         guard !self.isMutatingSession else {
             throw MeetingCoordinatorError.maintenanceInProgress
@@ -1426,6 +1434,17 @@ final class MeetingSessionCoordinator: ObservableObject {
         Task { @MainActor [weak self] in await self?.sweepExpiredAudio() }
     }
 
+    private func waitForActiveSweepIfNeeded() async {
+        guard self.isSweepingExpiredAudio else { return }
+        await withCheckedContinuation { continuation in
+            if !self.isSweepingExpiredAudio {
+                continuation.resume()
+            } else {
+                self.sweepWaiters.append(continuation)
+            }
+        }
+    }
+
     /// Skips (pending) while another mutation holds the gate; the releasing op reschedules it.
     func sweepExpiredAudio() async {
         guard !self.isMutatingSession else {
@@ -1433,7 +1452,16 @@ final class MeetingSessionCoordinator: ObservableObject {
             return
         }
         self.isMutatingSession = true
-        defer { self.releaseMutationGate() }
+        self.isSweepingExpiredAudio = true
+        defer {
+            self.isSweepingExpiredAudio = false
+            let waiters = self.sweepWaiters
+            self.sweepWaiters.removeAll()
+            self.releaseMutationGate()
+            for waiter in waiters {
+                waiter.resume()
+            }
+        }
 
         // A queued tail save landing after our deletes would resurrect the audio manifest.
         await self.flushQueuedPersistence()
