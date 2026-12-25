@@ -137,10 +137,10 @@ nonisolated struct ParakeetUnknownTokenDecoder {
                 if closing != nil { finishPair() }
                 if let start = opening, replacements[i] != nil {
                     // Only a tentative letter can yield to a later merged opener.
-                    guard !directSpeech, replacements[start] != nil, afterPunctuation || Self.startsNewClause(left, after: parts[start]) else { continue }
+                    guard replacements[start] != nil, afterPunctuation || Self.startsNewClause(left, after: parts[start]) else { continue }
                 }
                 opening = i
-                directSpeech = Self.introducesDirectSpeech(left)
+                directSpeech = replacements[i] == nil && Self.introducesDirectSpeech(left)
                 continue
             }
             let endsWord = left.last?.isLetter == true || left.last?.isNumber == true || left.last?.isPunctuation == true
@@ -148,12 +148,12 @@ nonisolated struct ParakeetUnknownTokenDecoder {
                   endsWord || left.isEmpty && replacements[i - 1] != nil,
                   atEnd || right.first?.isWhitespace == true else { continue }
 
-            // SentencePiece can merge a quote and a letter. Keep a possible
-            // merged ending pending in case a separate closing token follows.
+            // SentencePiece can merge a quote and a letter. Require at least
+            // one separate delimiter, since a colon can also introduce a list.
             if replacements[i] == nil {
                 closing = (i, .delimiter)
                 finishPair()
-            } else if replacements[start] == nil || (directSpeech && atEnd),
+            } else if replacements[start] == nil,
                       closing?.kind != .delimiter, closing?.kind != .titleBeforeClause,
                       closing == nil || atEnd
             {

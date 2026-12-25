@@ -94,8 +94,8 @@ final class ParakeetUnknownTokenTests: XCTestCase {
             ([" Книга ", "<unk>", "Вс", "<unk>", " и фильм ", "<unk>", "лки", "<unk>", "."], "Книга «Всё» и фильм «Ёлки».", ["«", "ё»", "«Ё", "»"]),
             ([" Я выбрал ", "<unk>", "ЕЩ", "<unk>", " и посмотрел ", "<unk>", "ЛКИ", "<unk>", "."], "Я выбрал «ЕЩЁ» и посмотрел «ЁЛКИ».", ["«", "Ё»", "«Ё", "»"]),
             ([" Он сказал: ", "<unk>", "Вс", "<unk>", " и ", "<unk>", "лка", "<unk>", "."], "Он сказал: «Всё и ёлка».", ["«", "ё", "ё", "»"]),
-            ([" Он сказал: ", "<unk>", "жик съел вс", "<unk>", "."], "Он сказал: «Ёжик съел всё».", ["«Ё", "ё»"]),
-            ([" Он сказал: ", "<unk>", "ЛКИ И ВС", "<unk>", "."], "Он сказал: «ЁЛКИ И ВСЁ».", ["«Ё", "Ё»"]),
+            ([" Он сказал: ", "<unk>", "<unk>", "жик съел вс", "<unk>", "."], "Он сказал: «Ёжик съел всё».", ["«", "Ё", "ё»"]),
+            ([" Он сказал: ", "<unk>", "ЛКИ И ВС", "<unk>", "<unk>", "."], "Он сказал: «ЁЛКИ И ВСЁ».", ["«Ё", "Ё", "»"]),
             ([" Я купил ", "<unk>", "ЛКУ, ПОТОМ ЕЩ", "<unk>", "."], "Я купил ЁЛКУ, ПОТОМ ЕЩЁ.", ["Ё", "Ё"]),
         ]
         for (pieces, expected, replacements) in cases {
@@ -103,6 +103,25 @@ final class ParakeetUnknownTokenTests: XCTestCase {
             XCTAssertEqual(decoded.text, expected)
             let tokens = try XCTUnwrap(decoded.tokenTimings)
             XCTAssertEqual(tokens.filter { $0.tokenId == 0 }.map(\.token), replacements)
+        }
+    }
+
+    func testColonDoesNotTurnTwoRestoredLettersIntoQuotes() async throws {
+        let decoder = try XCTUnwrap(ParakeetUnknownTokenDecoder(vocabulary: self.vocabulary))
+        // A list and a quotation can have identical IDs when both delimiters
+        // merge with letters. Keep the letters unless a separate quote survives.
+        let cases = [
+            ([" Я составил список того, что купил: ", "<unk>", "лку, подарки и бель", "<unk>", "."], "Я составил список того, что купил: ёлку, подарки и бельё."),
+            ([" Я купил: ", "<unk>", "лку и бель", "<unk>"], "Я купил: ёлку и бельё"),
+            ([" Мы привезли: ", "<unk>", "лку, ", "<unk>", "жика и бель", "<unk>", "."], "Мы привезли: ёлку, ёжика и бельё."),
+            ([" Он сказал: ", "<unk>", "жик съел вс", "<unk>", "."], "Он сказал: ёжик съел всё."),
+            ([" Он сказал: ", "<unk>", "ЛКИ И ВС", "<unk>", "."], "Он сказал: ЁЛКИ И ВСЁ."),
+        ]
+        for (pieces, expected) in cases {
+            let raw = self.result(pieces)
+            let decoded = await decoder.decode(raw)
+            XCTAssertEqual(decoded.text, expected)
+            XCTAssertEqual(decoded.tokenTimings?.map(\.tokenId), raw.tokenTimings?.map(\.tokenId))
         }
     }
 
@@ -268,6 +287,7 @@ final class ParakeetUnknownTokenTests: XCTestCase {
         let decoder = try XCTUnwrap(ParakeetUnknownTokenDecoder(vocabulary: self.vocabulary))
         let cases = [
             ([" Я купил ", "<unk>", "лку и посмотрел ", "<unk>", "лки", "<unk>", "."], "Я купил ёлку и посмотрел «Ёлки»."),
+            ([" Я купил: ", "<unk>", "лку и посмотрел ", "<unk>", "лки", "<unk>", "."], "Я купил: ёлку и посмотрел «Ёлки»."),
             ([" Я купил ", "<unk>", "лку и прочитал ", "<unk>", "жик в тумане", "<unk>", "."], "Я купил ёлку и прочитал «Ёжик в тумане»."),
             ([" Я купил ", "<unk>", "лку и включил фильм ", "<unk>", "лки", "<unk>", "."], "Я купил ёлку и включил фильм «Ёлки»."),
             ([" Про ", "<unk>", "лку сняли фильм ", "<unk>", "лки", "<unk>", "."], "Про ёлку сняли фильм «Ёлки»."),
