@@ -74,12 +74,14 @@ nonisolated struct ParakeetUnknownTokenDecoder {
         var opening: Int?
         var directSpeech = false
         var closing: (index: Int, kind: QuoteEnding)?
+        var sentenceBreak = false
 
         func finishPair() {
             defer {
                 opening = nil
                 directSpeech = false
                 closing = nil
+                sentenceBreak = false
             }
             guard let start = opening, let pending = closing else { return }
             let stop = pending.index
@@ -100,19 +102,34 @@ nonisolated struct ParakeetUnknownTokenDecoder {
             let left = parts[i]
             let right = parts[i + 1]
             let atEnd = right.isEmpty || right.first?.isPunctuation == true
-            // Direct speech can span sentences or abbreviations. A separate
-            // closing token outweighs an apparent sentence break on the same line.
-            let explicitEnd = directSpeech && replacements[i] == nil && (atEnd || right.first?.isWhitespace == true)
-            if opening != nil, left.contains("\n") || (!explicitEnd && Self.containsSentenceBreak(left)) {
-                finishPair()
+            let startsWord = right.first?.isLetter == true || right.first?.isNumber == true
+            let atBoundary = i == 0 && left.isEmpty || left.last?.isWhitespace == true
+            if left.contains("\n") { finishPair() }
+            if replacements[i] != nil, startsWord {
+                // A hyphen within a compound cannot move an existing opener.
+                if opening != nil, left.unicodeScalars.last?.properties.generalCategory == .dashPunctuation,
+                   left.dropLast().last?.isLetter == true { continue }
+                if atBoundary, Self.startsSentence(after: left) {
+                    replacements[i] = replacements[i]?.uppercased()
+                    if directSpeech, closing == nil { continue }
+                }
+            }
+            // In direct speech the next separate closing token can be several
+            // words away. Skip intervening letters, but allow a new quoted title.
+            if opening != nil, sentenceBreak || Self.containsSentenceBreak(left) {
+                if directSpeech, replacements[i] != nil {
+                    sentenceBreak = true
+                    if !atBoundary, startsWord { continue }
+                    if closing == nil, !atEnd, !atBoundary || !Self.lexicalClasses(in: left).contains(.verb) { continue }
+                }
+                let explicitEnd = replacements[i] == nil && (atEnd || right.first?.isWhitespace == true)
+                if !directSpeech || !explicitEnd { finishPair() }
             }
             // A following verb favors a short title, but in direct speech
             // it can belong to the quote ("Он сказал: «Всё будет хорошо…»").
             if closing?.kind == .singleWordTitle, !directSpeech, replacements[i] != nil, Self.lexicalClasses(in: left).contains(.verb) {
                 closing?.kind = .titleBeforeClause
             }
-            let startsWord = right.first?.isLetter == true || right.first?.isNumber == true
-            let atBoundary = i == 0 && left.isEmpty || left.last?.isWhitespace == true
             let afterPunctuation = left.last?.isPunctuation == true && startsWord
             if atBoundary && (startsWord || right.isEmpty) || afterPunctuation {
                 if let pending = closing, replacements[i] != nil {
@@ -140,7 +157,7 @@ nonisolated struct ParakeetUnknownTokenDecoder {
                     guard replacements[start] != nil, afterPunctuation || Self.startsNewClause(left, after: parts[start]) else { continue }
                 }
                 opening = i
-                directSpeech = replacements[i] == nil && Self.introducesDirectSpeech(left)
+                directSpeech = Self.introducesDirectSpeech(left)
                 continue
             }
             let endsWord = left.last?.isLetter == true || left.last?.isNumber == true || left.last?.isPunctuation == true
@@ -174,6 +191,10 @@ nonisolated struct ParakeetUnknownTokenDecoder {
     private static func containsSentenceBreak(_ text: String) -> Bool {
         // Exclude abbreviations such as "5 ч. вечера" and "г. Москве".
         text.range(of: #"[!?]\s|(?<!\s\p{L})\.\s+(?=\p{Lu}|\p{N}|$)"#, options: .regularExpression) != nil
+    }
+
+    private static func startsSentence(after text: String) -> Bool {
+        text.range(of: #"(?:[!?]|(?<!\s\p{L})\.)\s+$"#, options: .regularExpression) != nil
     }
 
     private static func introducesDirectSpeech(_ prefix: String) -> Bool {

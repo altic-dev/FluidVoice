@@ -216,6 +216,37 @@ final class ParakeetUnknownTokenTests: XCTestCase {
         XCTAssertEqual(decoded.text, "Он попросил: <unk>Принеси ещё ёлку")
     }
 
+    func testDirectSpeechKeepsItsOpenerAcrossSentenceBreaks() async throws {
+        let decoder = try XCTUnwrap(ParakeetUnknownTokenDecoder(vocabulary: self.vocabulary))
+        let cases = [
+            ([" Он сказал: ", "<unk>", "лка красивая! Как она выросла?", "<unk>"], "Он сказал: «Ёлка красивая! Как она выросла?»"),
+            ([" Он спросил: ", "<unk>", "жик спит? Он ид", "<unk>", "т!", "<unk>"], "Он спросил: «Ёжик спит? Он идёт!»"),
+            ([" Он сказал: ", "<unk>", "Вс", "<unk>", ". Пойд", "<unk>", "м домой!", "<unk>"], "Он сказал: «Всё. Пойдём домой!»"),
+            ([" Он сказал: ", "<unk>", "Привет! ", "<unk>", "лка красивая!", "<unk>"], "Он сказал: «Привет! Ёлка красивая!»"),
+            ([" Я купил: ", "<unk>", "лку. Потом посмотрел ", "<unk>", "лки", "<unk>", "."], "Я купил: ёлку. Потом посмотрел «Ёлки»."),
+            ([" Он сказал: ", "<unk>", "Вс", "<unk>", ". Я прочитал ", "<unk>", "лки", "<unk>", "."], "Он сказал: «Всё». Я прочитал «Ёлки»."),
+        ]
+        for (pieces, expected) in cases {
+            let raw = self.result(pieces)
+            let decoded = await decoder.decode(raw)
+            XCTAssertEqual(decoded.text, expected)
+            XCTAssertEqual(decoded.tokenTimings?.map(\.tokenId), raw.tokenTimings?.map(\.tokenId))
+        }
+    }
+
+    func testHyphenatedWordsKeepOneOpeningQuote() async throws {
+        let decoder = try XCTUnwrap(ParakeetUnknownTokenDecoder(vocabulary: self.vocabulary))
+        for prefix in ["Он сказал: ", "Книга "] {
+            let raw = self.result([prefix, "<unk>", "лки-", "<unk>", "лочки", "<unk>", "."])
+            let decoded = await decoder.decode(raw)
+            XCTAssertEqual(decoded.text, prefix + "«Ёлки-ёлочки».")
+            XCTAssertEqual(decoded.tokenTimings?.filter { $0.tokenId == 0 }.map(\.token), ["«Ё", "ё", "»"])
+        }
+        let title = self.result([" Я выбрал ", "<unk>", "лку, а он -", "<unk>", "лки", "<unk>", "."])
+        let decoded = await decoder.decode(title)
+        XCTAssertEqual(decoded.text, "Я выбрал ёлку, а он -«Ёлки».")
+    }
+
     func testDirectSpeechKeepsMergedClosingQuoteAfterVerb() async throws {
         let decoder = try XCTUnwrap(ParakeetUnknownTokenDecoder(vocabulary: self.vocabulary))
         let cases = [
