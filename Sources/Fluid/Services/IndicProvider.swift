@@ -6,7 +6,7 @@ nonisolated struct IndicArchive: PinnedSpeechArchive {
     let expectedDownloadBytes: Int64 = 628_500_480
     let archiveURL = URL(string: "https://models.fluidvoice.com/indic/transcribe-flex/1.0.0/indic-transcribe-flex-coreml.tar")
     let archiveSHA256: String? = "bc1d4a2b3fb9f2e598f3a82329b1d50168ae0dcab2c1a3b1018555ced477553b"
-    // The tar itself is pinned. Its manifest describes the decoder, not a file index.
+    /// The tar itself is pinned. Its manifest describes the decoder, not a file index.
     let manifestSHA256: String? = nil
 
     func cacheDirectory(in modelsDirectory: URL) -> URL {
@@ -57,9 +57,15 @@ private actor IndicSession {
 
 final class IndicProvider: TranscriptionProvider {
     let name = "Indic"
-    var isAvailable: Bool { CPUArchitecture.isAppleSilicon }
+    var isAvailable: Bool {
+        CPUArchitecture.isAppleSilicon
+    }
+
     private(set) var isReady = false
-    var shouldClearCacheAfterCancellation: Bool { false }
+    var shouldClearCacheAfterCancellation: Bool {
+        false
+    }
+
     private let session = IndicSession()
     private let archive = IndicArchive.shared
     private let root: URL?
@@ -70,7 +76,9 @@ final class IndicProvider: TranscriptionProvider {
         self.settings = settings
     }
 
-    func modelsExistOnDisk() -> Bool { self.archive.isInstalled(in: self.root) }
+    func modelsExistOnDisk() -> Bool {
+        self.archive.isInstalled(in: self.root)
+    }
 
     func prepare(progressHandler: ((ModelPreparationProgress) -> Void)?) async throws {
         guard !self.isReady else { return }

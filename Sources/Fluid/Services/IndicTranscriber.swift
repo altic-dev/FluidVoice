@@ -3,7 +3,7 @@ import CoreML
 import CoreVideo
 import Foundation
 
-// Core ML runtime shared in design with FV-iOS. Confined to the IndicSession actor.
+/// Core ML runtime shared in design with FV-iOS. Confined to the IndicSession actor.
 final nonisolated class IndicTranscriber {
     struct Manifest: Decodable {
         let vocabulary: Int?
@@ -295,8 +295,10 @@ final nonisolated class IndicTranscriber {
         ])
         let span = self.manifest.verifyLength
         let limit = min(manifest.capacity - prompt.count - 1, encoderLength + self.manifest.maxGenerationDelta)
-        let offered = Array(draft.prefix(min(span - prompt.count, max(0, limit - 1)))
-            .prefix(while: { !self.manifest.eos.contains($0) }))
+        let offered = Array(
+            draft.prefix(min(span - prompt.count, max(0, limit - 1)))
+                .prefix(while: { !self.manifest.eos.contains($0) })
+        )
         let checked = try Self.zeros([1, span], .int32)
         let checkedPointer = checked.dataPointer.assumingMemoryBound(to: Int32.self)
         for index in 0..<span {
