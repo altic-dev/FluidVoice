@@ -101,7 +101,7 @@ nonisolated struct ParakeetUnknownTokenDecoder {
             }
             // A verb following a title favors its original ending over a later
             // word-final letter. An explicit closing token still takes priority.
-            if closing?.kind == .singleWordTitle, replacements[i] != nil, Self.contains(.verb, in: left) {
+            if closing?.kind == .singleWordTitle, replacements[i] != nil, Self.lexicalClasses(in: left).contains(.verb) {
                 closing?.kind = .titleBeforeClause
             }
             let startsWord = right.first?.isLetter == true || right.first?.isNumber == true
@@ -123,7 +123,8 @@ nonisolated struct ParakeetUnknownTokenDecoder {
                 }
                 if closing != nil { finishPair() }
                 if let start = opening, replacements[i] != nil {
-                    guard afterPunctuation, replacements[start] != nil else { continue }
+                    // Only a tentative letter can yield to a later merged opener.
+                    guard replacements[start] != nil, afterPunctuation || Self.startsNewClause(left, after: parts[start]) else { continue }
                 }
                 opening = i
                 continue
@@ -153,20 +154,41 @@ nonisolated struct ParakeetUnknownTokenDecoder {
         finishPair()
     }
 
+    private static func startsNewClause(_ text: String, after prefix: String) -> Bool {
+        // Skip the previous word's suffix. A verb alone can connect two
+        // words in one title (e.g. "Ёжик увидел ёлку").
+        let gap = text.drop(while: \.isLetter)
+        let words = gap.split(whereSeparator: { !$0.isLetter })
+        guard words.count >= 2 else { return false }
+        // Check the leading pair separately because a trailing noun can
+        // obscure the verb's tag in phrases like "и включил фильм".
+        let pair = Self.lexicalClasses(in: words.prefix(2).joined(separator: " "))
+        if gap.first?.isPunctuation == true || pair.first == .conjunction {
+            return pair.contains(.verb) || (words.count > 2 && Self.lexicalClasses(in: String(gap)).contains(.verb))
+        }
+        // In "про ёлку сняли фильм" the preposition ties the first
+        // candidate to the preceding text. A verb and noun alone can
+        // still be part of a title ("Ёжик увидел ночью ёлку").
+        guard words.count == 2, pair.last == .noun,
+              let previous = prefix.split(whereSeparator: \.isWhitespace).last,
+              Self.lexicalClasses(in: previous.lowercased()) == [.preposition] else { return false }
+        return Self.lexicalClasses(in: String(words[0])) == [.verb]
+    }
+
     private static func separatesTitles(_ separator: String) -> Bool {
         let text = separator.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return false }
         if text.allSatisfy(\.isPunctuation) { return true }
-        return text.allSatisfy(\.isLetter) && Self.contains(.conjunction, in: text)
+        return text.allSatisfy(\.isLetter) && Self.lexicalClasses(in: text).contains(.conjunction)
     }
 
-    private static func contains(_ tag: NLTag, in text: String) -> Bool {
-        guard text.contains(where: \.isLetter) else { return false }
+    private static func lexicalClasses(in text: String) -> [NLTag] {
+        guard text.contains(where: \.isLetter) else { return [] }
         let tagger = NLTagger(tagSchemes: [.lexicalClass])
         tagger.string = text
         let range = text.startIndex..<text.endIndex
         tagger.setLanguage(.russian, range: range)
-        return tagger.tags(in: range, unit: .word, scheme: .lexicalClass).contains { $0.0 == tag }
+        return tagger.tags(in: range, unit: .word, scheme: .lexicalClass, options: [.omitWhitespace, .omitPunctuation]).compactMap(\.0)
     }
 
     private func isRussian(_ text: String) -> Bool {

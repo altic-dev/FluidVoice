@@ -199,6 +199,38 @@ final class ParakeetUnknownTokenTests: XCTestCase {
         XCTAssertEqual(decoded.text, "Я купил ёлку:«Ёлки».")
     }
 
+    func testMergedOpeningQuoteAfterAnEarlierWordInitialLetter() async throws {
+        let decoder = try XCTUnwrap(ParakeetUnknownTokenDecoder(vocabulary: self.vocabulary))
+        let cases = [
+            ([" Я купил ", "<unk>", "лку и посмотрел ", "<unk>", "лки", "<unk>", "."], "Я купил ёлку и посмотрел «Ёлки»."),
+            ([" Я купил ", "<unk>", "лку и прочитал ", "<unk>", "жик в тумане", "<unk>", "."], "Я купил ёлку и прочитал «Ёжик в тумане»."),
+            ([" Я купил ", "<unk>", "лку и включил фильм ", "<unk>", "лки", "<unk>", "."], "Я купил ёлку и включил фильм «Ёлки»."),
+            ([" Про ", "<unk>", "лку сняли фильм ", "<unk>", "лки", "<unk>", "."], "Про ёлку сняли фильм «Ёлки»."),
+            ([" Про ", "<unk>", "лку написали книгу ", "<unk>", "жик в тумане", "<unk>", "."], "Про ёлку написали книгу «Ёжик в тумане»."),
+            ([" Я купил ", "<unk>", "лку, потом посмотрел ", "<unk>", "лки", "<unk>", "."], "Я купил ёлку, потом посмотрел «Ёлки»."),
+            ([" Я купил ", "<unk>", "лку и вечером посмотрел ", "<unk>", "лки", "<unk>", "."], "Я купил ёлку и вечером посмотрел «Ёлки»."),
+        ]
+        for (pieces, expected) in cases {
+            let decoded = await decoder.decode(self.result(pieces))
+            XCTAssertEqual(decoded.text, expected)
+            let tokens = try XCTUnwrap(decoded.tokenTimings)
+            XCTAssertEqual(tokens.filter { $0.tokenId == 0 }.map(\.token), ["ё", "«Ё", "»"])
+        }
+    }
+
+    func testTwoWordInitialLettersWithinOneTitle() async throws {
+        let decoder = try XCTUnwrap(ParakeetUnknownTokenDecoder(vocabulary: self.vocabulary))
+        let cases = [
+            (" и ", "лка"), (" и его ", "лка"), (" увидел ", "лку"),
+            (" вчера увидел ", "лку"), (" любил свою ", "лку"), (" увидел большую ", "лку"),
+            (" увидел ночью ", "лку"), (" увидел утром ", "лку"),
+        ]
+        for (link, suffix) in cases {
+            let decoded = await decoder.decode(self.result([" Книга ", "<unk>", "жик" + link, "<unk>", suffix, "<unk>", "."]))
+            XCTAssertEqual(decoded.text, "Книга «Ёжик" + link + "ё" + suffix + "».")
+        }
+    }
+
     func testMergedClosingQuoteAtTheEndOfAPhrase() async throws {
         let decoder = try XCTUnwrap(ParakeetUnknownTokenDecoder(vocabulary: self.vocabulary))
         let cases = [
