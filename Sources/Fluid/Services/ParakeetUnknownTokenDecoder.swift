@@ -99,9 +99,11 @@ nonisolated struct ParakeetUnknownTokenDecoder {
             if opening != nil, left.range(of: #"\n|[!?]\s|(?<!\s\p{L})\.\s+(?=\p{Lu}|\p{N}|$)"#, options: .regularExpression) != nil {
                 finishPair()
             }
-            // A verb following a title favors its original ending over a later
-            // word-final letter. An explicit closing token still takes priority.
-            if closing?.kind == .singleWordTitle, replacements[i] != nil, Self.lexicalClasses(in: left).contains(.verb) {
+            // A following verb favors a short title, but in direct speech
+            // it can belong to the quote ("Он сказал: «Всё будет хорошо…»").
+            if closing?.kind == .singleWordTitle, replacements[i] != nil, let start = opening,
+               !Self.introducesDirectSpeech(parts[start]), Self.lexicalClasses(in: left).contains(.verb)
+            {
                 closing?.kind = .titleBeforeClause
             }
             let startsWord = right.first?.isLetter == true || right.first?.isNumber == true
@@ -152,6 +154,12 @@ nonisolated struct ParakeetUnknownTokenDecoder {
             }
         }
         finishPair()
+    }
+
+    private static func introducesDirectSpeech(_ prefix: String) -> Bool {
+        let text = prefix.trimmingCharacters(in: .whitespaces)
+        guard text.last == ":", let word = text.dropLast().split(whereSeparator: \.isWhitespace).last else { return false }
+        return Self.lexicalClasses(in: word.lowercased()) == [.verb]
     }
 
     private static func startsNewClause(_ text: String, after prefix: String) -> Bool {

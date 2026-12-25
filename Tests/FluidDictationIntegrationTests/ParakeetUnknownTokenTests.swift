@@ -150,10 +150,25 @@ final class ParakeetUnknownTokenTests: XCTestCase {
         XCTAssertEqual(decoded.text, "Он попросил: <unk>Принеси ещё ёлку")
     }
 
+    func testDirectSpeechKeepsMergedClosingQuoteAfterVerb() async throws {
+        let decoder = try XCTUnwrap(ParakeetUnknownTokenDecoder(vocabulary: self.vocabulary))
+        let cases = [
+            ([" Он сказал: ", "<unk>", "Вс", "<unk>", " будет хорошо, вот и вс", "<unk>", "."], "Он сказал: «Всё будет хорошо, вот и всё»."),
+            ([" Он ответил: ", "<unk>", "Ещ", "<unk>", " немного, и мы успеем вс", "<unk>", "."], "Он ответил: «Ещё немного, и мы успеем всё»."),
+        ]
+        for (pieces, expected) in cases {
+            let decoded = await decoder.decode(self.result(pieces))
+            XCTAssertEqual(decoded.text, expected)
+            let tokens = try XCTUnwrap(decoded.tokenTimings)
+            XCTAssertEqual(tokens.filter { $0.tokenId == 0 }.map(\.token), ["«", "ё", "ё»"])
+        }
+    }
+
     func testMergedTitleEndingSurvivesLaterUnknownLetters() async throws {
         let decoder = try XCTUnwrap(ParakeetUnknownTokenDecoder(vocabulary: self.vocabulary))
         let cases = [
             ([" Песня ", "<unk>", "Ещ", "<unk>", " напоминает про ", "<unk>", "лку."], "Песня «Ещё» напоминает про ёлку."),
+            ([" Песня: ", "<unk>", "Ещ", "<unk>", " напоминает мне про вс", "<unk>", "."], "Песня: «Ещё» напоминает мне про всё."),
             ([" Я включил песню ", "<unk>", "Ещ", "<unk>", " и прослушал вс", "<unk>", "."], "Я включил песню «Ещё» и прослушал всё."),
             ([" Книга ", "<unk>", "Вс", "<unk>", " рассказывает про ", "<unk>", "лку."], "Книга «Всё» рассказывает про ёлку."),
             ([" Он включил ", "<unk>", "Вс", "<unk>", " и посмотрел ещ", "<unk>", "."], "Он включил «Всё» и посмотрел ещё."),
