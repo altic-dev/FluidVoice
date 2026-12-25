@@ -21,6 +21,9 @@ nonisolated protocol MeetingCaptureControlling: Sendable {
         liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?
     ) async throws -> MeetingCaptureStartResult
 
+    /// Takes effect immediately, so quick pause/resume presses cannot be applied out of order.
+    nonisolated func setPaused(_ paused: Bool)
+
     func stop(sessionID: MeetingSessionID) async throws -> MeetingCaptureStopResult
     func shutdownForTermination() async
 }
@@ -38,6 +41,11 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
     private var stopTask: Task<MeetingCaptureStopResult, Error>?
     private var displaySleepAssertionID: IOPMAssertionID?
     private var terminating = false
+    private nonisolated let pauseGate = MeetingCapturePauseGate()
+
+    nonisolated func setPaused(_ paused: Bool) {
+        self.pauseGate.setPaused(paused)
+    }
 
     func preflightPermissions() async throws {
         try await Self.requestMicrophonePermissionIfNeeded()
@@ -56,6 +64,12 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         }
         self.startingSessionID = session.id
         defer { self.startingSessionID = nil }
+        let pauseGate = self.pauseGate
+        pauseGate.reset()
+        let pausableLiveAudioHandler: @Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void = { kind, sample in
+            guard let sample = pauseGate.silencingPaused(sample) else { return }
+            liveAudioHandler?(kind, sample)
+        }
         try Self.preflightStorage(
             at: sessionDirectory,
             trackCount: MeetingPCMStoragePolicy.trackCount(for: configuration.mode)
@@ -67,7 +81,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             let directory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("FluidVoice-AudioComparison", isDirectory: true)
                 .appendingPathComponent(session.id.uuidString, isDirectory: true)
-            comparisonProbe = try? MeetingAudioComparisonProbe(session: session, directory: directory, onUsefulComparison: {
+            comparisonProbe = try? MeetingAudioComparisonProbe(session: session, directory: directory, pauseGate: pauseGate, onUsefulComparison: {
                 MeetingAudioComparisonProbe.completeRequest(expiration: expiration)
             })
             DebugLogger.shared.info("Audio comparison probe \(comparisonProbe == nil ? "failed to start" : "armed") at \(directory.path)", source: "MeetingCaptureEngine")
@@ -87,6 +101,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
                 sessionDirectory: sessionDirectory,
                 chunkDuration: configuration.chunkDuration,
                 eventHandler: eventHandler,
+                pauseGate: pauseGate,
                 diagnosticSampleObserver: comparisonProbe.map { probe in
                     let stage: MeetingAudioComparisonProbe.Stage = track.kind == .microphone ? .microphoneOutput : .browser
                     return { sample, epoch in probe.offer(sample, stage: stage, producerEpoch: epoch) }
@@ -147,7 +162,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
                     applicationWriter: applicationWriter,
                     microphoneWriter: microphoneWriter,
                     eventHandler: eventHandler,
-                    liveAudioHandler: liveAudioHandler
+                    liveAudioHandler: pausableLiveAudioHandler
                 )
             case .voiceProcessing:
                 runtime = try await VoiceProcessingMeetingRuntime.make(
@@ -156,7 +171,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
                     applicationWriter: applicationWriter,
                     microphoneWriter: microphoneWriter,
                     eventHandler: eventHandler,
-                    liveAudioHandler: liveAudioHandler
+                    liveAudioHandler: pausableLiveAudioHandler
                 )
             }
         case .inRoom:
@@ -167,7 +182,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
                 microphone: configuration.microphone,
                 writer: microphoneWriter,
                 eventHandler: eventHandler,
-                liveAudioHandler: liveAudioHandler
+                liveAudioHandler: pausableLiveAudioHandler
             )
         }
 

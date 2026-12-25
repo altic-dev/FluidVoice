@@ -120,6 +120,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     @Published private(set) var trackHealth: [MeetingAudioTrackKind: MeetingTrackHealth] = [:]
     @Published private(set) var liveTranscript: MeetingLiveTranscriptSnapshot = .empty
     @Published private(set) var calendarChoices: [MeetingCalendarEvent] = []
+    @Published private var isPauseRequested = false
     /// Meetings whose title the user asked for and is still being made.
     @Published private(set) var titlesBeingGenerated: Set<MeetingSessionID> = []
     /// A saved meeting whose title the transcript just named, for lists that cache saved meetings.
@@ -268,6 +269,17 @@ final class MeetingSessionCoordinator: ObservableObject {
         default:
             return false
         }
+    }
+
+    var isPaused: Bool {
+        self.isPauseRequested && self.isRecording
+    }
+
+    /// The meeting keeps running, but audio from every track is left out until resumed.
+    func setPaused(_ paused: Bool) {
+        guard self.isRecording, self.isPauseRequested != paused else { return }
+        self.capture.setPaused(paused)
+        self.isPauseRequested = paused
     }
 
     var hasPendingStart: Bool {
@@ -465,6 +477,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.activityLease = lease
         let generation = UUID()
         self.captureGeneration = generation
+        self.isPauseRequested = false
         self.degradeReason = nil
         self.silenceWatchdogActive = false
         self.operationGeneration = generation

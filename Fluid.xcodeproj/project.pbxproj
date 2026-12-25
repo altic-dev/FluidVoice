@@ -111,6 +111,7 @@
 		F1A000000000000000000002 /* MeetingAudioChunkSinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A000000000000000000001 /* MeetingAudioChunkSinkTests.swift */; };
 		F1A000000000000000000004 /* MeetingAudioAssetCompatibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A000000000000000000003 /* MeetingAudioAssetCompatibilityTests.swift */; };
 		F1A000000000000000000006 /* MeetingAudioChunkLedgerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A000000000000000000005 /* MeetingAudioChunkLedgerTests.swift */; };
+		F1A0000000000000000000C6 /* MeetingCapturePauseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A0000000000000000000C5 /* MeetingCapturePauseTests.swift */; };
 		F1A000000000000000000008 /* MeetingAudioChunkLedgerRecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A000000000000000000007 /* MeetingAudioChunkLedgerRecoveryTests.swift */; };
 		F1A00000000000000000000A /* MeetingPCMStoragePolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A000000000000000000009 /* MeetingPCMStoragePolicyTests.swift */; };
 		803000000000000000000003 /* MediaRemoteAdapter in Frameworks */ = {isa = PBXBuildFile; productRef = 803000000000000000000004 /* MediaRemoteAdapter */; };
@@ -294,6 +295,7 @@
 		F1A000000000000000000001 /* MeetingAudioChunkSinkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingAudioChunkSinkTests.swift; sourceTree = "<group>"; };
 		F1A000000000000000000003 /* MeetingAudioAssetCompatibilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingAudioAssetCompatibilityTests.swift; sourceTree = "<group>"; };
 		F1A000000000000000000005 /* MeetingAudioChunkLedgerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingAudioChunkLedgerTests.swift; sourceTree = "<group>"; };
+		F1A0000000000000000000C5 /* MeetingCapturePauseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingCapturePauseTests.swift; sourceTree = "<group>"; };
 		F1A000000000000000000007 /* MeetingAudioChunkLedgerRecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingAudioChunkLedgerRecoveryTests.swift; sourceTree = "<group>"; };
 		F1A000000000000000000009 /* MeetingPCMStoragePolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingPCMStoragePolicyTests.swift; sourceTree = "<group>"; };
 		7CDB0A2A2F3C4D5600FB7CAD /* AudioFixtureLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioFixtureLoader.swift; sourceTree = "<group>"; };
@@ -522,6 +524,7 @@
 				F1A000000000000000000001 /* MeetingAudioChunkSinkTests.swift */,
 				F1A000000000000000000003 /* MeetingAudioAssetCompatibilityTests.swift */,
 				F1A000000000000000000005 /* MeetingAudioChunkLedgerTests.swift */,
+				F1A0000000000000000000C5 /* MeetingCapturePauseTests.swift */,
 				F1A000000000000000000007 /* MeetingAudioChunkLedgerRecoveryTests.swift */,
 				F1A000000000000000000009 /* MeetingPCMStoragePolicyTests.swift */,
 				F01D00000000000000000001 /* ClipboardBackupTests.swift */,
@@ -855,6 +858,7 @@
 				F1A000000000000000000002 /* MeetingAudioChunkSinkTests.swift in Sources */,
 				F1A000000000000000000004 /* MeetingAudioAssetCompatibilityTests.swift in Sources */,
 				F1A000000000000000000006 /* MeetingAudioChunkLedgerTests.swift in Sources */,
+				F1A0000000000000000000C6 /* MeetingCapturePauseTests.swift in Sources */,
 				F1A000000000000000000008 /* MeetingAudioChunkLedgerRecoveryTests.swift in Sources */,
 				F1A00000000000000000000A /* MeetingPCMStoragePolicyTests.swift in Sources */,
 				F01D00000000000000000002 /* ClipboardBackupTests.swift in Sources */,

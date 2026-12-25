@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 import SwiftUI
 
 /// Floating panels remain untitled so main-window navigation ignores them.
@@ -17,6 +16,8 @@ final class MeetingFloatingCaptionsPanel: NSPanel {
 /// normal state, since it exists precisely so captions stay visible while another app has focus.
 final class MeetingFloatingHostingView: NSHostingView<AnyView> {
     var overlayHitPadding: MeetingOverlayPadding?
+    /// A control outside the padded surface that should still take clicks.
+    var overlayAccessoryFrame: NSRect?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         true
@@ -30,7 +31,7 @@ final class MeetingFloatingHostingView: NSHostingView<AnyView> {
                 width: self.bounds.width - padding.left - padding.right,
                 height: self.bounds.height - padding.top - padding.bottom
             )
-            guard visible.contains(point) else { return nil }
+            guard visible.contains(point) || self.overlayAccessoryFrame?.contains(point) == true else { return nil }
         }
         return super.hitTest(point)
     }
@@ -90,56 +91,132 @@ enum MeetingOverlayVisibility {
 }
 
 @MainActor
-final class MeetingFloatingCaptionsController: ObservableObject {
+final class MeetingFloatingCaptionsController {
     static let shared = MeetingFloatingCaptionsController()
 
-    private static let panelSize = NSSize(width: 400, height: 480)
+    private enum Phase { case settled, opening, closing }
+
+    private static let defaultSize = NSSize(width: 400, height: 480)
     private static let minimumSize = NSSize(width: 320, height: 240)
-    private static let autosaveName = "MeetingFloatingCaptions"
-    private static let defaultEdgeInset: CGFloat = 24
+    /// Only the size is restored; the window always opens from the pill.
+    private static let savedFrameName = "MeetingFloatingCaptions"
+    private static let morphDuration: TimeInterval = 0.38
 
     private var panel: MeetingFloatingCaptionsPanel?
-    private var stateSubscription: AnyCancellable?
     private var screenParametersObserver: NSObjectProtocol?
+    private var expandedSize = MeetingFloatingCaptionsController.defaultSize
+    private var opened: (anchor: MeetingOverlayVisibleAnchor, frame: NSRect)?
+    private var morphGeneration = 0
+    private var phase = Phase.settled
 
     private init() {}
 
-    /// Opens the captions window, growing out of `sourceFrame` (the pill) when motion is allowed.
-    func show(from sourceFrame: NSRect?) {
+    /// Opens over the pill's spot, growing out of `sourceFrame` when motion is allowed.
+    func show(
+        coordinator: MeetingSessionCoordinator,
+        anchor: MeetingOverlayVisibleAnchor,
+        screenVisible: NSRect,
+        from sourceFrame: NSRect?
+    ) {
         guard SettingsStore.shared.fluidMeetEnabled else { return }
-        let coordinator = AppServices.shared.meetingSessionCoordinator
         guard MeetingOverlayVisibility.isVisible(for: coordinator.state) else { return }
         let panel = self.panelOrCreate(coordinator: coordinator)
-        self.subscribeIfNeeded(coordinator: coordinator)
+        // A state update while open must not undo the user's move or resize.
+        let isReopening = self.phase == .closing
+        guard !panel.isVisible || isReopening else {
+            panel.orderFrontRegardless()
+            return
+        }
 
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        if let sourceFrame, !panel.isVisible, !reduceMotion {
-            let targetFrame = panel.frame
-            panel.setFrame(sourceFrame, display: false)
-            panel.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.55
-                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
-                panel.animator().setFrame(targetFrame, display: true)
-            }
-        } else {
-            panel.orderFrontRegardless()
+        let target = MeetingOverlayGeometry.layout(
+            anchor: anchor,
+            visibleSize: self.expandedSize,
+            padding: 0,
+            screenVisible: screenVisible
+        ).visibleSurfaceFrame
+        self.opened = (anchor, target)
+        if let sourceFrame { self.setFrame(sourceFrame, of: panel, animated: false) }
+        self.setFrame(target, of: panel, animated: sourceFrame != nil || isReopening)
+        panel.orderFrontRegardless()
+    }
+
+    /// Open, and neither growing nor shrinking.
+    var isSettled: Bool {
+        self.visibleFrame != nil && self.phase == .settled
+    }
+
+    var visibleFrame: NSRect? {
+        guard let panel, panel.isVisible else { return nil }
+        return panel.frame
+    }
+
+    /// Where the pill belongs if the captions close now; nil while they are not open.
+    var collapsedAnchor: MeetingOverlayVisibleAnchor? {
+        guard let visibleFrame, let opened else { return nil }
+        // Mid-morph the frame is still travelling, so it says nothing about where the user wants it.
+        guard self.phase == .settled else { return opened.anchor }
+        return MeetingOverlayGeometry.collapsedAnchor(
+            original: opened.anchor,
+            openedFrame: opened.frame,
+            currentFrame: visibleFrame
+        )
+    }
+
+    /// Shrinks into the pill, then calls `completion`. Hiding or reopening first cancels it.
+    func collapse(into pillFrame: NSRect, completion: @escaping @MainActor () -> Void) {
+        guard let panel, panel.isVisible else {
+            completion()
+            return
+        }
+        self.rememberSizeIfChanged()
+        self.setFrame(pillFrame, of: panel, animated: true) { [weak self] in
+            self?.hide()
+            completion()
         }
     }
 
     func hide() {
+        self.rememberSizeIfChanged()
+        self.morphGeneration += 1
+        self.phase = .settled
         self.panel?.orderOut(nil)
     }
 
     func deactivate() {
         self.hide()
-        self.stateSubscription?.cancel()
-        self.stateSubscription = nil
         if let observer = self.screenParametersObserver {
             NotificationCenter.default.removeObserver(observer)
         }
         self.screenParametersObserver = nil
         self.panel = nil
+    }
+
+    private func setFrame(
+        _ frame: NSRect,
+        of panel: NSPanel,
+        animated: Bool,
+        onClosed: (@MainActor () -> Void)? = nil
+    ) {
+        self.morphGeneration += 1
+        let generation = self.morphGeneration
+        let animates = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        self.phase = onClosed != nil ? .closing : animates ? .opening : .settled
+        guard animates else {
+            panel.setFrame(frame, display: true)
+            onClosed?()
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Self.morphDuration
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+            panel.animator().setFrame(frame, display: true)
+        } completionHandler: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, generation == self.morphGeneration else { return }
+                // Closing ends in `hide()`, which must not mistake the pill's size for a user resize.
+                if let onClosed { onClosed() } else { self.phase = .settled }
+            }
+        }
     }
 
     private func panelOrCreate(coordinator: MeetingSessionCoordinator) -> MeetingFloatingCaptionsPanel {
@@ -150,51 +227,20 @@ final class MeetingFloatingCaptionsController: ObservableObject {
                 MeetingFloatingCaptionsContent(coordinator: coordinator)
             }
         )
-        let panel = MeetingFloatingPanelFactory.make(size: Self.panelSize, resizable: true, content: content)
+        let panel = MeetingFloatingPanelFactory.make(size: Self.defaultSize, resizable: true, content: content)
+        // The content must follow the frame down to pill size instead of holding the window open.
+        (panel.contentView as? MeetingFloatingHostingView)?.sizingOptions = []
         panel.minSize = Self.minimumSize
-
-        panel.setFrameAutosaveName(Self.autosaveName)
-        // setFrameAutosaveName alone does not restore a saved frame; it only enables saving on move.
-        if !panel.setFrameUsingName(Self.autosaveName) {
-            self.placeAtDefaultPosition(panel)
+        if panel.setFrameUsingName(Self.savedFrameName) {
+            self.expandedSize = NSSize(
+                width: max(panel.frame.width, Self.minimumSize.width),
+                height: max(panel.frame.height, Self.minimumSize.height)
+            )
         }
-        self.clampIntoVisibleFrame(panel)
 
         self.panel = panel
         self.installScreenParametersObserverIfNeeded()
         return panel
-    }
-
-    private func subscribeIfNeeded(coordinator: MeetingSessionCoordinator) {
-        guard self.stateSubscription == nil else { return }
-        self.stateSubscription = coordinator.$state
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] state in
-                guard MeetingOverlayVisibility.isVisible(for: state) else {
-                    self?.hide()
-                    return
-                }
-            }
-    }
-
-    private func placeAtDefaultPosition(_ panel: NSPanel) {
-        let screen = OverlayScreenResolver.screenForCurrentPointer() ?? NSScreen.main
-        guard let screen else { return }
-        let visible = screen.visibleFrame
-        let origin = NSPoint(
-            x: visible.maxX - Self.panelSize.width - Self.defaultEdgeInset,
-            y: visible.midY - Self.panelSize.height / 2
-        )
-        panel.setFrame(NSRect(origin: origin, size: Self.panelSize), display: false)
-    }
-
-    private func clampIntoVisibleFrame(_ panel: NSPanel) {
-        let visible = (panel.screen ?? NSScreen.main)?.visibleFrame
-        guard let visible else { return }
-        var frame = panel.frame
-        frame.origin.x = min(max(frame.origin.x, visible.minX), visible.maxX - frame.width)
-        frame.origin.y = min(max(frame.origin.y, visible.minY), visible.maxY - frame.height)
-        panel.setFrame(frame, display: false)
     }
 
     private func installScreenParametersObserverIfNeeded() {
@@ -210,62 +256,86 @@ final class MeetingFloatingCaptionsController: ObservableObject {
         }
     }
 
+    /// Read on close rather than from resize notifications, which AppKit also posts for the morph.
+    private func rememberSizeIfChanged() {
+        guard let panel, self.isSettled, let opened, panel.frame.size != opened.frame.size
+        else { return }
+        self.expandedSize = panel.frame.size
+        panel.saveFrame(usingName: Self.savedFrameName)
+    }
+
     private func repositionIfOffscreen() {
-        guard let panel else { return }
-        let stillOnScreen = NSScreen.screens.contains { $0.visibleFrame.intersects(panel.frame) }
-        guard !stillOnScreen else { return }
-        self.placeAtDefaultPosition(panel)
-        self.clampIntoVisibleFrame(panel)
+        guard let panel, let visible = NSScreen.main?.visibleFrame,
+              !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(panel.frame) })
+        else { return }
+        let frame = MeetingOverlayGeometry.layout(
+            anchor: MeetingOverlayVisibleAnchor(centerX: panel.frame.midX, bottomY: panel.frame.minY),
+            visibleSize: self.expandedSize,
+            padding: 0,
+            screenVisible: visible
+        ).visibleSurfaceFrame
+        self.setFrame(frame, of: panel, animated: false)
     }
 }
 
 /// The expanded live overlay: scrollable, resizable, with a persistent header that says who is
-/// recording and offers Stop and Close. Close returns to the pill.
+/// recording. The pill's own controls become its bottom bar, and closing shrinks it back to the pill.
 struct MeetingFloatingCaptionsContent: View {
     @ObservedObject var coordinator: MeetingSessionCoordinator
 
     @Environment(\.theme) private var theme
-    @State private var isStopping = false
 
+    private static let cornerRadius = MeetingOverlayPresentation.pill.visibleSize.height / 2
     private static let fluidVoiceIcon: NSImage = NSImage(named: "AppIcon") ?? NSApplication.shared.applicationIconImage
 
     private var rows: [MeetingLiveBubbleComposer.Row] {
         MeetingLiveBubbleComposer.rows(for: self.coordinator.liveTranscript)
     }
 
-    private var isRecordingActive: Bool {
-        MeetingOverlayVisibility.isVisible(for: self.coordinator.state)
-    }
-
     var body: some View {
         let rows = self.rows
 
-        VStack(alignment: .leading, spacing: 10) {
-            self.header
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                self.header
 
-            if rows.isEmpty {
-                Text("Listening…")
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-            } else {
-                MeetingLiveBubbleScrollList(rows: rows, hidesPartialFromAccessibility: false)
+                if rows.isEmpty {
+                    Text(self.coordinator.isPaused ? "Paused" : "Listening…")
+                        .font(self.theme.typography.bodySmall)
+                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                } else {
+                    MeetingLiveBubbleScrollList(rows: rows, hidesPartialFromAccessibility: false)
+                    if self.coordinator.isPaused { self.pausedNotice }
+                }
             }
+            .padding(.horizontal, 14)
+            .padding(.top, 8)
+            .padding(.bottom, 12)
+            // Gives up all its space while the window is as small as the pill.
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
+            .clipped()
+
+            MeetingOverlayControlBar(coordinator: self.coordinator) {
+                Button { MeetingRecordingPillController.shared.collapse() } label: {
+                    MeetingOverlayLevels(coordinator: self.coordinator)
+                        .frame(width: 88)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Back to the small pill")
+                .accessibilityHidden(true)
+            }
+            .frame(height: MeetingOverlayPresentation.pill.visibleSize.height)
+            .background(Color.black)
+            .meetingOverlayDarkTheme()
         }
-        .padding(14)
-        .frame(minWidth: 320, maxWidth: .infinity, minHeight: 240, maxHeight: .infinity, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(self.theme.palette.contentBackground.opacity(0.96))
-        )
+        .background(self.theme.palette.contentBackground.opacity(0.96))
+        .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(self.theme.palette.separator.opacity(0.55), lineWidth: 1)
+            RoundedRectangle(cornerRadius: Self.cornerRadius)
+                .strokeBorder(self.theme.palette.separator.opacity(0.55), lineWidth: 1)
         )
-        .shadow(color: .black.opacity(0.35), radius: 16, x: 0, y: 6)
-        .onChange(of: self.isRecordingActive) { _, active in
-            if active { self.isStopping = false }
-        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("FluidMeet live captions")
     }
@@ -282,6 +352,13 @@ struct MeetingFloatingCaptionsContent: View {
                 Text("FluidMeet")
                     .font(self.theme.typography.captionStrong)
                     .foregroundStyle(self.theme.palette.primaryText)
+                if let startedAt = self.coordinator.activeSession?.startedAt {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(MeetingRecordingCanvas.durationText(context.date.timeIntervalSince(startedAt)))
+                            .font(self.theme.typography.codeCaption)
+                            .foregroundStyle(self.theme.palette.secondaryText)
+                    }
+                }
                 Spacer(minLength: 8)
             }
             .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
@@ -290,20 +367,23 @@ struct MeetingFloatingCaptionsContent: View {
             .gesture(WindowDragGesture())
             .allowsWindowActivationEvents()
 
-            Button("Stop", systemImage: "stop.fill", action: self.stopRecording)
-                .fluidAction(.destructive)
-                .disabled(self.isStopping || !self.isRecordingActive)
-                .help("Stop recording and transcribe")
-                .accessibilityLabel("Stop meeting recording and transcribe")
-            FluidCloseButton(title: "Close captions") { MeetingRecordingPillController.shared.collapse() }
-                .help("Back to the small pill")
+            Button { MeetingRecordingPillController.shared.collapse() } label: {
+                Image(systemName: "chevron.down")
+            }
+            .fluidAction(size: .icon, quiet: true)
+            .help("Back to the small pill")
+            .accessibilityLabel("Close captions")
         }
     }
 
-    private func stopRecording() {
-        guard !self.isStopping, self.isRecordingActive else { return }
-        self.isStopping = true
-        let coordinator = self.coordinator
-        Task { _ = try? await coordinator.stopAndTranscribe() }
+    private var pausedNotice: some View {
+        HStack(spacing: 10) {
+            FluidHairline()
+            Text("Paused. Nothing is transcribed.")
+                .font(self.theme.typography.caption)
+                .foregroundStyle(self.theme.palette.secondaryText)
+                .fixedSize()
+            FluidHairline()
+        }
     }
 }
