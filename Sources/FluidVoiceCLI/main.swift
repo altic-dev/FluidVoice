@@ -26,9 +26,25 @@ func enclosingAppBundleIdentifier() -> String {
     return FluidServeMeetings.releaseBundleIdentifier
 }
 
+let arguments = Array(CommandLine.arguments.dropFirst())
+if arguments.first == "mcp" {
+    var root = FluidServeMeetings.defaultRoot()
+    var idx = 1
+    while idx < arguments.count {
+        if arguments[idx] == "--root", idx + 1 < arguments.count {
+            root = URL(fileURLWithPath: arguments[idx + 1], isDirectory: true)
+            idx += 2
+        } else {
+            idx += 1
+        }
+    }
+    FluidServeMCPServer(root: root).runStdio()
+    exit(0)
+}
+
 let bundleIdentifier = enclosingAppBundleIdentifier()
 let result = FluidServeCommand.run(
-    arguments: Array(CommandLine.arguments.dropFirst()),
+    arguments: arguments,
     root: FluidServeMeetings.defaultRoot(),
     accessEnabled: FluidServeMeetings.isAccessEnabled(bundleIdentifier: bundleIdentifier),
     toolPath: executable.path
