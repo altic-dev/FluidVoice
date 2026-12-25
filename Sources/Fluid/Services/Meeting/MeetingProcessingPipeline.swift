@@ -577,6 +577,7 @@ private final class MeetingProviderLanguagePin {
         case apple(String)
         case cohere(SettingsStore.CohereLanguage)
         case cohereV2(SettingsStore.CohereV2Language)
+        case indic(IndicLanguage)
         case nemotron(SettingsStore.NemotronLanguage)
     }
 
@@ -585,6 +586,7 @@ private final class MeetingProviderLanguagePin {
         case apple(String)
         case cohere(SettingsStore.CohereLanguage)
         case cohereV2(SettingsStore.CohereV2Language)
+        case indic(IndicLanguage)
         case nemotron(SettingsStore.NemotronLanguage)
     }
 
@@ -613,6 +615,9 @@ private final class MeetingProviderLanguagePin {
         case let .cohereV2(language):
             self.desired = .cohereV2(language)
             self.restoration = .cohereV2(settings.selectedCohereV2Language)
+        case let .indic(language, _):
+            self.desired = .indic(language)
+            self.restoration = .indic(settings.selectedIndicLanguage)
         case let .nemotron(language):
             self.desired = .nemotron(language)
             self.restoration = .nemotron(settings.selectedNemotronLanguage)
@@ -626,6 +631,7 @@ private final class MeetingProviderLanguagePin {
         case let .apple(identifier): self.settings.selectedAppleSpeechLocaleIdentifier = identifier
         case let .cohere(language): self.settings.selectedCohereLanguage = language
         case let .cohereV2(language): self.settings.selectedCohereV2Language = language
+        case let .indic(language): self.settings.selectedIndicLanguage = language
         case let .nemotron(language): self.settings.selectedNemotronLanguage = language
         }
     }
@@ -640,6 +646,8 @@ private final class MeetingProviderLanguagePin {
             self.settings.selectedCohereLanguage = language
         case let .cohereV2(language):
             self.settings.selectedCohereV2Language = language
+        case let .indic(language):
+            self.settings.selectedIndicLanguage = language
         case let .nemotron(language):
             self.settings.selectedNemotronLanguage = language
         }

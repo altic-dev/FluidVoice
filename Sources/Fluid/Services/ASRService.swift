@@ -1105,6 +1105,7 @@ final class ASRService: ObservableObject {
     private var parakeetRealtimeProvider: ParakeetRealtimeProvider?
     private var externalCoreMLProvider: ExternalCoreMLTranscriptionProvider?
     private var cohereV2Providers: [SettingsStore.SpeechModel: CohereV2Provider] = [:]
+    private var indicProvider: IndicProvider?
     private var nemotronProviders: [NemotronProvider.Mode: NemotronProvider] = [:]
     private var whisperProvider: WhisperProvider?
     private var appleSpeechProvider: AppleSpeechProvider?
@@ -1220,6 +1221,7 @@ final class ASRService: ObservableObject {
         self.parakeetRealtimeProvider = nil
         self.externalCoreMLProvider = nil
         self.cohereV2Providers.removeAll()
+        self.indicProvider = nil
         self.nemotronProviders.removeAll()
         self.whisperProvider = nil
         self.appleSpeechProvider = nil
@@ -1252,6 +1254,11 @@ final class ASRService: ObservableObject {
             return self.getFluidAudioProvider()
         case .parakeetRealtime:
             return self.getParakeetRealtimeProvider()
+        case .indic:
+            if let indicProvider { return indicProvider }
+            let provider = IndicProvider()
+            self.indicProvider = provider
+            return provider
         case .cohereTranscribeSixBit:
             return self.getExternalCoreMLProvider()
         case .cohereV2, .cohereV2Nano:
@@ -1401,6 +1408,8 @@ final class ASRService: ObservableObject {
             return ExternalCoreMLTranscriptionProvider(modelOverride: model)
         case .cohereV2, .cohereV2Nano:
             return CohereV2Provider(model: model)
+        case .indic:
+            return IndicProvider()
         case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
             return NemotronProvider(mode: model.nemotronProviderMode)
         case .qwen3Asr:
@@ -1617,6 +1626,7 @@ final class ASRService: ObservableObject {
         self.parakeetRealtimeProvider = nil
         self.externalCoreMLProvider = nil
         self.cohereV2Providers.removeAll()
+        self.indicProvider = nil
         self.nemotronProviders.removeAll()
         self.whisperProvider = nil
         self.appleSpeechProvider = nil
@@ -4334,6 +4344,7 @@ final class ASRService: ObservableObject {
         self.parakeetRealtimeProvider = nil
         self.externalCoreMLProvider = nil
         self.cohereV2Providers.removeAll()
+        self.indicProvider = nil
         self.nemotronProviders.removeAll()
         self.whisperProvider = nil
         self.appleSpeechProvider = nil
@@ -6957,6 +6968,7 @@ final class ASRService: ObservableObject {
                 throw CancellationError()
             }
             // Free memory can change independently of the model. Deleting its files cannot fix it.
+            if provider is IndicProvider { throw error }
             if error is WhisperProvider.InsufficientMemoryError { throw error }
             if let compact = provider as? FluidAudioProvider, compact.preservesInstalledCompactWeights {
                 // Repairing by deletion could silently upgrade an installed older
@@ -7104,6 +7116,7 @@ final class ASRService: ObservableObject {
     }
 
     private func cachedDeletionProvider(for model: SettingsStore.SpeechModel) -> TranscriptionProvider {
+        if model == .indic, let indicProvider { return indicProvider }
         // Nemotron keeps providers for both modes; retire the target's existing instance.
         if model == .nemotronOffline || model == .nemotronStreaming || model == .nemotronStreaming320,
            let cached = self.nemotronProviders[model.nemotronProviderMode]

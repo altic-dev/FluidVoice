@@ -24,6 +24,8 @@ struct SettingsBackupPayload: Codable, Equatable {
     var cohereV2FastModeAutomatic: Bool? = nil
     // swiftlint:disable:next discouraged_optional_collection
     var cohereV2FastModeModelIDs: [String]? = nil
+    var selectedIndicLanguage: IndicLanguage? = nil
+    var selectedIndicScript: IndicScript? = nil
     let selectedNemotronLanguage: SettingsStore.NemotronLanguage?
     let selectedAppleSpeechLocaleIdentifier: String?
     /// Stable final-meeting backend ID. Optional so backups from before backend selection decode.

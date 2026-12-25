@@ -145,7 +145,7 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
             guard allowDownload, descriptor.hasPinnedArchive else {
                 throw Self.makeError("\(descriptor.displayName) model files were not found in \(directory.path).")
             }
-            _ = try await CohereV2ArchiveDownloader.ensurePresent(
+            _ = try await PinnedSpeechArchiveDownloader.ensurePresent(
                 descriptor: descriptor,
                 in: modelsRoot,
                 progressHandler: { relay.report($0) }

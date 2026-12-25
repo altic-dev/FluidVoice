@@ -25,7 +25,7 @@ nonisolated enum CohereV2SpeechModelCatalog {
         let archiveSHA256: String
     }
 
-    struct Descriptor: Equatable {
+    struct Descriptor: Equatable, PinnedSpeechArchive {
         enum InstallationRevisionError: Error { case invalidChecksum }
 
         let modelID: String

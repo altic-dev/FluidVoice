@@ -54,8 +54,8 @@ struct SpeechModelPicker<Back: View>: View {
                 id: model.id,
                 name: model.humanReadableName,
                 logo: .speech(model),
-                firstValue: Int((model.speedPercent * 100).rounded()),
-                secondValue: Int((model.accuracyPercent * 100).rounded()),
+                firstValue: model.hasPerformanceRatings ? Int((model.speedPercent * 100).rounded()) : nil,
+                secondValue: model.hasPerformanceRatings ? Int((model.accuracyPercent * 100).rounded()) : nil,
                 badges: model.isNew ? ["New"] : [],
                 isInUse: model == self.settings.selectedSpeechModel && self.viewModel.isSpeechModelInstalled(model),
                 tag: model == self.content?.recommended ? .recommended : nil
@@ -140,7 +140,12 @@ struct SpeechModelPicker<Back: View>: View {
                 ModelPickerLanguagesRow(yourLanguage: first.displayName, supportsYourLanguage: true, otherLanguages: supported.dropFirst().map(\.displayName).sorted())
             }
         } else if self.language != .automatic {
-            let options = self.choices[model] ?? []
+            let options = (self.choices[model] ?? []).map { option in
+                if case let .indic(language, _) = option, case let .indic(_, script) = self.language {
+                    return VoiceEngineLanguageRoute.LanguageBinding.indic(language, script)
+                }
+                return option
+            }
             FluidFactRow(label: "Dictation language") {
                 FluidDropdownPicker("Dictation language", selectedTitle: self.language.title, selection: Binding(
                     get: { self.language },
@@ -163,6 +168,18 @@ struct SpeechModelPicker<Back: View>: View {
             summary: isRecommended ? self.recommendationReason : model.cardDescription
         )
         self.languageRow(model)
+        if case let .indic(language, script) = self.language {
+            FluidFactRow(label: "Writing style") {
+                FluidDropdownPicker("Writing style", selectedTitle: script.title, selection: Binding(
+                    get: { script },
+                    set: { self.drafts[model] = .indic(language, $0) }
+                )) {
+                    ForEach(IndicScript.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .fluidDropdownStyle()
+                .disabled(self.viewModel.areSpeechModelActionsBlocked)
+            }
+        }
         FluidFactRow(label: "Words while you talk", value: model.supportsStreaming ? "Yes" : "No, they appear when you stop")
         if let metal = self.viewModel.availableFastMode(for: model) {
             let downloaded = self.viewModel.installations.value.result.fastModeInstalledIDs.contains(model.id)
