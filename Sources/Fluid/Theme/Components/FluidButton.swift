@@ -132,13 +132,14 @@ struct FluidActionLabel: View {
 /// The one way to close a pop-up, panel or notice.
 struct FluidCloseButton: View {
     var title = "Close"
+    var size = FluidActionSize.icon
     let action: () -> Void
 
     var body: some View {
         Button(action: self.action) {
             Image(systemName: "xmark")
         }
-        .fluidAction(size: .icon, quiet: true)
+        .fluidAction(size: self.size, quiet: true)
         .help(self.title)
         .accessibilityLabel(self.title)
     }

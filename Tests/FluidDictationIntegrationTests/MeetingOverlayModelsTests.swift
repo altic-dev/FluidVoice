@@ -47,6 +47,51 @@ final class MeetingOverlayGeometryTests: XCTestCase {
         XCTAssertEqual(controller.isStarting, starting)
     }
 
+    func testClosingCaptionsReturnsThePillToItsSpotUnlessTheWindowWasMoved() {
+        // Near the top edge, so the opened window is clamped well below the pill.
+        let pill = MeetingOverlayVisibleAnchor(centerX: 700, bottomY: 900)
+        let opened = MeetingOverlayGeometry.layout(
+            anchor: pill, visibleSize: CGSize(width: 400, height: 480), padding: 0, screenVisible: self.screen
+        ).visibleSurfaceFrame
+        XCTAssertTrue(self.screen.contains(opened))
+        XCTAssertLessThan(opened.minY, pill.bottomY)
+
+        XCTAssertEqual(MeetingOverlayGeometry.collapsedAnchor(original: pill, openedFrame: opened, currentFrame: opened), pill)
+        XCTAssertEqual(
+            MeetingOverlayGeometry.collapsedAnchor(
+                original: pill, openedFrame: opened, currentFrame: opened.offsetBy(dx: -120, dy: -60)
+            ),
+            MeetingOverlayVisibleAnchor(centerX: 580, bottomY: 840)
+        )
+    }
+
+    @MainActor
+    func testPillDismissButtonTakesClicksOnlyWhileShownAndStaysClearOfPause() {
+        let padding = MeetingOverlayPadding.uniform(24)
+        let dismiss = MeetingOverlayGeometry.pillDismissFrame(padding: padding)
+        let size = CGSize(width: self.pill.width + 48, height: self.pill.height + 48)
+        let panel = MeetingFloatingPanelFactory.make(
+            size: size,
+            resizable: false,
+            content: AnyView(Button(action: {}, label: { Color.black }).buttonStyle(.plain)),
+            overlayHitPadding: padding
+        )
+        guard let view = panel.contentView as? MeetingFloatingHostingView else { return XCTFail("unexpected content view") }
+        view.layoutSubtreeIfNeeded()
+        // Outside the pill itself, inside the button.
+        let point = CGPoint(x: dismiss.midX, y: dismiss.midY)
+
+        XCTAssertTrue(CGRect(origin: .zero, size: size).contains(dismiss))
+        XCTAssertNil(view.hitTest(point))
+        view.overlayAccessoryFrame = dismiss
+        XCTAssertNotNil(view.hitTest(point))
+        XCTAssertNil(view.hitTest(CGPoint(x: size.width - 5, y: size.height - 5)))
+
+        let pauseCenter = CGPoint(x: padding.left + self.pill.height / 2, y: padding.bottom + self.pill.height / 2)
+        let distance = hypot(dismiss.midX - pauseCenter.x, dismiss.midY - pauseCenter.y)
+        XCTAssertGreaterThan(distance, FluidActionSize.icon.height / 2 + dismiss.width / 2)
+    }
+
     func testNewMeetingPillStartsAtScreenCenterAndDictationOffset() {
         let full = CGRect(x: -1920, y: 200, width: 1920, height: 1080)
         let visible = CGRect(x: -1860, y: 250, width: 1860, height: 1000)
@@ -470,7 +515,6 @@ final class MeetingMenuBarStartTests: XCTestCase {
         SettingsStore.shared.fluidMeetEnabled = false
         let hadCoordinator = services.isMeetingSessionCoordinatorMaterialized
         let windows = NSApp.windows.count
-        MeetingFloatingCaptionsController.shared.show(from: nil)
         MeetingRecordingPillController.shared.expand()
         MeetingStillRecordingNudgeController.shared.present(sessionID: UUID())
         MeetingDetectionPromptController.shared.present(.init(

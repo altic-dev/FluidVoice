@@ -579,6 +579,7 @@ struct MeetingTranscriptionView: View {
             isRetrying: self.isRetrying,
             onCloseSelection: self.closeCanvasAction,
             onOpenIntegrations: self.openMeetingIntegrations,
+            isPaused: self.coordinator.isPaused,
             calendarChoices: self.coordinator.calendarChoices,
             onChooseCalendarEvent: self.chooseCalendarEvent,
             onDeclineCalendarEvent: self.declineCalendarEvent,
@@ -1564,11 +1565,8 @@ struct MeetingTranscriptionView: View {
         return true
     }
 
-    private func copyTranscript(_ session: MeetingSession, includeEchoes: Bool) {
-        let text = MeetingTranscriptExporter.text(for: session, includeEchoes: includeEchoes)
-        guard !text.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+    private func copyTranscript(_ session: MeetingSession, includeEchoes: Bool) -> Bool {
+        ClipboardService.copyToClipboard(MeetingTranscriptExporter.text(for: session, includeEchoes: includeEchoes))
     }
 
     private func exportTranscript(_ session: MeetingSession, format: MeetingTranscriptExportFormat, includeEchoes: Bool) {
@@ -1739,7 +1737,7 @@ struct MeetingTranscriptionCanvas: View {
     var onRetranscribe: (MeetingSessionID, String) -> Void = { _, _ in }
     let onRevealAudio: (MeetingSession) -> Void
     let onRecordAgain: (MeetingSession) -> Void
-    let onCopyTranscript: (MeetingSession, Bool) -> Void
+    let onCopyTranscript: (MeetingSession, Bool) -> Bool
     let onExportTranscript: (MeetingSession, MeetingTranscriptExportFormat, Bool) -> Void
     let onReassignSegment: (MeetingSessionID, MeetingTranscriptSegmentID, SessionSpeakerID) -> Void
     var onEditTranscriptSegment: (MeetingSessionID, MeetingTranscriptSegmentID, String, Int) async -> String? = { _, _, _, _ in "Transcript editing is unavailable." }
@@ -1754,6 +1752,7 @@ struct MeetingTranscriptionCanvas: View {
     let isRetrying: Bool
     let onCloseSelection: (() -> Void)?
     var onOpenIntegrations: (() -> Void)? = nil
+    var isPaused = false
     var calendarChoices: [MeetingCalendarEvent] = []
     var onChooseCalendarEvent: (MeetingSessionID, MeetingCalendarEvent) -> Void = { _, _ in }
     var onDeclineCalendarEvent: (MeetingSessionID) -> Void = { _ in }
@@ -1806,6 +1805,7 @@ struct MeetingTranscriptionCanvas: View {
                     trackHealth: trackHealth,
                     liveTranscript: liveTranscript,
                     isStopping: isStopping,
+                    isPaused: self.isPaused,
                     notes: self.notes,
                     onStop: self.onStop,
                     onRename: isStopping ? nil : { self.onRenameSession(session.id, $0) },

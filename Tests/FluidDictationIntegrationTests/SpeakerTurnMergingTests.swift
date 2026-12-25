@@ -3448,6 +3448,7 @@ private actor FakeMeetingSessionStore: MeetingSessionStoring {
 }
 
 private actor FakeMeetingCaptureController: MeetingCaptureControlling {
+    nonisolated func setPaused(_: Bool) {}
     func preflightPermissions() async throws {}
 
     struct Snapshot: Sendable {

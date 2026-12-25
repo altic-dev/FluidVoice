@@ -1084,6 +1084,8 @@ final class MeetingCanonicalPipelineTests: XCTestCase {
     }
 
     private final class StubCapture: MeetingCaptureControlling, @unchecked Sendable {
+        func setPaused(_: Bool) {}
+
         func preflightPermissions() async throws {}
 
         func start(
