@@ -78,4 +78,74 @@ final class IndicSpeechModelTests: XCTestCase {
         XCTAssertFalse(IndicTranscriber.spellsPlaceholder("English"))
         XCTAssertFalse(IndicTranscriber.spellsPlaceholder("தமிழ்"))
     }
+
+    func testIndicStartsLivePreviewsAfterOneSecondWithoutChangingOtherModels() {
+        let model = SettingsStore.SpeechModel.indic
+        XCTAssertTrue(model.supportsStreaming)
+        XCTAssertEqual(model.minimumStreamingPreviewSeconds, 1)
+        XCTAssertEqual(model.streamingPreviewIntervalSeconds, 1)
+        XCTAssertFalse(SettingsStore.SpeechModel.qwen3Asr.supportsStreaming)
+        XCTAssertFalse(SettingsStore.SpeechModel.whisperMedium.supportsStreaming)
+    }
+
+    func testPreviewReplacesProvisionalWordsAndOnlyCommitsCompleteWindows() throws {
+        var preview = IndicTranscriber.Preview(language: .tamil, script: .romanized)
+        let first = try preview.update(windows: [0..<100]) { _, draft in
+            XCTAssertTrue(draft.isEmpty)
+            return .init(text: "temporary", tokens: [1])
+        }
+        XCTAssertEqual(first, "temporary")
+        XCTAssertEqual(preview.committedSamples, 0)
+        XCTAssertEqual(preview.offset(for: 101, language: .tamil, script: .romanized), 0)
+        let second = try preview.update(windows: [0..<90, 90..<120]) { range, draft in
+            if range.lowerBound == 0 {
+                XCTAssertEqual(draft, [1])
+                return .init(text: "corrected", tokens: [2])
+            }
+            XCTAssertTrue(draft.isEmpty)
+            return .init(text: "draft", tokens: [3])
+        }
+        XCTAssertEqual(second, "corrected draft")
+        XCTAssertEqual(preview.offset(for: 130, language: .tamil, script: .romanized), 90)
+        let third = try preview.update(windows: [0..<40]) { _, draft in
+            XCTAssertEqual(draft, [3])
+            return .init(text: "new ending", tokens: [4])
+        }
+        XCTAssertEqual(third, "corrected new ending")
+        XCTAssertEqual(preview.sampleCount, 130)
+        XCTAssertEqual(preview.committedSamples, 90)
+    }
+
+    func testPreviewRejectsStaleAudioAndDifferentLanguageOrScript() throws {
+        var preview = IndicTranscriber.Preview(language: .hindi, script: .mixed)
+        let text = try preview.update(windows: [0..<50, 50..<100, 100..<123]) { range, _ in
+            .init(text: range.lowerBound == 50 ? "speech" : "", tokens: [])
+        }
+        XCTAssertEqual(text, "speech")
+        XCTAssertEqual(preview.offset(for: 124, language: .hindi, script: .mixed), 100)
+        XCTAssertNil(preview.offset(for: 123, language: .hindi, script: .mixed))
+        XCTAssertNil(preview.offset(for: 12, language: .hindi, script: .mixed))
+        XCTAssertNil(preview.offset(for: 124, language: .tamil, script: .mixed))
+        XCTAssertNil(preview.offset(for: 124, language: .hindi, script: .native))
+        let next = IndicTranscriber.Preview(language: .hindi, script: .mixed)
+        XCTAssertEqual(next.offset(for: 124, language: .hindi, script: .mixed), 0)
+    }
+
+    func testCancelledPreviewSkipsDecoder() async {
+        let task = Task {
+            while !Task.isCancelled { await Task.yield() }
+            var preview = IndicTranscriber.Preview(language: .hindi, script: .mixed)
+            return try preview.update(windows: [0..<20]) { _, _ in
+                XCTFail("Cancelled preview reached the decoder")
+                return .init(text: "", tokens: [])
+            }
+        }
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("Expected cancellation")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+    }
 }

@@ -124,6 +124,64 @@ final nonisolated class IndicTranscriber {
         let tokens: [Int]
     }
 
+    /// Only the last window can change as audio arrives. Keep its draft tokens, never its PCM.
+    struct Preview: Sendable {
+        let language: IndicLanguage
+        let script: IndicScript
+        private(set) var committedSamples = 0
+        private(set) var sampleCount = 0
+        private var committedText = ""
+        private var draft: [Int] = []
+
+        init(language: IndicLanguage, script: IndicScript) {
+            self.language = language
+            self.script = script
+        }
+
+        func offset(for total: Int, language: IndicLanguage, script: IndicScript) -> Int? {
+            guard self.language == language, self.script == script, total > self.sampleCount else { return nil }
+            return self.committedSamples
+        }
+
+        /// The caller supplies audio starting at committedSamples, including the previous unfinished window.
+        mutating func update(
+            windows: [Range<Int>], decode: (Range<Int>, [Int]) throws -> Transcript
+        ) throws -> String {
+            var text = self.committedText
+            let start = self.committedSamples
+            for (index, range) in windows.enumerated() {
+                try Task.checkCancellation()
+                let part = try decode(range, self.draft)
+                if !part.text.isEmpty {
+                    if !text.isEmpty { text += " " }
+                    text += part.text
+                }
+                self.sampleCount = start + range.upperBound
+                if index == windows.count - 1 {
+                    self.draft = part.tokens
+                } else {
+                    self.committedSamples = self.sampleCount
+                    self.committedText = text
+                    self.draft = []
+                }
+            }
+            return text
+        }
+    }
+
+    func preview(samples: [Float], previous: Preview) throws -> (Preview, String) {
+        var next = previous
+        let text = try next.update(windows: self.windows(of: samples)) { range, draft in
+            try self.transcribe(
+                samples: range.count == samples.count ? samples : Array(samples[range]),
+                language: previous.language.rawValue,
+                script: previous.script.rawValue,
+                draft: draft
+            )
+        }
+        return (next, text)
+    }
+
     func transcribe(samples: [Float], language: String, script: String, draft: [Int] = []) throws -> Transcript {
         guard !samples.isEmpty else { return Transcript(text: "", tokens: []) }
         guard let languageToken = manifest.languages[language] else { throw Failure.unsupportedLanguage(language) }

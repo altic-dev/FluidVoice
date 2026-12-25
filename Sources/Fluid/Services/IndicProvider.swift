@@ -47,6 +47,12 @@ private actor IndicSession {
         return try model.transcribe(samples: samples, language: language, script: script).text
     }
 
+    func preview(_ samples: [Float], previous: IndicTranscriber.Preview) throws -> (IndicTranscriber.Preview, String) {
+        guard let model else { throw CocoaError(.fileReadNoSuchFile) }
+        try Task.checkCancellation()
+        return try model.preview(samples: samples, previous: previous)
+    }
+
     func remove(_ directory: URL) throws {
         self.model = nil
         if FileManager.default.fileExists(atPath: directory.path) {
@@ -55,7 +61,7 @@ private actor IndicSession {
     }
 }
 
-final class IndicProvider: TranscriptionProvider {
+final class IndicProvider: IncrementalStreamingPreviewProvider {
     let name = "Indic"
     var isAvailable: Bool {
         CPUArchitecture.isAppleSilicon
@@ -66,7 +72,13 @@ final class IndicProvider: TranscriptionProvider {
         false
     }
 
+    private enum PreviewError: Error {
+        case staleAudio
+    }
+
     private let session = IndicSession()
+    private var preview: IndicTranscriber.Preview?
+    private var previewGeneration: UInt64 = 0
     private let archive = IndicArchive.shared
     private let root: URL?
     private let settings: SettingsStore
@@ -99,7 +111,45 @@ final class IndicProvider: TranscriptionProvider {
         return ASRTranscriptionResult(text: text)
     }
 
+    func resetStreamingPreview() {
+        self.previewGeneration &+= 1
+        self.preview = nil
+    }
+
+    func incrementalPreviewDeltaStart(totalSampleCount: Int) -> Int? {
+        self.preview?.offset(
+            for: totalSampleCount, language: self.settings.selectedIndicLanguage, script: self.settings.selectedIndicScript
+        )
+    }
+
+    func transcribeStreaming(_ samples: [Float]) async throws -> ASRTranscriptionResult {
+        self.resetStreamingPreview()
+        let initial = IndicTranscriber.Preview(language: self.settings.selectedIndicLanguage, script: self.settings.selectedIndicScript)
+        return try await self.recognizePreview(samples, previous: initial)
+    }
+
+    func transcribeStreamingDelta(_ newSamples: [Float], totalSampleCount: Int) async throws -> ASRTranscriptionResult {
+        guard let preview, self.incrementalPreviewDeltaStart(totalSampleCount: totalSampleCount) == totalSampleCount - newSamples.count else {
+            // The scheduler retries from the full recording if the route or audio changed.
+            throw PreviewError.staleAudio
+        }
+        return try await self.recognizePreview(newSamples, previous: preview)
+    }
+
+    private func recognizePreview(_ samples: [Float], previous: IndicTranscriber.Preview) async throws -> ASRTranscriptionResult {
+        let generation = self.previewGeneration
+        let (next, text) = try await session.preview(samples, previous: previous)
+        try Task.checkCancellation()
+        guard generation == self.previewGeneration,
+              next.language == self.settings.selectedIndicLanguage,
+              next.script == self.settings.selectedIndicScript
+        else { throw CancellationError() }
+        self.preview = next
+        return ASRTranscriptionResult(text: text)
+    }
+
     func clearCache() async throws {
+        self.resetStreamingPreview()
         self.isReady = false
         if let root { try await self.session.remove(self.archive.cacheDirectory(in: root)) }
     }

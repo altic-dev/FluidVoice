@@ -7135,6 +7135,7 @@ final class ASRService: ObservableObject {
         self.streamingSchedulingSessionID = nil
         _ = self.streamingTaskLifecycle.cancelScheduler()
         guard self.isAsrReady else { return }
+        self.indicProvider?.resetStreamingPreview()
         self.streamingSchedulingSessionID = self.benchmarkSessionID
 
         DebugLogger.shared.debug(
@@ -7907,6 +7908,7 @@ private extension ASRService {
     func stopStreamingScheduler(sessionID: Int) {
         let startedAt = Date().timeIntervalSince1970
         if self.streamingSchedulingSessionID == sessionID {
+            self.indicProvider?.resetStreamingPreview()
             self.streamingSchedulingSessionID = nil
         }
         let cancelled = self.streamingTaskLifecycle.cancelScheduler()
