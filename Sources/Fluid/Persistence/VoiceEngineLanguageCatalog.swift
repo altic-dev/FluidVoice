@@ -20,6 +20,7 @@ struct VoiceEngineLanguageRoute: Identifiable, Equatable {
         case appleSpeech(localeIdentifier: String)
         case cohere(SettingsStore.CohereLanguage)
         case cohereV2(SettingsStore.CohereV2Language)
+        case indic(IndicLanguage, IndicScript)
         case nemotron(SettingsStore.NemotronLanguage)
         case whisper(languageCode: String?)
 
@@ -28,6 +29,7 @@ struct VoiceEngineLanguageRoute: Identifiable, Equatable {
             case .automatic, .cohereV2(.auto), .nemotron(.auto), .whisper(nil): return "Detect automatically"
             case let .cohere(language): return language.displayName
             case let .cohereV2(language): return language.displayName
+            case let .indic(language, _): return VoiceEngineLanguageCatalog.displayName(forLanguageID: language.rawValue)
             case let .nemotron(language): return language.compactDisplayName
             case let .whisper(code?): return VoiceEngineLanguageCatalog.displayName(forLanguageID: code)
             case let .appleSpeech(identifier): return Locale.current.localizedString(forIdentifier: identifier) ?? identifier
@@ -44,6 +46,7 @@ struct VoiceEngineLanguageRoute: Identifiable, Equatable {
                 return "cohere-\(language.rawValue)"
             case let .cohereV2(language):
                 return "cohere-v2-\(language.rawValue)"
+            case let .indic(language, script): return "indic-\(language.rawValue)-\(script.rawValue)"
             case let .nemotron(language):
                 return "nemotron-\(language.rawValue)"
             case let .whisper(languageCode):
@@ -152,6 +155,7 @@ enum VoiceEngineLanguageCatalog {
     static func binding(for model: SettingsStore.SpeechModel, settings: SettingsStore) -> VoiceEngineLanguageRoute.LanguageBinding {
         if model.isWhisperModel { return .whisper(languageCode: settings.selectedWhisperLanguageCode) }
         switch model {
+        case .indic: return .indic(settings.selectedIndicLanguage, settings.selectedIndicScript)
         case .appleSpeech, .appleSpeechAnalyzer: return .appleSpeech(localeIdentifier: settings.selectedAppleSpeechLocaleIdentifier)
         case .cohereTranscribeSixBit: return .cohere(settings.selectedCohereLanguage)
         case .cohereV2, .cohereV2Nano: return .cohereV2(settings.selectedCohereV2Language)
@@ -166,6 +170,7 @@ enum VoiceEngineLanguageCatalog {
             return [.whisper(languageCode: nil)] + self.whisperLanguages.sorted { $0.displayName < $1.displayName }.map { .whisper(languageCode: $0.id) }
         }
         switch model {
+        case .indic: return IndicLanguage.allCases.map { .indic($0, .native) }
         case .cohereTranscribeSixBit: return SettingsStore.CohereLanguage.allCases.map(Binding.cohere)
         case .cohereV2, .cohereV2Nano: return SettingsStore.CohereV2Language.allCases.map(Binding.cohereV2)
         case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320: return SettingsStore.NemotronLanguage.allCases.map(Binding.nemotron)
@@ -189,6 +194,7 @@ enum VoiceEngineLanguageCatalog {
         case let .appleSpeech(identifier): return Locale(identifier: identifier).language.languageCode?.identifier
         case let .cohere(language): return language.rawValue
         case let .cohereV2(language): return language.rawValue
+        case let .indic(language, _): return language.rawValue
         case let .nemotron(language): return self.languageID(forNemotronLanguage: language)
         }
     }
@@ -251,6 +257,9 @@ enum VoiceEngineLanguageCatalog {
             settings.selectedCohereLanguage = language
         case let .cohereV2(language):
             settings.selectedCohereV2Language = language
+        case let .indic(language, script):
+            settings.selectedIndicLanguage = language
+            settings.selectedIndicScript = script
         case let .nemotron(language):
             settings.selectedNemotronLanguage = language
         }
@@ -269,6 +278,10 @@ enum VoiceEngineLanguageCatalog {
             routes.append(Self.route(language, .fluidParakeetMini, .automatic))
             routes.append(Self.route(language, .fluidParakeetPico, .automatic))
             routes.append(Self.route(language, .fluidParakeetPro, .automatic))
+        }
+
+        if let indic = IndicLanguage(rawValue: language.id) {
+            routes.append(Self.route(language, .indic, .indic(indic, .native)))
         }
 
         if let cohereLanguage = Self.cohereLanguage(for: language.id) {
@@ -505,12 +518,24 @@ enum VoiceEngineLanguageCatalog {
         Self.language("af", "Afrikaans"),
         Self.language("am", "Amharic"),
         Self.language("ar", "Arabic", aliases: ["Arab"]),
-        Self.language("as", "Assamese"),
+        Self.language("as", "Assamese", aliases: ["অসমীয়া"]),
         Self.language("az", "Azerbaijani"),
         Self.language("ba", "Bashkir"),
         Self.language("be", "Belarusian"),
+        Self.language("bhb", "Bhili", aliases: ["भीली"]),
+        Self.language("bho", "Bhojpuri", aliases: ["भोजपुरी"]),
+        Self.language("brx", "Bodo", aliases: ["बर’"]),
         Self.language("bg", "Bulgarian"),
-        Self.language("bn", "Bengali", aliases: ["Bangla"]),
+        Self.language("bn", "Bengali", aliases: ["বাংলা", "Bangla"]),
+        Self.language("hne", "Chhattisgarhi", aliases: ["छत्तीसगढ़ी"]),
+        Self.language("doi", "Dogri", aliases: ["डोगरी"]),
+        Self.language("bgc", "Haryanvi", aliases: ["हरियाणवी"]),
+        Self.language("ks", "Kashmiri", aliases: ["کٲشُر"]),
+        Self.language("kok", "Konkani", aliases: ["कोंकणी"]),
+        Self.language("mai", "Maithili", aliases: ["मैथिली"]),
+        Self.language("mni", "Manipuri", aliases: ["ꯃꯤꯇꯩꯂꯣꯟ"]),
+        Self.language("or", "Odia", aliases: ["ଓଡ଼ିଆ"]),
+        Self.language("sat", "Santali", aliases: ["ᱥᱟᱱᱛᱟᱲᱤ"]),
         Self.language("bo", "Tibetan"),
         Self.language("br", "Breton"),
         Self.language("bs", "Bosnian"),
@@ -529,11 +554,11 @@ enum VoiceEngineLanguageCatalog {
         Self.language("fo", "Faroese"),
         Self.language("fr", "French"),
         Self.language("gl", "Galician"),
-        Self.language("gu", "Gujarati"),
+        Self.language("gu", "Gujarati", aliases: ["ગુજરાતી"]),
         Self.language("ha", "Hausa"),
         Self.language("haw", "Hawaiian"),
         Self.language("he", "Hebrew"),
-        Self.language("hi", "Hindi"),
+        Self.language("hi", "Hindi", aliases: ["हिन्दी"]),
         Self.language("hr", "Croatian"),
         Self.language("ht", "Haitian Creole"),
         Self.language("hu", "Hungarian"),
@@ -546,7 +571,7 @@ enum VoiceEngineLanguageCatalog {
         Self.language("ka", "Georgian"),
         Self.language("kk", "Kazakh"),
         Self.language("km", "Khmer"),
-        Self.language("kn", "Kannada"),
+        Self.language("kn", "Kannada", aliases: ["ಕನ್ನಡ"]),
         Self.language("ko", "Korean"),
         Self.language("la", "Latin"),
         Self.language("lb", "Luxembourgish"),
@@ -557,25 +582,25 @@ enum VoiceEngineLanguageCatalog {
         Self.language("mg", "Malagasy"),
         Self.language("mi", "Maori"),
         Self.language("mk", "Macedonian"),
-        Self.language("ml", "Malayalam"),
+        Self.language("ml", "Malayalam", aliases: ["മലയാളം"]),
         Self.language("mn", "Mongolian"),
-        Self.language("mr", "Marathi"),
+        Self.language("mr", "Marathi", aliases: ["मराठी"]),
         Self.language("ms", "Malay"),
         Self.language("mt", "Maltese"),
         Self.language("my", "Myanmar", aliases: ["Burmese"]),
-        Self.language("ne", "Nepali"),
+        Self.language("ne", "Nepali", aliases: ["नेपाली"]),
         Self.language("nl", "Dutch"),
         Self.language("nn", "Norwegian Nynorsk"),
         Self.language("no", "Norwegian", aliases: ["Norwegian Bokmal"]),
         Self.language("oc", "Occitan"),
-        Self.language("pa", "Punjabi"),
+        Self.language("pa", "Punjabi", aliases: ["ਪੰਜਾਬੀ"]),
         Self.language("pl", "Polish"),
         Self.language("ps", "Pashto"),
         Self.language("pt", "Portuguese"),
         Self.language("ro", "Romanian", aliases: ["Moldavian", "Moldovan"]),
         Self.language("ru", "Russian"),
-        Self.language("sa", "Sanskrit"),
-        Self.language("sd", "Sindhi"),
+        Self.language("sa", "Sanskrit", aliases: ["संस्कृतम्"]),
+        Self.language("sd", "Sindhi", aliases: ["سنڌي"]),
         Self.language("si", "Sinhala", aliases: ["Sinhalese"]),
         Self.language("sk", "Slovak"),
         Self.language("sl", "Slovenian"),
@@ -586,8 +611,8 @@ enum VoiceEngineLanguageCatalog {
         Self.language("su", "Sundanese"),
         Self.language("sv", "Swedish"),
         Self.language("sw", "Swahili"),
-        Self.language("ta", "Tamil"),
-        Self.language("te", "Telugu"),
+        Self.language("ta", "Tamil", aliases: ["தமிழ்"]),
+        Self.language("te", "Telugu", aliases: ["తెలుగు"]),
         Self.language("tg", "Tajik"),
         Self.language("th", "Thai"),
         Self.language("tk", "Turkmen"),
@@ -595,7 +620,7 @@ enum VoiceEngineLanguageCatalog {
         Self.language("tr", "Turkish"),
         Self.language("tt", "Tatar"),
         Self.language("uk", "Ukrainian"),
-        Self.language("ur", "Urdu"),
+        Self.language("ur", "Urdu", aliases: ["اردو"]),
         Self.language("uz", "Uzbek"),
         Self.language("vi", "Vietnamese"),
         Self.language("yi", "Yiddish"),

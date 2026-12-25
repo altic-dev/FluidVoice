@@ -134,6 +134,8 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
         switch self.providerFilter {
         case .all:
             break
+        case .bodhan:
+            models = models.filter { $0.provider == .bodhan }
         case .nvidia:
             models = models.filter { $0.provider == .nvidia }
         case .apple:
