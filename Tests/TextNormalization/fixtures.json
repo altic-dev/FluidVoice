@@ -744,6 +744,31 @@
       "category": "quantity-preservation"
     },
     {
+      "input": "it cost a hundred and twenty dollars",
+      "expected": "it cost a hundred and twenty dollars",
+      "category": "quantity-preservation"
+    },
+    {
+      "input": "a thousand and fifty euros",
+      "expected": "a thousand and fifty euros",
+      "category": "quantity-preservation"
+    },
+    {
+      "input": "a hundred and twenty tokens per second",
+      "expected": "a hundred and twenty tokens per second",
+      "category": "quantity-preservation"
+    },
+    {
+      "input": "two trillion and five dollars",
+      "expected": "two trillion and five dollars",
+      "category": "quantity-preservation"
+    },
+    {
+      "input": "five euros and three dollars",
+      "expected": "€5 and $3",
+      "category": "quantity"
+    },
+    {
       "input": "−five euros",
       "expected": "−five euros",
       "category": "quantity-preservation"
