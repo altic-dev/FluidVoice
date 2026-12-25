@@ -181,6 +181,9 @@ final class MeetingSessionCoordinator: ObservableObject {
 
     private var sweepPending = false
     private var retentionTimerTask: Task<Void, Never>?
+    /// Strictly RAM-only speaking-ring observer; never persisted to disk.
+    private let speakingRingMonitor = MeetingSpeakingRingMonitor()
+    private var pendingSpeakingRingIntervals: [MeetingSessionID: [MeetingSpeakingRingInterval]] = [:]
 
     private enum TranscriptCorrection {
         case editText(segmentID: MeetingTranscriptSegmentID, previousText: String, previousOriginalText: String?, previousRevision: Int)
@@ -612,8 +615,16 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
             Task { @MainActor [weak self] in await self?.sweepExpiredAudio() }
             self.scheduleCalendarMatch(for: session)
+            self.speakingRingMonitor.start(
+                sessionID: session.id,
+                mode: session.mode,
+                capturedApplication: session.capturedApplication,
+                startedAt: session.startedAt
+            )
             return session
         } catch {
+            self.speakingRingMonitor.stopAndClear()
+            self.pendingSpeakingRingIntervals.removeValue(forKey: session.id)
             await self.tearDownLiveTranscription()
             if self.operationGeneration != generation {
                 if captureStarted {
@@ -1760,6 +1771,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
         await self.restoreTask?.value
+        self.speakingRingMonitor.stopAndClear()
+        self.pendingSpeakingRingIntervals.removeAll()
         self.captureGeneration = nil
         self.degradeReason = nil
         self.operationGeneration = nil
@@ -1875,11 +1888,18 @@ final class MeetingSessionCoordinator: ObservableObject {
             #if DEBUG
             AudioTopologyDiagnostics.record(.phaseEnd, owner: .meetingCoordinator, queueRole: .mainControl, phase: .captureStop, status: -1)
             #endif
+            self.speakingRingMonitor.stopAndClear()
+            self.pendingSpeakingRingIntervals.removeValue(forKey: session.id)
             await self.handleStopFailure(error, session: session, generation: generation)
             throw error
         }
         await self.tearDownLiveTranscription()
+        let capturedRingIntervals = self.speakingRingMonitor.consumeIntervals(for: session.id)
+        if !capturedRingIntervals.isEmpty {
+            self.pendingSpeakingRingIntervals[session.id] = capturedRingIntervals
+        }
         guard self.operationGeneration == generation, !Task.isCancelled else {
+            self.pendingSpeakingRingIntervals.removeValue(forKey: session.id)
             throw CancellationError()
         }
         self.captureGeneration = nil
@@ -2045,6 +2065,13 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
             await self.finalizeCalendarContext(&session)
             guard self.operationGeneration == generation else { throw CancellationError() }
+            // Apply RAM-only call-UI speaking-ring speaker names before calendar fallback,
+            // then immediately discard the intervals so raw ring metadata never persists.
+            if let ringIntervals = self.pendingSpeakingRingIntervals.removeValue(forKey: session.id),
+               !ringIntervals.isEmpty
+            {
+                MeetingSpeakingRingSpeakerMapper.applyNames(intervals: ringIntervals, to: &session)
+            }
             MeetingCalendarSpeakerNamer.applyNames(to: &session)
             session.state = .completed
             session.updatedAt = Date()
@@ -2066,6 +2093,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             #endif
             return session
         } catch {
+            self.pendingSpeakingRingIntervals.removeValue(forKey: session.id)
             if error is CancellationError { diagnosticOutcome = "cancelled" }
             guard self.operationGeneration == generation else {
                 diagnosticOutcome = "superseded"
