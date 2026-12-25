@@ -277,9 +277,10 @@ final nonisolated class IndicTranscriber {
         let crossKeys = try Self.output(cross, "cross_keys")
         let crossValues = try Self.output(cross, "cross_values")
         let crossMask = try Self.zeros([1, 1, 1, encoderFrames], .float16)
-        let crossMaskPointer = crossMask.dataPointer.assumingMemoryBound(to: Float16.self)
+        // Core ML converts to half precision even when Swift's Float16 is unavailable.
+        let maskedValue: NSNumber = -10_000
         for index in encoderLength..<encoderFrames {
-            crossMaskPointer[index] = -10_000
+            crossMask[index] = maskedValue
         }
 
         var cacheShape = crossKeys.shape.map(\.intValue)
@@ -405,7 +406,7 @@ final nonisolated class IndicTranscriber {
               rows <= sourceShape[3], position >= 0, position + rows <= shape[3],
               strides[4] == 1, sourceStrides[4] == 1
         else { throw Failure.unexpectedLayout("cache slice") }
-        let width = MemoryLayout<Float16>.stride
+        let width = MemoryLayout<UInt16>.stride
         source.withUnsafeBytes { input in
             cache.withUnsafeMutableBytes { output, _ in
                 guard let from = input.baseAddress, let to = output.baseAddress else { return }
