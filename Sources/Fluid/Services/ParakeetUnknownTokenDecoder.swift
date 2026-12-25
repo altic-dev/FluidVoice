@@ -72,21 +72,27 @@ nonisolated struct ParakeetUnknownTokenDecoder {
     private func restoreQuotes(in parts: [String], replacements: inout [Int: String]) {
         guard let begin = Self.locale.quotationBeginDelimiter, let end = Self.locale.quotationEndDelimiter else { return }
         var opening: Int?
-        var directSpeech = false
+        var introduction = [NLTag]()
+        var directSpeech: Bool {
+            introduction.contains(.verb)
+        }
         var closing: (index: Int, kind: QuoteEnding)?
         var sentenceBreak = false
 
         func finishPair() {
             defer {
                 opening = nil
-                directSpeech = false
+                introduction = []
                 closing = nil
                 sentenceBreak = false
             }
             guard let start = opening, let pending = closing else { return }
             let stop = pending.index
-            // Prefer a quoted single capital ("«Ж»", "«Ч»") to adding a letter.
-            if stop == start + 1, parts[stop].count == 1, parts[stop].first?.isUppercase == true {
+            // Preserve a single capital or a letter in a request. Without a
+            // verb, a short title ("«Ёж»") can have exactly the same IDs.
+            if stop == start + 1, parts[stop].count == 1,
+               parts[stop].first?.isUppercase == true || Self.lexicalClasses(in: parts[start]).contains(.verb)
+            {
                 replacements[start] = begin
                 replacements[stop] = end
                 return
@@ -109,7 +115,7 @@ nonisolated struct ParakeetUnknownTokenDecoder {
                 // A hyphen within a compound cannot move an existing opener.
                 if opening != nil, left.unicodeScalars.last?.properties.generalCategory == .dashPunctuation,
                    left.dropLast().last?.isLetter == true { continue }
-                if atBoundary, Self.startsSentence(after: left) {
+                if atBoundary, Self.startsSentence(after: left, restored: replacements[i - 1] != nil) {
                     replacements[i] = replacements[i]?.uppercased()
                     if directSpeech, closing == nil { continue }
                     sentenceBreak = opening != nil
@@ -117,8 +123,9 @@ nonisolated struct ParakeetUnknownTokenDecoder {
             }
             // In direct speech the next separate closing token can be several
             // words away. Skip intervening letters, but allow a new quoted title.
-            if opening != nil, sentenceBreak || Self.containsSentenceBreak(left) {
+            if let start = opening, sentenceBreak || Self.containsSentenceBreak(left) {
                 if directSpeech, replacements[i] != nil {
+                    if replacements[start] == nil, closing == nil { continue }
                     sentenceBreak = true
                     if !atBoundary, !atEnd { continue }
                     // A question or exclamation mark precedes the closing
@@ -143,7 +150,8 @@ nonisolated struct ParakeetUnknownTokenDecoder {
                     case .singleWordTitle, .titleBeforeClause:
                         // Keep the title ending as a fallback. An explicit closer
                         // can still extend the quote across both restored letters.
-                        guard !directSpeech, Self.separatesTitles(left) else { continue }
+                        // A verb with a following noun can introduce a list of titles.
+                        guard !directSpeech || introduction.last == .noun, Self.separatesTitles(left) else { continue }
                         if i > pending.index + 1 {
                             // A later word can end a multiword title ("«ВСЁ ЕЩЁ» и «ЁЛКИ»").
                             guard pending.kind == .singleWordTitle, replacements[i - 1] != nil,
@@ -160,7 +168,7 @@ nonisolated struct ParakeetUnknownTokenDecoder {
                     guard replacements[start] != nil, afterPunctuation || Self.startsNewClause(left, after: parts[start]) else { continue }
                 }
                 opening = i
-                directSpeech = Self.introducesDirectSpeech(left)
+                introduction = Self.introductionTags(left)
                 continue
             }
             let endsWord = left.last?.isLetter == true || left.last?.isNumber == true || left.last?.isPunctuation == true
@@ -196,17 +204,17 @@ nonisolated struct ParakeetUnknownTokenDecoder {
         text.range(of: #"[!?]\s|(?<!\s\p{L})\.\s+(?=\p{Lu}|\p{N})"#, options: .regularExpression) != nil
     }
 
-    private static func startsSentence(after text: String) -> Bool {
-        // With no visible capital after the period, leave short dotted
-        // forms such as "мин." ambiguous. A leading period follows a gap.
-        text.range(of: #"(?:[!?]|(?:^|\p{L}{4})\.)\s+$"#, options: .regularExpression) != nil
+    private static func startsSentence(after text: String, restored: Bool) -> Bool {
+        // A short suffix of a restored word ("<unk>лку.") is not an abbreviation.
+        if restored, text.drop(while: \.isLetter).trimmingCharacters(in: .whitespaces) == "." { return true }
+        return text.range(of: #"(?:[!?]|\p{L}{4}\.)\s+$"#, options: .regularExpression) != nil
     }
 
-    private static func introducesDirectSpeech(_ prefix: String) -> Bool {
+    private static func introductionTags(_ prefix: String) -> [NLTag] {
         let text = prefix.trimmingCharacters(in: .whitespaces)
-        guard text.last == ":", let clause = text.dropLast().split(whereSeparator: \.isPunctuation).last else { return false }
-        // A recipient can follow the verb, as in "Он сказал мне:".
-        return Self.lexicalClasses(in: String(clause)).contains(.verb)
+        guard text.last == ":", let clause = text.dropLast().split(whereSeparator: \.isPunctuation).last else { return [] }
+        // Keep the colon as context for tagging the final word of the clause.
+        return Self.lexicalClasses(in: String(clause) + ":")
     }
 
     private static func startsNewClause(_ text: String, after prefix: String) -> Bool {
@@ -219,7 +227,12 @@ nonisolated struct ParakeetUnknownTokenDecoder {
         // obscure the verb's tag in phrases like "и включил фильм".
         let pair = Self.lexicalClasses(in: words.prefix(2).joined(separator: " "))
         if gap.first?.isPunctuation == true || pair.first == .conjunction {
-            return pair.contains(.verb) || (words.count > 2 && Self.lexicalClasses(in: String(gap)).contains(.verb))
+            if words.count == 2 { return pair.contains(.verb) }
+            let tags = Self.lexicalClasses(in: String(gap))
+            // A conjunction may join two subjects inside a title or direct speech.
+            if pair.first == .conjunction, tags.last == .verb,
+               prefix.trimmingCharacters(in: .whitespaces).last == ":" || !Self.lexicalClasses(in: prefix).contains(.verb) { return false }
+            return pair.contains(.verb) || tags.contains(.verb)
         }
         // In "про ёлку сняли фильм" the preposition ties the first
         // candidate to the preceding text. A verb and noun alone can
