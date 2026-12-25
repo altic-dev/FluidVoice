@@ -327,7 +327,7 @@ struct MeetingFloatingCaptionsContent: View {
                 .accessibilityHidden(true)
             }
             .frame(height: MeetingOverlayPresentation.pill.visibleSize.height)
-            .background(Color.black)
+            .background(FluidOverlaySurfaceBase(cornerRadius: 0))
             .meetingOverlayDarkTheme()
         }
         .background(self.theme.palette.contentBackground.opacity(0.96))
