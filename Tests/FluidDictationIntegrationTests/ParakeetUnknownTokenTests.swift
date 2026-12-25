@@ -222,9 +222,13 @@ final class ParakeetUnknownTokenTests: XCTestCase {
             ([" Он сказал: ", "<unk>", "лка красивая! Как она выросла?", "<unk>"], "Он сказал: «Ёлка красивая! Как она выросла?»"),
             ([" Он спросил: ", "<unk>", "жик спит? Он ид", "<unk>", "т!", "<unk>"], "Он спросил: «Ёжик спит? Он идёт!»"),
             ([" Он сказал: ", "<unk>", "Вс", "<unk>", ". Пойд", "<unk>", "м домой!", "<unk>"], "Он сказал: «Всё. Пойдём домой!»"),
+            ([" Он сказал мне: ", "<unk>", "Вс", "<unk>", ". Пойд", "<unk>", "м домой!", "<unk>"], "Он сказал мне: «Всё. Пойдём домой!»"),
+            ([" Она ответила нам: ", "<unk>", "лка выросла! Как быстро!", "<unk>"], "Она ответила нам: «Ёлка выросла! Как быстро!»"),
             ([" Он сказал: ", "<unk>", "Привет! ", "<unk>", "лка красивая!", "<unk>"], "Он сказал: «Привет! Ёлка красивая!»"),
             ([" Я купил: ", "<unk>", "лку. Потом посмотрел ", "<unk>", "лки", "<unk>", "."], "Я купил: ёлку. Потом посмотрел «Ёлки»."),
             ([" Он сказал: ", "<unk>", "Вс", "<unk>", ". Я прочитал ", "<unk>", "лки", "<unk>", "."], "Он сказал: «Всё». Я прочитал «Ёлки»."),
+            ([" Он сказал: ", "<unk>", "Вс", "<unk>", ". Вот ", "<unk>", "лки", "<unk>", "."], "Он сказал: «Всё». Вот «Ёлки»."),
+            ([" Я купил: ", "<unk>", "лку. Вот ", "<unk>", "лки", "<unk>", "."], "Я купил: ёлку. Вот «Ёлки»."),
         ]
         for (pieces, expected) in cases {
             let raw = self.result(pieces)
@@ -275,6 +279,20 @@ final class ParakeetUnknownTokenTests: XCTestCase {
             XCTAssertEqual(decoded.text, expected)
             let tokens = try XCTUnwrap(decoded.tokenTimings)
             XCTAssertEqual(tokens.filter { $0.tokenId == 0 }.map(\.token), ["«", "ё»", "ё"])
+        }
+    }
+
+    func testAbbreviationDoesNotCapitalizeTheNextLetter() async throws {
+        let decoder = try XCTUnwrap(ParakeetUnknownTokenDecoder(vocabulary: self.vocabulary))
+        let cases = [
+            ([" Через 10 мин. ", "<unk>", "лка уже стояла в комнате."], "Через 10 мин. ёлка уже стояла в комнате."),
+            ([" На глубине 5 см. ", "<unk>", "мкость полна."], "На глубине 5 см. ёмкость полна."),
+            ([" Он сказал: ", "<unk>", "Через 10 мин. ", "<unk>", "лка уже стояла в комнате", "<unk>", "."], "Он сказал: «Через 10 мин. ёлка уже стояла в комнате»."),
+            ([" Вот и вс", "<unk>", "! ", "<unk>", "жик спит."], "Вот и всё! Ёжик спит."),
+        ]
+        for (pieces, expected) in cases {
+            let decoded = await decoder.decode(self.result(pieces))
+            XCTAssertEqual(decoded.text, expected)
         }
     }
 

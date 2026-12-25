@@ -112,6 +112,7 @@ nonisolated struct ParakeetUnknownTokenDecoder {
                 if atBoundary, Self.startsSentence(after: left) {
                     replacements[i] = replacements[i]?.uppercased()
                     if directSpeech, closing == nil { continue }
+                    sentenceBreak = opening != nil
                 }
             }
             // In direct speech the next separate closing token can be several
@@ -119,8 +120,10 @@ nonisolated struct ParakeetUnknownTokenDecoder {
             if opening != nil, sentenceBreak || Self.containsSentenceBreak(left) {
                 if directSpeech, replacements[i] != nil {
                     sentenceBreak = true
-                    if !atBoundary, startsWord { continue }
-                    if closing == nil, !atEnd, !atBoundary || !Self.lexicalClasses(in: left).contains(.verb) { continue }
+                    if !atBoundary, !atEnd { continue }
+                    // A question or exclamation mark precedes the closing
+                    // quote. Otherwise a new title can start without a verb.
+                    if i + 2 < parts.count, replacements[i + 1] == nil, right.last == "?" || right.last == "!" { continue }
                 }
                 let explicitEnd = replacements[i] == nil && (atEnd || right.first?.isWhitespace == true)
                 if !directSpeech || !explicitEnd { finishPair() }
@@ -190,17 +193,20 @@ nonisolated struct ParakeetUnknownTokenDecoder {
 
     private static func containsSentenceBreak(_ text: String) -> Bool {
         // Exclude abbreviations such as "5 ч. вечера" and "г. Москве".
-        text.range(of: #"[!?]\s|(?<!\s\p{L})\.\s+(?=\p{Lu}|\p{N}|$)"#, options: .regularExpression) != nil
+        text.range(of: #"[!?]\s|(?<!\s\p{L})\.\s+(?=\p{Lu}|\p{N})"#, options: .regularExpression) != nil
     }
 
     private static func startsSentence(after text: String) -> Bool {
-        text.range(of: #"(?:[!?]|(?<!\s\p{L})\.)\s+$"#, options: .regularExpression) != nil
+        // With no visible capital after the period, leave short dotted
+        // forms such as "мин." ambiguous. A leading period follows a gap.
+        text.range(of: #"(?:[!?]|(?:^|\p{L}{4})\.)\s+$"#, options: .regularExpression) != nil
     }
 
     private static func introducesDirectSpeech(_ prefix: String) -> Bool {
         let text = prefix.trimmingCharacters(in: .whitespaces)
-        guard text.last == ":", let word = text.dropLast().split(whereSeparator: \.isWhitespace).last else { return false }
-        return Self.lexicalClasses(in: String(word)) == [.verb]
+        guard text.last == ":", let clause = text.dropLast().split(whereSeparator: \.isPunctuation).last else { return false }
+        // A recipient can follow the verb, as in "Он сказал мне:".
+        return Self.lexicalClasses(in: String(clause)).contains(.verb)
     }
 
     private static func startsNewClause(_ text: String, after prefix: String) -> Bool {
