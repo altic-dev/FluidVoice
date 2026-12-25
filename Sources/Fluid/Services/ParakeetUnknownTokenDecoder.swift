@@ -88,10 +88,10 @@ nonisolated struct ParakeetUnknownTokenDecoder {
             }
             guard let start = opening, let pending = closing else { return }
             let stop = pending.index
-            // Preserve a single capital or a letter in a request. Without a
-            // verb, a short title ("«Ёж»") can have exactly the same IDs.
+            // "«ж»" and "«Ёж»" have identical IDs. Only prefer a lowercase
+            // character when the preceding word explicitly names a letter.
             if stop == start + 1, parts[stop].count == 1,
-               parts[stop].first?.isUppercase == true || Self.lexicalClasses(in: parts[start]).contains(.verb)
+               parts[stop].first?.isUppercase == true || Self.tags(in: parts[start], scheme: .lemma).last?.rawValue == "буква"
             {
                 replacements[start] = begin
                 replacements[stop] = end
@@ -150,8 +150,10 @@ nonisolated struct ParakeetUnknownTokenDecoder {
                     case .singleWordTitle, .titleBeforeClause:
                         // Keep the title ending as a fallback. An explicit closer
                         // can still extend the quote across both restored letters.
-                        // A verb with a following noun can introduce a list of titles.
-                        guard !directSpeech || introduction.last == .noun, Self.separatesTitles(left) else { continue }
+                        guard Self.separatesTitles(left) else { continue }
+                        // A noun before the colon may be the listener. Keep
+                        // a following predicate inside the same quotation.
+                        if directSpeech, introduction.last != .noun || Self.lexicalClasses(in: right).contains(.verb) { continue }
                         if i > pending.index + 1 {
                             // A later word can end a multiword title ("«ВСЁ ЕЩЁ» и «ЁЛКИ»").
                             guard pending.kind == .singleWordTitle, replacements[i - 1] != nil,
@@ -252,13 +254,17 @@ nonisolated struct ParakeetUnknownTokenDecoder {
     }
 
     private static func lexicalClasses(in text: String) -> [NLTag] {
+        self.tags(in: text, scheme: .lexicalClass)
+    }
+
+    private static func tags(in text: String, scheme: NLTagScheme) -> [NLTag] {
         guard text.contains(where: \.isLetter) else { return [] }
         let text = text.lowercased()
-        let tagger = NLTagger(tagSchemes: [.lexicalClass])
+        let tagger = NLTagger(tagSchemes: [scheme])
         tagger.string = text
         let range = text.startIndex..<text.endIndex
         tagger.setLanguage(.russian, range: range)
-        return tagger.tags(in: range, unit: .word, scheme: .lexicalClass, options: [.omitWhitespace, .omitPunctuation]).compactMap(\.0)
+        return tagger.tags(in: range, unit: .word, scheme: scheme, options: [.omitWhitespace, .omitPunctuation]).compactMap(\.0)
     }
 
     private func isRussian(_ text: String) -> Bool {
