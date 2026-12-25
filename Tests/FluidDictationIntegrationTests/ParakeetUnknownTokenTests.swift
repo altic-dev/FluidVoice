@@ -150,6 +150,55 @@ final class ParakeetUnknownTokenTests: XCTestCase {
         XCTAssertEqual(decoded.text, "Он попросил: <unk>Принеси ещё ёлку")
     }
 
+    func testMergedTitleEndingSurvivesLaterUnknownLetters() async throws {
+        let decoder = try XCTUnwrap(ParakeetUnknownTokenDecoder(vocabulary: self.vocabulary))
+        let cases = [
+            ([" Песня ", "<unk>", "Ещ", "<unk>", " напоминает про ", "<unk>", "лку."], "Песня «Ещё» напоминает про ёлку."),
+            ([" Я включил песню ", "<unk>", "Ещ", "<unk>", " и прослушал вс", "<unk>", "."], "Я включил песню «Ещё» и прослушал всё."),
+            ([" Книга ", "<unk>", "Вс", "<unk>", " рассказывает про ", "<unk>", "лку."], "Книга «Всё» рассказывает про ёлку."),
+            ([" Он включил ", "<unk>", "Вс", "<unk>", " и посмотрел ещ", "<unk>", "."], "Он включил «Всё» и посмотрел ещё."),
+        ]
+        for (pieces, expected) in cases {
+            let decoded = await decoder.decode(self.result(pieces))
+            XCTAssertEqual(decoded.text, expected)
+            let tokens = try XCTUnwrap(decoded.tokenTimings)
+            XCTAssertEqual(tokens.filter { $0.tokenId == 0 }.map(\.token), ["«", "ё»", "ё"])
+        }
+    }
+
+    func testAbbreviationDoesNotEndQuote() async throws {
+        let decoder = try XCTUnwrap(ParakeetUnknownTokenDecoder(vocabulary: self.vocabulary))
+        let cases = [
+            ([" Он сказал: ", "<unk>", "Принеси ещ", "<unk>", " после 5 ч. вечера", "<unk>", "."], "Он сказал: «Принеси ещё после 5 ч. вечера»."),
+            ([" Он сказал: ", "<unk>", "Принеси ещ", "<unk>", " в г. Москве", "<unk>", "."], "Он сказал: «Принеси ещё в г. Москве»."),
+        ]
+        for (pieces, expected) in cases {
+            let decoded = await decoder.decode(self.result(pieces))
+            XCTAssertEqual(decoded.text, expected)
+        }
+    }
+
+    func testTitleAndMultipleFollowingLetters() async throws {
+        let decoder = try XCTUnwrap(ParakeetUnknownTokenDecoder(vocabulary: self.vocabulary))
+        let raw = self.result([" Песня ", "<unk>", "Ещ", "<unk>", " напомнила про ", "<unk>", "лку и про вс", "<unk>", "."])
+        let decoded = await decoder.decode(raw)
+        XCTAssertEqual(decoded.text, "Песня «Ещё» напомнила про ёлку и про всё.")
+    }
+
+    func testQuoteAfterPunctuationSupersedesAnEarlierLetter() async throws {
+        let decoder = try XCTUnwrap(ParakeetUnknownTokenDecoder(vocabulary: self.vocabulary))
+        for (before, after) in [(" (", ")."), (" [", "]."), (":", "."), ("-", ".")] {
+            let raw = self.result([" Я купил ", "<unk>", "лку" + before, "<unk>", "Новогодняя", "<unk>", after])
+            let decoded = await decoder.decode(raw)
+            XCTAssertEqual(decoded.text, "Я купил ёлку" + before + "«Новогодняя»" + after)
+            let tokens = try XCTUnwrap(decoded.tokenTimings)
+            XCTAssertEqual(tokens.filter { $0.tokenId == 0 }.map(\.token), ["ё", "«", "»"])
+        }
+        let merged = self.result([" Я купил ", "<unk>", "лку:", "<unk>", "лки", "<unk>", "."])
+        let decoded = await decoder.decode(merged)
+        XCTAssertEqual(decoded.text, "Я купил ёлку:«Ёлки».")
+    }
+
     func testMergedClosingQuoteAtTheEndOfAPhrase() async throws {
         let decoder = try XCTUnwrap(ParakeetUnknownTokenDecoder(vocabulary: self.vocabulary))
         let cases = [

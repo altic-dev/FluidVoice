@@ -65,10 +65,17 @@ nonisolated struct ParakeetUnknownTokenDecoder {
         )
     }
 
+    private enum QuoteEnding {
+        case delimiter
+        case singleWordTitle
+        case titleBeforeClause
+        case wordFinalLetter
+    }
+
     private func restoreQuotes(in parts: [String], replacements: inout [Int: String]) {
         guard let begin = Self.locale.quotationBeginDelimiter, let end = Self.locale.quotationEndDelimiter else { return }
         var opening: Int?
-        var closing: (index: Int, preservesWord: Bool)?
+        var closing: (index: Int, kind: QuoteEnding)?
 
         func finishPair() {
             defer {
@@ -78,7 +85,7 @@ nonisolated struct ParakeetUnknownTokenDecoder {
             guard let start = opening, let pending = closing else { return }
             let stop = pending.index
             replacements[start] = begin + (replacements[start]?.uppercased() ?? "")
-            replacements[stop] = pending.preservesWord ? end : (replacements[stop] ?? "") + end
+            replacements[stop] = pending.kind == .delimiter ? end : self.letter + end
             if parts[start + 1].isEmpty {
                 replacements[start + 1] = replacements[start + 1]?.uppercased()
             }
@@ -87,25 +94,38 @@ nonisolated struct ParakeetUnknownTokenDecoder {
         for i in parts.indices.dropLast() {
             let left = parts[i]
             let right = parts[i + 1]
-            // Do not match an unfinished quote in a previous sentence.
-            if opening != nil, left.range(of: #"[.!?]\s|\n"#, options: .regularExpression) != nil {
+            // A period inside an abbreviation (e.g. "5 ч. вечера" or "г. Москве")
+            // does not separate the opening and closing tokens.
+            if opening != nil, left.range(of: #"\n|[!?]\s|(?<!\s\p{L})\.\s+(?=\p{Lu}|\p{N}|$)"#, options: .regularExpression) != nil {
                 finishPair()
             }
-            if i == 0 && left.isEmpty || left.last?.isWhitespace == true,
-               right.first?.isLetter == true || right.first?.isNumber == true || right.isEmpty
-            {
-                // Two validated letters inside a quote usually belong to the same phrase.
-                // Only infer two merged delimiters for a separate title, as in «Всё» и «Ёлки».
-                if let start = opening, let pending = closing, !pending.preservesWord, replacements[i] != nil {
-                    guard pending.index == start + 1, i == pending.index + 1,
-                          Self.separatesTitles(first: parts[pending.index], separator: left)
-                    else {
+            // A verb following a title favors its original ending over a later
+            // word-final letter. An explicit closing token still takes priority.
+            if closing?.kind == .singleWordTitle, replacements[i] != nil, Self.contains(.verb, in: left) {
+                closing?.kind = .titleBeforeClause
+            }
+            let startsWord = right.first?.isLetter == true || right.first?.isNumber == true
+            let atBoundary = i == 0 && left.isEmpty || left.last?.isWhitespace == true
+            let afterPunctuation = left.last?.isPunctuation == true && startsWord
+            if atBoundary && (startsWord || right.isEmpty) || afterPunctuation {
+                if let pending = closing, replacements[i] != nil {
+                    switch pending.kind {
+                    case .wordFinalLetter:
                         closing = nil
                         continue
+                    case .singleWordTitle, .titleBeforeClause:
+                        // Keep the title ending as a fallback. An explicit closer
+                        // can still extend the quote across both restored letters.
+                        guard i == pending.index + 1, Self.separatesTitles(left) else { continue }
+                    case .delimiter:
+                        break
                     }
                 }
                 if closing != nil { finishPair() }
-                if opening == nil || replacements[i] == nil { opening = i }
+                if let start = opening, replacements[i] != nil {
+                    guard afterPunctuation, replacements[start] != nil else { continue }
+                }
+                opening = i
                 continue
             }
             let endsWord = left.last?.isLetter == true || left.last?.isNumber == true || left.last?.isPunctuation == true
@@ -116,30 +136,37 @@ nonisolated struct ParakeetUnknownTokenDecoder {
             // SentencePiece can merge a quote and a letter. Keep a possible
             // merged ending pending in case a separate closing token follows.
             if replacements[i] == nil {
-                closing = (i, false)
+                closing = (i, .delimiter)
                 finishPair()
-            } else if replacements[start] == nil, closing?.preservesWord != true,
+            } else if replacements[start] == nil, closing?.kind != .delimiter, closing?.kind != .titleBeforeClause,
                       closing == nil || right.isEmpty || right.first?.isPunctuation == true
             {
-                // Prefer a phrase boundary unless the quote already encloses a complete
-                // lowercase word. A fragment in a longer phrase can be an abbreviation.
-                let wholeWord = i == start + 1 && left.first?.isLowercase == true && self.isRussianWord(left)
-                closing = (i, wholeWord)
+                if i == start + 1, left.first?.isLowercase == true, self.isRussianWord(left) {
+                    closing = (i, .delimiter)
+                } else if i == start + 1, left.first?.isUppercase == true, left.allSatisfy(\.isLetter) {
+                    closing = (i, .singleWordTitle)
+                } else {
+                    closing = (i, .wordFinalLetter)
+                }
             }
         }
         finishPair()
     }
 
-    private static func separatesTitles(first: String, separator: String) -> Bool {
-        guard first.first?.isUppercase == true, first.allSatisfy(\.isLetter) else { return false }
+    private static func separatesTitles(_ separator: String) -> Bool {
         let text = separator.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return false }
         if text.allSatisfy(\.isPunctuation) { return true }
-        guard text.allSatisfy(\.isLetter) else { return false }
+        return text.allSatisfy(\.isLetter) && Self.contains(.conjunction, in: text)
+    }
+
+    private static func contains(_ tag: NLTag, in text: String) -> Bool {
+        guard text.contains(where: \.isLetter) else { return false }
         let tagger = NLTagger(tagSchemes: [.lexicalClass])
         tagger.string = text
-        tagger.setLanguage(.russian, range: text.startIndex..<text.endIndex)
-        return tagger.tag(at: text.startIndex, unit: .word, scheme: .lexicalClass).0 == .conjunction
+        let range = text.startIndex..<text.endIndex
+        tagger.setLanguage(.russian, range: range)
+        return tagger.tags(in: range, unit: .word, scheme: .lexicalClass).contains { $0.0 == tag }
     }
 
     private func isRussian(_ text: String) -> Bool {
