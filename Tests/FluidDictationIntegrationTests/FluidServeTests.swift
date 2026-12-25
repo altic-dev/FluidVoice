@@ -1,3 +1,4 @@
+import AVFoundation
 @testable import FluidVoice_Debug
 import Foundation
 import XCTest
@@ -981,5 +982,81 @@ final class FluidServeTests: XCTestCase {
         session.state = .completed
         session.endedAt = startedAt.addingTimeInterval(600)
         return session
+    }
+}
+
+final class FluidServeTranscribeTests: XCTestCase {
+    func testParseTranscribeCLIOptionsAndFormats() throws {
+        let opts = try FluidServeTranscribe.parse(arguments: [
+            "/tmp/call.mp4", "--format", "srt", "--timestamps", "--model", "v2", "--out", "/tmp/out.srt",
+        ])
+        XCTAssertEqual(opts.inputPath, "/tmp/call.mp4")
+        XCTAssertEqual(opts.format, .srt)
+        XCTAssertTrue(opts.includeTimestamps)
+        XCTAssertEqual(opts.model, .v2)
+        XCTAssertEqual(opts.outputPath, "/tmp/out.srt")
+    }
+
+    func testWordGroupingAndTextJSONSRTFormatting() throws {
+        let tokens: [FluidServeTranscribe.RawTokenTiming] = [
+            .init(token: "▁Hello", start: 0.1, end: 0.4, confidence: 0.95),
+            .init(token: "▁world", start: 0.45, end: 0.8, confidence: 0.9),
+            .init(token: ".", start: 0.8, end: 0.85, confidence: 0.99),
+            .init(token: "▁Fluid", start: 2.5, end: 2.9, confidence: 0.92),
+            .init(token: "Voice", start: 2.9, end: 3.2, confidence: 0.94),
+        ]
+        let words = FluidServeTranscribe.groupWords(from: tokens)
+        XCTAssertEqual(words.map(\.word), ["Hello", "world.", "FluidVoice"])
+        XCTAssertEqual(words[2].start, 2.5, accuracy: 0.01)
+        XCTAssertEqual(words[2].end, 3.2, accuracy: 0.01)
+
+        let segments = FluidServeTranscribe.buildSegments(from: words, fallbackText: "Hello world. FluidVoice", duration: 4.0)
+        XCTAssertEqual(segments.count, 2)
+        let doc = FluidServeTranscribe.TranscriptDocument(
+            file: "sample.wav",
+            durationSeconds: 4.0,
+            model: "parakeet-tdt-0.6b-v3",
+            text: "Hello world. FluidVoice",
+            segments: segments,
+            words: words
+        )
+
+        let plain = try FluidServeTranscribe.format(doc, options: .init(inputPath: "sample.wav", format: .text, includeTimestamps: false))
+        XCTAssertEqual(plain, "Hello world. FluidVoice")
+
+        let stamped = try FluidServeTranscribe.format(doc, options: .init(inputPath: "sample.wav", format: .text, includeTimestamps: true))
+        XCTAssertTrue(stamped.contains("[00:00] Hello world."))
+        XCTAssertTrue(stamped.contains("[00:02] FluidVoice"))
+
+        let srt = try FluidServeTranscribe.format(doc, options: .init(inputPath: "sample.wav", format: .srt))
+        XCTAssertTrue(srt.contains("00:00:00,100 --> 00:00:00,850"))
+        XCTAssertTrue(srt.contains("00:00:02,500 --> 00:00:03,200"))
+
+        let jsonText = try FluidServeTranscribe.format(doc, options: .init(inputPath: "sample.wav", format: .json))
+        let decoded = try JSONDecoder().decode(FluidServeTranscribe.TranscriptDocument.self, from: Data(jsonText.utf8))
+        XCTAssertEqual(decoded.words.count, 3)
+        XCTAssertEqual(decoded.segments.count, 2)
+    }
+
+    func testAVFoundationDecodesLocalWAVToMono16k() async throws {
+        let wavURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FluidTranscribeTest-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: wavURL) }
+
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: false))
+        let file = try AVAudioFile(forWriting: wavURL, settings: format.settings)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48_000))
+        buffer.frameLength = 48_000
+        let channels = try XCTUnwrap(buffer.floatChannelData)
+        for i in 0..<48_000 {
+            let v = sin(Float(i) * 0.05) * 0.25
+            channels[0][i] = v
+            channels[1][i] = v
+        }
+        try file.write(from: buffer)
+
+        let samples = try await FluidServeTranscribe.loadMono16kSamples(from: wavURL)
+        XCTAssertGreaterThan(samples.count, 15_000)
+        XCTAssertLessThan(samples.count, 17_000)
     }
 }
