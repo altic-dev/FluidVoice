@@ -3251,6 +3251,9 @@ final class ASRService: ObservableObject {
             }
             self.isDictionaryTrainingCaptureActive = forDictionaryTraining
             self.isRunning = true
+            if !forDictionaryTraining, self.showError, self.errorTitle == "Dictation Unavailable" {
+                self.showError = false
+            }
             DebugLogger.shared.info(
                 "✅ Audio capture running after first PCM (session=\(captureSessionID))",
                 source: "ASRService"
