@@ -35,32 +35,10 @@ nonisolated struct ParakeetUnknownTokenDecoder {
         guard !indices.isEmpty, indices.count == parts.count - 1 else { return result }
 
         var replacements = [Int: String]()
-        var opening: Int?
-        for i in indices.indices {
-            let left = parts[i]
-            let right = parts[i + 1]
-            // Do not match an unfinished quote in a previous sentence.
-            if opening != nil, left.range(of: #"[.!?]\s|\n"#, options: .regularExpression) != nil {
-                opening = nil
-            }
-            if self.completesWord(left: left, right: right) {
-                replacements[i] = self.letter
-            } else if i == 0 && left.isEmpty || left.last?.isWhitespace == true,
-                      right.first?.isLetter == true || right.isEmpty
-            {
-                opening = i
-            } else if let start = opening,
-                      left.last?.isLetter == true || left.isEmpty && replacements[i - 1] != nil,
-                      right.isEmpty || right.first?.isWhitespace == true || right.first?.isPunctuation == true
-            {
-                replacements[start] = Self.locale.quotationBeginDelimiter
-                replacements[i] = Self.locale.quotationEndDelimiter
-                if parts[start + 1].isEmpty {
-                    replacements[start + 1] = replacements[start + 1]?.uppercased()
-                }
-                opening = nil
-            }
+        for i in indices.indices where self.completesWord(left: parts[i], right: parts[i + 1]) {
+            replacements[i] = self.letter
         }
+        self.restoreQuotes(in: parts, replacements: &replacements)
         guard !replacements.isEmpty else { return result }
         for (offset, piece) in replacements {
             let index = indices[offset]
@@ -85,6 +63,62 @@ nonisolated struct ParakeetUnknownTokenDecoder {
             ctcDetectedTerms: result.ctcDetectedTerms,
             ctcAppliedTerms: result.ctcAppliedTerms
         )
+    }
+
+    private func restoreQuotes(in parts: [String], replacements: inout [Int: String]) {
+        guard let begin = Self.locale.quotationBeginDelimiter, let end = Self.locale.quotationEndDelimiter else { return }
+        var opening: Int?
+        var closing: Int?
+
+        func finishPair() {
+            defer {
+                opening = nil
+                closing = nil
+            }
+            guard let start = opening, let stop = closing else { return }
+            // Prefer a complete lowercase word over appending a letter, as in «не» vs «неё».
+            if replacements[stop] != nil {
+                let word = String(parts[stop].reversed().prefix(while: \.isLetter).reversed())
+                if word.first?.isLowercase == true, self.isRussianWord(word) {
+                    replacements[stop] = nil
+                }
+            }
+            replacements[start] = begin + (replacements[start]?.uppercased() ?? "")
+            replacements[stop] = (replacements[stop] ?? "") + end
+            if parts[start + 1].isEmpty {
+                replacements[start + 1] = replacements[start + 1]?.uppercased()
+            }
+        }
+
+        for i in parts.indices.dropLast() {
+            let left = parts[i]
+            let right = parts[i + 1]
+            // Do not match an unfinished quote in a previous sentence.
+            if opening != nil, left.range(of: #"[.!?]\s|\n"#, options: .regularExpression) != nil {
+                finishPair()
+            }
+            if i == 0 && left.isEmpty || left.last?.isWhitespace == true,
+               right.first?.isLetter == true || right.first?.isNumber == true || right.isEmpty
+            {
+                if closing != nil { finishPair() }
+                if opening == nil || replacements[i] == nil { opening = i }
+                continue
+            }
+            let endsWord = left.last?.isLetter == true || left.last?.isNumber == true || left.last?.isPunctuation == true
+            guard let start = opening,
+                  endsWord || left.isEmpty && replacements[i - 1] != nil,
+                  right.isEmpty || right.first?.isWhitespace == true || right.first?.isPunctuation == true else { continue }
+
+            // SentencePiece can merge a quote and a letter. Keep a possible
+            // merged ending pending in case a separate closing token follows.
+            if replacements[i] == nil {
+                closing = i
+                finishPair()
+            } else if replacements[start] == nil, closing == nil {
+                closing = i
+            }
+        }
+        finishPair()
     }
 
     private func isRussian(_ text: String) -> Bool {
