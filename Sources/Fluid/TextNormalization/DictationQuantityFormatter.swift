@@ -16,17 +16,20 @@ nonisolated enum DictationQuantityFormatter {
     private static let parameters = regex(boundary + "(" + number + ")[ \\t]*(b|m)?[ \\t]+parameters?" + ending)
     private static let tokens = regex(boundary + "(" + number + ")[ \\t]+tokens?(?:[ \\t]+per[ \\t]+second|[ \\t]*/[ \\t]*(?:second|sec|s))" + ending)
     private static let precedingNumber = regex("\\b(?:" + DictationNumberParser.tokenPattern.replacingOccurrences(of: "|and", with: "") + "|trillion|quadrillion|quintillion|minus|negative|plus)[ \\t-]+$")
+    /// `3.570` is 3,570 in much of Europe and 3.57 in English, so the value is ambiguous without locale.
+    /// A leading zero, comma grouping, four leading digits or a scale word proves the dot is a decimal.
+    private static let ambiguousThousands = regex("(?<![0-9,])[1-9][0-9]{0,2}\\.[0-9]{3}$")
 
     static func format(_ text: String) -> String {
         guard !text.isEmpty, text.utf8.count <= 65_536 else { return text }
         var result = self.replace(text, using: self.money) { match, source in
-            guard let amount = self.value(1, match, source) else { return nil }
+            guard let amount = self.moneyValue(1, match, source) else { return nil }
             let unit = self.capture(2, match, source).lowercased()
             let minorUnit = self.capture(4, match, source).lowercased()
             // Bare pounds may describe weight. Only explicit sterling or pence disambiguates it.
             if ["pound", "pounds"].contains(unit), !["pence", "penny"].contains(minorUnit) { return nil }
             let symbol = unit.hasPrefix("euro") ? "€" : (unit.hasPrefix("dollar") ? "$" : "£")
-            let minor = self.value(3, match, source)
+            let minor = self.moneyValue(3, match, source)
             if match.range(at: 3).location != NSNotFound {
                 guard let minor, minor >= 0, minor < 100,
                       self.isInteger(minor), self.isInteger(amount),
@@ -38,7 +41,7 @@ nonisolated enum DictationQuantityFormatter {
             return symbol + self.moneyString(value, includeCents: minor != nil)
         }
         result = self.replace(result, using: self.minorMoney, protecting: self.money) { match, source in
-            guard let value = self.value(1, match, source), self.isInteger(value), value < 100 else { return nil }
+            guard let value = self.moneyValue(1, match, source), self.isInteger(value), value < 100 else { return nil }
             let unit = self.capture(2, match, source).lowercased()
             if unit == "pence" || unit == "penny" { return DictationNumberParser.string(value) + "p" }
             return (unit.hasPrefix("euro") ? "€" : "$") + self.moneyString(value / 100, includeCents: true)
@@ -99,6 +102,12 @@ nonisolated enum DictationQuantityFormatter {
 
     private static func value(_ index: Int, _ match: NSTextCheckingResult, _ source: NSString) -> Decimal? {
         DictationNumberParser.parse(self.capture(index, match, source))
+    }
+
+    private static func moneyValue(_ index: Int, _ match: NSTextCheckingResult, _ source: NSString) -> Decimal? {
+        let text = self.capture(index, match, source)
+        guard self.ambiguousThousands.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) == nil else { return nil }
+        return DictationNumberParser.parse(text)
     }
 
     private static func isInteger(_ value: Decimal) -> Bool {

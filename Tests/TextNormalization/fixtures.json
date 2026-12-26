@@ -312,6 +312,101 @@
       "category": "unchanged"
     },
     {
+      "input": "3.570 euro",
+      "expected": "3.570 euro",
+      "category": "unchanged"
+    },
+    {
+      "input": "4.750 euros",
+      "expected": "4.750 euros",
+      "category": "unchanged"
+    },
+    {
+      "input": "4.000 euro",
+      "expected": "4.000 euro",
+      "category": "unchanged"
+    },
+    {
+      "input": "10.500 euro",
+      "expected": "10.500 euro",
+      "category": "unchanged"
+    },
+    {
+      "input": "100.000 euro",
+      "expected": "100.000 euro",
+      "category": "unchanged"
+    },
+    {
+      "input": "2.500 dollars",
+      "expected": "2.500 dollars",
+      "category": "unchanged"
+    },
+    {
+      "input": "3.500 British pounds",
+      "expected": "3.500 British pounds",
+      "category": "unchanged"
+    },
+    {
+      "input": "4.000 euros and fifty cents",
+      "expected": "4.000 euros and fifty cents",
+      "category": "unchanged"
+    },
+    {
+      "input": "4 euros and 50.000 cents",
+      "expected": "4 euros and 50.000 cents",
+      "category": "unchanged"
+    },
+    {
+      "input": "2 million 500.000 euros",
+      "expected": "2 million 500.000 euros",
+      "category": "unchanged"
+    },
+    {
+      "input": "50.000 euro cents",
+      "expected": "50.000 euro cents",
+      "category": "unchanged"
+    },
+    {
+      "input": "1.250,50 euro",
+      "expected": "1.250,50 euro",
+      "category": "unchanged"
+    },
+    {
+      "input": "1.000.000 euro",
+      "expected": "1.000.000 euro",
+      "category": "unchanged"
+    },
+    {
+      "input": "La prima fattura è di 3.570 euro, la seconda è di 4.750 euro e la terza è di 1.250,50 euro.",
+      "expected": "La prima fattura è di 3.570 euro, la seconda è di 4.750 euro e la terza è di 1.250,50 euro.",
+      "category": "unchanged"
+    },
+    {
+      "input": "0.500 euros",
+      "expected": "€0.50",
+      "category": "quantity"
+    },
+    {
+      "input": "5.50 euros",
+      "expected": "€5.50",
+      "category": "quantity"
+    },
+    {
+      "input": "1,234.500 euros",
+      "expected": "€1234.50",
+      "category": "quantity"
+    },
+    {
+      "input": "1234.500 euros",
+      "expected": "€1234.50",
+      "category": "quantity"
+    },
+    {
+      "input": "3.570 million euros",
+      "expected": "€3570000",
+      "category": "quantity"
+    },
+    {
       "input": "1,23 euros",
       "expected": "1,23 euros",
       "category": "unchanged"
