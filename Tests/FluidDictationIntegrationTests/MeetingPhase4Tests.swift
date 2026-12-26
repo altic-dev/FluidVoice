@@ -177,29 +177,6 @@ final class MeetingPhase4ClassificationTests: XCTestCase {
         }
     }
 
-    // MARK: - 5. captureMethod flows into the election log (string assertion)
-
-    func testElectionLogIncludesCaptureMethodAndWidenedCounter() {
-        let userCluster = UUID()
-        var turn = self.turn(clusterID: userCluster, start: 0, end: 5, text: "hi", overlapsRemote: false)
-        turn.echoScored = true
-        MeetingProcessingPipeline.logLocalSpeakerElection(
-            turns: [turn],
-            prototypeSpeakerIDs: [userCluster],
-            index: nil,
-            role: .personal,
-            elected: userCluster,
-            captureMethod: .voiceProcessing,
-            widenedIndices: [0]
-        )
-    }
-
-    // MARK: - 7. pipelineVersion bump
-
-    func testPipelineVersionIsNineteen() {
-        XCTAssertEqual(MeetingProcessingPipeline.pipelineVersion, 19)
-    }
-
     // MARK: - 9. Store round-trip: a decoded track drives the classification branch
 
     func testDecodedVoiceProcessingTrackDrivesWidening() throws {

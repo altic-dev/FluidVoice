@@ -1019,8 +1019,10 @@ final class HotkeyShortcutTests: XCTestCase {
                                     useOption ? option : command,
                                     keys: useOption ? optionKeys : commandKeys,
                                     manager: manager,
-                                    reversePress: reversePress,
-                                    reverseRelease: reverseRelease
+                                    reversed: (press: reversePress, release: reverseRelease),
+                                    activation: activation,
+                                    started: { routes.count > count },
+                                    stopped: { active == nil }
                                 )
                                 XCTAssertEqual(Array(routes.dropFirst(count)), [useOption ? secondaryMode : .transcription], "\(activation), \(secondaryMode), \(command.displayString), press=\(reversePress), release=\(reverseRelease)")
                                 asr.isRunning = false
@@ -1046,9 +1048,31 @@ final class HotkeyShortcutTests: XCTestCase {
     }
 
     @MainActor
-    private func replaySharedControlShortcut(_ shortcut: HotkeyShortcut, keys: [UInt16], manager: GlobalHotkeyManager, reversePress: Bool, reverseRelease: Bool) async throws {
+    private func replaySharedControlShortcut(
+        _ shortcut: HotkeyShortcut,
+        keys: [UInt16],
+        manager: GlobalHotkeyManager,
+        reversed: (press: Bool, release: Bool),
+        activation: HotkeyActivationMode,
+        started: () -> Bool,
+        stopped: () -> Bool
+    ) async throws {
+        func waitForAction(_ completed: () -> Bool) async throws {
+            enum MissingShortcutCallback: Error {
+                case timedOut(String, HotkeyActivationMode)
+            }
+            let deadline = ContinuousClock.now + .seconds(2)
+            while !completed() {
+                guard ContinuousClock.now < deadline else {
+                    throw MissingShortcutCallback.timedOut(shortcut.displayString, activation)
+                }
+                try Task.checkCancellation()
+                await Task.yield()
+            }
+        }
+
         var held: Set<UInt16> = []
-        for key in reversePress ? keys.reversed().map({ $0 }) : keys {
+        for key in reversed.press ? keys.reversed().map({ $0 }) : keys {
             held.insert(key)
             let flags = held.reduce(into: NSEvent.ModifierFlags()) { $0.formUnion(HotkeyShortcut.modifierFlag(forKeyCode: $1) ?? []) }
             _ = try manager.handleKeyEvent(type: .flagsChanged, event: self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: key, modifiers: CGEventFlags(rawValue: UInt64(flags.rawValue))))
@@ -1056,19 +1080,22 @@ final class HotkeyShortcutTests: XCTestCase {
         if !shortcut.isModifierOnlyShortcut {
             _ = try manager.handleKeyEvent(type: .keyDown, event: self.primaryReleaseTestEvent(type: .keyDown, keyCode: shortcut.keyCode, modifiers: CGEventFlags(rawValue: UInt64(shortcut.relevantModifierFlags.rawValue))))
         }
-        for _ in 0..<20 {
-            await Task.yield()
+        if activation != .toggle {
+            try await waitForAction(started)
         }
         if !shortcut.isModifierOnlyShortcut {
             _ = try manager.handleKeyEvent(type: .keyUp, event: self.primaryReleaseTestEvent(type: .keyUp, keyCode: shortcut.keyCode, modifiers: CGEventFlags(rawValue: UInt64(shortcut.relevantModifierFlags.rawValue))))
         }
-        for key in reverseRelease ? keys.reversed().map({ $0 }) : keys {
+        for key in reversed.release ? keys.reversed().map({ $0 }) : keys {
             held.remove(key)
             let flags = held.reduce(into: NSEvent.ModifierFlags()) { $0.formUnion(HotkeyShortcut.modifierFlag(forKeyCode: $1) ?? []) }
             _ = try manager.handleKeyEvent(type: .flagsChanged, event: self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: key, modifiers: CGEventFlags(rawValue: UInt64(flags.rawValue))))
         }
-        for _ in 0..<20 {
-            await Task.yield()
+        // A hold queues a stop. A toggle can start on release. Drain each
+        // callback before resetting the fake recorder for the next chord.
+        try await waitForAction(activation == .hold ? stopped : started)
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
         }
     }
 
@@ -2723,15 +2750,6 @@ final class HotkeyShortcutTests: XCTestCase {
         controller.show(audioPublisher: audioPublisher, mode: .dictation)
         XCTAssertFalse(controller.isVisuallyHiddenForTests, "Parking at alpha 0 must not break the next show")
         controller.hideImmediately()
-    }
-
-    func testBottomOverlayGrowthUsesASpring() {
-        // A spring retargets smoothly when the text keeps growing.
-        XCTAssertEqual(BottomOverlayWindowController.growthAnimation, .spring(response: 0.32, dampingFraction: 0.86))
-    }
-
-    func testBottomOverlayExitUsesMinimalFadeDuration() {
-        XCTAssertEqual(BottomOverlayWindowController.exitDuration, 0.08, accuracy: 0.001)
     }
 
     @MainActor

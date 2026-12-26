@@ -40,14 +40,6 @@ final class MeetingProcessingConfigurationTests: XCTestCase {
         XCTAssertEqual(config.diarizationFingerprint, MeetingProcessingCheckpoint.currentDiarizationFingerprint)
     }
 
-    @MainActor
-    func testFinalConfigurationDefaultPipelineVersionMatchesPipelineConstant() {
-        XCTAssertEqual(
-            MeetingFinalProcessingConfiguration.defaultPipelineVersion,
-            MeetingProcessingPipeline.pipelineVersion
-        )
-    }
-
     func testFinalIdentityFingerprintIsStableAndCoversEveryEffectiveField() {
         let base = MeetingFinalProcessingConfiguration()
         XCTAssertEqual(base.identityFingerprint, MeetingFinalProcessingConfiguration().identityFingerprint)

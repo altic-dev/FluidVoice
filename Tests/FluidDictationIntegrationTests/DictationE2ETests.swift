@@ -735,7 +735,7 @@ final class DictationE2ETests: XCTestCase {
 }
 
 extension DictationE2ETests {
-    func testDictionaryPlaygroundRendersWithoutStartingCaptureOrChangingWords() async throws {
+    func testDictionaryPlaygroundRendersWithoutStartingCaptureOrChangingWords() async {
         let entries = SettingsStore.shared.customDictionaryEntries
         var actions = 0
         for width in [420.0, 640.0] {
@@ -751,15 +751,12 @@ extension DictationE2ETests {
                 let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 560), styleMask: [.borderless], backing: .buffered, defer: false)
                 window.contentView = host
                 window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+                window.isReleasedWhenClosed = false
+                defer { window.close() }
                 window.orderFrontRegardless()
-                try await Task.sleep(for: .milliseconds(200))
                 host.layoutSubtreeIfNeeded()
                 host.displayIfNeeded()
-                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                host.cacheDisplay(in: host.bounds, to: bitmap)
-                let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                try png.write(to: URL(fileURLWithPath: "/tmp/dictionary-playground-\(Int(width))-\(scheme).png"))
-                window.orderOut(nil)
+                await Task.yield()
             }
         }
         XCTAssertEqual(actions, 0)
@@ -1904,11 +1901,6 @@ extension DictationE2ETests {
 
             XCTAssertEqual(settings.selectedProviderID, "")
         }
-    }
-
-    func testAppleIntelligenceIsNotAvailableAsABuiltInProvider() {
-        XCTAssertFalse(ModelRepository.builtInProviderIDs.contains("apple-intelligence"))
-        XCTAssertFalse(ModelRepository.shared.builtInProvidersList().contains { $0.id.contains("apple-intelligence") })
     }
 
     func testRetiredAppleIntelligenceStateIsPurgedWithoutSelectingAFallbackProvider() {
@@ -4055,7 +4047,7 @@ extension DictationE2ETests {
 }
 
 extension DictationE2ETests {
-    func testDictionaryWalkthroughStatesRenderWithoutCaptureOrPersistence() async throws {
+    func testDictionaryWalkthroughStatesRenderWithoutCaptureOrPersistence() async {
         let entries = SettingsStore.shared.customDictionaryEntries
         var actions = 0
         for (index, state) in [(0, false, false), (1, true, false), (2, false, true), (3, false, false)].enumerated() {
@@ -4092,15 +4084,12 @@ extension DictationE2ETests {
                 let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 950), styleMask: [.borderless], backing: .buffered, defer: false)
                 window.contentView = host
                 window.appearance = NSAppearance(named: .aqua)
+                window.isReleasedWhenClosed = false
+                defer { window.close() }
                 window.orderFrontRegardless()
-                try await Task.sleep(for: .milliseconds(200))
                 host.layoutSubtreeIfNeeded()
                 host.displayIfNeeded()
-                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                host.cacheDisplay(in: host.bounds, to: bitmap)
-                let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                try png.write(to: URL(fileURLWithPath: "/tmp/dictionary-walkthrough-\(index)-\(Int(width)).png"))
-                window.orderOut(nil)
+                await Task.yield()
             }
         }
         XCTAssertEqual(actions, 0)

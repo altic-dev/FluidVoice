@@ -5,7 +5,7 @@ import XCTest
 
 @MainActor
 final class HoldToMutePresentationTests: XCTestCase {
-    func testMutedOverlayFitsEverySizeAndPreservesPreview() throws {
+    func testMutedOverlayFitsEverySizeAndPreservesPreview() {
         let state = NotchContentState.shared
         let settings = SettingsStore.shared
         let priorSize = settings.overlaySize
@@ -43,13 +43,6 @@ final class HoldToMutePresentationTests: XCTestCase {
                 host.layoutSubtreeIfNeeded()
                 XCTAssertTrue(host.frame.width.isFinite)
                 XCTAssertTrue(host.frame.height.isFinite)
-                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                host.cacheDisplay(in: host.bounds, to: bitmap)
-                let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
-                attachment.name = "hold-to-mute-\(size.rawValue)-\(scheme)"
-                attachment.lifetime = .keepAlways
-                add(attachment)
             }
         }
         XCTAssertEqual(state.transcriptionText, "This is the thought I want to keep.")

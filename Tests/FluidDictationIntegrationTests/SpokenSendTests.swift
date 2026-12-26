@@ -273,11 +273,14 @@ final class SpokenSendTests: XCTestCase {
         XCTAssertTrue(state.wasArmed)
     }
 
-    func testArmingWithPunctuationOnlyPhraseDoesNotCrash() {
+    func testPunctuationOnlySendPhraseMatchesLiterallyAndBlankPhraseDoesNothing() {
         var state = SpokenSendArmingState()
-        _ = state.update(partial: "Hi !!!", isEligible: true, phrase: "!!!")
-        _ = SpokenSendParser.parseArmed("Hi !!!", phrase: "!!!", enabled: true, wasArmed: true)
-        _ = SpokenSendParser.parseArmed("Hi", phrase: "   ", enabled: true, wasArmed: true)
+        XCTAssertTrue(state.update(partial: "Hi !!!", isEligible: true, phrase: "!!!"))
+        XCTAssertTrue(SpokenSendParser.parseArmed("Hi !!!", phrase: "!!!", enabled: true, wasArmed: true).shouldSend)
+        XCTAssertEqual(
+            SpokenSendParser.parseArmed("Hi", phrase: "   ", enabled: true, wasArmed: true),
+            SpokenSendParseResult(text: "Hi", shouldSend: false)
+        )
     }
 
     func testArmingStaysFastOnVeryLongPartials() {

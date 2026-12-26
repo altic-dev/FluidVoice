@@ -580,16 +580,17 @@ final class OverlayCaptionPresentationTests: XCTestCase {
         XCTAssertEqual(view.layer?.sublayerTransform.m42, 0)
     }
 
-    func testWindowAndControlsStayStillThroughWrappingAndCorrections() async throws {
+    private func waitForHostStartup() async throws {
         let hostASR = AppServices.shared.asr
-        let startupDeadline = ProcessInfo.processInfo.systemUptime + 10
-        while !hostASR.initialMenuBarStateDeliveredForTests, ProcessInfo.processInfo.systemUptime < startupDeadline {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !hostASR.initialMenuBarStateDeliveredForTests, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
-        guard hostASR.initialMenuBarStateDeliveredForTests else {
-            XCTFail("The test host must finish delivering its initial ASR state")
-            return
-        }
+        XCTAssertTrue(hostASR.initialMenuBarStateDeliveredForTests, "The app must finish delivering its initial ASR state")
+    }
+
+    func testWindowAndControlsStayStillThroughWrappingAndCorrections() async throws {
+        try await self.waitForHostStartup()
         let settings = SettingsStore.shared
         let state = NotchContentState.shared
         let previousSize = settings.overlaySize
@@ -700,12 +701,7 @@ final class OverlayCaptionPresentationTests: XCTestCase {
     }
 
     func testAutoSendIndicatorFitsEveryBottomOverlayWithoutResizing() async throws {
-        let hostASR = AppServices.shared.asr
-        let deadline = ProcessInfo.processInfo.systemUptime + 10
-        while !hostASR.initialMenuBarStateDeliveredForTests, ProcessInfo.processInfo.systemUptime < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTAssertTrue(hostASR.initialMenuBarStateDeliveredForTests)
+        try await self.waitForHostStartup()
         let settings = SettingsStore.shared
         let state = NotchContentState.shared
         let sizeBefore = settings.overlaySize
@@ -737,12 +733,6 @@ final class OverlayCaptionPresentationTests: XCTestCase {
             XCTAssertEqual(controller.windowSizeForTests, initialSize)
             let host = try XCTUnwrap(controller.contentViewForTests)
             host.layoutSubtreeIfNeeded()
-            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-            host.cacheDisplay(in: host.bounds, to: bitmap)
-            let attachment = try XCTAttachment(data: XCTUnwrap(bitmap.representation(using: .png, properties: [:])), uniformTypeIdentifier: "public.png")
-            attachment.name = "Auto-send-\(size)"
-            attachment.lifetime = .keepAlways
-            self.add(attachment)
             state.setProcessing(true)
             XCTAssertEqual(state.sendIndicatorState(spokenSendEnabled: false), .detected)
             try await Self.hideBottomOverlayAndDrainCleanup()
@@ -788,6 +778,7 @@ final class OverlayCaptionPresentationTests: XCTestCase {
     }
 
     func testHiddenBottomOverlayStopsPendingWordsWithoutClearingTheTranscript() async throws {
+        try await self.waitForHostStartup()
         let settings = SettingsStore.shared
         let state = NotchContentState.shared
         let previousSize = settings.overlaySize
@@ -795,12 +786,14 @@ final class OverlayCaptionPresentationTests: XCTestCase {
         let previousText = state.transcriptionText
         let previousProcessing = state.isProcessing
         let controller = BottomOverlayWindowController.shared
-        defer {
-            controller.hideImmediately()
-            settings.overlaySize = previousSize
-            settings.enableStreamingPreview = previousPreview
-            state.updateTranscription(previousText)
-            state.isProcessing = previousProcessing
+        self.addTeardownBlock { @MainActor in
+            defer {
+                settings.overlaySize = previousSize
+                settings.enableStreamingPreview = previousPreview
+                state.updateTranscription(previousText)
+                state.isProcessing = previousProcessing
+            }
+            try await Self.hideBottomOverlayAndDrainCleanup()
         }
         func caption(in view: NSView) -> OverlayCaptionNSView? {
             if let caption = view as? OverlayCaptionNSView { return caption }
@@ -812,19 +805,30 @@ final class OverlayCaptionPresentationTests: XCTestCase {
         controller.show(audioPublisher: Just(CGFloat.zero).eraseToAnyPublisher(), mode: .dictation)
         let text = "The hidden preview must stop revealing this long sentence while preserving the transcript for the next action."
         state.updateTranscription(text)
-        try await Task.sleep(for: .milliseconds(35))
         let host = try XCTUnwrap(controller.contentViewForTests)
-        let view = try XCTUnwrap(caption(in: host))
+        // Wait for the actual SwiftUI update, including when the panel reuses a
+        // caption from its last presentation. The first reveal must still be partial.
+        func waitForCaption(matching matches: (String) -> Bool) async throws -> OverlayCaptionNSView {
+            let deadline = ContinuousClock.now + .seconds(2)
+            repeat {
+                host.layoutSubtreeIfNeeded()
+                if let view = caption(in: host), let value = view.accessibilityValue() as? String, matches(value) {
+                    return view
+                }
+                try await Task.sleep(for: .milliseconds(10))
+            } while ContinuousClock.now < deadline
+            return try XCTUnwrap(caption(in: host), "The overlay never mounted its caption")
+        }
+        let view = try await waitForCaption { !$0.isEmpty && text.hasPrefix($0) }
+        let visible = try XCTUnwrap(view.accessibilityValue() as? String)
+        XCTAssertFalse(visible.isEmpty)
+        XCTAssertTrue(text.hasPrefix(visible))
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             XCTAssertEqual(view.accessibilityValue() as? String, state.cachedPreviewText, "Reduce Motion presents all words immediately")
         } else {
             XCTAssertNotEqual(view.accessibilityValue() as? String, state.cachedPreviewText, self.visibilityState(view))
         }
-        controller.hideImmediately()
-        for _ in 0..<30 where state.isBottomOverlayPresented {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTAssertFalse(state.isBottomOverlayPresented)
+        try await Self.hideBottomOverlayAndDrainCleanup()
         host.layoutSubtreeIfNeeded()
         let hiddenValue = view.accessibilityValue() as? String
         try await Task.sleep(for: .milliseconds(500))
@@ -832,9 +836,10 @@ final class OverlayCaptionPresentationTests: XCTestCase {
         XCTAssertEqual(state.transcriptionText, text)
         XCTAssertTrue(view.layer?.sublayers?.allSatisfy { $0.animationKeys()?.isEmpty != false } == true)
         controller.show(audioPublisher: Just(CGFloat.zero).eraseToAnyPublisher(), mode: .dictation)
-        state.updateTranscription("Fresh words after reopening")
-        try await Task.sleep(for: .milliseconds(500))
-        XCTAssertEqual(try XCTUnwrap(caption(in: host)).accessibilityValue() as? String, "Fresh words after reopening")
+        let fresh = "Fresh words after reopening"
+        state.updateTranscription(fresh)
+        let reopened = try await waitForCaption { $0 == fresh }
+        XCTAssertEqual(reopened.accessibilityValue() as? String, fresh)
     }
 
     func testPreviewTracksItsPositionWithoutChangingRecordingState() {
