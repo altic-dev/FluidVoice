@@ -806,27 +806,26 @@ final class OverlayCaptionPresentationTests: XCTestCase {
         let text = "The hidden preview must stop revealing this long sentence while preserving the transcript for the next action."
         state.updateTranscription(text)
         let host = try XCTUnwrap(controller.contentViewForTests)
-        // Wait for the actual SwiftUI update, including when the panel reuses a
-        // caption from its last presentation. The first reveal must still be partial.
         func waitForCaption(matching matches: (String) -> Bool) async throws -> OverlayCaptionNSView {
             let deadline = ContinuousClock.now + .seconds(2)
+            var matched: OverlayCaptionNSView?
             repeat {
                 host.layoutSubtreeIfNeeded()
                 if let view = caption(in: host), let value = view.accessibilityValue() as? String, matches(value) {
-                    return view
+                    matched = view
+                    break
                 }
                 try await Task.sleep(for: .milliseconds(10))
             } while ContinuousClock.now < deadline
-            return try XCTUnwrap(caption(in: host), "The overlay never mounted its caption")
+            return try XCTUnwrap(matched, "The overlay did not display the expected caption")
         }
-        let view = try await waitForCaption { !$0.isEmpty && text.hasPrefix($0) }
+        // A short preview can show just the tail of the words revealed so far.
+        let view = try await waitForCaption { !$0.isEmpty && text.contains($0) }
         let visible = try XCTUnwrap(view.accessibilityValue() as? String)
-        XCTAssertFalse(visible.isEmpty)
-        XCTAssertTrue(text.hasPrefix(visible))
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            XCTAssertEqual(view.accessibilityValue() as? String, state.cachedPreviewText, "Reduce Motion presents all words immediately")
+            XCTAssertEqual(visible, state.cachedPreviewText, "Reduce Motion shows the entire configured preview immediately")
         } else {
-            XCTAssertNotEqual(view.accessibilityValue() as? String, state.cachedPreviewText, self.visibilityState(view))
+            XCTAssertNotEqual(visible, state.cachedPreviewText, self.visibilityState(view))
         }
         try await Self.hideBottomOverlayAndDrainCleanup()
         host.layoutSubtreeIfNeeded()
