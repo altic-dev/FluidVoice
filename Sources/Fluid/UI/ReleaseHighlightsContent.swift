@@ -7,7 +7,7 @@ enum CohereFastModeCopy {
 /// Edit this definition for each release. The renderer and acknowledgement logic stay unchanged.
 struct ReleaseHighlightsContent {
     enum Destination { case meetings, dashboard, aiProviders, voiceEngine, cleanupModel, cleanupStyles }
-    enum Preview { case speechModels, cleanupStyles, meeting }
+    enum Preview { case speechModels, indic, cleanupStyles, meeting }
 
     struct Feature: Identifiable {
         let id: String
@@ -33,7 +33,7 @@ struct ReleaseHighlightsContent {
     let features: [Feature]
     let notes: [Note]
 
-    static func current(hasPrivateAI: Bool) -> Self {
+    static func current(hasPrivateAI: Bool, supportsIndic: Bool = CPUArchitecture.isAppleSilicon) -> Self {
         let cleanup = Feature(
             id: "cleanup",
             preview: .cleanupStyles,
@@ -47,10 +47,12 @@ struct ReleaseHighlightsContent {
         )
         let speech = Feature(
             id: "speech-models",
-            preview: .speechModels,
+            preview: supportsIndic ? .indic : .speechModels,
             eyebrow: "SPEECH & AI",
-            title: "Cohere v2 memory fix",
-            detail: "Fixed a leak that used more memory with each dictation in Core ML mode.",
+            title: supportsIndic ? "Live Indic dictation" : "Compare speech models",
+            detail: supportsIndic
+                ? "See words as you speak in 26 Indian languages. Choose Native, Mixed or Roman."
+                : "Compare speed, accuracy and supported languages before you download.",
             action: "See speech models",
             destination: .voiceEngine
         )
@@ -58,8 +60,8 @@ struct ReleaseHighlightsContent {
             id: "fluidmeet",
             preview: .meeting,
             eyebrow: "FLUIDMEET",
-            title: "Clearer speaker labels",
-            detail: "See your next meeting and keep the last words of each turn with the right speaker.",
+            title: "Pause and resume",
+            detail: "Pause recording for a break, then resume without starting a new meeting.",
             action: "Open FluidMeet",
             destination: .meetings
         )

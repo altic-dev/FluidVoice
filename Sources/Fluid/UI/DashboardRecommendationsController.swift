@@ -37,9 +37,14 @@ final class DashboardRecommendationsController: ObservableObject {
     private var observation: AnyCancellable?
     private var lease: ASRActivityLease?
     private var refreshRevision = 0
+    private var zoneObservation: AnyCancellable?
 
     init(asr: ASRService) {
         self.asr = asr
+        self.zoneObservation = NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in await self?.refresh() }
+            }
         self.observation = self.operation.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
     }
 
@@ -81,6 +86,15 @@ final class DashboardRecommendationsController: ObservableObject {
                 installed: false,
                 languageID: selection.language
             ))
+        }
+        if let indic = DashboardModelRecommendationPolicy.indicPreview(
+            timeZone: .current,
+            memoryBytes: hardware.memoryBytes,
+            available: available,
+            selected: selection.speech,
+            dismissedID: self.dismissals.dismissedID(for: .speech, targetID: SettingsStore.SpeechModel.indic.id)
+        ) {
+            result.insert(indic, at: 0)
         }
         let canUseCleanup = CPUArchitecture.isAppleSilicon && PrivateAIProviderFeature.shared.isAvailable
         let featuredID = PrivateAIModelRegistry.featuredCleanupID
@@ -147,6 +161,13 @@ final class DashboardRecommendationsController: ObservableObject {
     func use(_ recommendation: DashboardModelRecommendation) {
         guard !self.actionsBlocked, self.recommendations.contains(recommendation) else { return }
         let selection = Selection(settings: self.settings)
+        if recommendation.isIndicPreview {
+            guard DashboardModelRecommendationPolicy.isIndiaTimeZone(.current),
+                  selection.speech != .indic, SettingsStore.SpeechModel.availableModels.contains(.indic)
+            else { return }
+            AppNavigationRouter.shared.request(.previewSpeechModel(.indic))
+            return
+        }
         if recommendation.isCleanupPreview {
             guard selection.cleanupLanguage == recommendation.languageID, selection.cleanupID != recommendation.modelID else { return }
             AppNavigationRouter.shared.request(.previewCleanupModel(recommendation.modelID))

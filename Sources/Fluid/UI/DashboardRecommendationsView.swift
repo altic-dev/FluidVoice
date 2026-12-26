@@ -72,7 +72,7 @@ struct DashboardRecommendationsView: View {
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if recommendation.isCleanupPreview {
+            if recommendation.isCleanupPreview || recommendation.isIndicPreview {
                 Button("View model", systemImage: "arrow.right") { self.controller.use(recommendation) }
                     .fluidAction(.primary)
                     .disabled(self.controller.actionsBlocked || self.content.isProcessing)

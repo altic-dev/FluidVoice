@@ -142,6 +142,11 @@ struct StreamingTranscriptionWorkState {
         self.activeOperationID = nil
     }
 
+    func readyPreviewSession(requested: Int?, providerReady: Bool, supportsStreaming: Bool) -> Int? {
+        guard providerReady, supportsStreaming, let requested, self.sessionID == requested, self.activeOperationID == nil else { return nil }
+        return requested
+    }
+
     mutating func beginOperation(
         sessionID: Int,
         operationID: UUID
@@ -6787,6 +6792,7 @@ final class ASRService: ObservableObject {
             DebugLogger.shared.info("Total initialization time: \(String(format: "%.1f", totalDuration)) seconds", source: "ASRService")
 
             self.isAsrReady = true
+            self.scheduleFirstPreviewIfReady()
             if !SettingsStore.shared.onboardingCompleted,
                SettingsStore.shared.analyticsOnboardingOrigin == .firstRun
             {
@@ -7134,14 +7140,24 @@ final class ASRService: ObservableObject {
     private func startStreamingTranscription() {
         self.streamingSchedulingSessionID = nil
         _ = self.streamingTaskLifecycle.cancelScheduler()
-        guard self.isAsrReady else { return }
+        self.indicProvider?.resetStreamingPreview()
+        // Capture and model preparation race. Remember only the requesting recording.
+        // Stop clears this ID, so a late warmup cannot restart a stopped recording.
         self.streamingSchedulingSessionID = self.benchmarkSessionID
+        self.scheduleFirstPreviewIfReady()
+    }
 
+    private func scheduleFirstPreviewIfReady() {
+        guard let sessionID = streamingWorkState.readyPreviewSession(
+            requested: self.streamingSchedulingSessionID,
+            providerReady: self.isAsrReady,
+            supportsStreaming: SettingsStore.shared.selectedSpeechModel.supportsStreaming
+        ) else { return }
         DebugLogger.shared.debug(
             "Starting streaming transcription task (interval: \(self.streamingChunkDurationSeconds)s, minSamples: \(self.minimumStreamingPreviewSamples))",
             source: "ASRService"
         )
-        self.scheduleNextStreamingChunk(sessionID: self.benchmarkSessionID, delayNanoseconds: 0)
+        self.scheduleNextStreamingChunk(sessionID: sessionID, delayNanoseconds: 0)
     }
 
     private func scheduleNextStreamingChunk(sessionID: Int, delayNanoseconds: UInt64) {
@@ -7907,6 +7923,7 @@ private extension ASRService {
     func stopStreamingScheduler(sessionID: Int) {
         let startedAt = Date().timeIntervalSince1970
         if self.streamingSchedulingSessionID == sessionID {
+            self.indicProvider?.resetStreamingPreview()
             self.streamingSchedulingSessionID = nil
         }
         let cancelled = self.streamingTaskLifecycle.cancelScheduler()

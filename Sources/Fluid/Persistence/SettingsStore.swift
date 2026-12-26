@@ -6021,7 +6021,7 @@ final class SettingsStore: ObservableObject {
         /// Large Whisper models are too slow for streaming, so they only do final transcription on stop.
         var supportsStreaming: Bool {
             switch self {
-            case .indic, .qwen3Asr, .qwen3Asr17B, .whisperMedium, .whisperLargeTurbo, .whisperLarge:
+            case .qwen3Asr, .qwen3Asr17B, .whisperMedium, .whisperLargeTurbo, .whisperLarge:
                 return false // Too slow for real-time chunk processing
             default:
                 return true // All other models support streaming
@@ -6049,7 +6049,7 @@ final class SettingsStore: ObservableObject {
                 return 0.2
             case .nemotronStreaming, .nemotronStreaming320:
                 return 0.32
-            case .cohereTranscribeSixBit:
+            case .cohereTranscribeSixBit, .indic:
                 return 1.0
             case .cohereV2, .cohereV2Nano:
                 return self.cohereV2Descriptor?.streamingPreviewIntervalSeconds ?? 1.0

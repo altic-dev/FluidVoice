@@ -2582,19 +2582,18 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
             configuration: MeetingModelFixture.makeOnlineConfiguration()
         )
 
+        let released = expectation(description: "Interrupted meeting released its audio lease")
+        harness.arbiter.onRelease = { released.fulfill() }
         await harness.capture.emit(.interrupted(
             kind: .captureStoppedUnexpectedly,
             trackID: nil,
             detail: "fixture stream ended"
         ))
-        await harness.capture.waitForStopCall()
-        // coordinator.state flips to .interrupted synchronously in handleCaptureEvent, well before
-        // finishUnexpectedStop's async finalize/release runs — poll the actual release instead.
-        for _ in 0..<40 {
-            if harness.arbiter.releaseCallCount > 0 { break }
-            try await Task.sleep(nanoseconds: 5_000_000)
-        }
+        // The interrupted state is published before the live caption engines finish stopping.
+        await fulfillment(of: [released], timeout: 5)
 
+        let captureSnapshot = await harness.capture.snapshot()
+        XCTAssertEqual(captureSnapshot.stopCallCount, 1)
         XCTAssertEqual(harness.coordinator.state, .interrupted(started.id))
         XCTAssertEqual(harness.arbiter.releaseCallCount, 1)
         XCTAssertEqual(harness.processing.processCallCount, 0)
@@ -3599,6 +3598,7 @@ private final class FakeMeetingProcessingController: MeetingProcessingControllin
 private final class FakeMeetingAudioActivityArbiter: MeetingAudioActivityArbitrating {
     private(set) var acquireCallCount = 0
     private(set) var releaseCallCount = 0
+    var onRelease: (() -> Void)?
     private var activeLease: MeetingAudioActivityLease?
 
     func acquireMeetingCapture() async throws -> MeetingAudioActivityLease {
@@ -3612,6 +3612,7 @@ private final class FakeMeetingAudioActivityArbiter: MeetingAudioActivityArbitra
         guard self.activeLease == lease else { return }
         self.activeLease = nil
         self.releaseCallCount += 1
+        self.onRelease?()
     }
 }
 

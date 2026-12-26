@@ -50,6 +50,7 @@ enum SidebarItem: Hashable, CaseIterable {
 
 enum ModelsSection: Equatable {
     case speechPicker
+    case speechPreview(SettingsStore.SpeechModel)
     case cleanupPicker
     case cleanupPreview(String)
     case cleanupManagement

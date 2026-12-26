@@ -1221,6 +1221,8 @@ struct ContentView: View {
         switch destination {
         case .speechModel:
             self.navigateToApp(.models, modelsSection: .speechPicker)
+        case let .previewSpeechModel(model):
+            self.navigateToApp(.models, modelsSection: .speechPreview(model))
         case .cleanupModel:
             self.navigateToApp(.models, modelsSection: .cleanupPicker)
         case let .previewCleanupModel(id):

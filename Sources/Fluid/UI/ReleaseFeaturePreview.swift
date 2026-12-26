@@ -8,7 +8,7 @@ struct ReleaseFeaturePreview: View {
     var body: some View {
         Group {
             switch self.kind {
-            case .speechModels: self.speechModels
+            case .speechModels, .indic: self.speechModels
             case .cleanupStyles: self.cleanupStyles
             case .meeting: self.meeting
             }
@@ -29,9 +29,15 @@ struct ReleaseFeaturePreview: View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Speech & AI", systemImage: "waveform")
                 .font(.fluidSystem(size: 11, weight: .semibold))
-            self.row("Cohere v2", detail: "14 languages", symbol: "waveform")
-            self.row("Cohere v2 Nano", detail: "14 languages", symbol: "waveform")
-            self.row("Language", detail: "English", symbol: "globe")
+            if self.kind == .indic {
+                self.row("Speech model", detail: "Indic", symbol: "waveform")
+                self.row("Supported languages", detail: "26", symbol: "globe")
+                self.row("Writing styles", detail: "3", symbol: "textformat")
+            } else {
+                self.row("Cohere v2", detail: "14 languages", symbol: "waveform")
+                self.row("Cohere v2 Nano", detail: "14 languages", symbol: "waveform")
+                self.row("Language", detail: "English", symbol: "globe")
+            }
         }
     }
 
@@ -49,7 +55,7 @@ struct ReleaseFeaturePreview: View {
         VStack(alignment: .leading, spacing: 10) {
             Label("FluidMeet", systemImage: "person.2.wave.2")
                 .font(.fluidSystem(size: 11, weight: .semibold))
-            self.row("Next meeting", detail: "Team sync", symbol: "calendar")
+            self.row("Recording", detail: "Paused", symbol: "pause.fill")
             self.row("Language", detail: "English", symbol: "globe")
             self.row("Speakers", detail: "2", symbol: "person.2")
         }
