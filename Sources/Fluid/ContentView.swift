@@ -251,6 +251,7 @@ struct ContentView: View {
     private struct PendingAIReprocess {
         let text: String
         let initialDictionaryRule: DictionaryReplacementRule?
+        let speechModel: String?
     }
 
     @State private var pendingAIReprocess: PendingAIReprocess?
@@ -1114,12 +1115,15 @@ struct ContentView: View {
         return (provider: providerOut, model: modelOut)
     }
 
-    private func currentTranscriptionModelInfo() -> (provider: String, model: String) {
-        let selectedModel = SettingsStore.shared.selectedSpeechModel
-        return (
+    private func transcriptionModelInfo(for selectedModel: SettingsStore.SpeechModel) -> (provider: String, model: String) {
+        (
             provider: selectedModel.provider.rawValue.lowercased(),
             model: selectedModel.rawValue
         )
+    }
+
+    private func currentTranscriptionModelInfo() -> (provider: String, model: String) {
+        self.transcriptionModelInfo(for: SettingsStore.shared.selectedSpeechModel)
     }
 
     private func recordDictationUsage(
@@ -3121,6 +3125,7 @@ struct ContentView: View {
         let correctionRecording = self.asr.consumeCorrectionRecording()
         let transcriptionDurationMilliseconds = self.asr.consumeLastFinalTranscriptionDurationMs()
         let parakeetProcessingDurationMilliseconds = self.asr.consumeLastFinalParakeetProcessingMs()
+        let completedSpeechModel = self.asr.consumeLastFinalTranscriptionSpeechModel()
         DebugLogger.shared.info(
             "Stop transcription result | chars=\(transcribedText.count) | empty=\(transcribedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)",
             source: "ContentView"
@@ -3239,7 +3244,9 @@ struct ContentView: View {
             for: activeDictationSlot ?? .primary,
             appBundleID: appInfo.bundleId
         )))
-        let transcriptionModelInfo = self.currentTranscriptionModelInfo()
+        let transcriptionModelInfo = self.transcriptionModelInfo(
+            for: completedSpeechModel ?? SettingsStore.shared.selectedSpeechModel
+        )
         let postProcessingModelInfo = stopSnapshot.map { (provider: Optional($0.route.providerKey), model: Optional($0.route.model)) }
             ?? self.currentDictationAIModelInfo(
                 dictationSlot: activeDictationSlot,
@@ -3421,6 +3428,7 @@ struct ContentView: View {
                     windowTitle: appInfo.windowTitle,
                     wasAIProcessed: postProcessingModel != nil && aiFallbackReason == nil,
                     processingModel: postProcessingModel,
+                    speechModel: transcriptionModelInfo.model,
                     transcriptionDurationMilliseconds: transcriptionDurationMilliseconds,
                     parakeetProcessingDurationMilliseconds: parakeetProcessingDurationMilliseconds,
                     aiProcessingDurationMilliseconds: aiProcessingDurationMilliseconds,
@@ -3462,6 +3470,7 @@ struct ContentView: View {
                 windowTitle: appInfo.windowTitle,
                 wasAIProcessed: false,
                 processingModel: nil,
+                speechModel: transcriptionModelInfo.model,
                 transcriptionDurationMilliseconds: transcriptionDurationMilliseconds
             )
             self.persistDictationAudioIfNeeded(audioSnapshot, entryID: id, timestamp: timestamp, model: transcriptionModelInfo.model)
@@ -3642,7 +3651,11 @@ struct ContentView: View {
         // Submit raw fallback delivery before failure UI or notification work can
         // compete with it on the main actor. Sandbox runs never present either.
         if shouldShowAIProcessingFailure {
-            self.pendingAIReprocess = .init(text: spokenSendParse.shouldSend ? normalizedTranscribedText : transcribedText, initialDictionaryRule: initialDictionaryRule)
+            self.pendingAIReprocess = .init(
+                text: spokenSendParse.shouldSend ? normalizedTranscribedText : transcribedText,
+                initialDictionaryRule: initialDictionaryRule,
+                speechModel: transcriptionModelInfo.model
+            )
             NotchContentState.shared.showAIProcessingFailure()
             self.menuBarManager.finishProcessingKeepingOverlayVisible()
             if let aiFallbackNotificationError {
@@ -4168,7 +4181,11 @@ struct ContentView: View {
         {
             DebugLogger.shared.info("Actions: Reprocessing pending failed dictation", source: "ContentView")
             Task { @MainActor in
-                await self.reprocessDictationText(pending.text.trimmingCharacters(in: .whitespacesAndNewlines), initialDictionaryRule: pending.initialDictionaryRule)
+                await self.reprocessDictationText(
+                    pending.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                    initialDictionaryRule: pending.initialDictionaryRule,
+                    speechModel: pending.speechModel
+                )
             }
             return
         }
@@ -4186,7 +4203,7 @@ struct ContentView: View {
 
         DebugLogger.shared.info("Actions: Reprocessing latest dictation history entry", source: "ContentView")
         Task { @MainActor in
-            await self.reprocessDictationText(rawText)
+            await self.reprocessDictationText(rawText, speechModel: last.recordedSpeechModelID)
         }
     }
 
@@ -4418,11 +4435,11 @@ struct ContentView: View {
 
         DebugLogger.shared.info("Actions: Restoring latest transcription raw text (undo AI)", source: "ContentView")
         Task { @MainActor in
-            await self.applyHistoryTextOutput(rawText, saveToHistory: true)
+            await self.applyHistoryTextOutput(rawText, saveToHistory: true, speechModel: last.recordedSpeechModelID)
         }
     }
 
-    private func applyHistoryTextOutput(_ text: String, saveToHistory: Bool) async {
+    private func applyHistoryTextOutput(_ text: String, saveToHistory: Bool, speechModel: String? = nil) async {
         // Keep hotkey/recording state deterministic before applying output text.
         if self.asr.isRunning {
             DebugLogger.shared.info("Actions: stopping active recording before history action output", source: "ContentView")
@@ -4462,7 +4479,8 @@ struct ContentView: View {
                 processedText: finalText,
                 appName: appInfo.name,
                 windowTitle: appInfo.windowTitle,
-                wasAIProcessed: false
+                wasAIProcessed: false,
+                speechModel: speechModel
             )
         }
 
@@ -4495,7 +4513,7 @@ struct ContentView: View {
         }
     }
 
-    private func reprocessDictationText(_ transcribedText: String, initialDictionaryRule: DictionaryReplacementRule? = nil) async {
+    private func reprocessDictationText(_ transcribedText: String, initialDictionaryRule: DictionaryReplacementRule? = nil, speechModel: String? = nil) async {
         // If live recording is still active, stop it first so reprocess does not
         // leave ASR running in the background (which causes the next hotkey press
         // to behave like a stop instead of start).
@@ -4590,6 +4608,7 @@ struct ContentView: View {
                 windowTitle: appInfo.windowTitle,
                 wasAIProcessed: postProcessingModel != nil && aiFallbackReason == nil,
                 processingModel: postProcessingModel,
+                speechModel: speechModel,
                 aiProcessingDurationMilliseconds: aiProcessingDurationMilliseconds,
                 aiTokensPerSecond: aiTokensPerSecond,
                 aiProcessingError: aiFallbackReason
@@ -4633,7 +4652,7 @@ struct ContentView: View {
 
         NotchOverlayManager.shared.updateTranscriptionText("")
         if shouldShowAIProcessingFailure {
-            self.pendingAIReprocess = .init(text: transcribedText, initialDictionaryRule: initialDictionaryRule)
+            self.pendingAIReprocess = .init(text: transcribedText, initialDictionaryRule: initialDictionaryRule, speechModel: speechModel)
             NotchContentState.shared.showAIProcessingFailure()
             self.menuBarManager.finishProcessingKeepingOverlayVisible()
             if let aiFallbackNotificationError {

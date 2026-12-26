@@ -608,7 +608,7 @@ struct TranscriptionHistoryView: View {
                     .id(entry.id)
                 FluidSettingsGroup(title: "Processing") {
                     FluidSettingsBlock {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: spacing.lg, alignment: .leading)], alignment: .leading, spacing: spacing.lg) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: spacing.lg, alignment: .topLeading)], alignment: .leading, spacing: spacing.lg) {
                             if self.settings.showHistoryPerformanceMetrics {
                                 if let duration = entry.parakeetProcessingDurationMilliseconds ?? entry.transcriptionDurationMilliseconds {
                                     self.metadataItem(label: "Transcription", value: TranscriptionHistoryEntry.formattedDuration(milliseconds: duration))
@@ -620,6 +620,10 @@ struct TranscriptionHistoryView: View {
                                     self.metadataItem(label: "AI speed", value: TranscriptionHistoryEntry.formattedTokensPerSecond(speed, compact: true))
                                 }
                             }
+                            self.metadataItem(
+                                label: "Speech model",
+                                value: self.recordedSpeechModel(entry) ?? "Not recorded"
+                            )
                             self.metadataItem(
                                 label: entry.aiProcessingError == nil ? "AI model" : "AI model (failed)",
                                 value: self.recordedModel(entry) ?? (entry.wasAIProcessed ? "Not recorded" : "No AI cleanup")
@@ -656,12 +660,20 @@ struct TranscriptionHistoryView: View {
     }
 
     private var detailColumns: [GridItem] {
-        Array(repeating: GridItem(.flexible(minimum: 0), spacing: self.theme.metrics.spacing.lg, alignment: .leading), count: 3)
+        Array(repeating: GridItem(.flexible(minimum: 0), spacing: self.theme.metrics.spacing.lg, alignment: .topLeading), count: 3)
     }
 
     private func recordedModel(_ entry: TranscriptionHistoryEntry) -> String? {
         guard let model = entry.processingModel?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty else { return nil }
         return ModelDisplayName.forID(model)
+    }
+
+    private func recordedSpeechModel(_ entry: TranscriptionHistoryEntry) -> String? {
+        guard let raw = entry.recordedSpeechModelID else { return nil }
+        if let builtIn = SettingsStore.SpeechModel(rawValue: raw) {
+            return builtIn.displayName
+        }
+        return raw
     }
 
     @ViewBuilder private func detailButtons(_ entry: TranscriptionHistoryEntry, compact: Bool = false) -> some View {
@@ -701,7 +713,7 @@ struct TranscriptionHistoryView: View {
                 .foregroundStyle(self.theme.look.text)
                 .fluidMonospacedDigit()
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     private func copyFinalText(_ entry: TranscriptionHistoryEntry) {
