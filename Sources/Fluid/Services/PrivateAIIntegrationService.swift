@@ -469,7 +469,7 @@ actor PrivateAIIntegrationService {
         context: AppContext
     ) async throws -> EnhancementResult {
         let budget = try Self.validatedDictationBudget(inputText, contextTokenLimit: runtime.contextTokenLimit)
-        return try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
+        let result = try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
             try await Self.modelActivity {
                 try await self.dictationProvider.enhanceDictation(
                     inputText,
@@ -479,6 +479,8 @@ actor PrivateAIIntegrationService {
                 )
             }
         }
+        try Self.rejectRepetitionLoop(input: inputText, output: result.outputText)
+        return result
     }
 
     nonisolated func enhanceDictation(
@@ -488,7 +490,7 @@ actor PrivateAIIntegrationService {
         streamHandler: PrivateAIStreamHandler?
     ) async throws -> EnhancementResult {
         let budget = try Self.validatedDictationBudget(inputText, contextTokenLimit: runtime.contextTokenLimit)
-        return try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
+        let result = try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
             try await Self.modelActivity {
                 try await self.dictationProvider.enhanceDictation(
                     inputText,
@@ -499,6 +501,8 @@ actor PrivateAIIntegrationService {
                 )
             }
         }
+        try Self.rejectRepetitionLoop(input: inputText, output: result.outputText)
+        return result
     }
 
     /// Main-actor entry point that acquires `MeetingModelResidencyCoordinator` admission
@@ -536,7 +540,7 @@ actor PrivateAIIntegrationService {
         maxOutputTokens: Int,
         streamHandler: PrivateAIStreamHandler?
     ) async throws -> EnhancementResult {
-        try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
+        let result = try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
             try await self.idleUnloader.tracking {
                 try await provider.enhanceDictation(
                     inputText,
@@ -547,6 +551,49 @@ actor PrivateAIIntegrationService {
                 )
             }
         }
+        try Self.rejectRepetitionLoop(input: inputText, output: result.outputText)
+        return result
+    }
+
+    static let repetitionLoopMinimumRuns = 10
+    static let repetitionLoopMaximumUnit = 120
+
+    /// The model can loop on one phrase until it hits the output cap, and the rest of the dictation is lost.
+    /// Throwing makes the caller type the raw transcript. A loop that the input also has is legitimate speech.
+    nonisolated static func rejectRepetitionLoop(input: String, output: String) throws {
+        let spoken = Self.repeatedUnits(in: input)
+        let loops = Self.repeatedUnits(in: output)
+        for unit in loops.keys where (spoken[unit] ?? 0) < Self.repetitionLoopMinimumRuns {
+            throw AIProcessingError.degenerateAIOutput
+        }
+    }
+
+    /// Each unit of up to 120 letters and digits, with at least one letter, that repeats back to back at least
+    /// 10 times, keyed by its smallest rotation, with its longest run. Spaces and punctuation cannot hide a loop.
+    nonisolated static func repeatedUnits(in text: String) -> [String: Int] {
+        let characters = Array(text.lowercased().filter { $0.isLetter || $0.isNumber })
+        var units: [String: Int] = [:]
+        for size in 1...Self.repetitionLoopMaximumUnit where characters.count >= 2 * size {
+            var streak = 0
+            for index in size...characters.count {
+                if index < characters.count, characters[index] == characters[index - size] {
+                    streak += 1
+                    continue
+                }
+                let length = streak + size
+                let runs = length / size
+                if runs >= Self.repetitionLoopMinimumRuns, characters[(index - size)..<index].contains(where: \.isLetter) {
+                    let unit = Self.smallestRotation(of: Array(characters[(index - size)..<index]))
+                    units[unit] = max(units[unit] ?? 0, runs)
+                }
+                streak = 0
+            }
+        }
+        return units
+    }
+
+    private nonisolated static func smallestRotation(of unit: [Character]) -> String {
+        (0..<unit.count).map { String(unit[$0...] + unit[..<$0]) }.min() ?? ""
     }
 
     private nonisolated static func validatedDictationBudget(
