@@ -131,6 +131,23 @@ final class IndicSpeechModelTests: XCTestCase {
         XCTAssertEqual(next.offset(for: 124, language: .hindi, script: .mixed), 0)
     }
 
+    func testStoppedPreviewCannotOverwriteTheNextRecording() async {
+        let state = IndicPreviewState()
+        let first = state.reset()
+        let stopped = IndicTranscriber.Preview(language: .tamil, script: .romanized)
+        XCTAssertTrue(state.commit(stopped, revision: first))
+        let inFlight = state.snapshot
+        state.reset()
+        XCTAssertNil(state.snapshot.preview)
+        let fresh = state.reset()
+        let next = IndicTranscriber.Preview(language: .hindi, script: .native)
+        XCTAssertTrue(state.commit(next, revision: fresh))
+        let late = await Task.detached { state.commit(stopped, revision: inFlight.revision) }.value
+        XCTAssertFalse(late)
+        XCTAssertFalse(state.commit(stopped, revision: fresh))
+        XCTAssertEqual(state.snapshot.preview?.language, .hindi)
+    }
+
     func testCancelledPreviewSkipsDecoder() async {
         let task = Task {
             while !Task.isCancelled { await Task.yield() }

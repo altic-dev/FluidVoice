@@ -125,7 +125,7 @@ final nonisolated class IndicTranscriber {
     }
 
     /// Only the last window can change as audio arrives. Keep its draft tokens, never its PCM.
-    struct Preview: Sendable {
+    struct Preview {
         let language: IndicLanguage
         let script: IndicScript
         private(set) var committedSamples = 0
