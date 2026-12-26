@@ -162,6 +162,7 @@ final class OverlayCaptionPresentationTests: XCTestCase {
     }
 
     func testProcessingShimmerStopsAcrossEveryBottomSize() async throws {
+        try await self.waitForHostStartup()
         let settings = SettingsStore.shared
         let state = NotchContentState.shared
         let previousPosition = settings.overlayPosition
@@ -179,25 +180,32 @@ final class OverlayCaptionPresentationTests: XCTestCase {
         func shimmers(in view: NSView) -> [CompositorShimmerSweepView] {
             (view as? CompositorShimmerSweepView).map { [$0] } ?? view.subviews.flatMap { shimmers(in: $0) }
         }
+        func isAnimating(_ view: CompositorShimmerSweepView) -> Bool {
+            view.layer?.sublayers?.first?.animation(forKey: "fluid.shimmer.locations") != nil
+        }
         for size in [SettingsStore.OverlaySize.pill, .small, .medium, .large] {
             settings.overlaySize = size
             // Use the recording entry point so a previous manager hide cannot
             // clear this presentation after its transaction finishes.
             manager.show(audioLevelPublisher: Just(CGFloat.zero).eraseToAnyPublisher(), mode: .dictation)
             controller.setProcessing(true)
-            try await Task.sleep(for: .milliseconds(180))
             let host = try XCTUnwrap(controller.contentViewForTests)
+            let shouldAnimate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            // SwiftUI can mount the processing view after the window becomes visible.
+            let waitingViews: [CompositorShimmerSweepView] = try await self.waitForOverlay("Missing processing view for \(size)") {
+                host.layoutSubtreeIfNeeded()
+                let views = shimmers(in: host)
+                guard !views.isEmpty, !shouldAnimate || views.contains(where: isAnimating) else { return nil }
+                return views
+            }
             XCTAssertEqual(host.frame.size, host.superview?.bounds.size, "Hosting content must fit its window after every preset change")
             if size == .pill || size == .small {
                 let container = try XCTUnwrap(host.window?.contentView)
                 XCTAssertNil(container.hitTest(NSPoint(x: 1, y: 1)), "Transparent padding must not intercept clicks")
                 XCTAssertNotNil(container.hitTest(NSPoint(x: container.bounds.midX, y: container.bounds.midY)), "Visible pill controls must remain clickable")
             }
-            let waitingViews = shimmers(in: host)
-            XCTAssertFalse(waitingViews.isEmpty, "Exercise the real waiting view for \(size): \(self.visibilityState(host)), processing=\(state.isProcessing), muted=\(state.isDictationMuted)")
             let visibility = waitingViews.map { self.visibilityState($0) }.joined(separator: "; ")
-            let hasAnimation = waitingViews.contains { $0.layer?.sublayers?.first?.animation(forKey: "fluid.shimmer.locations") != nil }
-            XCTAssertEqual(hasAnimation, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, "Processing must respect Reduce Motion for \(size): \(visibility)")
+            XCTAssertEqual(waitingViews.contains(where: isAnimating), shouldAnimate, "Processing must respect Reduce Motion for \(size): \(visibility)")
             XCTAssertTrue(state.isProcessing, "A previous presentation must not clear this processing state")
             if let output = ProcessInfo.processInfo.environment["CAPTION_TEST_OUTPUT"] {
                 let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
@@ -206,8 +214,7 @@ final class OverlayCaptionPresentationTests: XCTestCase {
                 try png.write(to: URL(fileURLWithPath: output).appendingPathComponent("processing-\(size.rawValue).png"))
             }
             manager.hideImmediately()
-            try await Task.sleep(for: .milliseconds(300))
-            XCTAssertFalse(state.isBottomOverlayPresented)
+            try await Self.waitForBottomOverlayCleanup()
             XCTAssertTrue(waitingViews.allSatisfy { $0.layer?.sublayers?.first?.animationKeys()?.isEmpty != false }, "No waiting shimmer may survive dismissal for \(size)")
         }
     }
@@ -580,6 +587,21 @@ final class OverlayCaptionPresentationTests: XCTestCase {
         XCTAssertEqual(view.layer?.sublayerTransform.m42, 0)
     }
 
+    private func waitForOverlay<Value>(
+        _ message: String,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        read: () -> Value?
+    ) async throws -> Value {
+        let deadline = ContinuousClock.now + .seconds(2)
+        var value = read()
+        while value == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+            value = read()
+        }
+        return try XCTUnwrap(value, message, file: file, line: line)
+    }
+
     private func waitForHostStartup() async throws {
         let hostASR = AppServices.shared.asr
         let deadline = ContinuousClock.now + .seconds(10)
@@ -744,6 +766,11 @@ final class OverlayCaptionPresentationTests: XCTestCase {
         let state = NotchContentState.shared
         guard state.isBottomOverlayPresented else { return }
         BottomOverlayWindowController.shared.hideImmediately()
+        try await self.waitForBottomOverlayCleanup()
+    }
+
+    private static func waitForBottomOverlayCleanup() async throws {
+        let state = NotchContentState.shared
         let deadline = ProcessInfo.processInfo.systemUptime + 2
         while state.isBottomOverlayPresented, ProcessInfo.processInfo.systemUptime < deadline {
             try await Task.sleep(for: .milliseconds(20))
@@ -807,17 +834,12 @@ final class OverlayCaptionPresentationTests: XCTestCase {
         state.updateTranscription(text)
         let host = try XCTUnwrap(controller.contentViewForTests)
         func waitForCaption(matching matches: (String) -> Bool) async throws -> OverlayCaptionNSView {
-            let deadline = ContinuousClock.now + .seconds(2)
-            var matched: OverlayCaptionNSView?
-            repeat {
+            try await self.waitForOverlay("The overlay did not display the expected caption") {
                 host.layoutSubtreeIfNeeded()
-                if let view = caption(in: host), let value = view.accessibilityValue() as? String, matches(value) {
-                    matched = view
-                    break
-                }
-                try await Task.sleep(for: .milliseconds(10))
-            } while ContinuousClock.now < deadline
-            return try XCTUnwrap(matched, "The overlay did not display the expected caption")
+                guard let view = caption(in: host),
+                      let value = view.accessibilityValue() as? String, matches(value) else { return nil }
+                return view
+            }
         }
         // A short preview can show just the tail of the words revealed so far.
         let view = try await waitForCaption { !$0.isEmpty && text.contains($0) }
