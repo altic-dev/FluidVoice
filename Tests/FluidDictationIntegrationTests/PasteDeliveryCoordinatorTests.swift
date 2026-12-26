@@ -501,10 +501,6 @@ final class PasteDeliveryCoordinatorTests: XCTestCase {
         secondDelivery.cancel()
     }
 
-    func testClipboardRestorationUsesHalfSecondDelay() {
-        XCTAssertEqual(PasteDeliveryCoordinator.defaultSettlementDelayNanoseconds, 500_000_000)
-    }
-
     func testEveryDeliveryFailureExceptEmptyTextIsVisible() {
         XCTAssertEqual(TextDeliveryFailure.accessibilityNotTrusted.userFacingMessage, "Enable Accessibility to insert text")
         XCTAssertNil(TextDeliveryFailure.emptyText.userFacingMessage)

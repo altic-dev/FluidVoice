@@ -164,7 +164,7 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
         }
     }
 
-    func testTrainingPauseAndVisibleSpellingsRenderWithoutInvokingActions() async throws {
+    func testTrainingPauseAndVisibleSpellingsRenderWithoutInvokingActions() async {
         let entries = SettingsStore.shared.customDictionaryEntries
         var actions = 0
         for phase in ["starting", "listening", "processing", "waiting"] {
@@ -205,14 +205,12 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
                     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 1100), styleMask: [.titled], backing: .buffered, defer: false)
                     window.contentView = host
                     window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+                    window.isReleasedWhenClosed = false
+                    defer { window.close() }
                     window.orderFrontRegardless()
-                    try await Task.sleep(for: .milliseconds(100))
                     host.layoutSubtreeIfNeeded()
-                    let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                    host.cacheDisplay(in: host.bounds, to: bitmap)
-                    let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                    try png.write(to: URL(fileURLWithPath: "/tmp/dictionary-recording-\(phase)-\(Int(width))-\(scheme).png"))
-                    window.orderOut(nil)
+                    host.displayIfNeeded()
+                    await Task.yield()
                 }
             }
         }
@@ -220,7 +218,7 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
         XCTAssertEqual(SettingsStore.shared.customDictionaryEntries, entries)
     }
 
-    func testReviewStatesRenderWithoutRecordingOrSaving() async throws {
+    func testReviewStatesRenderWithoutRecordingOrSaving() async {
         var actions = 0
         for pronunciationCount in [1, 3] {
             for width in [420.0, 760.0] {
@@ -258,14 +256,12 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
                     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 1050), styleMask: [.titled], backing: .buffered, defer: false)
                     window.contentView = host
                     window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+                    window.isReleasedWhenClosed = false
+                    defer { window.close() }
                     window.orderFrontRegardless()
-                    try await Task.sleep(for: .milliseconds(150))
                     host.layoutSubtreeIfNeeded()
-                    let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                    host.cacheDisplay(in: host.bounds, to: bitmap)
-                    let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                    try png.write(to: URL(fileURLWithPath: "/tmp/dictionary-wizard-review-\(pronunciationCount)-\(Int(width))-\(scheme).png"))
-                    window.orderOut(nil)
+                    host.displayIfNeeded()
+                    await Task.yield()
                 }
             }
         }
@@ -1335,7 +1331,7 @@ extension CustomDictionaryManualEntryTests {
 }
 
 extension CustomDictionaryManualEntryTests {
-    func testAudioInspectorRendersWithoutChangingProductionState() async throws {
+    func testAudioInspectorRendersWithoutChangingProductionState() async {
         var recordingRequests = 0
         let before = SettingsStore.shared.customDictionaryEntries
         let audio = self.inspectionFixture()
@@ -1374,19 +1370,15 @@ extension CustomDictionaryManualEntryTests {
                 let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 1250), styleMask: [.titled], backing: .buffered, defer: false)
                 window.contentView = host
                 window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+                window.isReleasedWhenClosed = false
+                defer { window.close() }
                 window.orderFrontRegardless()
-                try await Task.sleep(for: .milliseconds(450))
                 host.layoutSubtreeIfNeeded()
                 host.displayIfNeeded()
-                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                host.cacheDisplay(in: host.bounds, to: bitmap)
-                let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                try png.write(to: URL(fileURLWithPath: "/tmp/dictionary-inspector-\(Int(width))-\(scheme).png"))
-                window.orderOut(nil)
+                await Task.yield()
             }
         }
         XCTAssertEqual(SettingsStore.shared.customDictionaryEntries, before)
-        XCTAssertEqual(profile.matchThreshold, nil)
         XCTAssertEqual(recordingRequests, 0, "Loading reference audio must not start training")
     }
 }

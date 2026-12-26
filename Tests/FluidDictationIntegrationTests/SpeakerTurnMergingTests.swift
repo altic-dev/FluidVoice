@@ -1950,7 +1950,6 @@ final class MeetingSessionModelTests: XCTestCase {
             let value = MeetingSpeakerPalette.rgb(forSpeakerIndex: index, isDark: false)
             return [value.red, value.green, value.blue]
         }
-        XCTAssertEqual(rgb(0), rgb(0))
         XCTAssertNotEqual(rgb(0), rgb(1))
         // A long meeting out-runs the palette, and a negative index must wrap rather than trap.
         XCTAssertEqual(rgb(6), rgb(0))
@@ -1990,8 +1989,10 @@ final class MeetingSessionModelTests: XCTestCase {
     }
 
     func testRepetitiveShortUtteranceIsNotRejectedByTheWordFloor() {
-        let mic = "you know you know you know you know"
-        XCTAssertTrue(MeetingEchoDetector.normalizedWords(mic).count >= MeetingEchoDetector.minimumMicWords)
+        let repeated = "test signal test signal"
+        XCTAssertTrue(MeetingEchoDetector.isLikelyEcho(micText: repeated, remoteText: repeated))
+        let filler = "you know you know you know you know"
+        XCTAssertFalse(MeetingEchoDetector.isLikelyEcho(micText: filler, remoteText: filler))
     }
 
     #if arch(arm64)

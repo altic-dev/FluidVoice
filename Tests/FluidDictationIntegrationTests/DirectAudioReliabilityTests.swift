@@ -919,8 +919,9 @@ final class DirectAudioReliabilityTests: XCTestCase {
                 timeoutNanoseconds: 10_000_000_000
             )
         }
-        for _ in 0..<100 where !gate.hasRegisteredWaiter(sessionID: 41, attemptID: 1) {
-            await Task.yield()
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !gate.hasRegisteredWaiter(sessionID: 41, attemptID: 1), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(1))
         }
         XCTAssertTrue(gate.hasRegisteredWaiter(sessionID: 41, attemptID: 1))
 

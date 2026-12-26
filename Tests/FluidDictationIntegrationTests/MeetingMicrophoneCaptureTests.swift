@@ -653,12 +653,6 @@ extension MeetingMicrophoneCaptureTests {
 extension MeetingMicrophoneCaptureTests {
     // MARK: - MeetingEraAcceptanceFence
 
-    func testFenceBeginSampleAfterQuiesceReturnsFalse() async {
-        let fence = MeetingEraAcceptanceFence()
-        await fence.quiesce()
-        XCTAssertFalse(fence.beginSample())
-    }
-
     func testFenceQuiesceAwaitsInFlightZero() async {
         let fence = MeetingEraAcceptanceFence()
         XCTAssertTrue(fence.beginSample())

@@ -78,13 +78,33 @@ PYCERT
     fi
 fi
 
-# CI already gates this job on its Linux SwiftLint job. Local runs must perform
-# that check too; formatting validation must not silently edit the tested tree.
-if [ "${GITHUB_ACTIONS:-false}" != "true" ]; then
+# On hosted Macs the Metal download and the standalone Swift checks are
+# independent. Both must finish successfully before building the app.
+prepare_metal_toolchain() {
+    if xcrun metal --version; then return 0; fi
+    xcodebuild -downloadComponent MetalToolchain || return 1
+    # The download can finish before macOS registers the toolchain.
+    for _ in {1..24}; do
+        if xcrun --no-cache metal --version; then return 0; fi
+        sleep 5
+    done
+    return 1
+}
+
+if [ "${GITHUB_ACTIONS:-false}" = "true" ]; then
+    task_phase="Metal toolchain and text normalization"
+    prepare_metal_toolchain &
+    task_metal_pid=$!
+    task_normalization_status=0
+    sh Tests/TextNormalization/run.sh || task_normalization_status=$?
+    wait "$task_metal_pid"
+    if [ "$task_normalization_status" -ne 0 ]; then exit "$task_normalization_status"; fi
+else
+    # GitHub runs these on Linux in parallel with the Mac job.
     run_check formatting swiftformat --lint --config .swiftformat Sources
     run_check lint swiftlint --strict --config .swiftlint.yml Sources Tests Package.swift
+    run_check text-normalization sh Tests/TextNormalization/run.sh
 fi
-run_check text-normalization sh Tests/TextNormalization/run.sh
 
 task_phase="Xcode build and tests"
 task_build_args=(test -project Fluid.xcodeproj -scheme Fluid
@@ -112,13 +132,15 @@ else
 fi
 
 task_phase="macOS 27.2 beta Date operator guard"
-task_show_args=(-showBuildSettings -project Fluid.xcodeproj -scheme Fluid -configuration Debug
-    -destination "platform=macOS,arch=$(uname -m)")
 if [ -n "${CI_XCODE_CACHE_ROOT:-}" ]; then
-    task_show_args+=(-derivedDataPath "$CI_XCODE_CACHE_ROOT" -disableAutomaticPackageResolution)
+    # The test build above already selected this DerivedData root. Avoid a
+    # second Xcode package-graph load to rediscover the same object directory.
+    task_obj_dir="$CI_XCODE_CACHE_ROOT/Build/Intermediates.noindex/Fluid.build/Debug/fluid.build/Objects-normal/$(uname -m)"
+else
+    task_obj_dir="$(xcodebuild -showBuildSettings -project Fluid.xcodeproj -scheme Fluid -configuration Debug \
+        -destination "platform=macOS,arch=$(uname -m)" 2>/dev/null \
+        | awk -F ' = ' '/^[[:space:]]*OBJECT_FILE_DIR_normal = / { print $2; exit }')/$(uname -m)"
 fi
-task_obj_dir="$(xcodebuild "${task_show_args[@]}" 2>/dev/null \
-    | awk -F ' = ' '/^[[:space:]]*OBJECT_FILE_DIR_normal = / { print $2; exit }')/$(uname -m)"
 for task_obj in TranscriptionHistoryStore.o TranscriptionHistoryDatabase.o HistorySearchRevision.o SearchIndexRecord.o; do
     task_obj_path="$task_obj_dir/$task_obj"
     if [ ! -f "$task_obj_path" ]; then

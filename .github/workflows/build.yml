@@ -92,8 +92,9 @@ jobs:
 
   build:
     name: Build FluidVoice
-    if: needs.changes.outputs.relevant == 'true' && needs.lint.result == 'success'
-    needs: [changes, lint]
+    # Lint and formatting report independently while the Mac starts building.
+    if: needs.changes.outputs.relevant == 'true' && (github.event_name == 'push' || github.event.pull_request.draft == false)
+    needs: changes
     # macos-latest stops at Xcode 26; this image has the Xcode 27 release builds use.
     runs-on: xcode-27
     timeout-minutes: 30
@@ -125,20 +126,6 @@ jobs:
         printf '%s\n' "$version"
         toolchain="$(printf '%s\n%s\n' "$version" "$(sw_vers -buildVersion)" | shasum -a 256 | cut -c1-16)"
         printf 'toolchain=%s\n' "$toolchain" >> "$GITHUB_OUTPUT"
-
-    # Some runner images ship an Xcode without it, and the app compiles a .metal file.
-    - name: Install Metal Toolchain if missing
-      run: |
-        set -euo pipefail
-        if ! xcrun metal --version; then
-          xcodebuild -downloadComponent MetalToolchain
-          # The download can finish before macOS registers the toolchain.
-          for _ in {1..24}; do
-            if xcrun --no-cache metal --version; then exit 0; fi
-            sleep 5
-          done
-          exit 1
-        fi
 
     # Xcode revalidates compiler inputs. Rebuild and test from clean intermediates.
     - name: Cache Xcode compiler results and Swift packages
