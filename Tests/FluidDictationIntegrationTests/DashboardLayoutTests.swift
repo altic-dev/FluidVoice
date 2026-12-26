@@ -584,3 +584,52 @@ final class DashboardRecommendationTests: XCTestCase {
         }
     }
 }
+
+@MainActor
+final class PageToolbarTeardownTests: XCTestCase {
+    private func drainMainQueue() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
+    func testDismantleDefersRemovalAndDiscardsPendingSync() async {
+        let store = FluidPageToolbarStore()
+        let anchor = FluidPageToolbarAnchorView()
+        anchor.store = store
+        anchor.page = .stats
+        anchor.actions = AnyView(EmptyView())
+        anchor.scheduleSync()
+        await self.drainMainQueue()
+        XCTAssertNotNil(store.actions[.stats])
+
+        var publications = 0
+        let subscription = store.objectWillChange.sink { publications += 1 }
+        defer { subscription.cancel() }
+        anchor.scheduleSync()
+        anchor.detach()
+        XCTAssertEqual(publications, 0, "Do not reenter SwiftUI while destroying a hosting view")
+        await self.drainMainQueue()
+        XCTAssertEqual(publications, 1)
+        XCTAssertNil(store.actions[.stats])
+    }
+
+    func testOldAnchorCannotRemoveReplacementActions() async {
+        let store = FluidPageToolbarStore()
+        let old = FluidPageToolbarAnchorView()
+        let replacement = FluidPageToolbarAnchorView()
+        for anchor in [old, replacement] {
+            anchor.store = store
+            anchor.page = .stats
+            anchor.actions = AnyView(EmptyView())
+            anchor.scheduleSync()
+            if anchor === old { await self.drainMainQueue() }
+        }
+        old.detach()
+        await self.drainMainQueue()
+        XCTAssertNotNil(store.actions[.stats])
+        replacement.detach()
+        await self.drainMainQueue()
+        XCTAssertNil(store.actions[.stats])
+    }
+}
