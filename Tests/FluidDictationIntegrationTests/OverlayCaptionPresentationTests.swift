@@ -214,8 +214,10 @@ final class OverlayCaptionPresentationTests: XCTestCase {
                 try png.write(to: URL(fileURLWithPath: output).appendingPathComponent("processing-\(size.rawValue).png"))
             }
             manager.hideImmediately()
+            // Check the repeating sweep, independent of any AppKit layout animations.
+            XCTAssertFalse(waitingViews.contains(where: isAnimating), "Hiding must stop the shimmer immediately for \(size)")
             try await Self.waitForBottomOverlayCleanup()
-            XCTAssertTrue(waitingViews.allSatisfy { $0.layer?.sublayers?.first?.animationKeys()?.isEmpty != false }, "No waiting shimmer may survive dismissal for \(size)")
+            XCTAssertFalse(waitingViews.contains(where: isAnimating), "Cleanup must not restart the shimmer for \(size)")
         }
     }
 
