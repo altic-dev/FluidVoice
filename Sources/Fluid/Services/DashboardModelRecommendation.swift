@@ -15,6 +15,10 @@ struct DashboardModelRecommendation: Identifiable, Equatable {
         self.kind == .cleanup && self.modelID == PrivateAIModelRegistry.featuredCleanupID
     }
 
+    var isIndicPreview: Bool {
+        self.kind == .speech && self.modelID == SettingsStore.SpeechModel.indic.id
+    }
+
     var isFeaturedSpeech: Bool {
         self.kind == .speech && self.modelID == SettingsStore.SpeechModel.cohereV2.id
     }
@@ -43,6 +47,30 @@ enum DashboardModelRecommendationPolicy {
             guard let minimum = self.minimumMemoryGB(for: model), available.contains(model) else { return false }
             return memoryBytes >= UInt64(minimum) * 1024 * 1024 * 1024
         }
+    }
+
+    /// The zone suggests a model, never a language. Colombo has the same offset.
+    static func isIndiaTimeZone(_ timeZone: TimeZone) -> Bool {
+        timeZone.identifier == "Asia/Kolkata" || timeZone.identifier == "Asia/Calcutta"
+    }
+
+    static func indicPreview(
+        timeZone: TimeZone, memoryBytes: UInt64, available: [SettingsStore.SpeechModel],
+        selected: SettingsStore.SpeechModel, dismissedID: String?
+    ) -> DashboardModelRecommendation? {
+        let model = SettingsStore.SpeechModel.indic
+        guard self.isIndiaTimeZone(timeZone),
+              available.contains(model), memoryBytes >= UInt64(model.requiredMemoryGB * 1_073_741_824),
+              self.shouldSuggestSpeech(targetID: model.id, selectedID: selected.id, dismissedID: dismissedID)
+        else { return nil }
+        return DashboardModelRecommendation(
+            kind: .speech,
+            modelID: model.id,
+            name: model.humanReadableName,
+            detail: "Dictate in 26 Indian languages. Choose Native, Mixed or Roman.",
+            downloadSize: "",
+            installed: false
+        )
     }
 
     static func canFeatureCohere(memoryBytes: UInt64, language: String?, available: [SettingsStore.SpeechModel]) -> Bool {

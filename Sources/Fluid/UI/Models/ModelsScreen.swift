@@ -48,13 +48,19 @@ struct ModelsScreen: View {
         PrivateAIProviderFeature.shared.isAvailable
     }
 
+    private var speechPreview: SettingsStore.SpeechModel? {
+        guard case let .speechPreview(model) = self.section else { return nil }
+        return model
+    }
+
     var body: some View {
         Group {
             switch self.section {
-            case .speechPicker:
-                SpeechModelPicker(viewModel: self.speech, settings: self.settings, memoryBytes: self.memoryBytes) {
+            case .speechPicker, .speechPreview:
+                SpeechModelPicker(viewModel: self.speech, settings: self.settings, memoryBytes: self.memoryBytes, preview: self.speechPreview) {
                     self.backButton()
                 }
+                .id(self.speechPreview)
             case .cleanupPicker where self.isCleanupAvailable, .cleanupPreview where self.isCleanupAvailable:
                 CleanupModelPicker(
                     controller: self.cleanup,

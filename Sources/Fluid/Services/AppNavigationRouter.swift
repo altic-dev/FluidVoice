@@ -2,6 +2,7 @@ import Foundation
 
 enum AppNavigationDestination {
     case speechModel
+    case previewSpeechModel(SettingsStore.SpeechModel)
     case cleanupModel
     case previewCleanupModel(String)
     case cloudProviders

@@ -31,8 +31,8 @@ struct ReleaseFeaturePreview: View {
                 .font(.fluidSystem(size: 11, weight: .semibold))
             if self.kind == .indic {
                 self.row("Speech model", detail: "Indic", symbol: "waveform")
-                self.row("Dictation language", detail: "Tamil", symbol: "globe")
-                self.row("Writing style", detail: "Roman", symbol: "textformat")
+                self.row("Supported languages", detail: "26", symbol: "globe")
+                self.row("Writing styles", detail: "3", symbol: "textformat")
             } else {
                 self.row("Cohere v2", detail: "14 languages", symbol: "waveform")
                 self.row("Cohere v2 Nano", detail: "14 languages", symbol: "waveform")

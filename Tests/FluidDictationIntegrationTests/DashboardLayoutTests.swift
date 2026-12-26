@@ -202,6 +202,37 @@ final class DashboardRecommendationTests: XCTestCase {
         XCTAssertFalse(controller.operation.isBusy)
     }
 
+    func testIndiaTimeZoneOffersIndicWithoutGuessingLanguage() throws {
+        let gib: UInt64 = 1_073_741_824
+        func preview(
+            _ zone: TimeZone, memory: UInt64 = 8 * 1_073_741_824,
+            available: [SettingsStore.SpeechModel] = [.indic], active: SettingsStore.SpeechModel = .fluidParakeetPro,
+            dismissed: String? = nil
+        ) -> DashboardModelRecommendation? {
+            DashboardModelRecommendationPolicy.indicPreview(
+                timeZone: zone,
+                memoryBytes: memory,
+                available: available,
+                selected: active,
+                dismissedID: dismissed
+            )
+        }
+        let india = try XCTUnwrap(TimeZone(identifier: "Asia/Kolkata"))
+        let card = try XCTUnwrap(preview(india))
+        XCTAssertTrue(card.isIndicPreview)
+        XCTAssertFalse(card.isCleanupPreview)
+        XCTAssertNil(card.languageID)
+        XCTAssertEqual(preview(try XCTUnwrap(TimeZone(identifier: "Asia/Calcutta"))), card)
+        XCTAssertNil(preview(try XCTUnwrap(TimeZone(identifier: "Asia/Colombo"))))
+        XCTAssertNil(preview(try XCTUnwrap(TimeZone(secondsFromGMT: 19800))))
+        XCTAssertNil(preview(try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))))
+        XCTAssertNil(preview(india, memory: 8 * gib - 1))
+        XCTAssertNil(preview(india, available: []))
+        XCTAssertNil(preview(india, active: .indic))
+        XCTAssertNil(preview(india, dismissed: card.modelID))
+        XCTAssertEqual(preview(india, dismissed: SettingsStore.SpeechModel.cohereV2.id), card)
+    }
+
     func testSpeechRecommendationRespectsMemoryAvailabilityAndLanguage() {
         let gib: UInt64 = 1024 * 1024 * 1024
         let available: [SettingsStore.SpeechModel] = [.fluidParakeetPro, .fluidParakeetMini]
