@@ -7880,6 +7880,9 @@ final class ASRService: ObservableObject {
 
     private static func replacingFirstLetter(in text: String, transform: (Character) -> String) -> String {
         guard let index = text.firstIndex(where: { $0.isLetter }) else { return text }
+        // Identifiers, links and addresses are case-sensitive, so sentence casing must not rewrite them.
+        let offset = index.utf16Offset(in: text)
+        guard !TextNormalizationProtection.ranges(in: text).contains(where: { NSLocationInRange(offset, $0) }) else { return text }
         let nextIndex = text.index(after: index)
         return String(text[..<index]) + transform(text[index]) + String(text[nextIndex...])
     }

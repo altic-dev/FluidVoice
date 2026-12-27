@@ -443,6 +443,25 @@ final class DictationE2ETests: XCTestCase {
         )
     }
 
+    func testSmartCapitalizationLeavesCodeLinksAndAddressesUnchanged() {
+        self.withRestoredDefaults(keys: ["ContextAwareCapitalizationEnabled", "ContinuousDictationSpacingEnabled"]) {
+            SettingsStore.shared.contextAwareCapitalizationEnabled = true
+            SettingsStore.shared.continuousDictationSpacingEnabled = false
+            let cases: [(text: String, preceding: String, expected: String)] = [
+                ("`UserID`", "use ", "`UserID`"),
+                ("`userID`", "Done. ", "`userID`"),
+                ("👍 `userID` works", "", "👍 `userID` works"),
+                ("https://example.org", "Done. ", "https://example.org"),
+                ("name@example.org", "Done. ", "name@example.org"),
+                ("Set `UserID` here", "then ", "set `UserID` here"),
+                ("set `userID` here", "Done. ", "Set `userID` here"),
+            ]
+            for item in cases {
+                XCTAssertEqual(ASRService.applyContinuousDictationFormatting(item.text, precedingText: item.preceding), item.expected)
+            }
+        }
+    }
+
     func testLiteralFormattingCanBeDisabled() {
         self.withRestoredDefaults(keys: [self.literalDictationFormattingEnabledKey]) {
             UserDefaults.standard.removeObject(forKey: self.literalDictationFormattingEnabledKey)
