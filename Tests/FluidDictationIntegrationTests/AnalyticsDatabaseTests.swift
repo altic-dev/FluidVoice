@@ -1121,6 +1121,27 @@ final class AnalyticsDatabaseTests: XCTestCase {
         XCTAssertTrue(try self.events(in: database).isEmpty)
     }
 
+    /// A save off the main thread while the lock is held can freeze the app with Settings open.
+    func testFinishingAPurgeInTheBackgroundSavesOnTheMainThread() async throws {
+        let defaults = try self.makeDefaults()
+        let identity = AnalyticsIdentityStore(defaults: defaults)
+        identity.setEnabled(false)
+
+        let saved = self.expectation(description: "Purge saved")
+        saved.assertForOverFulfill = false
+        let observer = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: defaults, queue: nil
+        ) { _ in
+            XCTAssertTrue(Thread.isMainThread)
+            saved.fulfill()
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        await Task.detached { identity.didPurge(for: nil) }.value
+        await self.fulfillment(of: [saved], timeout: 2)
+        XCTAssertNil(defaults.object(forKey: "AnalyticsPurgePending"))
+    }
+
     func testOptOutCancelsInFlightUploadAndDiscardsRetries() async throws {
         let identity = try AnalyticsIdentityStore(defaults: self.makeDefaults())
         let context = try self.context(id: XCTUnwrap(identity.installID))

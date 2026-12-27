@@ -1630,9 +1630,12 @@ struct ContentView: View {
         case let .chat(id):
             self.commandModeService.switchToChat(id: id)
             self.navigateToApp(.commandMode)
-        case .dictionaryEntry, .vocabulary, .punctuation:
+        case .dictionaryEntry, .vocabulary:
             self.appSearchRevealTarget = hit.target
             self.navigateToApp(.customDictionary)
+        case let .punctuation(id):
+            self.openSettings(.dictationFormatting)
+            self.settingsNavigation.subpage = .spokenFormatting(rule: id)
         case let .prompt(id):
             self.cleanupStyleToReveal = id
             self.navigateToApp(.models, modelsSection: .cleanupStyles)
@@ -1664,7 +1667,11 @@ struct ContentView: View {
                 onCommand: { command in
                     // The search box has focus when Settings opens, so Escape arrives here first.
                     guard command == #selector(NSResponder.cancelOperation(_:)) else { return false }
-                    self.closeSettings()
+                    if self.settingsNavigation.subpage != nil {
+                        self.settingsNavigation.subpage = nil
+                    } else {
+                        self.closeSettings()
+                    }
                     return true
                 }
             )
@@ -1873,16 +1880,24 @@ struct ContentView: View {
             FluidHairline(axis: .vertical)
 
             VStack(spacing: 0) {
+                let section = self.settingsNavigation.selectedSection ?? .general
                 HStack {
-                    Text((self.settingsNavigation.selectedSection ?? .general).title)
-                        .fluidText(.detailTitle)
-                        .foregroundStyle(self.theme.look.text)
-                        .accessibilityAddTraits(.isHeader)
+                    if let subpage = self.settingsNavigation.subpage {
+                        FluidSubpageHeader(title: subpage.title, backTitle: section.title) {
+                            self.settingsNavigation.subpage = nil
+                        }
+                    } else {
+                        Text(section.title)
+                            .fluidText(.detailTitle)
+                            .foregroundStyle(self.theme.look.text)
+                            .accessibilityAddTraits(.isHeader)
+                    }
                     Spacer(minLength: 0)
                     FluidCloseButton(title: "Close Settings") { self.closeSettings() }
                         .focusable(false)
-                        // Escape belongs to shortcut recording while a shortcut is being captured.
-                        .keyboardShortcut(self.activeShortcutRecordingTarget == nil ? .cancelAction : nil)
+                        // Escape belongs to shortcut recording while a shortcut is being captured,
+                        // and to the back button on a subpage.
+                        .keyboardShortcut(self.activeShortcutRecordingTarget == nil && self.settingsNavigation.subpage == nil ? .cancelAction : nil)
                 }
                 // Same column as the page below: the title lines up with the cards' leading edge and
                 // the close button with their trailing edge, at every popup width.
@@ -2078,6 +2093,7 @@ struct ContentView: View {
         } else {
             SettingsView(
                 selectedSection: self.settingsNavigation.selectedSection ?? .general,
+                subpage: self.$settingsNavigation.subpage,
                 searchResults: self.settingsSearchResults,
                 searchScrollRequest: self.settingsSearchScrollRequest,
                 meetingSettingsEditor: { AnyView(self.meetingSettingsEditor) },

@@ -86,7 +86,7 @@ struct AIEnhancementSettingsView: View {
             self.cleanupManagementContent
         case .cloudProviders:
             if PrivateAIProviderFeature.shared.isAvailable {
-                self.addedExternalProvidersSection(title: "Cloud AI Providers")
+                self.externalProvidersPage
             } else {
                 self.providerConfigurationContent
             }

@@ -23,6 +23,7 @@ struct SettingsView: View {
     @ObservedObject private var updater = SimpleUpdater.shared
     @ObservedObject private var seasonalTheme = SeasonalTheme.shared
     let selectedSection: SettingsSection
+    @Binding var subpage: SettingsSubpage?
     let searchResults: [SettingsSearchResult]
     let searchScrollRequest: Int
     let meetingSettingsEditor: () -> AnyView
@@ -54,7 +55,6 @@ struct SettingsView: View {
     @State private var cachedDefaultInputUID: String = ""
     @State private var cachedDefaultOutputName: String = ""
 
-    @State private var showAnalyticsPrivacy: Bool = false
     @State private var analyticsOptOut: AnalyticsReport?
     @State private var rollbackVersion: String = ""
     @State private var isRollingBack: Bool = false
@@ -166,12 +166,20 @@ struct SettingsView: View {
             }
         }
         .id(self.selectedSection)
-        .fluidPopup(isPresented: self.$showAnalyticsPrivacy, size: .fitted) {
-            AnalyticsPrivacyView()
+        .fluidSubpage(isPresented: self.subpage != nil) {
+            FluidScrollView {
+                Group {
+                    switch self.subpage {
+                    case .analyticsPrivacy: AnalyticsPrivacyView()
+                    case let .spokenFormatting(rule):
+                        CustomDictionaryView(formattingOnly: true, revealTarget: .constant(rule.map { .punctuation($0) }))
+                    case nil: EmptyView()
+                    }
+                }
+                .fluidPageContent(width: .form)
+            }
         }
-        .fluidPopup(item: self.$analyticsOptOut, size: .fitted) { report in
-            self.analyticsOptOutConfirmation(for: report)
-        }
+        .onChange(of: self.selectedSection) { _, _ in self.analyticsOptOut = nil }
         .task(id: self.selectedSection) {
             await self.prepareSelectedSection()
         }
@@ -434,7 +442,7 @@ struct SettingsView: View {
                 // overlay only), how it behaves, and the visualizer.
                 VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
                     FluidSettingsGroup {
-                        FluidSettingsRow(title: "Overlay Position", description: "Where the recording indicator appears on screen.") {
+                        FluidSettingsRow(title: "Overlay Position") {
                             OverlayPositionPicker()
                         }
                         .settingsSearchTarget(.overlayPosition)
@@ -453,7 +461,7 @@ struct SettingsView: View {
                         FluidSettingsRow(
                             title: self.settings.overlayPosition == .bottom ? "Dictation Overlay Size" : "Notch Style",
                             description: self.settings.overlayPosition == .bottom
-                                ? "How large the recording indicator appears."
+                                ? nil
                                 : "Choose the regular notch or the compact layout."
                         ) {
                             if self.settings.overlayPosition == .bottom {
@@ -481,7 +489,7 @@ struct SettingsView: View {
                         .settingsSearchTarget(.overlayStyle)
 
                         if self.settings.overlayPosition == .bottom {
-                            FluidSettingsRow(title: "Bottom Offset", description: "Distance from the bottom of the screen.") {
+                            FluidSettingsRow(title: "Bottom Offset") {
                                 HStack(spacing: 6) {
                                     Slider(value: self.$settings.overlayBottomOffset, in: 20...500)
                                         .fluidSlider()
@@ -1102,7 +1110,7 @@ struct SettingsView: View {
         self.shortcutsRowDivider
         self.actionShortcutRow(
             title: "Command Mode",
-            description: "Execute voice commands",
+            description: "Say what your Mac should do",
             shortcut: self.commandModeShortcutEnabled ? self.commandModeShortcut : nil,
             target: .command,
             onClear: {
@@ -1984,7 +1992,6 @@ private extension SettingsView {
             FluidSettingsGroup {
                 self.switchRow(
                     title: "Lowercase First Letter",
-                    description: "Start each transcription with a lowercase letter.",
                     isOn: Binding(
                         get: { self.settings.gaavLowercaseFirstLetterEnabled },
                         set: { self.settings.gaavLowercaseFirstLetterEnabled = $0 }
@@ -1992,7 +1999,6 @@ private extension SettingsView {
                 )
                 self.switchRow(
                     title: "Remove Trailing Period",
-                    description: "Drop a final period from transcriptions.",
                     isOn: Binding(
                         get: { self.settings.gaavRemoveTrailingPeriodEnabled },
                         set: { self.settings.gaavRemoveTrailingPeriodEnabled = $0 }
@@ -2000,7 +2006,7 @@ private extension SettingsView {
                 )
                 self.switchRow(
                     title: "Slash Commands & @ Formatting",
-                    description: "Convert spoken slash commands and supported @ mentions into symbols.",
+                    description: "Type “/” and “@” when you say “slash” or “at” in a command or mention.",
                     isOn: Binding(
                         get: { self.settings.literalDictationFormattingEnabled },
                         set: { self.settings.literalDictationFormattingEnabled = $0 }
@@ -2008,7 +2014,7 @@ private extension SettingsView {
                 )
                 self.switchRow(
                     title: "Space Between Dictations",
-                    description: "Add spacing when consecutive dictations are joined.",
+                    description: "So one dictation doesn't run into the next.",
                     isOn: Binding(
                         get: { self.settings.continuousDictationSpacingEnabled },
                         set: { self.settings.continuousDictationSpacingEnabled = $0 }
@@ -2025,10 +2031,22 @@ private extension SettingsView {
             }
             .settingsSearchTarget(.textFormatting)
 
-            // A card like its neighbours, so the row lines up with the other settings groups.
             FluidSettingsGroup {
-                FluidSettingsBlock {
-                    CustomDictionaryView(formattingOnly: true, revealTarget: .constant(nil))
+                FluidSettingsRow(
+                    title: "Spoken Formatting",
+                    description: "Say “\(self.settings.punctuationDictionaryPrefix) comma” to type a comma, or “\(self.settings.punctuationDictionaryPrefix) new line” to start one."
+                ) {
+                    HStack(spacing: self.theme.metrics.spacing.md) {
+                        Button("Edit") { self.subpage = .spokenFormatting(rule: nil) }
+                            .fluidAction()
+                            .accessibilityLabel("Edit Spoken Formatting")
+                        Toggle("Spoken Formatting", isOn: Binding(
+                            get: { self.settings.autoConvertPunctuationEnabled },
+                            set: { self.settings.autoConvertPunctuationEnabled = $0 }
+                        ))
+                        .fluidSettingsSwitch()
+                    }
+                    .fixedSize()
                 }
             }
             .settingsSearchTarget(.spokenFormatting)
@@ -2036,7 +2054,7 @@ private extension SettingsView {
             FluidSettingsGroup {
                 self.switchRow(
                     title: "Remove Filler Words",
-                    description: "Remove filler sounds like ‘um’, ‘uh’, and ‘er’ from transcriptions.",
+                    description: "Such as “um”, “uh” and “er”.",
                     isOn: Binding(
                         get: { self.settings.removeFillerWordsEnabled },
                         set: { self.settings.removeFillerWordsEnabled = $0 }
@@ -2149,7 +2167,7 @@ private extension SettingsView {
         FluidSettingsGroup(title: "Sound") {
             FluidSettingsRow(
                 title: "Transcription Sounds",
-                description: "Choose a recording sound. Paired sounds preview start and stop."
+                description: "Paired sounds play once when you start and once when you stop."
             ) {
                 FluidDropdownPicker("Transcription sound", selectedTitle: SettingsStore.shared.transcriptionStartSound.displayName, selection: Binding(
                     get: { SettingsStore.shared.transcriptionStartSound },
@@ -2168,7 +2186,7 @@ private extension SettingsView {
             .settingsSearchTarget(.transcriptionSounds)
 
             if SettingsStore.shared.transcriptionStartSound != .none {
-                FluidSettingsRow(title: "Volume", description: "Adjust the recording sound cue volume.") {
+                FluidSettingsRow(title: "Volume") {
                     Slider(
                         value: Binding(
                             get: { Double(SettingsStore.shared.transcriptionSoundVolume) },
@@ -2302,54 +2320,48 @@ private extension SettingsView {
         )
     }
 
-    private func analyticsOptOutConfirmation(for report: AnalyticsReport) -> some View {
-        let other: AnalyticsReport = report == .daily ? .detailed : .daily
-        let remaining = other == .daily ? "Daily usage sharing will stay on." : "Detailed analytics will stay on."
-        let message = self.settings.shares(other) ? remaining : "This will stop all analytics."
-        let spacing = self.theme.metrics.spacing
-        return VStack(alignment: .leading, spacing: spacing.xl) {
-            Text(report == .daily ? "Turn off daily usage sharing?" : "Turn off detailed analytics?")
-                .fluidText(.sheetTitle)
-            Text("Unsent reports for this setting will be deleted. \(message)")
-                .fluidText(.body)
-                .foregroundStyle(self.theme.look.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: spacing.sm) {
-                Button("Cancel") { self.analyticsOptOut = nil }
-                    .fluidAction(size: .large, fillsWidth: true)
-                    .keyboardShortcut(.cancelAction)
-                Button("Turn Off") {
-                    self.settings.setSharing(false, for: report)
-                    self.analyticsOptOut = nil
+    /// The switch's row, or the question about turning it off in the same place.
+    @ViewBuilder
+    private func analyticsRow(for report: AnalyticsReport, title: String, description: String) -> some View {
+        if self.analyticsOptOut == report {
+            FluidSettingsRow(
+                title: report == .daily ? "Turn off daily usage sharing?" : "Turn off detailed analytics?",
+                description: "Unsent reports for this setting will be deleted."
+            ) {
+                HStack(spacing: self.theme.metrics.spacing.sm) {
+                    Button("Turn off") {
+                        self.settings.setSharing(false, for: report)
+                        self.analyticsOptOut = nil
+                    }
+                    .fluidAction(.primary)
+                    // Where the switch was, so a double-click doesn't confirm.
+                    Button("Cancel") { self.analyticsOptOut = nil }
+                        .fluidAction()
                 }
-                .fluidAction(.primary, size: .large, fillsWidth: true)
-                .keyboardShortcut(.defaultAction)
+                .fixedSize()
             }
+        } else {
+            self.switchRow(title: title, description: description, isOn: self.analyticsToggle(for: report))
+                .disabled(self.analyticsOptOut != nil)
         }
-        .padding(spacing.xxl)
-        .frame(width: AppTheme.Look.confirmationWidth)
-        .fixedSize(horizontal: false, vertical: true)
-        .background(self.theme.look.sheet)
     }
 
     private var analyticsPrivacyGroup: some View {
         FluidSettingsGroup(title: "Privacy", footnote: "Turn off both switches to stop all analytics.") {
-            self.switchRow(
+            self.analyticsRow(
+                for: .daily,
                 title: "Share daily usage",
-                description: "Send just one ping a day to help us count how many people use FluidVoice.",
-                isOn: self.analyticsToggle(for: .daily)
+                description: "One ping a day, to count how many people use FluidVoice."
             )
-            FluidSettingsRow(
+            self.analyticsRow(
+                for: .detailed,
                 title: "Share detailed analytics",
-                description: "Share feature use, performance and device details."
-            ) {
-                HStack(spacing: self.theme.metrics.spacing.md) {
-                    Button("What we collect") { self.showAnalyticsPrivacy = true }
-                        .fluidAction()
-                    Toggle("Share detailed analytics", isOn: self.analyticsToggle(for: .detailed))
-                        .fluidSettingsSwitch()
-                }
-                .fixedSize()
+                description: "Feature use, performance and device details."
+            )
+            FluidSettingsRow(title: "What we collect", description: "Everything these reports include, and what they never do.") {
+                Button("View") { self.subpage = .analyticsPrivacy }
+                    .fluidAction()
+                    .accessibilityLabel("View what we collect")
             }
         }
         .settingsSearchTarget(.analyticsPrivacy)
@@ -2362,7 +2374,6 @@ private extension SettingsView {
             FluidSettingsGroup(title: "Startup") {
                 self.switchRow(
                     title: "Launch at startup",
-                    description: "Start FluidVoice when you log in.",
                     footnote: self.settings.launchAtStartupStatusMessage,
                     error: self.settings.launchAtStartupErrorMessage,
                     isOn: self.launchAtStartupBinding
@@ -2392,7 +2403,7 @@ private extension SettingsView {
                 )
                 .settingsSearchTarget(.dockVisibility)
 
-                FluidSettingsRow(title: "Accent Color", description: "Changes the color of highlights and controls.") {
+                FluidSettingsRow(title: "Accent Color") {
                     self.accentColorSwatches
                 }
                 .settingsSearchTarget(.accentColor)

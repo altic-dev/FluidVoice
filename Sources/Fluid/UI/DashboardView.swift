@@ -75,7 +75,6 @@ struct DashboardView: View {
     @StateObject private var screenPermission = DictationScreenPermissionController()
     @State private var screenPermissionRequestTask: Task<Void, Never>?
     @State private var statsOwner = UUID()
-    @State private var greeting = "Welcome back."
     @AppStorage("yearReview.homeDismissed") private var dismissedReviewYear = 0
     @FocusState private var statisticsFocused: Bool
 
@@ -140,10 +139,6 @@ struct DashboardView: View {
         .fluidCanvas()
         .onAppear {
             self.stats.activate(self.statsOwner)
-            let hour = Calendar.current.component(.hour, from: Date())
-            let salutation = hour < 12 ? "Good morning" : (hour < 18 ? "Good afternoon" : "Good evening")
-            let name = MacUser.firstName
-            self.greeting = name.isEmpty ? "\(salutation)." : "\(salutation), \(name)."
         }
         .task { if self.supportsScreenContext { await self.screenPermission.refresh() } }
         .task(id: self.settings.fluidMeetEnabled) {
@@ -170,15 +165,31 @@ struct DashboardView: View {
     }
 
     private var header: some View {
-        Text(self.greeting)
-            .font(.fluidSystem(size: 34, weight: .regular, design: .serif))
-            .foregroundStyle(.primary)
-            .fixedSize(horizontal: false, vertical: true)
+        // Ticks so the greeting stays right when the window is left open.
+        TimelineView(.everyMinute) { context in
+            let hour = Calendar.current.component(.hour, from: context.date)
+            let salutation = switch hour {
+            case 5..<12: "Good morning"
+            case 12..<18: "Good afternoon"
+            default: "Good evening"
+            }
+            let name = MacUser.firstName
+            Text(name.isEmpty ? salutation : "\(salutation), \(name)")
+                .font(.fluidSystem(size: 34, weight: .regular, design: .serif))
+                .foregroundStyle(self.theme.look.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+        }
     }
 
     private func mainColumn(layout: DashboardLayout) -> some View {
         VStack(alignment: .leading, spacing: 28) {
             self.statistics(layout: layout)
+            self.recents
+            if self.settings.fluidMeetEnabled {
+                self.recentMeetings
+            }
+            // Last, because they appear once stats load and must not push the lists down.
             if self.stats.snapshot != nil, FluidIntelligenceInvitation.shouldShow(
                 available: PrivateAIProviderFeature.shared.isAvailable,
                 dismissed: self.settings.fluidIntelligenceInvitationDismissed,
@@ -194,10 +205,6 @@ struct DashboardView: View {
                 }
                 .disabled(self.busy)
             }
-            self.recents
-            if self.settings.fluidMeetEnabled {
-                self.recentMeetings
-            }
         }
     }
 
@@ -209,7 +216,7 @@ struct DashboardView: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 20, alignment: .leading), count: layout.statisticColumns(count: fixed > 0 ? 4 : 3)), alignment: .leading, spacing: 20) {
                 self.stat("Today", value: today.words.formatted(), detail: "words dictated")
                 self.stat("Time saved", value: today.words == 0 ? "0m" : today.formattedTimeSaved(typingWPM: self.settings.userTypingWPM), detail: "estimated today")
-                self.stat("Streak", value: streak.map { "\($0) \($0 == 1 ? "day" : "days")" } ?? "—", detail: "keep it going")
+                self.stat("Streak", value: streak.map { $0.formatted() } ?? "—", detail: streak == 1 ? "day in a row" : "days in a row")
                 // Quiet proof that Smart mode earns its keep; absent until it has fixed something.
                 if fixed > 0 {
                     self.stat("Fluid Intelligence", value: fixed.formatted(), detail: "words fixed for you")
@@ -248,11 +255,18 @@ struct DashboardView: View {
             }
             FluidSurfaceCard(padding: 0) {
                 if self.history.isLoading && self.history.entries.isEmpty {
-                    ProgressView("Loading history…").frame(maxWidth: .infinity).padding(32)
+                    VStack(spacing: 2) {
+                        ForEach(0..<4, id: \.self) { _ in
+                            DashboardRowLayout(title: "A dictation of about this length", details: ["App name", "1h ago"]) {
+                                HistoryAppIcon(appName: "")
+                            }
+                        }
+                    }
+                    .fluidPlaceholder("Loading dictations")
                 } else if self.history.entries.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Image(systemName: "text.bubble").font(.fluidSystem(size: 24)).foregroundStyle(self.theme.look.secondaryText)
-                        Text("Your words start here").font(self.theme.typography.bodyStrong)
+                        Text("No dictations yet").font(self.theme.typography.bodyStrong)
                         Text("Your recent dictations will appear here after you speak.")
                             .font(self.theme.typography.bodySmall).foregroundStyle(.secondary)
                     }
@@ -284,7 +298,14 @@ struct DashboardView: View {
             }
             FluidSurfaceCard(padding: 0) {
                 if !self.meetingHistory.hasLoaded {
-                    ProgressView("Loading meetings…").frame(maxWidth: .infinity).padding(32)
+                    VStack(spacing: 2) {
+                        ForEach(0..<4, id: \.self) { _ in
+                            DashboardRowLayout(title: "Meeting title", details: ["30m", "1d ago"]) {
+                                Image(systemName: "person.2.wave.2").frame(width: 24)
+                            }
+                        }
+                    }
+                    .fluidPlaceholder("Loading meetings")
                 } else if let errorMessage = self.meetingHistory.errorMessage, sessions.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(errorMessage).font(self.theme.typography.bodySmall).foregroundStyle(.secondary)
@@ -295,7 +316,7 @@ struct DashboardView: View {
                 } else if sessions.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Image(systemName: "person.2.wave.2").font(.fluidSystem(size: 24)).foregroundStyle(self.theme.look.secondaryText)
-                        Text("Your meetings, transcribed").font(self.theme.typography.bodyStrong)
+                        Text("No meetings yet").font(self.theme.typography.bodyStrong)
                         Text("Record a meeting in FluidMeet to see its transcript here.")
                             .font(self.theme.typography.bodySmall).foregroundStyle(.secondary)
                         Button("Open FluidMeet") { self.openMeetings(.home) }
@@ -399,7 +420,7 @@ struct DashboardView: View {
             ? AnyLayout(HStackLayout(alignment: .top, spacing: 18))
             : AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
         return VStack(alignment: .leading, spacing: 18) {
-            Text("Make it yours").font(self.theme.typography.sectionTitle)
+            Text("Customize").font(self.theme.typography.sectionTitle)
             FluidGlassControlGroup {
                 layout {
                     if !self.shortcut.isEmpty {
@@ -413,7 +434,7 @@ struct DashboardView: View {
                             }
                             .disabled(self.busy)
                             FluidNavigationRow.separator()
-                            FluidNavigationRow(title: "Writing style", detail: "Make it sound like you") {
+                            FluidNavigationRow(title: "Writing style", detail: "Tone and cleanup") {
                                 AppNavigationRouter.shared.request(.cleanupStyles)
                             }
                             .disabled(self.busy)
@@ -481,6 +502,38 @@ struct DashboardView: View {
     }
 }
 
+/// The shape every recent row shares, so loading placeholders take the same space.
+private struct DashboardRowLayout<Icon: View, Trailing: View>: View {
+    let title: String
+    var titleFont: Font?
+    var titleLines = 2
+    let details: [String]
+    @ViewBuilder let icon: () -> Icon
+    @ViewBuilder let trailing: () -> Trailing
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(spacing: 12) {
+            self.icon()
+            VStack(alignment: .leading, spacing: 5) {
+                Text(self.title).font(self.titleFont ?? self.theme.typography.bodySmall).lineLimit(self.titleLines)
+                Text(self.details.joined(separator: "  ·  "))
+                    .font(self.theme.typography.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            self.trailing()
+        }
+        .padding(18)
+        .contentShape(Rectangle())
+    }
+}
+
+extension DashboardRowLayout where Trailing == EmptyView {
+    init(title: String, details: [String], @ViewBuilder icon: @escaping () -> Icon) {
+        self.init(title: title, details: details, icon: icon) { EmptyView() }
+    }
+}
+
 private struct DashboardRecentRow: View {
     let entry: TranscriptionHistoryEntry
     @Environment(\.theme) private var theme
@@ -496,18 +549,12 @@ private struct DashboardRecentRow: View {
             ClipboardAudit.record("ui_copy_end")
             self.copyRevision += 1
         } label: {
-            HStack(spacing: 12) {
+            DashboardRowLayout(
+                title: self.entry.previewText,
+                details: [self.entry.appName.isEmpty ? "Unknown app" : self.entry.appName, self.entry.relativeTimeString]
+            ) {
                 HistoryAppIcon(appName: self.entry.appName)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(self.entry.previewText).font(self.theme.typography.bodySmall).lineLimit(2)
-                    HStack(spacing: 6) {
-                        Text(self.entry.appName.isEmpty ? "Unknown app" : self.entry.appName)
-                        Text("·")
-                        Text(self.entry.relativeTimeString)
-                    }
-                    .font(self.theme.typography.caption).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            } trailing: {
                 if self.copied {
                     Text("Copied").font(self.theme.typography.caption)
                         .foregroundStyle(self.theme.look.secondaryText)
@@ -515,8 +562,6 @@ private struct DashboardRecentRow: View {
                 Image(systemName: self.copied ? "checkmark" : "doc.on.doc")
                     .foregroundStyle(self.copied ? self.theme.look.text : self.theme.look.secondaryText)
             }
-            .padding(18)
-            .contentShape(Rectangle())
         }
         .fluidSelectableRow(isSelected: false, cornerRadius: FluidSurfaceCard<EmptyView>.cornerRadius)
         .disabled(self.entry.clipboardText == nil)
@@ -538,25 +583,19 @@ private struct DashboardRecentMeetingRow: View {
 
     var body: some View {
         Button(action: self.action) {
-            HStack(spacing: 12) {
+            DashboardRowLayout(
+                title: self.session.displayTitle,
+                titleFont: self.theme.typography.bodySmallStrong,
+                titleLines: 1,
+                details: [MeetingTimeText.duration(self.session.duration), MeetingTimeText.relative(self.session.startedAt)]
+            ) {
                 Image(systemName: "person.2.wave.2")
                     .foregroundStyle(self.theme.look.secondaryText)
                     .frame(width: 24)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(self.session.displayTitle).font(self.theme.typography.bodySmallStrong).lineLimit(1)
-                    HStack(spacing: 6) {
-                        Text(MeetingTimeText.duration(self.session.duration))
-                        Text("·")
-                        Text(MeetingTimeText.relative(self.session.startedAt))
-                    }
-                    .font(self.theme.typography.caption).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            } trailing: {
                 Image(systemName: "chevron.right")
                     .font(.fluidSystem(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
             }
-            .padding(18)
-            .contentShape(Rectangle())
         }
         .fluidSelectableRow(isSelected: false, cornerRadius: FluidSurfaceCard<EmptyView>.cornerRadius)
         .help("Open meeting transcript")

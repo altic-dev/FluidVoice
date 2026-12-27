@@ -369,10 +369,10 @@ struct MeetingTranscriptionView: View {
         .clipped()
         .fluidPageActions(enabled: actions.showsSettings) {
             if actions.showsNewRecording {
-                Button("New recording", systemImage: "plus", action: self.openRecordingView)
+                Button("New meeting", systemImage: "plus", action: self.openRecordingView)
                     .disabled(!actions.canStartRecording)
                     .keyboardShortcut("n", modifiers: .command)
-                    .help(actions.canGoBack ? "New recording" : "Finish or cancel the summary before starting a new recording")
+                    .help(actions.canGoBack ? "New meeting" : "Finish or cancel the summary before starting a new meeting")
                     .accessibilityHint("Open the recording view to start a new meeting")
             }
             Button("FluidMeet settings", systemImage: "gearshape", action: self.openMeetingSettings)
@@ -1975,13 +1975,7 @@ private struct MeetingSetupCanvas: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                MeetingDocumentTitle(title: "Be in the conversation.")
-                Text("Record your meeting. Come back to every word.")
-                    .font(self.theme.typography.body)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            MeetingDocumentTitle(title: "New meeting")
 
             self.recordingSetup
         }
