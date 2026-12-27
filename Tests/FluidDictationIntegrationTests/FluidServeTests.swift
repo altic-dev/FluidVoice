@@ -983,3 +983,114 @@ final class FluidServeTests: XCTestCase {
         return session
     }
 }
+
+final class FluidServeMCPServerTests: XCTestCase {
+    func testMCPServerInitializeToolsResourcesAndAllFiveMeetingTools() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FluidServeMCP-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let meetingID = UUID()
+        let speakerID = UUID()
+        let chapterID = UUID()
+        let sessionDir = root.appendingPathComponent(meetingID.uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: sessionDir, withIntermediateDirectories: true)
+
+        let iso = ISO8601DateFormatter()
+        let startedAt = Date(timeIntervalSince1970: 1_760_000_000)
+        let endedAt = startedAt.addingTimeInterval(900)
+        let sessionJSON: [String: Any] = [
+            "id": meetingID.uuidString,
+            "title": "Q4 Architecture Review",
+            "languageCode": "en",
+            "startedAt": iso.string(from: startedAt),
+            "endedAt": iso.string(from: endedAt),
+            "state": "completed",
+            "notes": "Decided to ship ALAC compression by Friday.",
+            "speakers": [
+                ["id": speakerID.uuidString, "displayName": "Alice", "isLocalUser": false],
+            ],
+            "transcriptSegments": [
+                [
+                    "start": ["value": 10, "timescale": 1],
+                    "end": ["value": 25, "timescale": 1],
+                    "speakerID": speakerID.uuidString,
+                    "text": "Let us discuss the Parakeet deployment latency budget.",
+                    "attributionState": "assigned",
+                ],
+                [
+                    "start": ["value": 120, "timescale": 1],
+                    "end": ["value": 145, "timescale": 1],
+                    "speakerID": speakerID.uuidString,
+                    "text": "Next topic is shipping the MCP server.",
+                    "attributionState": "assigned",
+                ],
+            ],
+            "chapters": [
+                [
+                    "id": chapterID.uuidString,
+                    "title": "Latency Budget",
+                    "summary": "Reviewed Parakeet latency targets.",
+                    "startSeconds": 0,
+                    "endSeconds": 119,
+                ],
+                [
+                    "id": UUID().uuidString,
+                    "title": "MCP Server Launch",
+                    "summary": "Planned local stdio MCP rollout.",
+                    "startSeconds": 120,
+                    "endSeconds": 200,
+                ],
+            ],
+        ]
+        let data = try JSONSerialization.data(withJSONObject: sessionJSON, options: [.prettyPrinted])
+        try data.write(to: sessionDir.appendingPathComponent("session.json"))
+
+        let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let server = FluidServeMCPServer(root: root, now: { endedAt.addingTimeInterval(60) }, timeZone: utc)
+
+        // 1. initialize
+        let initReply = try XCTUnwrap(server.handleLine(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}"#))
+        XCTAssertTrue(initReply.contains("fluid-meetings"))
+
+        // 2. notifications return nil
+        XCTAssertNil(server.handleLine(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#))
+
+        // 3. tools/list lists all 5 tools
+        let toolsReply = try XCTUnwrap(server.handleLine(#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#))
+        for toolName in ["list_meetings", "search_transcripts", "get_transcript", "get_meeting_notes", "get_chapters"] {
+            XCTAssertTrue(toolsReply.contains(toolName), "Missing tool \(toolName)")
+        }
+
+        // 4. list_meetings
+        let listReply = try XCTUnwrap(server.handleLine(#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_meetings","arguments":{}}}"#))
+        XCTAssertTrue(listReply.contains("Q4 Architecture Review"))
+
+        // 5. search_transcripts (fuzzy match: "Parakeat" -> "Parakeet")
+        let searchReply = try XCTUnwrap(server.handleLine(#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"search_transcripts","arguments":{"query":"Parakeat"}}}"#))
+        XCTAssertTrue(searchReply.contains("Parakeet deployment latency budget"))
+
+        // 6. get_transcript with time range
+        let transcriptReply = try XCTUnwrap(server.handleLine(#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_transcript","arguments":{"meeting_id":"latest","from":"01:50","to":"03:00"}}}"#))
+        XCTAssertTrue(transcriptReply.contains("MCP server"))
+        XCTAssertFalse(transcriptReply.contains("Parakeet deployment"))
+
+        // 7. get_meeting_notes
+        let notesReply = try XCTUnwrap(server.handleLine(#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_meeting_notes","arguments":{"meeting_id":"latest"}}}"#))
+        XCTAssertTrue(notesReply.contains("Decided to ship ALAC compression by Friday."))
+
+        // 8. get_chapters
+        let chaptersReply = try XCTUnwrap(server.handleLine(#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_chapters","arguments":{"meeting_id":"latest"}}}"#))
+        XCTAssertTrue(chaptersReply.contains("Latency Budget"))
+        XCTAssertTrue(chaptersReply.contains("MCP Server Launch"))
+
+        // 9. resources/list & resources/read
+        let resList = try XCTUnwrap(server.handleLine(#"{"jsonrpc":"2.0","id":8,"method":"resources/list"}"#))
+        XCTAssertTrue(resList.contains("fluid-meeting://\(meetingID.uuidString)"))
+        let resRead = try XCTUnwrap(server.handleLine(#"{"jsonrpc":"2.0","id":9,"method":"resources/read","params":{"uri":"fluid-meeting://\#(meetingID.uuidString)"}}"#))
+        XCTAssertTrue(resRead.contains("## Chapters"))
+        XCTAssertTrue(resRead.contains("## Notes"))
+        XCTAssertTrue(resRead.contains("## Transcript"))
+    }
+}
