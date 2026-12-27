@@ -780,6 +780,7 @@ struct MeetingResultCanvas: View {
                         id: String(describing: self.session.id),
                         enabled: self.isQuiescent,
                         editorFont: .system(.largeTitle, design: .serif).weight(.medium),
+                        singleClickEnabled: true,
                         menuAction: self.autoGenerateTitleAction,
                         onRename: self.onRenameSession
                     )
