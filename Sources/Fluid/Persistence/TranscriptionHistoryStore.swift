@@ -255,6 +255,10 @@ final class TranscriptionHistoryStore: ObservableObject {
     private var pendingUpserts: [UUID: TranscriptionHistoryEntry] = [:]
     private var pendingDeletes: Set<UUID> = []
     private var pendingReplacement = false
+    private var hasPendingChanges: Bool {
+        self.pendingReplacement || !self.pendingUpserts.isEmpty || !self.pendingDeletes.isEmpty
+    }
+
     @Published private(set) var isLoading = true
     @Published private(set) var persistenceError: String?
 
@@ -473,9 +477,17 @@ final class TranscriptionHistoryStore: ObservableObject {
                     entry.windowTitle.lowercased().contains(lowercased)
             }
         }
-        guard pinnedFirst, !starredOnly else { return matches }
+        guard pinnedFirst, !starredOnly, matches.contains(where: \.isStarred) else { return matches }
         // Stable, linear partition for History's display; stored chronology and other readers stay unchanged.
-        return matches.filter(\.isStarred) + matches.filter { !$0.isStarred }
+        var ordered: [TranscriptionHistoryEntry] = []
+        ordered.reserveCapacity(matches.count)
+        for entry in matches where entry.isStarred {
+            ordered.append(entry)
+        }
+        for entry in matches where !entry.isStarred {
+            ordered.append(entry)
+        }
+        return ordered
     }
 
     /// Get entries filtered by date range
@@ -689,14 +701,20 @@ final class TranscriptionHistoryStore: ObservableObject {
             do {
                 let loaded = try await self.writer.load()
                 let legacyPending = await self.writer.pendingLegacyHistory()
-                var merged = self.pendingReplacement ? [] : loaded.filter { !self.pendingDeletes.contains($0.id) && self.pendingUpserts[$0.id] == nil }
-                merged.append(contentsOf: self.pendingUpserts.values)
-                self.entries = merged.sorted { $0.timestamp > $1.timestamp }
+                if self.hasPendingChanges {
+                    var merged = self.pendingReplacement ? [] : loaded.filter { !self.pendingDeletes.contains($0.id) && self.pendingUpserts[$0.id] == nil }
+                    merged.append(contentsOf: self.pendingUpserts.values)
+                    merged.sort { $0.timestamp > $1.timestamp }
+                    self.entries = merged
+                } else {
+                    // The writer already sorted these entries off the main thread.
+                    self.entries = loaded
+                }
                 self.refreshTodaySummary()
                 self.audioPruningDeferred = legacyPending
                 self.hasLoaded = true
                 self.persistenceError = nil
-                if self.pendingReplacement || !self.pendingUpserts.isEmpty || !self.pendingDeletes.isEmpty {
+                if self.hasPendingChanges {
                     self.persist(upserts: Array(self.pendingUpserts.values), deletes: Array(self.pendingDeletes), replacing: self.pendingReplacement)
                 }
                 self.pendingUpserts.removeAll()

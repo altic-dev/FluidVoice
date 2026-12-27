@@ -121,9 +121,9 @@ final class HistoryPersistenceBoundaryTests: XCTestCase {
         return root
     }
 
-    private func makeSampleAudio() -> DictationAudioMetadata {
+    private func makeSampleAudio(fileName: String = "test.wav") -> DictationAudioMetadata {
         DictationAudioMetadata(
-            fileName: "test.wav",
+            fileName: fileName,
             durationMilliseconds: 1000,
             byteCount: 32_000,
             sampleRate: 16_000,
@@ -836,6 +836,97 @@ final class HistoryPersistenceBoundaryTests: XCTestCase {
     }
 
     // MARK: - Stars & Today Summary
+
+    func testUnpinnedHistorySharesTheLoadedListUntilAnEdit() async throws {
+        let root = try self.makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "fluid-history-order-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let entries = [2, 4, 1, 3].map { index in
+            TranscriptionHistoryEntry(
+                timestamp: Date(timeIntervalSince1970: Double(index)),
+                rawText: "Entry \(index)",
+                processedText: "Entry \(index)",
+                appName: index.isMultiple(of: 2) ? "Editor" : "Mail",
+                windowTitle: "",
+                wasAIProcessed: false
+            )
+        }
+        try defaults.set(JSONEncoder().encode(entries), forKey: Self.legacyKey)
+        let url = root.appendingPathComponent("history.sqlite3")
+        let writer = TranscriptionHistoryWriter(defaults: defaults, url: url)
+        let store = self.makeStore(writer: writer)
+        try await store.waitUntilLoaded()
+
+        let original = entries.sorted { $0.timestamp > $1.timestamp }
+        let displayed = store.search(query: "", pinnedFirst: true)
+        XCTAssertEqual(displayed, original)
+        store.entries.withUnsafeBufferPointer { stored in
+            displayed.withUnsafeBufferPointer { visible in
+                XCTAssertEqual(visible.baseAddress, stored.baseAddress, "Opening unpinned History should not copy every entry")
+            }
+        }
+
+        let ids = original.map(\.id)
+        store.toggleStar(id: ids[3])
+        store.toggleStar(id: ids[2])
+        XCTAssertEqual(store.search(query: "", pinnedFirst: true).map(\.id), [ids[2], ids[3], ids[0], ids[1]])
+        XCTAssertEqual(store.search(query: "Editor", pinnedFirst: true).map(\.id), [ids[2], ids[0]])
+        XCTAssertEqual(store.search(query: "Mail", starredOnly: true, pinnedFirst: true).map(\.id), [ids[3]])
+        XCTAssertEqual(store.entries.map(\.id), ids)
+        XCTAssertEqual(displayed, original)
+        await store.finishPendingWrites()
+        let saved = try await writer.load()
+        XCTAssertEqual(saved, store.entries)
+    }
+
+    func testInvalidRowIDCannotPublishPartialHistoryOrAudioReferences() async throws {
+        let root = try self.makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "fluid-history-invalid-id-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let url = root.appendingPathComponent("history.sqlite3")
+        // Two full audio batches and a final partial batch, then a corrupt row.
+        let entries = (0 ..< 513).map { index in
+            TranscriptionHistoryEntry(
+                timestamp: Date(timeIntervalSince1970: Double(1000 - index)),
+                rawText: "Saved",
+                processedText: "Saved",
+                appName: "Mail",
+                windowTitle: "",
+                wasAIProcessed: false,
+                audio: index == 1 ? nil : self.makeSampleAudio(fileName: "\(index).wav")
+            )
+        }
+        let legacy = try JSONEncoder().encode(entries)
+        defaults.set(legacy, forKey: Self.legacyKey)
+        let writer = TranscriptionHistoryWriter(defaults: defaults, url: url)
+        _ = try await writer.load()
+        Self.runSQL(url, "INSERT INTO history SELECT 'bad-id', payload FROM history LIMIT 1")
+        defaults.set(legacy, forKey: Self.legacyKey)
+        let store = self.makeStore(writer: writer)
+        await store.finishPendingWrites()
+        XCTAssertFalse(store.hasLoaded)
+        XCTAssertTrue(store.entries.isEmpty)
+        XCTAssertNotNil(store.persistenceError)
+        XCTAssertEqual(defaults.data(forKey: Self.legacyKey), legacy)
+        do {
+            _ = try await writer.savedAudioFileNames()
+            XCTFail("A partial audio reference list could delete a saved recording")
+        } catch {}
+
+        Self.runSQL(url, "DELETE FROM history WHERE id = 'bad-id'")
+        store.retryPersistence()
+        try await store.waitUntilLoaded()
+        XCTAssertEqual(store.entries, entries)
+        XCTAssertNil(defaults.data(forKey: Self.legacyKey))
+        let names = try await writer.savedAudioFileNames()
+        XCTAssertEqual(names, Set(entries.compactMap { $0.audio?.fileName }))
+    }
 
     func testStarsSearchBackupAndDeletion() async throws {
         let root = try self.makeRoot()
