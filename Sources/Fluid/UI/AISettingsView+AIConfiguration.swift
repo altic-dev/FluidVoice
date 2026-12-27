@@ -51,16 +51,37 @@ extension AIEnhancementSettingsView {
                 }
             }
         }
-        .fluidPopup(isPresented: self.$showingAddProviderSheet, dismissesOnOutsideClick: false) {
-            AddProviderSheet(viewModel: self.viewModel) { id, name in
-                self.providerLogoView(for: ProviderItem(id: id, name: name, isBuiltIn: true), neutralTile: true)
+    }
+
+    /// On a page of the main window, adding and managing open as one pop-up.
+    var externalProvidersPage: some View {
+        self.addedExternalProvidersSection(title: "Cloud AI Providers")
+            .fluidPopup(isPresented: self.$showingAddProviderSheet, dismissesOnOutsideClick: false) {
+                self.addProviderPage()
             }
+            .fluidPopup(isPresented: Binding(
+                get: { self.managedExternalProviderID != nil },
+                set: { if !$0 { self.closeExternalProviderManager() } }
+            ), dismissesOnOutsideClick: false) {
+                self.externalProviderManager()
+            }
+    }
+
+    /// Inside a pop-up, adding and managing are pages of that pop-up.
+    func externalProvidersSubpage(backTitle: String, back: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+            FluidSubpageHeader(title: "AI providers", backTitle: backTitle, back: back)
+            FluidScrollView { self.addedExternalProvidersSection() }
         }
-        .fluidPopup(isPresented: Binding(
-            get: { self.managedExternalProviderID != nil },
-            set: { if !$0 { self.closeExternalProviderManager() } }
-        ), dismissesOnOutsideClick: false) {
-            self.externalProviderManager
+        .padding(self.theme.metrics.spacing.xxl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .fluidSubpage(isPresented: self.showingAddProviderSheet) { self.addProviderPage(backTitle: "AI providers") }
+        .fluidSubpage(isPresented: self.managedExternalProviderID != nil) { self.externalProviderManager(backTitle: "AI providers") }
+    }
+
+    private func addProviderPage(backTitle: String? = nil) -> some View {
+        AddProviderSheet(viewModel: self.viewModel, backTitle: backTitle, close: { self.showingAddProviderSheet = false }) { id, name in
+            self.providerLogoView(for: ProviderItem(id: id, name: name, isBuiltIn: true), neutralTile: true)
         }
     }
 
@@ -127,12 +148,14 @@ extension AIEnhancementSettingsView {
         self.viewModel.newModelName = ""
         self.viewModel.showingReasoningConfig = false
         self.viewModel.finishConfiguringProvider()
+        self.showingRemoveProviderConfirmation = false
         self.managedExternalProviderID = nil
     }
 
-    private var externalProviderManager: some View {
+    private func externalProviderManager(backTitle: String? = nil) -> some View {
         FluidManagementSheet(
             title: self.viewModel.cachedProviderItems.first(where: { $0.id == self.managedExternalProviderID })?.name ?? "Provider",
+            backTitle: backTitle,
             dismissDisabled: self.viewModel.isFetchingModels || self.viewModel.isTestingConnection,
             close: self.closeExternalProviderManager
         ) {
@@ -144,18 +167,6 @@ extension AIEnhancementSettingsView {
                 }
             }
         }
-        .alert("Remove provider?", isPresented: self.$showingRemoveProviderConfirmation) {
-            Button("Cancel", role: .cancel) {}
-            Button("Remove", role: .destructive) {
-                guard self.viewModel.selectedProviderID == self.managedExternalProviderID,
-                      self.viewModel.deleteCurrentProvider()
-                else { return }
-                self.expandedProviderID = nil
-                self.closeExternalProviderManager()
-            }
-        } message: {
-            Text("This removes its saved API key and model setup, and clears any default or prompt assignments using it. Your prompts and shortcuts are kept. You can add the provider again later.")
-        }
         .onChange(of: self.viewModel.cachedProviderItems.map(\.id)) { _, ids in
             if let id = self.managedExternalProviderID, !ids.contains(id) { self.closeExternalProviderManager() }
         }
@@ -163,16 +174,9 @@ extension AIEnhancementSettingsView {
 
     var providerConfigurationContent: some View {
         VStack(alignment: .leading, spacing: 16) {
-            self.aiSetupSummaryBar
-
             HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Providers")
-                        .font(.fluidSystem(size: 14, weight: .semibold))
-                    Text("Configure local models and API providers.")
-                        .font(.fluidSystem(.caption))
-                        .foregroundStyle(.secondary)
-                }
+                Text("Providers")
+                    .font(.fluidSystem(size: 14, weight: .semibold))
 
                 Spacer()
 
@@ -202,47 +206,6 @@ extension AIEnhancementSettingsView {
             if self.viewModel.showHelp { self.helpSectionView }
 
             self.providerStepContent
-        }
-    }
-
-    private var aiSetupSummaryBar: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                self.aiSetupSummaryItem(icon: "cpu", text: "Local models run on Mac")
-                self.aiSetupSummaryDivider
-                self.aiSetupSummaryItem(icon: "cloud", text: "Cloud models use provider APIs")
-                self.aiSetupSummaryDivider
-                self.aiSetupSummaryItem(icon: "wand.and.stars", text: "Modes shape what you get from dictation")
-            }
-
-            VStack(alignment: .leading, spacing: 7) {
-                self.aiSetupSummaryItem(icon: "cpu", text: "Local models run on Mac")
-                self.aiSetupSummaryItem(icon: "cloud", text: "Cloud models use provider APIs")
-                self.aiSetupSummaryItem(icon: "wand.and.stars", text: "Modes shape what you get from dictation")
-            }
-        }
-        .padding(.horizontal, 2)
-        .padding(.vertical, 2)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var aiSetupSummaryDivider: some View {
-        Rectangle()
-            .fill(self.theme.palette.separator.opacity(0.45))
-            .frame(width: 1, height: 14)
-    }
-
-    private func aiSetupSummaryItem(icon: String, text: String) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: icon)
-                .font(.fluidSystem(size: 11, weight: .semibold))
-                .foregroundStyle(self.theme.palette.accent.opacity(0.95))
-                .frame(width: 14)
-
-            Text(text)
-                .font(.fluidSystem(size: 12, weight: .medium))
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .lineLimit(1)
         }
     }
 
@@ -383,9 +346,6 @@ extension AIEnhancementSettingsView {
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: "checkmark.seal.fill")
-                    .font(.fluidSystem(size: 11, weight: .medium))
-                    .foregroundStyle(Color.fluidGreen)
                 Text("Verified providers")
                     .font(.fluidSystem(size: 12, weight: .semibold))
                     .foregroundStyle(self.theme.palette.secondaryText)
@@ -584,7 +544,7 @@ extension AIEnhancementSettingsView {
         case .testing:
             return ("Verifying...", self.theme.palette.accent, "arrow.triangle.2.circlepath")
         case .unknown:
-            return ("Connection not tested", self.theme.look.secondaryText, "exclamationmark.triangle")
+            return ("Not connected", self.theme.look.secondaryText, "")
         }
     }
 
@@ -1192,18 +1152,31 @@ extension AIEnhancementSettingsView {
                 if isCustom || managementLayout {
                     FluidHairline()
 
-                    Button(role: .destructive) {
-                        if managementLayout {
-                            self.showingRemoveProviderConfirmation = true
-                        } else if self.viewModel.deleteCurrentProvider() {
-                            self.expandedProviderID = nil
+                    if managementLayout, self.showingRemoveProviderConfirmation {
+                        FluidInlineConfirmation(
+                            message: "This deletes its API key and model setup, and unassigns it from your prompts. Prompts and shortcuts stay.",
+                            confirmTitle: "Remove",
+                            cancel: { self.showingRemoveProviderConfirmation = false },
+                            confirm: {
+                                guard self.viewModel.selectedProviderID == item.id, self.viewModel.deleteCurrentProvider() else { return }
+                                self.expandedProviderID = nil
+                                self.closeExternalProviderManager()
+                            }
+                        )
+                    } else {
+                        Button(role: .destructive) {
+                            if managementLayout {
+                                self.showingRemoveProviderConfirmation = true
+                            } else if self.viewModel.deleteCurrentProvider() {
+                                self.expandedProviderID = nil
+                            }
+                        } label: {
+                            Label("Remove provider", systemImage: "trash")
                         }
-                    } label: {
-                        Label("Remove provider", systemImage: "trash")
+                        .fluidAction(.destructive)
+                        .disabled(self.viewModel.isFetchingModels || self.viewModel.isTestingConnection)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                     }
-                    .fluidAction(.destructive)
-                    .disabled(self.viewModel.isFetchingModels || self.viewModel.isTestingConnection)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
         })
@@ -1331,17 +1304,11 @@ extension AIEnhancementSettingsView {
             self.providerLogoView(for: item)
                 .frame(width: 36, height: 36)
 
-            HStack(spacing: 8) {
-                Text(item.name)
-                    .font(.fluidSystem(size: 14, weight: .semibold))
-                    .foregroundStyle(self.theme.palette.primaryText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Image(systemName: "checkmark.seal.fill")
-                    .font(.fluidSystem(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.fluidGreen)
-            }
+            Text(item.name)
+                .font(.fluidSystem(size: 14, weight: .semibold))
+                .foregroundStyle(self.theme.palette.primaryText)
+                .lineLimit(1)
+                .truncationMode(.tail)
         }
         let defaultSwitch = ProviderDefaultSwitch(isCurrent: isDefaultProvider, isEnabled: true) {
             self.makePrimaryDefaultProvider(item.id, isPrivateAI: isPrivateAIProvider)

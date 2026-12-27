@@ -76,15 +76,12 @@ struct CustomDictionaryView: View {
     @State private var manualDraft = DictionaryManualDraft()
     @State private var manualEntryFocusRequest = 0
     @FocusState private var manualReplacementFocused: Bool
-    @State private var isPunctuationDictionaryPresented = false
-    @State private var punctuationAutoConvertEnabled = SettingsStore.shared.autoConvertPunctuationEnabled
     @State private var punctuationPrefix = SettingsStore.shared.punctuationDictionaryPrefix
     @State private var punctuationRules = SettingsStore.shared.punctuationDictionaryRules
     @State private var formattingActionRules = SettingsStore.shared.spokenFormattingActionRules
     @State private var editingFormattingAction: SettingsStore.SpokenFormattingAction?
     @State private var formattingActionAliasesText = ""
-    @State private var isFormattingResetAlertPresented = false
-    @State private var isPunctuationInfoExpanded = false
+    @State private var isConfirmingFormattingReset = false
     @State private var isPunctuationRuleEditorPresented = false
     @State private var editingPunctuationRuleID: UUID?
     @State private var punctuationAliasesText = ""
@@ -203,18 +200,10 @@ struct CustomDictionaryView: View {
         !self.normalizedBoostTermText.isEmpty && !self.isBoostTermDuplicate
     }
 
-    private enum DictionaryHeaderControlLayout {
-        static let controlsWidth: CGFloat = 194
-        static let toggleColumnWidth: CGFloat = 54
-        static let actionButtonWidth: CGFloat = 128
-        static let actionButtonLabelWidth: CGFloat = 104
-        static let controlHeight: CGFloat = 36
-    }
-
     var body: some View {
         Group {
             if self.formattingOnly {
-                self.punctuationDictionarySection
+                self.spokenFormattingPage
             } else {
                 ZStack {
                     if self.isAddingWord {
@@ -293,7 +282,6 @@ struct CustomDictionaryView: View {
                 self.loadBoostTerms()
                 self.pronunciationMatchingEnabled = SettingsStore.shared.pronunciationMatchingEnabled
             }
-            self.punctuationAutoConvertEnabled = SettingsStore.shared.autoConvertPunctuationEnabled
             self.formattingActionRules = SettingsStore.shared.spokenFormattingActionRules
         }
         .onReceive(NotificationCenter.default.publisher(for: .parakeetVocabularyDidChange)) { _ in
@@ -405,10 +393,6 @@ struct CustomDictionaryView: View {
         self.trainingRestart.cancel()
         self.isAutomaticTrainingEnabled = false
         self.isAddingWord = false
-    }
-
-    private func settingsIconTile(systemName: String) -> some View {
-        FluidGlyphTile(systemImage: systemName, size: 34)
     }
 
     private var trainReplacementSection: some View {
@@ -578,62 +562,6 @@ struct CustomDictionaryView: View {
 
     private var pronunciationRevisionNoticeRequest: String {
         "\(self.settings.selectedSpeechModel.rawValue):\(self.modelInstallations.installedArchiveHashes[self.settings.selectedSpeechModel.id] ?? ""): \(self.pronunciationRevisionNoticeRefresh)"
-    }
-
-    // MARK: - Your Dictionary
-
-    private var punctuationDictionarySection: some View {
-        HStack(alignment: .center, spacing: self.theme.metrics.spacing.md) {
-            self.settingsIconTile(systemName: "textformat")
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text("Spoken Formatting")
-                        .fluidText(.groupTitle)
-                    Text("\(SettingsStore.SpokenFormattingAction.allCases.count) actions · \(self.punctuationRules.count) punctuation")
-                        .fluidText(.label)
-                        .foregroundStyle(self.theme.look.tertiaryText)
-                }
-                Text("Use a start word to safely insert formatting actions, punctuation, and symbols.")
-                    .fluidText(.label)
-                    .foregroundStyle(self.theme.look.secondaryText)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            self.punctuationDictionaryControls
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var punctuationDictionaryControls: some View {
-        HStack(alignment: .center, spacing: self.theme.metrics.spacing.md) {
-            Button {
-                self.presentPunctuationDictionary()
-            } label: {
-                Label("Modify", systemImage: "slider.horizontal.3")
-                    .frame(width: Self.DictionaryHeaderControlLayout.actionButtonLabelWidth)
-            }
-            .frame(width: Self.DictionaryHeaderControlLayout.actionButtonWidth)
-            .fluidAction()
-            .help("Modify spoken formatting")
-            .fluidPopover(isPresented: self.$isPunctuationDictionaryPresented, arrowEdge: .top) {
-                self.punctuationDictionaryPopover
-            }
-
-            self.punctuationDictionaryToggle
-        }
-        .frame(width: Self.DictionaryHeaderControlLayout.controlsWidth, height: Self.DictionaryHeaderControlLayout.controlHeight, alignment: .leading)
-    }
-
-    private var punctuationDictionaryToggle: some View {
-        Toggle("Spoken Formatting", isOn: self.$punctuationAutoConvertEnabled)
-            .labelsHidden()
-            .fluidSwitch()
-            .onChange(of: self.punctuationAutoConvertEnabled) { _, newValue in
-                SettingsStore.shared.autoConvertPunctuationEnabled = newValue
-            }
-            .frame(width: Self.DictionaryHeaderControlLayout.toggleColumnWidth, alignment: .trailing)
-            .help("Turn Spoken Formatting on or off.")
     }
 
     // MARK: - Custom Words
@@ -809,155 +737,52 @@ struct CustomDictionaryView: View {
         )
     }
 
-    private var punctuationDictionaryPopover: some View {
-        VStack(alignment: .leading, spacing: 0) {
+    private var spokenFormattingPage: some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
             HStack(alignment: .top, spacing: self.theme.metrics.spacing.md) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text("Spoken Formatting")
-                            .fluidText(.groupTitle)
-
-                        Button {
-                            withAnimation(self.reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                                self.isPunctuationInfoExpanded.toggle()
-                            }
-                        } label: {
-                            Image(systemName: "info.circle")
-                        }
-                        .fluidAction(size: .icon)
-                        .help("About spoken formatting")
-                        .accessibilityLabel("About spoken formatting")
-                    }
-
-                    Text("Use one start word for formatting actions, punctuation, and symbols.")
-                        .fluidText(.label)
-                        .foregroundStyle(self.theme.look.secondaryText)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Start word")
+                        .fluidText(.label).fontWeight(.semibold)
+                    TextField("literal", text: self.$punctuationPrefix)
+                        .dictionaryInputChrome()
+                        .onSubmit { self.savePunctuationDictionaryPrefix() }
                 }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
 
-                Spacer()
-
-                FluidCloseButton { self.closePunctuationDictionary() }
-            }
-            .padding(.horizontal, self.theme.metrics.spacing.lg)
-            .padding(.top, self.theme.metrics.spacing.lg)
-            .padding(.bottom, self.theme.metrics.spacing.md)
-
-            FluidScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-                    self.spokenFormattingStatusRow
-
-                    if self.isPunctuationInfoExpanded {
-                        self.punctuationDictionaryInfoPanel
-                    }
-
-                    HStack(alignment: .top, spacing: self.theme.metrics.spacing.md) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Start Word")
-                                .fluidText(.label).fontWeight(.semibold)
-                            Text("Say this first so normal words do not change.")
-                                .fluidText(.label)
-                                .foregroundStyle(self.theme.look.secondaryText)
-                            TextField("literal", text: self.$punctuationPrefix)
-                                .dictionaryInputChrome()
-                                .onSubmit { self.savePunctuationDictionaryPrefix() }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Try Saying")
-                                .fluidText(.label).fontWeight(.semibold)
-                            Text("Examples of what FluidVoice will type.")
-                                .fluidText(.label)
-                                .foregroundStyle(self.theme.look.secondaryText)
-                            self.punctuationTrySayingPreview
-                        }
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                    }
-
-                    self.formattingActionsSection
-                    self.punctuationRulesSection
-
-                    HStack {
-                        Spacer()
-                        Button("Reset All Defaults") {
-                            self.isFormattingResetAlertPresented = true
-                        }
-                        .fluidAction(.destructive)
-                    }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Examples")
+                        .fluidText(.label).fontWeight(.semibold)
+                    self.punctuationTrySayingPreview
                 }
-                .padding(.horizontal, self.theme.metrics.spacing.lg)
-                .padding(.bottom, self.theme.metrics.spacing.lg)
-            }
-            .frame(maxHeight: 650)
-        }
-        .frame(width: 680, alignment: .leading)
-        .onDisappear {
-            self.savePunctuationDictionaryPrefix()
-        }
-        .alert(
-            "Reset Spoken Formatting?",
-            isPresented: self.$isFormattingResetAlertPresented
-        ) {
-            Button("Reset All Defaults", role: .destructive) {
-                self.resetPunctuationDictionary()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This replaces the start word, formatting action phrases and enabled states, and every punctuation rule with their defaults.")
-        }
-    }
-
-    private var spokenFormattingStatusRow: some View {
-        HStack(spacing: self.theme.metrics.spacing.md) {
-            Image(systemName: self.punctuationAutoConvertEnabled ? "checkmark.circle.fill" : "pause.circle.fill")
-                .foregroundStyle(
-                    self.punctuationAutoConvertEnabled
-                        ? self.theme.look.text
-                        : self.theme.look.secondaryText
-                )
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(self.punctuationAutoConvertEnabled ? "Spoken Formatting is On" : "Spoken Formatting is Off")
-                    .fluidText(.body).fontWeight(.semibold)
-                Text(
-                    self.punctuationAutoConvertEnabled
-                        ? "Formatting actions and punctuation will run after the start word."
-                        : "Your rules stay saved, but they will not change dictated text."
-                )
-                .fluidText(.label)
-                .foregroundStyle(self.theme.look.secondaryText)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
 
-            Spacer()
+            self.formattingActionsSection
+            self.punctuationRulesSection
 
-            Toggle("Spoken Formatting", isOn: self.$punctuationAutoConvertEnabled)
-                .labelsHidden()
-                .fluidSwitch()
-                .accessibilityLabel("Spoken Formatting")
-                .onChange(of: self.punctuationAutoConvertEnabled) { _, newValue in
-                    SettingsStore.shared.autoConvertPunctuationEnabled = newValue
-                }
-        }
-        .padding(self.theme.metrics.spacing.md)
-        .background(
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                .fill(self.theme.look.sheet)
-                .overlay(
-                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                        .stroke(self.theme.look.edge.opacity(0.25), lineWidth: 1)
+            if self.isConfirmingFormattingReset {
+                FluidInlineConfirmation(
+                    message: "Replace the start word, every action and every punctuation rule with the defaults?",
+                    confirmTitle: "Reset all",
+                    cancel: { self.isConfirmingFormattingReset = false },
+                    confirm: {
+                        self.resetPunctuationDictionary()
+                        self.isConfirmingFormattingReset = false
+                    }
                 )
-        )
+            } else {
+                Button("Reset all to defaults") { self.isConfirmingFormattingReset = true }
+                    .fluidAction(.destructive)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+        .onDisappear { self.savePunctuationDictionaryPrefix() }
     }
 
     private var formattingActionsSection: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Formatting Actions")
-                    .fluidText(.body).fontWeight(.semibold)
-                Text("Fixed invisible actions with spoken phrases you can personalize.")
-                    .fluidText(.label)
-                    .foregroundStyle(self.theme.look.secondaryText)
-            }
+            Text("Formatting actions")
+                .fluidText(.body).fontWeight(.semibold)
 
             VStack(spacing: self.theme.metrics.spacing.sm) {
                 ForEach(SettingsStore.SpokenFormattingAction.allCases) { action in
@@ -974,13 +799,8 @@ struct CustomDictionaryView: View {
     private var punctuationRulesSection: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Punctuation")
-                        .fluidText(.body).fontWeight(.semibold)
-                    Text("Spoken names that type punctuation or symbols after the start word.")
-                        .fluidText(.label)
-                        .foregroundStyle(self.theme.look.secondaryText)
-                }
+                Text("Punctuation")
+                    .fluidText(.body).fontWeight(.semibold)
 
                 Spacer()
 
@@ -1099,28 +919,6 @@ struct CustomDictionaryView: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
                         .stroke(self.theme.look.edge, lineWidth: 1)
-                )
-        )
-    }
-
-    private var punctuationDictionaryInfoPanel: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Say the start word first, then a formatting action or punctuation name.")
-            Text("When you say \"\(self.punctuationPreviewPrefix) next line\", it starts a new line.")
-            Text("When you say \"\(self.punctuationPreviewPrefix) comma\", it types \",\".")
-            Text("Add one spoken phrase per line. Formatting actions always keep their fixed output.")
-        }
-        .fluidText(.label)
-        .foregroundStyle(self.theme.look.secondaryText)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(self.theme.metrics.spacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                .fill(self.theme.look.sheet)
-                .overlay(
-                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                        .stroke(self.theme.look.edge.opacity(0.25), lineWidth: 1)
                 )
         )
     }
@@ -1314,36 +1112,19 @@ struct CustomDictionaryView: View {
         case let .dictionaryEntry(id):
             self.entries = SettingsStore.shared.customDictionaryEntries
             self.editingEntry = self.entries.first { $0.id == id }
+        case let .punctuation(id):
+            if let rule = self.punctuationRules.first(where: { $0.id == id }) {
+                self.editPunctuationRule(rule)
+            }
         case let .vocabulary(text):
             self.presentCustomWords()
             if let index = self.boostTerms.firstIndex(where: { $0.text == text }) {
                 self.editBoostTerm(at: index)
             }
-        case let .punctuation(id):
-            self.presentPunctuationDictionary()
-            if let rule = self.punctuationRules.first(where: { $0.id == id }) {
-                self.editPunctuationRule(rule)
-            }
         default:
             return
         }
         self.revealTarget = nil
-    }
-
-    private func presentPunctuationDictionary() {
-        self.punctuationPrefix = SettingsStore.shared.punctuationDictionaryPrefix
-        self.punctuationRules = SettingsStore.shared.punctuationDictionaryRules
-        self.formattingActionRules = SettingsStore.shared.spokenFormattingActionRules
-        self.isPunctuationInfoExpanded = false
-        self.dismissFormattingActionEditor()
-        self.dismissPunctuationRuleEditor()
-        self.isPunctuationDictionaryPresented = true
-    }
-
-    private func closePunctuationDictionary() {
-        self.savePunctuationDictionaryPrefix()
-        self.isPunctuationInfoExpanded = false
-        self.isPunctuationDictionaryPresented = false
     }
 
     private func savePunctuationDictionaryPrefix() {

@@ -187,11 +187,7 @@ struct TranscriptionHistoryView: View {
             }
             .padding(self.theme.metrics.spacing.md)
 
-            if self.historyStore.isLoading {
-                ProgressView("Loading history…")
-                    .controlSize(.small)
-                    .padding(self.theme.metrics.spacing.md)
-            } else if let error = self.historyStore.persistenceError {
+            if let error = self.historyStore.persistenceError {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .fluidText(.label)
@@ -207,7 +203,9 @@ struct TranscriptionHistoryView: View {
             FluidHairline()
 
             // Entry List
-            if self.filteredEntries.isEmpty {
+            if self.historyStore.isLoading, self.historyStore.entries.isEmpty {
+                self.loadingList
+            } else if self.filteredEntries.isEmpty {
                 self.emptyStateView
             } else {
                 self.entryListView(compact: compact)
@@ -217,6 +215,32 @@ struct TranscriptionHistoryView: View {
             self.footerView
                 .disabled(self.historyStore.isLoading)
         }
+    }
+
+    /// Same row shape as `entryRow`, so the list doesn't move when it loads.
+    private var loadingList: some View {
+        VStack(spacing: self.theme.metrics.spacing.xs) {
+            ForEach(0..<8, id: \.self) { _ in
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs + 2) {
+                    HStack {
+                        HistoryAppIcon(appName: "")
+                        Spacer()
+                        Text("10m ago").fluidText(.label)
+                    }
+                    .padding(.trailing, 36)
+                    .frame(minHeight: 28)
+                    Text("The words of a dictation usually fill more than one line of this list.")
+                        .fluidText(.body)
+                        .lineLimit(2)
+                    Color.clear.frame(height: 28)
+                }
+                .padding(self.theme.metrics.spacing.md)
+            }
+        }
+        .padding(self.theme.metrics.spacing.sm)
+        .fluidPlaceholder("Loading history")
+        .frame(maxHeight: .infinity, alignment: .top)
+        .clipped()
     }
 
     private func entryListView(compact: Bool) -> some View {
@@ -337,6 +361,7 @@ struct TranscriptionHistoryView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(self.theme.metrics.spacing.md)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -379,6 +404,7 @@ struct TranscriptionHistoryView: View {
                     .help("Report an issue with this dictation")
                     .accessibilityLabel("Report issue")
                 }
+                .padding(self.theme.metrics.spacing.md)
                 .opacity(showsActions ? 1 : 0)
                 .disabled(!showsActions)
                 .allowsHitTesting(showsActions)
@@ -396,9 +422,9 @@ struct TranscriptionHistoryView: View {
                 .help(entry.isStarred ? "Unpin transcription" : "Pin transcription")
                 .accessibilityLabel(entry.isStarred ? "Unpin transcription" : "Pin transcription")
                 .accessibilityIdentifier("History.Pin.\(entry.id.uuidString)")
+                .padding(self.theme.metrics.spacing.md)
             }
         }
-        .padding(self.theme.metrics.spacing.md)
         .contextMenu { self.entryActions(entry) }
     }
 
@@ -540,9 +566,11 @@ struct TranscriptionHistoryView: View {
             FluidHairline()
 
             HStack {
-                Text(self.filteredEntries.count == 1 ? "1 entry" : "\(self.filteredEntries.count) entries")
-                    .fluidText(.label)
-                    .foregroundStyle(self.theme.look.tertiaryText)
+                if !self.historyStore.isLoading {
+                    Text(self.filteredEntries.count == 1 ? "1 entry" : "\(self.filteredEntries.count) entries")
+                        .fluidText(.label)
+                        .foregroundStyle(self.theme.look.tertiaryText)
+                }
 
                 Spacer()
 
@@ -815,6 +843,7 @@ struct TranscriptionHistoryView: View {
                 .fluidText(.rowTitle)
                 .foregroundStyle(self.theme.look.secondaryText)
         }
+        .opacity(self.historyStore.isLoading ? 0 : 1)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

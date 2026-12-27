@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// The inside of a settings pop-up: title, Done and a scrolling page. Callers keep the dismissal
+/// The inside of a settings pop-up: title, Done and a scrolling page. As a subpage, set `backTitle`
+/// to show a way back instead of Done. Callers keep the dismissal
 /// guards and own the settings.
 struct FluidManagementSheet<Content: View>: View {
     @Environment(\.theme) private var theme
     let title: String
+    var backTitle: String?
     var dismissDisabled = false
     let close: () -> Void
     @ViewBuilder let content: () -> Content
@@ -12,14 +14,19 @@ struct FluidManagementSheet<Content: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(self.title).fluidText(.detailTitle)
-                    .foregroundStyle(self.theme.look.text)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button("Done", action: self.close)
-                    .fluidAction()
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(self.dismissDisabled)
+                if let backTitle {
+                    FluidSubpageHeader(title: self.title, backTitle: backTitle, isBackDisabled: self.dismissDisabled, back: self.close)
+                    Spacer()
+                } else {
+                    Text(self.title).fluidText(.detailTitle)
+                        .foregroundStyle(self.theme.look.text)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button("Done", action: self.close)
+                        .fluidAction()
+                        .keyboardShortcut(.cancelAction)
+                        .disabled(self.dismissDisabled)
+                }
             }
             .padding(28)
             FluidHairline()

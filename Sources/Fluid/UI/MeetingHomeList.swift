@@ -144,7 +144,7 @@ struct MeetingHomeList: View {
             searchLeads: true
         ) {
             Button(action: self.actions.startRecording) {
-                Label("Start recording", systemImage: "record.circle")
+                Label("New meeting", systemImage: "plus")
             }
             .fluidAction(.primary)
             .disabled(!self.canStartRecording)
@@ -161,8 +161,7 @@ struct MeetingHomeList: View {
                 description: Text(historyErrorMessage)
             )
         } else if self.isLoading, self.sessions.isEmpty {
-            ProgressView("Loading meetings…")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            self.loadingList
         } else if self.filteredSessions.isEmpty {
             ContentUnavailableView(
                 self.searchText.isEmpty ? "No meetings yet" : "No matching meetings",
@@ -185,19 +184,45 @@ struct MeetingHomeList: View {
                     Section {
                         ForEach(group.sessions, content: self.row(for:))
                     } header: {
-                        Text(group.key)
-                            .fluidText(.sectionLabel)
-                            .foregroundStyle(self.theme.look.tertiaryText)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, self.rowOutset)
-                            .padding(.top, self.theme.metrics.spacing.xl)
-                            .padding(.bottom, self.theme.metrics.spacing.sm)
+                        self.dayHeader(group.key)
                     }
                 }
             }
             .padding(.horizontal, FluidPageLayout.inset - self.rowOutset)
             .padding(.bottom, FluidPageLayout.inset)
         }
+    }
+
+    private func dayHeader(_ day: String) -> some View {
+        Text(day)
+            .fluidText(.sectionLabel)
+            .foregroundStyle(self.theme.look.tertiaryText)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, self.rowOutset)
+            .padding(.top, self.theme.metrics.spacing.xl)
+            .padding(.bottom, self.theme.metrics.spacing.sm)
+    }
+
+    /// Same day headers and row shape as `sessionList`, so the page doesn't move when it loads.
+    private var loadingList: some View {
+        let spacing = self.theme.metrics.spacing
+        return VStack(alignment: .leading, spacing: 2) {
+            ForEach(0..<4, id: \.self) { _ in
+                self.dayHeader("Today, Jan 1")
+                HStack(spacing: spacing.md) {
+                    FluidGlyphTile(systemImage: "doc.text", size: MeetingHomeRow.tileSize)
+                    VStack(alignment: .leading, spacing: spacing.xs) {
+                        Text("Meeting title").fluidText(.rowTitle)
+                        Text("10:00 AM").fluidText(.body)
+                    }
+                }
+                .padding(spacing.md)
+            }
+        }
+        .fluidPlaceholder("Loading meetings")
+        .padding(.horizontal, FluidPageLayout.inset - self.rowOutset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .clipped()
     }
 
     private func row(for session: MeetingSession) -> some View {
@@ -355,7 +380,7 @@ private struct MeetingHomeRow: View {
         .accessibilityElement(children: .contain)
     }
 
-    private static let tileSize: CGFloat = 36
+    static let tileSize: CGFloat = 36
 
     private var secondaryLine: some View {
         HStack(spacing: self.theme.metrics.spacing.xs) {

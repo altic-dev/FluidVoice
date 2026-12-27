@@ -447,23 +447,6 @@ extension AIEnhancementSettingsView {
                 }
             }
         }
-        .fluidPopup(isPresented: self.$showingPromptProviderSetup) {
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-                HStack {
-                    Text("AI providers")
-                        .fluidText(.detailTitle)
-                        .foregroundStyle(self.theme.look.text)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    Button("Done") { self.showingPromptProviderSetup = false }
-                        .keyboardShortcut(.cancelAction)
-                        .fluidAction()
-                }
-                FluidScrollView { self.addedExternalProvidersSection() }
-            }
-            .padding(self.theme.metrics.spacing.xxl)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
     }
 
     private func promptEditorRecordingTarget(for mode: PromptEditorMode) -> ShortcutRecordingTarget? {
@@ -1028,6 +1011,9 @@ extension AIEnhancementSettingsView {
             }
             .padding(.horizontal, spacing.xxl)
             .padding(.vertical, spacing.lg)
+        }
+        .fluidSubpage(isPresented: self.showingPromptProviderSetup) {
+            self.externalProvidersSubpage(backTitle: title) { self.showingPromptProviderSetup = false }
         }
         .frame(width: mode.isPrivateAI ? 620 : nil)
         .frame(minHeight: 0, idealHeight: mode.isPrivateAI ? 230 : nil, maxHeight: .infinity)
