@@ -152,6 +152,47 @@ final class MeetingLiveAPIModelsTests: XCTestCase {
         XCTAssertEqual(reading, .idle)
     }
 
+    func test_eventCursor_sendsOnlyWhatChanged() {
+        let sessionID = UUID()
+        let turnID = UUID()
+        var cursor = MeetingLiveEventCursor()
+        func advance(_ snapshot: MeetingLiveTranscriptSnapshot, revision: UInt64) -> [MeetingLiveEvent] {
+            var snapshot = snapshot
+            snapshot.revision = revision
+            return cursor.advance(to: MeetingLiveTranscriptReading(sessionID: sessionID, snapshot: snapshot))
+        }
+
+        let early = MeetingLiveUtterance(id: UUID(), speaker: .them, text: "Before you joined", start: 5, end: 6)
+        var snapshot = MeetingLiveTranscriptSnapshot.empty.settingAvailability(.available).inserting(early)
+        XCTAssertEqual(advance(snapshot, revision: 1), [.started(sessionID: sessionID), .status(.available), .utterance(early)])
+        XCTAssertEqual(advance(snapshot, revision: 1), [])
+
+        let partial = MeetingLivePartial(id: turnID, text: "Hel", start: 1)
+        snapshot = snapshot.settingPartial(partial, for: .you)
+        XCTAssertEqual(advance(snapshot, revision: 2), [.partial(.you, partial)])
+
+        // Starts before the utterance already sent, so it is inserted ahead of it.
+        let final = MeetingLiveUtterance(id: turnID, speaker: .you, text: "Hello", start: 1, end: 2)
+        snapshot = snapshot.inserting(final).settingPartial(nil, for: .you)
+        XCTAssertEqual(advance(snapshot, revision: 3), [.utterance(final)])
+
+        let echo = MeetingLivePartial(id: UUID(), text: "Echo", start: 7)
+        snapshot = snapshot.settingPartial(echo, for: .you)
+        XCTAssertEqual(advance(snapshot, revision: 4), [.partial(.you, echo)])
+        snapshot = snapshot.markingFinalized(echo.id).settingPartial(nil, for: .you)
+        XCTAssertEqual(advance(snapshot, revision: 5), [.discarded(id: echo.id)])
+    }
+
+    func test_eventCursor_endsRatherThanFollowingTheNextMeeting() {
+        let first = UUID()
+        for next in [MeetingLiveTranscriptReading.idle, MeetingLiveTranscriptReading(sessionID: UUID(), snapshot: .empty)] {
+            var cursor = MeetingLiveEventCursor()
+            _ = cursor.advance(to: MeetingLiveTranscriptReading(sessionID: first, snapshot: .empty))
+            XCTAssertEqual(cursor.advance(to: next), [.ended(sessionID: first)])
+            XCTAssertEqual(cursor.advance(to: next), [])
+        }
+    }
+
     private func encode(_ reading: MeetingLiveTranscriptReading) throws -> [String: Any] {
         let data = try LocalAPI.encoder.encode(MeetingLiveResponse(reading: reading))
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -168,5 +209,45 @@ private final class FakeLiveTranscriptSource: MeetingLiveTranscriptSource {
 
     var liveTranscriptReading: MeetingLiveTranscriptReading {
         self.reading
+    }
+}
+
+/// A live meeting the test moves along by hand.
+final nonisolated class ScriptedLiveTranscript: MeetingLiveTranscriptProviding, @unchecked Sendable {
+    let sessionID = UUID()
+    private let lock = NSLock()
+    private var reading: MeetingLiveTranscriptReading
+
+    init() {
+        self.reading = MeetingLiveTranscriptReading(
+            sessionID: self.sessionID,
+            snapshot: MeetingLiveTranscriptSnapshot.empty.settingAvailability(.available)
+        )
+    }
+
+    func say(_ text: String, speaker: MeetingLiveSpeaker, at start: TimeInterval) {
+        self.lock.withLock {
+            var snapshot = self.reading.snapshot
+                .inserting(MeetingLiveUtterance(id: UUID(), speaker: speaker, text: text, start: start, end: start + 1))
+            snapshot.revision += 1
+            self.reading = MeetingLiveTranscriptReading(sessionID: self.sessionID, snapshot: snapshot)
+        }
+    }
+
+    func hear(_ text: String, id: UUID, speaker: MeetingLiveSpeaker, at start: TimeInterval) {
+        self.lock.withLock {
+            var snapshot = self.reading.snapshot
+                .settingPartial(MeetingLivePartial(id: id, text: text, start: start), for: speaker)
+            snapshot.revision += 1
+            self.reading = MeetingLiveTranscriptReading(sessionID: self.sessionID, snapshot: snapshot)
+        }
+    }
+
+    func end() {
+        self.lock.withLock { self.reading = .idle }
+    }
+
+    func currentLiveTranscript() async -> MeetingLiveTranscriptReading {
+        self.lock.withLock { self.reading }
     }
 }

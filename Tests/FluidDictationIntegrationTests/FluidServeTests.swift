@@ -84,7 +84,7 @@ final class FluidServeTests: XCTestCase {
     func testCommandStaysClosedUntilAccessIsOn() throws {
         try self.save(self.session(title: "Private planning"))
 
-        for arguments in [["meet", "list"], ["meet", "show", "latest"], ["meet", "search", "merged"], ["meet", "summary", "latest"]] {
+        for arguments in [["meet", "list"], ["meet", "show", "latest"], ["meet", "search", "merged"], ["meet", "summary", "latest"], ["meet", "live"]] {
             let result = FluidServeCommand.run(arguments: arguments, root: self.root, accessEnabled: false)
             XCTAssertEqual(result.exitCode, 2, "\(arguments)")
             XCTAssertFalse(result.output.contains("Private planning"), "\(arguments)")
@@ -187,6 +187,7 @@ final class FluidServeTests: XCTestCase {
         XCTAssertEqual(self.run("meet", "list", "--since", "26-1-1").exitCode, 1, "A two-digit year must not quietly mean the year 26")
         XCTAssertEqual(self.run("meet", "search", "--force").exitCode, 1)
         XCTAssertEqual(self.run("meet", "search", "--", "--force").exitCode, 0, "-- lets a search begin with a dash")
+        XCTAssertEqual(self.run("meet", "live", "latest").exitCode, 1)
         XCTAssertEqual(self.run("dictate").exitCode, 1)
         XCTAssertEqual(self.run().exitCode, 0)
     }
@@ -733,6 +734,120 @@ final class FluidServeTests: XCTestCase {
 
     /// End to end: the real `fluidvoice` inside this app is started as its own process and must obey
     /// the same switch the settings page writes.
+    func testLivePrintsEachUtteranceWhileTheMeetingRuns() async throws {
+        let meeting = ScriptedLiveTranscript()
+        meeting.say("Shall we start?", speaker: .them, at: 2)
+        try await self.withLiveSocket(MeetingLiveEventStream(provider: meeting, interval: .milliseconds(10))) { path in
+            let printed = LineLog()
+            let result = await self.runLive([], socketPath: path) { line in
+                // The next words are only spoken once the previous line was printed.
+                if printed.append(line) == 1 { meeting.say("Hi there", speaker: .you, at: 65) } else { meeting.end() }
+            }
+            XCTAssertEqual(result, FluidServeCommand.Result(output: "", exitCode: 0))
+            XCTAssertEqual(printed.lines, ["[00:02] Them: Shall we start?\n", "[01:05] You: Hi there\n"])
+
+            let after = await self.runLive([], socketPath: path) { _ in XCTFail("The meeting is over") }
+            XCTAssertEqual(after.exitCode, 1)
+        }
+    }
+
+    func testLivePrintsWordsBeforeTheTurnIsFinal() async throws {
+        let meeting = ScriptedLiveTranscript()
+        let turn = UUID()
+        meeting.hear("we should", id: turn, speaker: .them, at: 2)
+        try await self.withLiveSocket(MeetingLiveEventStream(provider: meeting, interval: .milliseconds(10))) { path in
+            let printed = LineLog()
+            let result = await self.runLive([], socketPath: path) { text in
+                // The turn is never finalized, so waiting for that would hang here.
+                switch printed.append(text) {
+                case 1: meeting.hear("we should ship", id: turn, speaker: .them, at: 2)
+                case 2: meeting.end()
+                default: break
+                }
+            }
+            XCTAssertEqual(result.exitCode, 0)
+            XCTAssertEqual(printed.lines.joined(), "[00:02] Them: we should ship\n")
+        }
+    }
+
+    func testLivePrinterKeepsOverlappingSpeakersReadable() {
+        var printer = FluidServeLivePrinter()
+        func them(_ text: String, final: Bool = false, now: TimeInterval) -> String {
+            printer.update(id: "t", speaker: "Them", start: 1, text: text, isFinal: final, now: now)
+        }
+        func you(_ text: String, final: Bool = false, now: TimeInterval) -> String {
+            printer.update(id: "y", speaker: "You", start: 2, text: text, isFinal: final, now: now)
+        }
+        XCTAssertEqual(them("so the", now: 0), "[00:01] Them: so the")
+        XCTAssertEqual(you("yes", now: 0.2), "", "Held while the other side is still talking")
+        XCTAssertEqual(them("so the plan", now: 0.4), " plan")
+        XCTAssertEqual(printer.advance(now: 1), "")
+        XCTAssertEqual(printer.advance(now: 1.5), "\n[00:02] You: yes")
+        XCTAssertEqual(you("yes ok", final: true, now: 1.6), " ok\n")
+        XCTAssertEqual(them("so the plan is", now: 1.7), "[00:01] Them: … is")
+        XCTAssertEqual(them("so the plan is", final: true, now: 1.8), "\n")
+    }
+
+    func testLivePrinterNeverHoldsASpeakerForever() {
+        var printer = FluidServeLivePrinter()
+        _ = printer.update(id: "t", speaker: "Them", start: 0, text: "a", isFinal: false, now: 0)
+        var output = printer.update(id: "y", speaker: "You", start: 0, text: "wait", isFinal: false, now: 0)
+        for step in 1...7 {
+            output += printer.update(id: "t", speaker: "Them", start: 0, text: "a" + String(repeating: " b", count: step), isFinal: false, now: Double(step) / 2)
+        }
+        XCTAssertTrue(output.contains("You: wait"), output)
+    }
+
+    func testLivePrinterContinuesAfterARevisedWord() {
+        var printer = FluidServeLivePrinter()
+        _ = printer.update(id: "t", speaker: "Them", start: 0, text: "their going", isFinal: false, now: 0)
+        XCTAssertEqual(printer.update(id: "t", speaker: "Them", start: 0, text: "they're going home", isFinal: false, now: 0.1), " home")
+    }
+
+    func testLiveJSONPrintsOneEventPerLine() async throws {
+        let meeting = ScriptedLiveTranscript()
+        meeting.say("Line one\nline two", speaker: .them, at: 0)
+        try await self.withLiveSocket(MeetingLiveEventStream(provider: meeting, interval: .milliseconds(10))) { path in
+            let printed = LineLog()
+            let result = await self.runLive(["--json"], socketPath: path) { line in
+                if printed.append(line) == 3 { meeting.end() }
+            }
+            XCTAssertEqual(result.exitCode, 0)
+            let events = try printed.lines.map {
+                try XCTUnwrap(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])
+            }
+            XCTAssertEqual(events.compactMap { $0["type"] as? String }, ["started", "status", "utterance", "ended"])
+            XCTAssertEqual(events[2]["text"] as? String, "Line one\nline two")
+        }
+    }
+
+    func testLiveStopsWhenSharingIsTurnedOffDuringTheMeeting() async throws {
+        let meeting = ScriptedLiveTranscript()
+        meeting.say("Shared", speaker: .them, at: 0)
+        let revoked = CallCounter()
+        let stream = MeetingLiveEventStream(provider: meeting, interval: .milliseconds(10), isAllowed: { revoked.value == 0 })
+        try await self.withLiveSocket(stream) { path in
+            let attributes = try FileManager.default.attributesOfItem(atPath: path)
+            XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)
+
+            let printed = LineLog()
+            let result = await self.runLive([], socketPath: path) { line in
+                _ = printed.append(line)
+                revoked.increment()
+            }
+            XCTAssertEqual(result.exitCode, 2)
+            XCTAssertEqual(printed.lines.count, 1)
+
+            let refused = await self.runLive([], socketPath: path) { _ in XCTFail("Nothing may be printed without permission") }
+            XCTAssertEqual(refused.exitCode, 2)
+        }
+    }
+
+    func testLiveFailsWhenTheAppIsNotRunning() async {
+        let result = await self.runLive([], socketPath: "/tmp/\(UUID().uuidString).sock") { _ in XCTFail("Nothing to print") }
+        XCTAssertEqual(result.exitCode, 1)
+    }
+
     func testTheBundledCommandReallyRunsAndObeysTheSwitch() throws {
         let tool = try XCTUnwrap(FluidServeSkillInstaller.bundledToolURL(), "The app under test must contain fluidvoice in Contents/Helpers")
         let key = FluidServeMeetings.accessDefaultsKey
@@ -769,6 +884,11 @@ final class FluidServeTests: XCTestCase {
         guard case .working = FluidServeSelfCheck.run(tool: tool) else {
             return XCTFail("With the switch on, the bundled command must answer: \(FluidServeSelfCheck.run(tool: tool))")
         }
+
+        // The test app is running with no meeting, so its own socket answers the real command.
+        let live = try self.runProcess(tool, ["meet", "live"])
+        XCTAssertEqual(live.exitCode, 1, live.output)
+        XCTAssertTrue(live.output.contains("No meeting is being recorded"), live.output)
 
         // The real program reports its own real location, which is what a pasted command must contain.
         let printed = try self.runProcess(tool, ["skill"]).output
@@ -850,6 +970,59 @@ final class FluidServeTests: XCTestCase {
             self.lock.lock()
             self.count += 1
             self.lock.unlock()
+        }
+    }
+
+    private final class LineLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: [String] = []
+
+        var lines: [String] {
+            self.lock.withLock { self.stored }
+        }
+
+        /// Returns how many lines there are now.
+        func append(_ line: String) -> Int {
+            self.lock.withLock {
+                self.stored.append(line)
+                return self.stored.count
+            }
+        }
+    }
+
+    /// Socket paths are limited to 104 bytes, so this uses /tmp rather than the long temporary directory.
+    private func withLiveSocket(_ stream: MeetingLiveEventStream, _ body: (String) async throws -> Void) async throws {
+        let path = "/tmp/fv-\(UUID().uuidString.prefix(8)).sock"
+        let (listening, didListen) = AsyncStream.makeStream(of: Void.self)
+        let server = Task {
+            defer { didListen.finish() }
+            try await MeetingLiveSocketServer.run(path: path, stream: stream, onListening: { didListen.finish() })
+        }
+        defer {
+            server.cancel()
+            try? FileManager.default.removeItem(atPath: path)
+        }
+        for await _ in listening {}
+        try await body(path)
+    }
+
+    /// The command blocks while it streams, so it runs on its own thread.
+    private func runLive(
+        _ arguments: [String],
+        socketPath: String,
+        write: @escaping @Sendable (String) -> Void
+    ) async -> FluidServeCommand.Result {
+        let root: URL = self.root
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(returning: FluidServeCommand.run(
+                    arguments: ["meet", "live"] + arguments,
+                    root: root,
+                    accessEnabled: true,
+                    liveSocketPath: socketPath,
+                    write: write
+                ))
+            }
         }
     }
 

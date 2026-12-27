@@ -107,6 +107,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         }
         OnboardingAISetupController.live.resumePendingDownload()
         LocalAPIServer.shared.start()
+        MeetingLiveSocketServer.shared.start()
         if let tool = FluidServeSkillInstaller.bundledToolURL() {
             let home = FileManager.default.homeDirectoryForCurrentUser
             DispatchQueue.global(qos: .utility).async {
@@ -180,6 +181,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         }
         self.closeZeppelinForTermination()
         LocalAPIServer.shared.stop()
+        MeetingLiveSocketServer.shared.stop()
         // Clean up the update check timer
         self.updateCheckTimer?.invalidate()
         self.updateCheckTimer = nil

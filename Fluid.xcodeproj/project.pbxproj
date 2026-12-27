@@ -331,6 +331,8 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Services/FluidServe/FluidServeCommand.swift,
+				Services/FluidServe/FluidServeLive.swift,
+				Services/FluidServe/FluidServeLivePrinter.swift,
 				Services/FluidServe/FluidServeMeetings.swift,
 				Services/FluidServe/FluidServeSkill.swift,
 			);

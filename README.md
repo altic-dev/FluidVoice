@@ -108,7 +108,7 @@ Record online or in-person meetings without a bot on an Apple Silicon Mac runnin
 
 ### FluidVoice CLI on macOS
 
-The bundled `fluidvoice` CLI lets you list and search saved FluidMeet meetings, read transcripts, and retrieve saved summaries from your terminal. FluidVoice can be closed while you run these commands.
+The bundled `fluidvoice` CLI lets you list and search saved FluidMeet meetings, read transcripts, and retrieve saved summaries from your terminal. FluidVoice can be closed while you run these commands, except for `meet live`.
 
 To run `fluidvoice` from any directory, link the bundled executable into `~/.local/bin`. If you installed the app somewhere else, use its actual path in the `ln` command.
 
@@ -127,8 +127,27 @@ fluidvoice meet list --since 7d
 fluidvoice meet show latest
 fluidvoice meet summary latest
 fluidvoice meet search "next steps"
+fluidvoice meet live
 fluidvoice --help
 ```
+
+Use `fluidvoice meet live` to follow the transcript of the meeting being recorded. Add `--json` for one JSON event per line.
+
+### Live transcript over the local API
+
+With the local API enabled, `GET /v1/meetings/live/stream` sends the same events as Server-Sent Events. It returns `404` when no meeting is being recorded.
+
+```bash
+curl -N http://127.0.0.1:47733/v1/meetings/live/stream
+```
+
+| Event | Meaning |
+| --- | --- |
+| `started`, `ended` | The meeting being streamed, by `sessionID`. |
+| `status` | Whether live captions are `available`, `degraded` or `unavailable`, and why. |
+| `partial` | Unfinished text. A later `partial` with the same `id` replaces it. |
+| `utterance` | Final text. Replaces the `partial` with the same `id`. |
+| `discarded` | The `partial` with this `id` was dropped. |
 
 ## Fluid Intelligence demos
 

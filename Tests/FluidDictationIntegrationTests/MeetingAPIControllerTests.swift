@@ -481,6 +481,55 @@ final class MeetingLiveAPIControllerTests: XCTestCase {
         XCTAssertEqual(wrongMethod.headers["Cache-Control"], "no-store")
     }
 
+    func test_liveStream_withoutMeeting_returns404() async throws {
+        let response = try await self.router(.idle).route(
+            LocalAPI.Request(method: "GET", path: "/v1/meetings/live/stream", query: [:], headers: [:], body: Data())
+        )
+        XCTAssertEqual(response.status, 404)
+    }
+
+    func test_liveStream_deliversEachUtteranceWhileTheMeetingRuns() async throws {
+        let meeting = ScriptedLiveTranscript()
+        let port = UInt16.random(in: 50_000...60_000)
+        let (listening, didListen) = AsyncStream.makeStream(of: Void.self)
+        let application = Application(
+            responder: LocalAPIRouter(port: port, liveTranscript: meeting),
+            configuration: .init(address: .hostname("127.0.0.1", port: Int(port))),
+            onServerRunning: { _ in didListen.finish() }
+        )
+        let server = Task { try await application.run() }
+        defer { server.cancel() }
+        for await _ in listening {}
+
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/v1/meetings/live/stream"))
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        let http = try XCTUnwrap(response as? HTTPURLResponse)
+        XCTAssertEqual(http.statusCode, 200)
+        XCTAssertEqual(http.value(forHTTPHeaderField: "Content-Type"), "text/event-stream; charset=utf-8")
+        XCTAssertEqual(http.value(forHTTPHeaderField: "Cache-Control"), "no-store")
+
+        // Each step waits for the previous event, so a buffered response would time out.
+        var events: [String] = []
+        var texts: [String] = []
+        for try await line in bytes.lines {
+            if line.hasPrefix("event: ") { events.append(String(line.dropFirst(7))) }
+            guard line.hasPrefix("data: ") else { continue }
+            let data = Data(line.dropFirst(6).utf8)
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            switch object["type"] as? String {
+            case "status": meeting.say("First", speaker: .them, at: 1)
+            case "utterance":
+                try texts.append(XCTUnwrap(object["text"] as? String))
+                if texts.count == 1 { meeting.say("Second", speaker: .you, at: 3) } else { meeting.end() }
+            default: break
+            }
+        }
+        XCTAssertEqual(events, ["started", "status", "utterance", "utterance", "ended"])
+        XCTAssertEqual(texts, ["First", "Second"])
+    }
+
     func test_untrustedRequestRejection_allowsLoopbackHostsWithoutOrigin() {
         for host in ["127.0.0.1:47733", "localhost:47733", "LOCALHOST:47733", "[::1]:47733"] {
             let request = self.request(headers: ["host": host])
