@@ -28,7 +28,7 @@ nonisolated enum FluidServeLive {
         note: (String) -> Void
     ) -> FluidServeCommand.Result {
         let descriptor: Int32
-        switch self.connect(to: socketPath) {
+        switch self.openSocket(at: socketPath, Darwin.connect) {
         case let .success(value): descriptor = value
         case let .failure(error): return .failure(self.explanation(for: error.code))
         }
@@ -104,7 +104,11 @@ nonisolated enum FluidServeLive {
         ProcessInfo.processInfo.systemUptime
     }
 
-    private static func connect(to path: String) -> Result<Int32, POSIXError> {
+    /// `attach` is `connect` for the command and `bind` for the app.
+    static func openSocket(
+        at path: String,
+        _ attach: (Int32, UnsafePointer<sockaddr>, socklen_t) -> Int32
+    ) -> Result<Int32, POSIXError> {
         func failure(_ code: Int32) -> Result<Int32, POSIXError> {
             .failure(POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO))
         }
@@ -119,7 +123,7 @@ nonisolated enum FluidServeLive {
         guard descriptor >= 0 else { return failure(errno) }
         let status = withUnsafePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+                attach(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
         guard status == 0 else {

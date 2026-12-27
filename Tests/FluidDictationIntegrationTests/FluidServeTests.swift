@@ -831,6 +831,21 @@ final class FluidServeTests: XCTestCase {
         }
     }
 
+    func testLiveSocketIsPrivateBeforeItAcceptsConnections() throws {
+        let path = "/tmp/fv-\(UUID().uuidString.prefix(8)).sock"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        // The second bind replaces the file a previous run left behind.
+        for _ in 1...2 {
+            let descriptor = try MeetingLiveSocketServer.bindPrivateSocket(at: path)
+            defer { close(descriptor) }
+            let attributes = try FileManager.default.attributesOfItem(atPath: path)
+            XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)
+            XCTAssertThrowsError(try FluidServeLive.openSocket(at: path, Darwin.connect).get()) { error in
+                XCTAssertEqual((error as? POSIXError)?.code, .ECONNREFUSED)
+            }
+        }
+    }
+
     func testLiveStopsWhenSharingIsTurnedOffDuringTheMeeting() async throws {
         let meeting = ScriptedLiveTranscript()
         meeting.say("Shared", speaker: .them, at: 0)

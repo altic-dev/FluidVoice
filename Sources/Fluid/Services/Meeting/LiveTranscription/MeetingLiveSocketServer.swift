@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import NIOCore
 import NIOPosix
@@ -46,13 +47,12 @@ final class MeetingLiveSocketServer {
             withIntermediateDirectories: true
         )
         let server = try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
-            .bind(unixDomainSocketPath: path, cleanupExistingSocketFile: true) { channel in
+            .bind(self.bindPrivateSocket(at: path)) { channel in
                 channel.eventLoop.makeCompletedFuture {
                     try NIOAsyncChannel<ByteBuffer, ByteBuffer>(wrappingChannelSynchronously: channel)
                 }
             }
         try await server.executeThenClose { clients in
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
             onListening()
             try await withThrowingDiscardingTaskGroup { group in
                 for try await client in clients {
@@ -61,6 +61,23 @@ final class MeetingLiveSocketServer {
                 }
             }
         }
+    }
+
+    /// Does not listen yet, so nobody can connect until the file is private.
+    nonisolated static func bindPrivateSocket(at path: String) throws -> Int32 {
+        let files = FileManager.default
+        let existing = try? files.attributesOfItem(atPath: path)
+        if existing?[.type] as? FileAttributeType == .typeSocket {
+            try files.removeItem(atPath: path)
+        }
+        let descriptor = try FluidServeLive.openSocket(at: path, Darwin.bind).get()
+        do {
+            try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+        } catch {
+            close(descriptor)
+            throw error
+        }
+        return descriptor
     }
 
     private nonisolated static func serve(
