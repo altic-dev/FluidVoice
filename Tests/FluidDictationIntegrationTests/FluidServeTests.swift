@@ -804,6 +804,16 @@ final class FluidServeTests: XCTestCase {
         XCTAssertEqual(printer.update(id: "t", speaker: "Them", start: 0, text: "they're going home", isFinal: false, now: 0.1), " home")
     }
 
+    func testLivePrinterDoesNotRepeatWordsWhenTextShrinksThenGrows() {
+        var printer = FluidServeLivePrinter()
+        func them(_ text: String, now: TimeInterval) -> String {
+            printer.update(id: "t", speaker: "Them", start: 0, text: text, isFinal: false, now: now)
+        }
+        _ = them("we should ship", now: 0)
+        XCTAssertEqual(them("we should", now: 0.1), "")
+        XCTAssertEqual(them("we should ship today", now: 0.2), " today")
+    }
+
     func testLiveJSONPrintsOneEventPerLine() async throws {
         let meeting = ScriptedLiveTranscript()
         meeting.say("Line one\nline two", speaker: .them, at: 0)

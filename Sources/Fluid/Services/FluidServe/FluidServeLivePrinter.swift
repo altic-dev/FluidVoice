@@ -56,9 +56,9 @@ nonisolated struct FluidServeLivePrinter {
                 let text = self.turns[index].unprinted
                 if !text.isEmpty {
                     output += text
+                    self.turns[index].printed = self.turns[index].text
                     self.lastPrint = now
                 }
-                self.turns[index].printed = self.turns[index].text
                 self.turns[index].waitingSince = nil
                 if self.turns[index].isFinal {
                     self.turns.remove(at: index)
