@@ -166,7 +166,7 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
         }
     }
 
-    func testDictionaryHomeList_enablesTransferWithCustomWordsOnly() {
+    func testDictionaryHomeList_enablesExportWithCustomWordsOnly() {
         let actions = DictionaryHomeActions(
             addWord: {},
             edit: { _ in },
@@ -201,9 +201,9 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
             customWords: { EmptyView() }
         )
 
-        XCTAssertFalse(empty.hasTransferableContent)
-        XCTAssertTrue(customWordsOnly.hasTransferableContent)
-        XCTAssertTrue(entriesOnly.hasTransferableContent)
+        XCTAssertFalse(empty.hasExportableContent)
+        XCTAssertTrue(customWordsOnly.hasExportableContent)
+        XCTAssertTrue(entriesOnly.hasExportableContent)
     }
 
     func testTrainingPauseAndVisibleSpellingsRenderWithoutInvokingActions() async {

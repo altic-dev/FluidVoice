@@ -25,7 +25,7 @@ struct DictionaryHomeList<CustomWords: View>: View {
 
     @Environment(\.theme) private var theme
 
-    var hasTransferableContent: Bool {
+    var hasExportableContent: Bool {
         !self.entries.isEmpty || self.customWordCount > 0
     }
 
@@ -142,11 +142,11 @@ struct DictionaryHomeList<CustomWords: View>: View {
             FluidMenuItem(title: "Export…", systemImage: "square.and.arrow.up") {
                 self.runFromMoreMenu(self.actions.exportDictionary)
             }
-            .disabled(!self.hasTransferableContent)
+            .disabled(!self.hasExportableContent)
             FluidMenuItem(title: "Send to iPhone…", systemImage: "iphone") {
                 self.runFromMoreMenu(self.actions.sendToPhone)
             }
-            .disabled(!self.hasTransferableContent)
+            .disabled(self.entries.isEmpty)
             FluidMenuDivider()
             FluidMenuItem(title: "Custom Words (Advanced)…", systemImage: "slider.horizontal.3") {
                 self.runFromMoreMenu(self.actions.openCustomWords)

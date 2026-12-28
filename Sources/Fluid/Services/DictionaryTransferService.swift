@@ -274,9 +274,8 @@ final class DictionaryTransferService: NSObject, NSSharingServiceDelegate {
     func writePhoneDictionary(
         in rootDirectory: URL = DictionaryTransferService.phoneShareDirectory
     ) throws -> URL {
-        let document = try Self.phoneDocument(
-            entries: SettingsStore.shared.customDictionaryEntries,
-            customWords: ParakeetVocabularyStore.shared.loadUserBoostTerms()
+        let document = Self.phoneDocument(
+            entries: SettingsStore.shared.customDictionaryEntries
         )
         let fm = FileManager.default
         try fm.createDirectory(
@@ -360,18 +359,16 @@ final class DictionaryTransferService: NSObject, NSSharingServiceDelegate {
     }
 
     /// Words learned only from the user's voice have no spellings to replace, so they travel as custom words.
+    /// Parakeet CTC boost terms are omitted so word boosting can stay 1:1 across apps separately.
     static func phoneDocument(
-        entries: [SettingsStore.CustomDictionaryEntry],
-        customWords: [ParakeetVocabularyStore.VocabularyConfig.Term]
+        entries: [SettingsStore.CustomDictionaryEntry]
     ) -> DictionaryTransferDocument {
         let voiceLearnedWords = entries.filter(\.triggers.isEmpty).map {
             DictionaryTransferCustomWord(text: $0.replacement, weight: nil)
         }
         return DictionaryTransferDocument(
             replacements: entries.compactMap(self.exportReplacement(from:)),
-            customWordEntries: self.exportCustomWords(
-                from: self.exportCustomWords(from: customWords) + voiceLearnedWords
-            )
+            customWordEntries: self.exportCustomWords(from: voiceLearnedWords)
         )
     }
 
