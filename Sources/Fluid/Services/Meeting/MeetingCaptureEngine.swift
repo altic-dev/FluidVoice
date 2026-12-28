@@ -771,7 +771,10 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
         do {
             content = try await SCShareableContent.current
         } catch {
-            throw MeetingCaptureError.screenCapturePermissionDenied(error.localizedDescription)
+            if MeetingCaptureSourceCatalog.isScreenCapturePermissionError(error) {
+                throw MeetingCaptureError.screenCapturePermissionDenied(error.localizedDescription)
+            }
+            throw MeetingCaptureError.captureStartFailed(error.localizedDescription)
         }
         let filter: SCContentFilter
         let scope: MeetingCaptureScope

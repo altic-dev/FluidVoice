@@ -1071,7 +1071,7 @@ final class AXBrowserTabReader: BrowserTabReading {
 @MainActor
 final class LiveDetectionActivityGate: DetectionActivityGate {
     private static let fallbackRefreshInterval: TimeInterval = 2.0
-    private var cachedFallbackHasInputDevice = false
+    private var cachedFallbackHasInputDevice: Bool?
     private var lastFallbackRefreshAt: Date?
     private var fallbackRefreshTask: Task<Void, Never>?
 
@@ -1102,8 +1102,13 @@ final class LiveDetectionActivityGate: DetectionActivityGate {
             self.cachedFallbackHasInputDevice = true
         } else {
             self.scheduleFallbackInputRefreshIfNeeded()
+            // Keep readiness pending until the first off-main scan completes so a cold-start
+            // confirmation is not locked into a stale "Set up" banner before devices finish loading.
+            guard let fallbackHasInput = self.cachedFallbackHasInputDevice else {
+                return .busy
+            }
+            guard fallbackHasInput else { return .needsSetup(.noInputDevice) }
         }
-        guard observerHasInput || self.cachedFallbackHasInputDevice else { return .needsSetup(.noInputDevice) }
         guard MeetingStorageReadiness.hasSufficientFreeSpace() else { return .needsSetup(.storage) }
         return .ready
     }
@@ -1137,7 +1142,7 @@ nonisolated enum MeetingStorageReadiness {
     static func hasSufficientFreeSpace() -> Bool {
         guard let applicationSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
               let capacity = try? applicationSupport.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-                  .volumeAvailableCapacityForImportantUsage
+              .volumeAvailableCapacityForImportantUsage
         else { return false }
         // Auto-detection can arm an online-call capture, so budget for the largest supported
         // topology until the user chooses an explicit in-room mode.

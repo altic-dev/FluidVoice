@@ -2684,5 +2684,8 @@ final class MeetingAutoDetectStartReliabilityTests: XCTestCase {
             MeetingDetectionPromptController.permissionDestination(for: MeetingCaptureError.microphonePermissionDenied),
             .microphone
         )
+        XCTAssertNil(
+            MeetingDetectionPromptController.permissionDestination(for: MeetingCaptureError.captureStartFailed("transient error"))
+        )
     }
 }
