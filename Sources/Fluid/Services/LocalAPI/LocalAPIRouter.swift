@@ -10,6 +10,7 @@ nonisolated struct LocalAPIRouter: HTTPResponder {
     private let responder: RouterResponder<Context>
     private let paths: Set<String>
     private let port: UInt16
+    private static let liveStreamPath = "/v1/meetings/live/stream"
 
     @MainActor
     init(
@@ -43,8 +44,11 @@ nonisolated struct LocalAPIRouter: HTTPResponder {
                 try await Self.handle(request, with: handler)
             }
         }
+        router.get(RouterPath(Self.liveStreamPath)) { _, _ in
+            await Self.liveStream(MeetingLiveEventStream(provider: liveTranscript))
+        }
         self.responder = router.buildResponder()
-        self.paths = Set(routes.map { $0.1 })
+        self.paths = Set(routes.map { $0.1 } + [Self.liveStreamPath])
         self.port = port
     }
 
@@ -73,7 +77,7 @@ nonisolated struct LocalAPIRouter: HTTPResponder {
         if context.endpointPath == "NotFound" {
             response = Self.makeResponse(LocalAPI.error("Method not allowed.", status: 405))
         }
-        if components.path == "/v1/meetings/live" {
+        if components.path == "/v1/meetings/live" || components.path == Self.liveStreamPath {
             response.headers[.cacheControl] = "no-store"
         }
         return response
@@ -113,6 +117,31 @@ nonisolated struct LocalAPIRouter: HTTPResponder {
             body: Data(buffer: body)
         ))
         return Self.makeResponse(response)
+    }
+
+    /// Server-Sent Events for one meeting. The response finishes when that meeting ends.
+    private static func liveStream(_ stream: MeetingLiveEventStream) async -> Response {
+        guard await stream.provider.currentLiveTranscript().sessionID != nil else {
+            return self.makeResponse(LocalAPI.error("No meeting is recording.", status: 404))
+        }
+        let body = ResponseBody { writer in
+            _ = try await stream.run { events in
+                var buffer = ByteBuffer()
+                if events.isEmpty { buffer.writeString(": keep-alive\n\n") }
+                for event in events {
+                    buffer.writeString("event: \(event.name)\ndata: ")
+                    try buffer.writeBytes(LocalAPI.encoder.encode(event))
+                    buffer.writeString("\n\n")
+                }
+                try await writer.write(buffer)
+            }
+            try await writer.finish(nil)
+        }
+        return Response(
+            status: .ok,
+            headers: [.contentType: "text/event-stream; charset=utf-8", .connection: "close"],
+            body: body
+        )
     }
 
     private static func makeResponse(_ local: LocalAPI.Response) -> Response {

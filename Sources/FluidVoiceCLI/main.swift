@@ -1,7 +1,7 @@
 import Foundation
 
 // `fluidvoice` ships inside FluidVoice.app/Contents/Helpers. It answers one question and exits:
-// no server, no model, no audio. The switch that allows it lives in the app's own preferences.
+// no server, no model, no audio. `meet live` stays connected to the app until the meeting ends. The switch that allows it lives in the app's own preferences.
 
 /// Where this program really is, asked of the loader. Not `argv[0]`, which is just "fluidvoice" when
 /// it is found through PATH, and not `Bundle.main`, which an environment variable can redirect:
@@ -27,12 +27,21 @@ func enclosingAppBundleIdentifier() -> String {
 }
 
 let bundleIdentifier = enclosingAppBundleIdentifier()
+func printLine(_ line: String, to stream: FileHandle) {
+    stream.write(Data((line + "\n").utf8))
+}
+
 let result = FluidServeCommand.run(
     arguments: Array(CommandLine.arguments.dropFirst()),
     root: FluidServeMeetings.defaultRoot(),
     accessEnabled: FluidServeMeetings.isAccessEnabled(bundleIdentifier: bundleIdentifier),
-    toolPath: executable.path
+    toolPath: executable.path,
+    liveSocketPath: FluidServeLive.socketURL(bundleIdentifier: bundleIdentifier).path,
+    write: { FileHandle.standardOutput.write(Data($0.utf8)) },
+    note: { printLine($0, to: .standardError) }
 )
-let stream = result.exitCode == 0 ? FileHandle.standardOutput : FileHandle.standardError
-stream.write(Data((result.output + "\n").utf8))
+if !result.output.isEmpty {
+    printLine(result.output, to: result.exitCode == 0 ? .standardOutput : .standardError)
+}
+
 exit(result.exitCode)

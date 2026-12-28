@@ -2,6 +2,7 @@ import Foundation
 
 /// The `fluidvoice` command, kept apart from `main.swift` so the app's tests can run it directly.
 /// It reads, prints and returns: no state is kept between calls and nothing is written.
+/// Only `meet live` prints as it goes, through `write`, and keeps running until the meeting ends.
 nonisolated enum FluidServeCommand {
     struct Result: Equatable {
         var output: String
@@ -19,10 +20,12 @@ nonisolated enum FluidServeCommand {
       fluidvoice meet show <id|latest> [--from MM:SS] [--to MM:SS] [--json]
       fluidvoice meet summary <id|latest> [--style NAME]
       fluidvoice meet search [--since 7d|24h|YYYY-MM-DD] [--limit N] [--] text
+      fluidvoice meet live [--json]
       fluidvoice status [--json]
       fluidvoice skill          (prints the skill file for a coding agent)
 
     An id is the first column of `meet list`; its first characters are enough.
+    `meet live` prints the meeting being recorded as people speak, until it ends. FluidVoice must be open.
     """
 
     static func run(
@@ -32,7 +35,10 @@ nonisolated enum FluidServeCommand {
         toolPath: String = FluidServeMeetings.toolName,
         now: Date = Date(),
         timeZone: TimeZone = .current,
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        liveSocketPath: String = FluidServeLive.socketURL(bundleIdentifier: FluidServeMeetings.releaseBundleIdentifier).path,
+        write: (String) -> Void = { _ in },
+        note: (String) -> Void = { _ in }
     ) -> Result {
         var arguments = arguments
         guard let area = arguments.first else { return Result(output: self.usage, exitCode: 0) }
@@ -69,6 +75,16 @@ nonisolated enum FluidServeCommand {
                 return .failure(error.localizedDescription, code: 2)
             }
             do {
+                if arguments.first == "live" {
+                    let options = try self.parse(Array(arguments.dropFirst()), valued: [], flags: ["--json"])
+                    guard options.positional.isEmpty else { throw UsageError(message: "meet live takes no meeting id.") }
+                    return FluidServeLive.stream(
+                        socketPath: liveSocketPath,
+                        json: options.flags.contains("--json"),
+                        write: write,
+                        note: note
+                    )
+                }
                 return try self.meet(arguments, root: root, now: now, timeZone: timeZone, fileManager: fileManager)
             } catch let error as UsageError {
                 return .failure("\(error.message)\n\n\(self.usage)")

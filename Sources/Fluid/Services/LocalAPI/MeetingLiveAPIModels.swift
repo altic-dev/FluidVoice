@@ -91,14 +91,14 @@ nonisolated struct MeetingLiveResponse: Encodable {
         case partials
     }
 
-    private static func speaker(_ speaker: MeetingLiveSpeaker) -> String {
+    static func speaker(_ speaker: MeetingLiveSpeaker) -> String {
         switch speaker {
         case .you: "you"
         case .them: "them"
         }
     }
 
-    private static func availability(_ availability: MeetingLiveAvailability) -> Availability {
+    static func availability(_ availability: MeetingLiveAvailability) -> Availability {
         switch availability {
         case .available:
             Availability(state: "available", reason: nil)
