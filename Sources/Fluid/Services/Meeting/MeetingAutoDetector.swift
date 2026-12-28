@@ -455,11 +455,16 @@ final class MeetingAutoDetector {
                 if self.workspaceEvents.frontmostProcessID == pid { self.records[pid]?.lastFrontmostAt = now }
             }
         }
+        let ambiguousDaemonPIDs = MeetingAudioProcessResolver.ambiguousSystemCallDaemonOwnerPIDs(snapshot: snapshot)
         for (pid, record) in candidates {
             guard !Task.isCancelled,
                   expectedRunGeneration.map({ self.isCurrentRun($0) && self.shouldObserve(record) }) ?? true,
                   self.records[pid]?.incarnation == record.incarnation
             else { continue }
+            if ambiguousDaemonPIDs.contains(pid) {
+                self.records[pid]?.processAudioInactiveAt = nil
+                continue
+            }
             let isActive = activeInputByPID[pid] != nil
             let hasInput = activeInputByPID[pid] == true
             guard !isActive || snapshot.owners.contains(where: { $0.processID == pid && $0.bundleIdentifier == record.bundleIdentifier }) else { continue }

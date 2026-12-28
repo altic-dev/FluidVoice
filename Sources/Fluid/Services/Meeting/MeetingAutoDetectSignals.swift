@@ -135,13 +135,36 @@ nonisolated enum MeetingAudioProcessResolver {
                         && isOwner(owner.bundleIdentifier)
                         && MeetingAppRegistry.usesSystemCallAudioDaemon(bundleIdentifier: owner.bundleIdentifier)
                 }
-                guard daemonOwners.count <= 1 else { return nil }
-                if let daemonOwner = daemonOwners.first {
+                if daemonOwners.count == 1, let daemonOwner = daemonOwners.first {
                     matches[daemonOwner.processID] = (matches[daemonOwner.processID] ?? false) || process.isInputRunning
                 }
             }
         }
         return matches
+    }
+
+    /// PIDs of system-daemon call apps (FaceTime, Phone) whose ownership of an active call daemon
+    /// is ambiguous because multiple such apps are running simultaneously. Callers keep these
+    /// candidates unknown without discarding verified audio evidence for unrelated apps.
+    static func ambiguousSystemCallDaemonOwnerPIDs(
+        snapshot: AudioProcessActivitySnapshot,
+        owning isOwner: (String) -> Bool = MeetingAppRegistry.isNativeMeetingApp(bundleIdentifier:)
+    ) -> Set<Int32> {
+        guard snapshot.queryState == .valid else { return [] }
+        let daemonOwners = snapshot.owners.filter { owner in
+            owner.processID > 0
+                && isOwner(owner.bundleIdentifier)
+                && MeetingAppRegistry.usesSystemCallAudioDaemon(bundleIdentifier: owner.bundleIdentifier)
+        }
+        guard daemonOwners.count > 1 else { return [] }
+        let hasActiveDaemon = snapshot.processes.contains { process in
+            guard process.isInputRunning || process.isOutputRunning,
+                  process.processID > 0,
+                  let path = canonicalPath(process.executablePath)
+            else { return false }
+            return Self.isTrustedSystemCallAudioDaemon(process, canonicalPath: path)
+        }
+        return hasActiveDaemon ? Set(daemonOwners.map(\.processID)) : []
     }
 
     private static func isTrustedSystemCallAudioDaemon(_ process: AudioProcessDescriptor, canonicalPath path: String) -> Bool {
@@ -1137,7 +1160,7 @@ nonisolated enum MeetingStorageReadiness {
     static func hasSufficientFreeSpace() -> Bool {
         guard let applicationSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
               let capacity = try? applicationSupport.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-                  .volumeAvailableCapacityForImportantUsage
+              .volumeAvailableCapacityForImportantUsage
         else { return false }
         // Auto-detection can arm an online-call capture, so budget for the largest supported
         // topology until the user chooses an explicit in-room mode.

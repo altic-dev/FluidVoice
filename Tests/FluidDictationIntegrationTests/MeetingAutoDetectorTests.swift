@@ -2684,16 +2684,30 @@ final class MeetingAutoDetectExtendedCoverageTests: XCTestCase {
         )
         XCTAssertEqual(ftOnly, [501: true])
 
-        // Both FaceTime and Phone running: ownership is ambiguous and must return nil (never guess
-        // FaceTime or flip ownership across focus changes and cause a false audio release).
-        let ambiguousBoth = MeetingAudioProcessResolver.activeOwnerInputByPID(
-            snapshot: AudioProcessActivitySnapshot(
-                processes: [avconferenced],
-                owners: [faceTimeOwner, phoneOwner],
-                queryState: .valid
-            )
+        // Both FaceTime and Phone running: daemon ownership stays ambiguous (never guesses FaceTime
+        // or emits a false audio release), while unrelated verified apps like Zoom are still reported.
+        let zoomOwner = MeetingProcessOwner(
+            processID: 600,
+            bundleIdentifier: "us.zoom.xos",
+            bundlePath: "/Applications/zoom.us.app"
         )
-        XCTAssertNil(ambiguousBoth)
+        let zoomAudio = AudioProcessDescriptor(
+            processID: 601,
+            bundleIdentifier: "us.zoom.xos",
+            executablePath: "/Applications/zoom.us.app/Contents/MacOS/zoom.us",
+            isInputRunning: true,
+            isOutputRunning: true
+        )
+        let ambiguousSnapshot = AudioProcessActivitySnapshot(
+            processes: [avconferenced, zoomAudio],
+            owners: [faceTimeOwner, phoneOwner, zoomOwner],
+            queryState: .valid
+        )
+        XCTAssertEqual(MeetingAudioProcessResolver.activeOwnerInputByPID(snapshot: ambiguousSnapshot), [600: true])
+        XCTAssertEqual(
+            MeetingAudioProcessResolver.ambiguousSystemCallDaemonOwnerPIDs(snapshot: ambiguousSnapshot),
+            Set([501, 502])
+        )
 
         // Spoofed binary outside /usr/libexec or /System is rejected.
         let spoofed = AudioProcessDescriptor(
