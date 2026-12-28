@@ -6,6 +6,7 @@ struct DictionaryHomeActions {
     let delete: (SettingsStore.CustomDictionaryEntry) -> Void
     let importDictionary: () -> Void
     let exportDictionary: () -> Void
+    let sendToPhone: () -> Void
     let openCustomWords: () -> Void
 }
 
@@ -135,6 +136,10 @@ struct DictionaryHomeList<CustomWords: View>: View {
             }
             FluidMenuItem(title: "Export…", systemImage: "square.and.arrow.up") {
                 self.runFromMoreMenu(self.actions.exportDictionary)
+            }
+            .disabled(self.entries.isEmpty)
+            FluidMenuItem(title: "Send to iPhone…", systemImage: "iphone") {
+                self.runFromMoreMenu(self.actions.sendToPhone)
             }
             .disabled(self.entries.isEmpty)
             FluidMenuDivider()

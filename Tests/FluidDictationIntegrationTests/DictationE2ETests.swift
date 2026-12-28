@@ -237,6 +237,22 @@ final class DictationE2ETests: XCTestCase {
         XCTAssertFalse(json.contains("\"aliases\""))
     }
 
+    func testPhoneDictionary_carriesVoiceLearnedWordsAsCustomWords() {
+        let document = DictionaryTransferService.phoneDocument(
+            entries: [
+                SettingsStore.CustomDictionaryEntry(triggers: ["fluid boys"], replacement: "FluidVoice"),
+                SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Barath"),
+            ],
+            customWords: [ParakeetVocabularyStore.VocabularyConfig.Term(text: "GEMBA-E", weight: 12, aliases: [])]
+        )
+
+        XCTAssertEqual(document.replacements, [DictionaryTransferReplacement(from: ["fluid boys"], to: "FluidVoice")])
+        XCTAssertEqual(document.customWords, [
+            DictionaryTransferCustomWord(text: "GEMBA-E", weight: 12),
+            DictionaryTransferCustomWord(text: "Barath", weight: nil),
+        ])
+    }
+
     func testDictionaryTransferImport_replaceMapsSimpleFormatToStores() throws {
         let document = DictionaryTransferDocument(
             replacements: [

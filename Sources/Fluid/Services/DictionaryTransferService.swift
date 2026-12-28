@@ -249,6 +249,35 @@ final class DictionaryTransferService {
         )
     }
 
+    /// The iPhone app claims this file extension, so AirDrop opens the file there.
+    func writePhoneDictionary() throws -> URL {
+        let document = try Self.phoneDocument(
+            entries: SettingsStore.shared.customDictionaryEntries,
+            customWords: ParakeetVocabularyStore.shared.loadUserBoostTerms()
+        )
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FluidVoice Dictionary")
+            .appendingPathExtension("fluiddictionary")
+        try self.encode(document).write(to: file, options: .atomic)
+        return file
+    }
+
+    /// Words learned only from the user's voice have no spellings to replace, so they travel as custom words.
+    static func phoneDocument(
+        entries: [SettingsStore.CustomDictionaryEntry],
+        customWords: [ParakeetVocabularyStore.VocabularyConfig.Term]
+    ) -> DictionaryTransferDocument {
+        let voiceLearnedWords = entries.filter(\.triggers.isEmpty).map {
+            DictionaryTransferCustomWord(text: $0.replacement, weight: nil)
+        }
+        return DictionaryTransferDocument(
+            replacements: entries.compactMap(self.exportReplacement(from:)),
+            customWordEntries: self.exportCustomWords(
+                from: self.exportCustomWords(from: customWords) + voiceLearnedWords
+            )
+        )
+    }
+
     func encode(_ document: DictionaryTransferDocument) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

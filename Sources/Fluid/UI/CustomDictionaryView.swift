@@ -354,6 +354,7 @@ struct CustomDictionaryView: View {
                 delete: self.deleteEntry,
                 importDictionary: self.importDictionary,
                 exportDictionary: self.exportDictionary,
+                sendToPhone: self.sendDictionaryToPhone,
                 openCustomWords: self.presentCustomWords
             ),
             isCustomWordsPresented: self.$isCustomWordsPresented
@@ -1817,6 +1818,19 @@ struct CustomDictionaryView: View {
             )
         } catch {
             self.presentErrorAlert(title: "Dictionary Export Failed", message: error.localizedDescription)
+        }
+    }
+
+    private func sendDictionaryToPhone() {
+        do {
+            let file = try DictionaryTransferService.shared.writePhoneDictionary()
+            guard let airDrop = NSSharingService(named: .sendViaAirDrop), airDrop.canPerform(withItems: [file]) else {
+                self.presentErrorAlert(title: "AirDrop Unavailable", message: "Turn on Wi-Fi and Bluetooth, then try again.")
+                return
+            }
+            airDrop.perform(withItems: [file])
+        } catch {
+            self.presentErrorAlert(title: "Couldn't Send Dictionary", message: error.localizedDescription)
         }
     }
 

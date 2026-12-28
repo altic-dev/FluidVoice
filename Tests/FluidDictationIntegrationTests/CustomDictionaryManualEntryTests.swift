@@ -137,6 +137,7 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
                 delete: { _ in unexpected() },
                 importDictionary: unexpected,
                 exportDictionary: unexpected,
+                sendToPhone: unexpected,
                 openCustomWords: unexpected
             ),
             isCustomWordsPresented: .constant(false),
