@@ -99,6 +99,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         SettingsStore.shared.initializeAppSettings()
         DictationAppSession.shared.start()
         Task.detached(priority: .utility) {
+            DictionaryTransferService.cleanupStalePhoneShares()
             let installed = CleanupMode.installedDefaultAppIDs()
             await MainActor.run {
                 SettingsStore.shared.addInstalledDefaultApps(installed: installed)

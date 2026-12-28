@@ -41,6 +41,7 @@
 			<string>FluidVoice Dictionary</string>
 			<key>UTTypeConformsTo</key>
 			<array>
+				<string>public.content</string>
 				<string>public.data</string>
 			</array>
 			<key>UTTypeTagSpecification</key>

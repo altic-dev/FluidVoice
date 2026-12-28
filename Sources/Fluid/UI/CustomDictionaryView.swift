@@ -286,6 +286,8 @@ struct CustomDictionaryView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .parakeetVocabularyDidChange)) { _ in
             self.reloadTracker.needsReload = true
+            guard !self.formattingOnly else { return }
+            self.loadBoostTerms()
         }
         .onReceive(NotificationCenter.default.publisher(for: .dictionaryReplacementsDidChange)) { _ in
             self.reloadTracker.needsReload = true
@@ -347,6 +349,7 @@ struct CustomDictionaryView: View {
     private var dictionaryHome: some View {
         DictionaryHomeList(
             entries: self.entries,
+            customWordCount: self.boostTerms.count,
             notice: self.pronunciationRevisionNotice,
             actions: DictionaryHomeActions(
                 addWord: self.openAddWord,
@@ -1823,12 +1826,12 @@ struct CustomDictionaryView: View {
 
     private func sendDictionaryToPhone() {
         do {
-            let file = try DictionaryTransferService.shared.writePhoneDictionary()
-            guard let airDrop = NSSharingService(named: .sendViaAirDrop), airDrop.canPerform(withItems: [file]) else {
-                self.presentErrorAlert(title: "AirDrop Unavailable", message: "Turn on Wi-Fi and Bluetooth, then try again.")
-                return
-            }
-            airDrop.perform(withItems: [file])
+            try DictionaryTransferService.shared.sendPhoneDictionary()
+        } catch DictionaryTransferServiceError.airDropUnavailable {
+            self.presentErrorAlert(
+                title: "AirDrop Unavailable",
+                message: DictionaryTransferServiceError.airDropUnavailable.localizedDescription
+            )
         } catch {
             self.presentErrorAlert(title: "Couldn't Send Dictionary", message: error.localizedDescription)
         }
