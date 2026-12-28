@@ -9,7 +9,7 @@ struct FluidIntelligenceDemoView: View {
     let onCancel: () -> Void
     let onSetup: () -> Void
     let runExample: (String, String) async throws -> String
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.fluidPopupClose) private var dismiss
     @Environment(\.theme) private var theme
     @ObservedObject private var sandbox = DictationPromptTestCoordinator.shared
     @ObservedObject private var overlay = NotchContentState.shared
@@ -73,13 +73,9 @@ struct FluidIntelligenceDemoView: View {
                     .fluidText(.sheetTitle)
                     .foregroundStyle(self.theme.look.text)
                 Spacer(minLength: self.theme.metrics.spacing.md)
-                Button { self.dismiss() } label: {
-                    Image(systemName: "xmark").frame(width: 28, height: 28).contentShape(Rectangle())
-                }
-                .fluidGlassAction(circular: true, quiet: true)
-                .keyboardShortcut(.cancelAction)
-                .disabled(self.busy)
-                .accessibilityLabel("Close")
+                FluidCloseButton { self.dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(self.busy)
             }
             .padding(.horizontal, self.theme.metrics.spacing.xl)
             .padding(.vertical, self.theme.metrics.spacing.md)
@@ -116,11 +112,9 @@ struct FluidIntelligenceDemoView: View {
             .padding(.top, self.theme.metrics.spacing.md)
             .padding(.bottom, self.theme.metrics.spacing.lg)
         }
-        .frame(width: 760, height: 560)
-        .background(self.theme.look.sheet)
         .fluidOpensWithoutFocus()
         .tint(self.theme.look.text)
-        .interactiveDismissDisabled(self.busy)
+        .fluidPopupDismissDisabled(self.busy)
         .task {
             let model = PrivateAIIntegrationService.selectedModel
             let installed = await Task.detached(priority: .utility) { PrivateAIIntegrationService.isModelInstalled(model) }.value
@@ -220,7 +214,7 @@ struct FluidIntelligenceDemoView: View {
             ProgressView().controlSize(.small)
         } else if let modelID {
             Button("Run this example") { self.tryExample(modelID: modelID) }
-                .fluidGlassAction()
+                .fluidAction()
                 .disabled(self.busy)
             Button(self.asr.isRunning ? "Stop and polish" : "Try with your voice", systemImage: self.asr.isRunning ? "stop.fill" : "mic") {
                 if self.asr.isRunning {
@@ -234,12 +228,12 @@ struct FluidIntelligenceDemoView: View {
                     self.onStart()
                 }
             }
-            .fluidGlassAction(prominent: true)
+            .fluidAction(.primary)
             .disabled(
                 self.runningSample || self.stoppingVoice || self.overlay.isProcessing || self.sandbox.isProcessing || self.asr.isStarting || !self.canUseVoice
             )
         } else {
-            Button("Set up Fluid Intelligence", action: self.onSetup).fluidGlassAction(prominent: true)
+            Button("Set up Fluid Intelligence", action: self.onSetup).fluidAction(.primary)
         }
     }
 

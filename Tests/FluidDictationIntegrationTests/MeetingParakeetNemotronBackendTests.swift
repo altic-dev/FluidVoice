@@ -695,6 +695,30 @@ final class MeetingParakeetNemotronBackendTests: XCTestCase {
         XCTAssertEqual(Set(turns.map(\.sourceTrackID)), [trackA, trackB])
     }
 
+    func testCanonicalMergeSnapsSentenceBoundaryWordsAndMidSentenceFlickerOnSameTrack() {
+        let track = UUID()
+        let speakerA = UUID()
+        let speakerB = UUID()
+        let input = [
+            self.canonicalSegment(trackID: track, start: 0.00, end: 0.30, speakerID: speakerA, text: "Are"),
+            self.canonicalSegment(trackID: track, start: 0.30, end: 0.55, speakerID: speakerB, text: "you"),
+            self.canonicalSegment(trackID: track, start: 0.55, end: 0.90, speakerID: speakerA, text: "free"),
+            self.canonicalSegment(trackID: track, start: 0.90, end: 1.15, speakerID: speakerA, text: "for"),
+            self.canonicalSegment(trackID: track, start: 1.15, end: 1.35, speakerID: speakerA, text: "a"),
+            self.canonicalSegment(trackID: track, start: 1.36, end: 1.80, speakerID: speakerB, text: "session?"),
+            self.canonicalSegment(trackID: track, start: 2.30, end: 2.60, speakerID: speakerB, text: "Sounds"),
+            self.canonicalSegment(trackID: track, start: 2.62, end: 2.95, speakerID: speakerB, text: "good."),
+            self.canonicalSegment(trackID: track, start: 3.40, end: 3.65, speakerID: speakerB, text: "Let's"),
+            self.canonicalSegment(trackID: track, start: 3.68, end: 3.95, speakerID: speakerA, text: "do"),
+            self.canonicalSegment(trackID: track, start: 3.95, end: 4.40, speakerID: speakerA, text: "Saturday."),
+        ]
+
+        let turns = MeetingProcessingPipeline.mergeCanonicalSegments(input)
+
+        XCTAssertEqual(turns.map(\.speakerID), [speakerA, speakerB, speakerA])
+        XCTAssertEqual(turns.map(\.text), ["Are you free for a session?", "Sounds good.", "Let's do Saturday."])
+    }
+
     // MARK: - Plan validation
 
     func testPlanRejectsMissingModelUnsupportedLanguageAndUnsupportedOptions() async throws {

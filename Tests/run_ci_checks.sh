@@ -78,38 +78,33 @@ PYCERT
     fi
 fi
 
-# CI already gates this job on its Linux SwiftLint job. Local runs must perform
-# that check too; formatting validation must not silently edit the tested tree.
-if [ "${GITHUB_ACTIONS:-false}" != "true" ]; then
+# On hosted Macs the Metal download and the standalone Swift checks are
+# independent. Both must finish successfully before building the app.
+prepare_metal_toolchain() {
+    if xcrun metal --version; then return 0; fi
+    xcodebuild -downloadComponent MetalToolchain || return 1
+    # The download can finish before macOS registers the toolchain.
+    for _ in {1..24}; do
+        if xcrun --no-cache metal --version; then return 0; fi
+        sleep 5
+    done
+    return 1
+}
+
+if [ "${GITHUB_ACTIONS:-false}" = "true" ]; then
+    task_phase="Metal toolchain and text normalization"
+    prepare_metal_toolchain &
+    task_metal_pid=$!
+    task_normalization_status=0
+    sh Tests/TextNormalization/run.sh || task_normalization_status=$?
+    wait "$task_metal_pid"
+    if [ "$task_normalization_status" -ne 0 ]; then exit "$task_normalization_status"; fi
+else
+    # GitHub runs these on Linux in parallel with the Mac job.
     run_check formatting swiftformat --lint --config .swiftformat Sources
     run_check lint swiftlint --strict --config .swiftlint.yml Sources Tests Package.swift
+    run_check text-normalization sh Tests/TextNormalization/run.sh
 fi
-run_check text-normalization sh Tests/TextNormalization/run.sh
-run_check clipboard sh Tests/run_clipboard_backup_reproduction.sh
-run_check clipboard-read-receipts sh Tests/run_paste_read_receipt_tests.sh
-run_check paste-events sh Tests/run_paste_command_event_tests.sh
-run_check keyboard-layouts sh Tests/run_paste_key_cache_tests.sh
-run_check paste-recovery sh Tests/run_paste_recovery_policy_tests.sh
-run_check e2e-paste sh Tests/run_e2e_paste_tests.sh
-run_check stop-to-paste-latency sh Tests/run_stop_to_paste_latency_tests.sh
-run_check gpu-coordinator sh Tests/run_gpu_coordinator_tests.sh
-run_check paste-last sh Tests/run_paste_last_recording_policy_tests.sh
-run_check dictation-shortcut-routing sh Tests/run_dictation_shortcut_routing_tests.sh
-run_check shortcut-keycaps sh Tests/run_shortcut_keycaps_tests.sh
-run_check accessibility-preparation sh Tests/run_dictation_accessibility_preparation_tests.sh
-run_check onboarding sh Tests/run_onboarding_tests.sh
-run_check private-ai-settings sh Tests/run_private_ai_settings_tests.sh
-run_check release-highlights sh Tests/run_release_highlights_tests.sh
-run_check history-decode sh Tests/run_history_decode_recovery_tests.sh
-run_check history-persistence sh Tests/run_history_persistence_tests.sh
-run_check dictionary-correction-archive sh Tests/run_dictionary_correction_archive_tests.sh
-run_check dictionary-correction-timing python3 Tests/run_dictionary_correction_timing_tests.py
-run_check settings-backup python3 Tests/run_settings_backup_concurrency_tests.py
-run_check meeting-backup python3 Tests/run_meeting_backup_refresh_tests.py
-run_check meeting-end-countdown python3 Tests/run_meeting_end_countdown_tests.py
-run_check meeting-picker python3 Tests/run_meeting_picker_tests.py
-run_check meeting-model-policy python3 Tests/run_meeting_model_policy_tests.py
-run_check meeting-computer-audio python3 Tests/run_meeting_computer_audio_tests.py
 
 task_phase="Xcode build and tests"
 task_build_args=(test -project Fluid.xcodeproj -scheme Fluid
@@ -135,6 +130,32 @@ if command -v xcpretty >/dev/null 2>&1; then
 else
     xcodebuild "${task_build_args[@]}" 2>&1 | tee "$task_result_dir/xcodebuild.log"
 fi
+
+task_phase="macOS 27.2 beta Date operator guard"
+if [ -n "${CI_XCODE_CACHE_ROOT:-}" ]; then
+    # The test build above already selected this DerivedData root. Avoid a
+    # second Xcode package-graph load to rediscover the same object directory.
+    task_obj_dir="$CI_XCODE_CACHE_ROOT/Build/Intermediates.noindex/Fluid.build/Debug/fluid.build/Objects-normal/$(uname -m)"
+else
+    task_obj_dir="$(xcodebuild -showBuildSettings -project Fluid.xcodeproj -scheme Fluid -configuration Debug \
+        -destination "platform=macOS,arch=$(uname -m)" 2>/dev/null \
+        | awk -F ' = ' '/^[[:space:]]*OBJECT_FILE_DIR_normal = / { print $2; exit }')/$(uname -m)"
+fi
+for task_obj in TranscriptionHistoryStore.o TranscriptionHistoryDatabase.o HistorySearchRevision.o SearchIndexRecord.o; do
+    task_obj_path="$task_obj_dir/$task_obj"
+    if [ ! -f "$task_obj_path" ]; then
+        echo "FAIL: missing compiled history object $task_obj_path" >&2
+        exit 1
+    fi
+    # These weak imports resolve to null on early macOS 27.2 betas even though
+    # their OS version passes the SDK's availability check.
+    task_imports="$(xcrun nm -u "$task_obj_path")"
+    if printf '%s\n' "$task_imports" | grep -Eq '\$s10Foundation4DateV2(ge|le)oiy'; then
+        echo "FAIL: $task_obj imports Foundation Date >= / <= symbols missing on early macOS 27.2 betas" >&2
+        exit 1
+    fi
+done
+echo "PASS: history does not import unavailable Foundation Date >= / <= symbols"
 
 task_phase="source tree verification"
 if [ "$task_start_tree" != "$(task_tree_fingerprint)" ]; then

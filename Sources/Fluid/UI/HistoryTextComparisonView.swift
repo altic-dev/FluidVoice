@@ -3,7 +3,7 @@ import SwiftUI
 struct HistoryTextComparisonView: View {
     @Environment(\.theme) private var theme
     let entry: TranscriptionHistoryEntry
-    let copy: (String) -> Void
+    let copy: (String) -> Bool
     @State private var showChanges = true
     @State private var comparison: HistoryTextDiff?
     @State private var comparisonMessage: String?
@@ -56,10 +56,7 @@ struct HistoryTextComparisonView: View {
                 if !isOriginal, self.entry.wasAIProcessed {
                     FluidChip(text: "AI enhanced")
                 }
-                Button { self.copy(content) } label: { Image(systemName: "doc.on.doc") }
-                    .fluidGlassAction(circular: true, quiet: true)
-                    .help(isOriginal ? "Copy raw text" : "Copy final text")
-                    .accessibilityLabel(isOriginal ? "Copy raw text" : "Copy final text")
+                FluidCopyButton(help: isOriginal ? "Copy raw text" : "Copy final text", quiet: true) { self.copy(content) }
             }
             FluidSettingsGroup {
                 FluidSettingsBlock {

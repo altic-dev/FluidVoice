@@ -43,19 +43,61 @@ final class TranscriptionHistoryDatabase {
         }
     }
 
-    func read() throws -> [Record] {
+    /// Decode during the scan so we never hold all the encoded rows alongside the entries.
+    func readEntries() throws -> [TranscriptionHistoryEntry] {
+        let count = try self.prepare("SELECT COUNT(*) FROM history")
+        defer { sqlite3_finalize(count) }
+        guard sqlite3_step(count) == SQLITE_ROW else { throw self.error() }
+
+        var entries: [TranscriptionHistoryEntry] = []
+        entries.reserveCapacity(Int(sqlite3_column_int64(count, 0)))
+        let decoder = JSONDecoder()
+        try self.forEachPayload { payload in
+            try entries.append(decoder.decode(TranscriptionHistoryEntry.self, from: payload))
+        }
+        return entries
+    }
+
+    func readSavedAudioFileNames() throws -> Set<String> {
+        // Small batches keep the decoder fast without retaining every transcript during audio cleanup.
+        let batchSize = 256
+        let decoder = JSONDecoder()
+        var batch: [Data] = []
+        var names: [String] = []
+        func decodeBatch() throws {
+            for payload in batch {
+                if let name = try decoder.decode(AudioReference.self, from: payload).audio?.fileName {
+                    names.append(name)
+                }
+            }
+            batch.removeAll(keepingCapacity: true)
+        }
+
+        try self.forEachPayload { payload in
+            batch.append(payload)
+            if batch.count == batchSize { try decodeBatch() }
+        }
+        try decodeBatch()
+        return Set(names)
+    }
+
+    private nonisolated struct AudioReference: Decodable {
+        nonisolated struct Audio: Decodable { let fileName: String }
+        let audio: Audio?
+    }
+
+    private func forEachPayload(_ visit: (Data) throws -> Void) throws {
         let statement = try self.prepare("SELECT id, payload FROM history")
         defer { sqlite3_finalize(statement) }
-        var records: [Record] = []
         while true {
             let result = sqlite3_step(statement)
-            if result == SQLITE_DONE { return records }
+            if result == SQLITE_DONE { return }
             guard result == SQLITE_ROW,
                   let text = sqlite3_column_text(statement, 0),
-                  let id = UUID(uuidString: String(cString: text)),
+                  UUID(uuidString: String(cString: text)) != nil,
                   let bytes = sqlite3_column_blob(statement, 1)
             else { throw self.error() }
-            records.append(Record(id: id, payload: Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 1)))))
+            try visit(Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 1))))
         }
     }
 
@@ -162,9 +204,8 @@ final class TranscriptionHistoryWriter: @unchecked Sendable {
                             )
                         }
                     }
-                    let entries = try database.read().map {
-                        try JSONDecoder().decode(TranscriptionHistoryEntry.self, from: $0.payload)
-                    }.sorted { $0.timestamp > $1.timestamp }
+                    var entries = try database.readEntries()
+                    entries.sort { $0.timestamp > $1.timestamp }
                     // The transaction is committed and every payload decoded before retiring legacy storage.
                     // An older app instance may rewrite the key meanwhile, so only retire the bytes that were
                     // imported and leave newer ones for the next load. This narrows the window; it is not
@@ -267,14 +308,7 @@ final class TranscriptionHistoryWriter: @unchecked Sendable {
         guard let database = self.database else {
             throw NSError(domain: "HistoryDatabase", code: 1, userInfo: [NSLocalizedDescriptionKey: "History is not loaded."])
         }
-        return try Set(database.read().compactMap {
-            try JSONDecoder().decode(AudioReference.self, from: $0.payload).audio?.fileName
-        })
-    }
-
-    private nonisolated struct AudioReference: Decodable {
-        nonisolated struct Audio: Decodable { let fileName: String }
-        let audio: Audio?
+        return try database.readSavedAudioFileNames()
     }
 
     func write(

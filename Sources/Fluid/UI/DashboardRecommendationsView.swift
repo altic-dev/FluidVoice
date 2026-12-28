@@ -20,7 +20,7 @@ struct DashboardRecommendationsView: View {
                             ForEach(self.controller.recommendations) { recommendation in
                                 self.card(recommendation)
                                 if recommendation.id != self.controller.recommendations.last?.id {
-                                    Divider().padding(.horizontal, 20)
+                                    FluidHairline().padding(.horizontal, 20)
                                 }
                             }
                         }
@@ -42,39 +42,44 @@ struct DashboardRecommendationsView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label(recommendation.isFeaturedSpeech ? "New speech model" : (recommendation.kind == .speech ? "Speech recognition" : "AI cleanup"), systemImage: recommendation.kind == .speech ? "waveform" : "sparkles")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                    Group {
+                        if recommendation.isCleanupPreview {
+                            Text("Experimental cleanup")
+                        } else {
+                            Label(recommendation.isFeaturedSpeech ? "New speech model" : (recommendation.kind == .speech ? "Speech recognition" : "AI cleanup"), systemImage: recommendation.kind == .speech ? "waveform" : "sparkles")
+                        }
+                    }
+                    .font(self.theme.typography.caption)
+                    .foregroundStyle(self.theme.palette.secondaryText)
                     Text(recommendation.name)
                         .font(self.theme.typography.bodyStrong)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
                 if !working {
-                    Button { self.controller.dismiss(recommendation) } label: {
-                        Image(systemName: "xmark").font(self.theme.typography.caption)
-                    }
-                    .fluidGlassAction(circular: true, quiet: true)
-                    .disabled(operation.isBusy)
-                    .accessibilityLabel("Dismiss \(recommendation.name) recommendation")
-                    .help("Hide this recommendation. The model remains available in Settings.")
+                    FluidCloseButton(title: "Dismiss \(recommendation.name) recommendation") { self.controller.dismiss(recommendation) }
+                        .disabled(operation.isBusy)
+                        .help("Hide this recommendation. The model remains available in Settings.")
                 }
             }
             Text(recommendation.detail)
                 .font(self.theme.typography.bodySmall)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
-            if recommendation.kind == .cleanup {
+            if recommendation.kind == .cleanup, !recommendation.isCleanupPreview {
                 Text("Research preview · Review your text before sending. Cleanup may make inaccurate changes.")
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if working {
+            if recommendation.isCleanupPreview || recommendation.isIndicPreview {
+                Button("View model", systemImage: "arrow.right") { self.controller.use(recommendation) }
+                    .fluidAction(.primary)
+                    .disabled(self.controller.actionsBlocked || self.content.isProcessing)
+                    .accessibilityLabel("View \(recommendation.name)")
+            } else if working {
                 VStack(alignment: .leading, spacing: 8) {
-                    ProgressView(value: operation.fraction)
-                        .progressViewStyle(.linear)
-                        .tint(self.theme.look.data)
+                    FluidProgressBar(fraction: operation.fraction)
                         .accessibilityLabel("\(recommendation.name) progress")
                     HStack {
                         Text(operation.message).font(self.theme.typography.caption)
@@ -85,14 +90,12 @@ struct DashboardRecommendationsView: View {
                         }
                     }
                     Button("Cancel") { operation.cancel() }
-                        .fluidGlassAction()
+                        .fluidAction()
                         .disabled(operation.cancelling)
                 }
             } else {
                 if let error {
-                    Text(error).font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
+                    FluidWarningLabel(error)
                         .accessibilityLabel("Model could not be activated. \(error)")
                 }
                 if !installed, !recommendation.downloadSize.isEmpty {
@@ -104,7 +107,7 @@ struct DashboardRecommendationsView: View {
                 } label: {
                     Label(error != nil ? "Try again" : (recommendation.isFeaturedSpeech ? "Try it now" : (installed ? "Use model" : "Download & use")), systemImage: installed ? "arrow.right" : "arrow.down")
                 }
-                .fluidGlassAction(prominent: recommendation.id == self.controller.recommendations.first?.id)
+                .fluidAction(recommendation.id == self.controller.recommendations.first?.id ? .primary : .secondary)
                 .disabled(self.controller.actionsBlocked || self.content.isProcessing || (recommendation.kind == .speech && !self.installations.canUseModelActions))
                 .accessibilityLabel("\(installed ? "Use" : "Download and use") \(recommendation.name) for \(recommendation.kind == .speech ? "speech recognition" : "AI cleanup")")
             }

@@ -62,6 +62,12 @@ struct DictationStopSnapshot {
         return .init(pid: target.pid, window: target.window, element: element)
     }
 
+    /// When the destination was chosen: at recording start if the starting field is reused,
+    /// which includes stopping while FluidVoice's overlay has focus, otherwise at the stop request.
+    func destinationChosenAt(recordingStartedAt: TimeInterval, stopRequestedAt: TimeInterval) -> TimeInterval {
+        self.readsContextFromFocusedField ? stopRequestedAt : recordingStartedAt
+    }
+
     nonisolated static func selectTarget(
         current: TypingService.RecordingTargetContext?,
         original: TypingService.RecordingTargetContext?,

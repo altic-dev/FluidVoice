@@ -182,7 +182,9 @@ final class ParakeetSpeechModelCatalogTests: XCTestCase {
         let descriptor = ParakeetSpeechModelCatalog.pro
         let model = SettingsStore.SpeechModel.fluidParakeetPro
         XCTAssertEqual(model.parakeetDescriptor, descriptor)
+        #if arch(arm64)
         XCTAssertEqual(descriptor.asrModelVersion, .fluidParakeetPro)
+        #endif
         XCTAssertEqual(descriptor.archiveURL?.absoluteString, "https://models.fluidvoice.com/parakeet/fluid-pro/1.0.0/fluid-parakeet-pro-coreml.tar")
         XCTAssertEqual(descriptor.archiveSHA256?.count, 64)
         XCTAssertEqual(descriptor.manifestSHA256?.count, 64)

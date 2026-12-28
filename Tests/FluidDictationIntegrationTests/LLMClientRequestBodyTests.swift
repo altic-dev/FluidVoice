@@ -59,7 +59,6 @@ final class LLMClientRequestBodyTests: XCTestCase {
 
     func testChatCompletionsBody_streamFalse_keyIsPresentAndFalse() {
         let body = LLMClient.shared.buildChatCompletionsBody(self.config(streaming: false))
-        XCTAssertNotNil(body["stream"], "stream key must be present when streaming=false — absent key breaks Ollama-compatible providers")
         XCTAssertEqual(body["stream"] as? Bool, false)
     }
 
@@ -72,7 +71,6 @@ final class LLMClientRequestBodyTests: XCTestCase {
 
     func testResponsesBody_streamFalse_keyIsPresentAndFalse() {
         let body = LLMClient.shared.buildResponsesBody(self.config(streaming: false))
-        XCTAssertNotNil(body["stream"], "stream key must be present when streaming=false")
         XCTAssertEqual(body["stream"] as? Bool, false)
     }
 

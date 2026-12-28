@@ -52,7 +52,7 @@ struct CommandMessageView: View {
                     .padding(.vertical, 12)
                     .background(self.theme.palette.cardBackground)
                     .clipShape(RoundedRectangle(cornerRadius: 16))
-                CommandCopyButton(text: self.message.content, label: "Copy message")
+                FluidCopyButton(help: "Copy message") { ClipboardService.copyToClipboard(self.message.content) }
             }
             .frame(maxWidth: 620, alignment: .trailing)
         }
@@ -82,7 +82,7 @@ struct CommandMessageView: View {
                 }
                 if !self.message.content.isEmpty {
                     HStack(spacing: 8) {
-                        CommandCopyButton(text: self.message.content, label: "Copy response")
+                        FluidCopyButton(help: "Copy response") { ClipboardService.copyToClipboard(self.message.content) }
                         if self.message.stepType == .success {
                             Label("Completed", systemImage: "checkmark.circle")
                                 .font(self.theme.typography.captionSmall)

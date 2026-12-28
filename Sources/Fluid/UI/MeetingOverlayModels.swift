@@ -47,7 +47,7 @@ enum MeetingOverlayPresentation: Equatable {
     var visibleSize: CGSize {
         switch self {
         case .pill:
-            return CGSize(width: 120, height: 36)
+            return CGSize(width: 158, height: 36)
         case .captions:
             return CGSize(width: 420, height: 220)
         }
@@ -109,6 +109,21 @@ struct MeetingOverlayLayout: Equatable {
 }
 
 enum MeetingOverlayGeometry {
+    static let pillDismissDiameter: CGFloat = 20
+    /// How far the dismiss button reaches past the pill's top-left corner, clear of the pause button.
+    static let pillDismissOverhang: CGFloat = 12
+
+    /// Dismiss button in panel coordinates, with the origin at the bottom left.
+    static func pillDismissFrame(padding: MeetingOverlayPadding) -> CGRect {
+        let pillTop = padding.bottom + MeetingOverlayPresentation.pill.visibleSize.height
+        return CGRect(
+            x: padding.left - self.pillDismissOverhang,
+            y: pillTop + self.pillDismissOverhang - self.pillDismissDiameter,
+            width: self.pillDismissDiameter,
+            height: self.pillDismissDiameter
+        )
+    }
+
     /// Match bottom dictation placement without changing its position or saved settings.
     static func initialPillAnchor(
         screenFrame: CGRect,
@@ -131,6 +146,18 @@ enum MeetingOverlayGeometry {
         MeetingOverlayVisibleAnchor(
             centerX: start.centerX + pointer.x - pointerStart.x,
             bottomY: start.bottomY + pointer.y - pointerStart.y
+        )
+    }
+
+    /// Where the pill returns when captions close: its old spot, shifted by however far the window was moved.
+    static func collapsedAnchor(
+        original: MeetingOverlayVisibleAnchor,
+        openedFrame: CGRect,
+        currentFrame: CGRect
+    ) -> MeetingOverlayVisibleAnchor {
+        MeetingOverlayVisibleAnchor(
+            centerX: original.centerX + currentFrame.midX - openedFrame.midX,
+            bottomY: original.bottomY + currentFrame.minY - openedFrame.minY
         )
     }
 

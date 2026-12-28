@@ -45,7 +45,7 @@ nonisolated enum FluidServeSkill {
 
         # FluidVoice meetings
 
-        FluidVoice records and transcribes meetings on this Mac. `\(FluidServeMeetings.toolName)` reads them. It is read-only and nothing else needs to be running.
+        FluidVoice records and transcribes meetings on this Mac. `\(FluidServeMeetings.toolName)` reads them. It is read-only. Only `meet live` needs FluidVoice to be open.
 
         Call it by its full path, quoted exactly as shown:
 
@@ -59,7 +59,9 @@ nonisolated enum FluidServeSkill {
         - `meet show <id|latest> [--from MM:SS] [--to MM:SS]` - the user's notes, if any, then the transcript with speaker names and timestamps.
         - `meet summary <id|latest> [--style NAME]` - summaries already written in FluidVoice. One marked outdated predates a transcript, speaker name or notes change; say so when you use it.
         - `meet search [--since 7d] [--limit N] text` - lines that mention the text, grouped by meeting.
-        - `--json` on `list` or `show` gives structured output.
+        - `meet live` - the meeting being recorded now: what was said so far, then new words as they are recognized. It keeps running until the meeting ends, \
+        so run it in the background or stop it once you have enough. Speakers are only "You" (this Mac's microphone) and "Them" (the call).
+        - `--json` on `list`, `show` or `live` gives structured output. On `live` that is one JSON object per line, including unfinished text as `partial`.
 
         An id is the first column of `meet list`. Its first characters are enough, and `latest` is the newest meeting.
 

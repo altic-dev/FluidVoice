@@ -33,7 +33,12 @@ struct FluidIntelligenceLiveSection<Management: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
             FluidManagementRow(title: "Use for dictation", detail: "Use Fluid Intelligence as your default cleanup provider.") {
-                ProviderDefaultButton(isCurrent: self.isPrimary, isEnabled: self.isVerified && !self.controller.isBusy, usesFlatStyle: true, action: self.makePrimary)
+                ProviderDefaultSwitch(
+                    isCurrent: self.isPrimary,
+                    isEnabled: self.isVerified && !self.controller.isBusy,
+                    isLabelHidden: true,
+                    action: self.makePrimary
+                )
             }
             self.management()
             FluidManagementGroup(title: "Models") {
@@ -42,7 +47,7 @@ struct FluidIntelligenceLiveSection<Management: View>: View {
                         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
                             Text(model.displayName).fluidText(.rowTitle)
                             if PrivateAIIntegrationService.readsDictationContext(model: model.id) {
-                                ScreenContextChip(settings: .shared)
+                                ScreenContextToggle(settings: .shared)
                             }
                         }
                         Spacer(minLength: self.theme.metrics.spacing.sm)
@@ -102,7 +107,7 @@ struct FluidIntelligenceLiveSection<Management: View>: View {
                     .foregroundStyle(self.theme.look.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             } else if let failure = self.controller.privateAILoadState.failureMessage(for: model.id) {
-                Text(failure).fluidText(.label).foregroundStyle(.red).lineLimit(2).help(failure)
+                FluidWarningLabel(failure).lineLimit(2).help(failure)
             }
             HStack(spacing: 8) {
                 if active {

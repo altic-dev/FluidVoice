@@ -142,6 +142,11 @@ struct StreamingTranscriptionWorkState {
         self.activeOperationID = nil
     }
 
+    func readyPreviewSession(requested: Int?, providerReady: Bool, supportsStreaming: Bool) -> Int? {
+        guard providerReady, supportsStreaming, let requested, self.sessionID == requested, self.activeOperationID == nil else { return nil }
+        return requested
+    }
+
     mutating func beginOperation(
         sessionID: Int,
         operationID: UUID
@@ -600,6 +605,7 @@ final class ASRService: ObservableObject {
 
     @Published var isRunning: Bool = false {
         didSet {
+            SecureInputMonitor.shared.setRecording(self.isRunning)
             if !self.isRunning {
                 self.dictationMuteGeneration &+= 1
                 self.clearDictationMuteIndicator()
@@ -630,6 +636,9 @@ final class ASRService: ObservableObject {
 
     @Published var finalText: String = ""
     @Published var partialTranscription: String = ""
+    /// When the audio behind the latest live preview was taken (system uptime). A preview is
+    /// published after decoding, so it can arrive later than speech it doesn't contain yet.
+    private(set) var partialTranscriptionCapturedAt: TimeInterval = 0
     @Published var wordBoostStatusText: String = "Word boost: off"
     @Published var micStatus: AVAuthorizationStatus = .notDetermined
     @Published var isAsrReady: Bool = false
@@ -1101,6 +1110,7 @@ final class ASRService: ObservableObject {
     private var parakeetRealtimeProvider: ParakeetRealtimeProvider?
     private var externalCoreMLProvider: ExternalCoreMLTranscriptionProvider?
     private var cohereV2Providers: [SettingsStore.SpeechModel: CohereV2Provider] = [:]
+    private var indicProvider: IndicProvider?
     private var nemotronProviders: [NemotronProvider.Mode: NemotronProvider] = [:]
     private var whisperProvider: WhisperProvider?
     private var appleSpeechProvider: AppleSpeechProvider?
@@ -1216,6 +1226,7 @@ final class ASRService: ObservableObject {
         self.parakeetRealtimeProvider = nil
         self.externalCoreMLProvider = nil
         self.cohereV2Providers.removeAll()
+        self.indicProvider = nil
         self.nemotronProviders.removeAll()
         self.whisperProvider = nil
         self.appleSpeechProvider = nil
@@ -1248,6 +1259,11 @@ final class ASRService: ObservableObject {
             return self.getFluidAudioProvider()
         case .parakeetRealtime:
             return self.getParakeetRealtimeProvider()
+        case .indic:
+            if let indicProvider { return indicProvider }
+            let provider = IndicProvider()
+            self.indicProvider = provider
+            return provider
         case .cohereTranscribeSixBit:
             return self.getExternalCoreMLProvider()
         case .cohereV2, .cohereV2Nano:
@@ -1397,6 +1413,8 @@ final class ASRService: ObservableObject {
             return ExternalCoreMLTranscriptionProvider(modelOverride: model)
         case .cohereV2, .cohereV2Nano:
             return CohereV2Provider(model: model)
+        case .indic:
+            return IndicProvider()
         case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
             return NemotronProvider(mode: model.nemotronProviderMode)
         case .qwen3Asr:
@@ -1613,6 +1631,7 @@ final class ASRService: ObservableObject {
         self.parakeetRealtimeProvider = nil
         self.externalCoreMLProvider = nil
         self.cohereV2Providers.removeAll()
+        self.indicProvider = nil
         self.nemotronProviders.removeAll()
         self.whisperProvider = nil
         self.appleSpeechProvider = nil
@@ -2510,6 +2529,13 @@ final class ASRService: ObservableObject {
             source: "ASRService"
         )
         self.resetTranscriptionProvider()
+    }
+
+    /// A trained word needs its recordings prepared, but never a new speech model.
+    func prepareSavedPronunciations() {
+        #if arch(arm64)
+        self.fluidAudioProvider?.prepareSavedPronunciations()
+        #endif
     }
 
     private func refreshWordBoostStatus() {
@@ -4092,6 +4118,8 @@ final class ASRService: ObservableObject {
             )
         }
 
+        // API requests bypass microphone startup. Read current pronunciations once per request too.
+        (self.transcriptionProvider as? FluidAudioProvider)?.resetStreamingPreviewCache()
         let result = try await transcriptionExecutor.run { [provider = self.transcriptionProvider] in
             try await provider.transcribeFinal(samples)
         }
@@ -4142,6 +4170,7 @@ final class ASRService: ObservableObject {
             return (result, sampleCount: estimatedSamples)
         }
 
+        (provider as? FluidAudioProvider)?.resetStreamingPreviewCache()
         guard provider.prefersNativeFileTranscription else {
             let reader = try LocalAPIAudioDecoder.ChunkReader(fileURL: fileURL)
             let (combinedText, confidence, processedSampleCount) = try await transcriptionExecutor.run { [provider] in
@@ -4320,6 +4349,7 @@ final class ASRService: ObservableObject {
         self.parakeetRealtimeProvider = nil
         self.externalCoreMLProvider = nil
         self.cohereV2Providers.removeAll()
+        self.indicProvider = nil
         self.nemotronProviders.removeAll()
         self.whisperProvider = nil
         self.appleSpeechProvider = nil
@@ -6762,6 +6792,7 @@ final class ASRService: ObservableObject {
             DebugLogger.shared.info("Total initialization time: \(String(format: "%.1f", totalDuration)) seconds", source: "ASRService")
 
             self.isAsrReady = true
+            self.scheduleFirstPreviewIfReady()
             if !SettingsStore.shared.onboardingCompleted,
                SettingsStore.shared.analyticsOnboardingOrigin == .firstRun
             {
@@ -6943,6 +6974,7 @@ final class ASRService: ObservableObject {
                 throw CancellationError()
             }
             // Free memory can change independently of the model. Deleting its files cannot fix it.
+            if provider is IndicProvider { throw error }
             if error is WhisperProvider.InsufficientMemoryError { throw error }
             if let compact = provider as? FluidAudioProvider, compact.preservesInstalledCompactWeights {
                 // Repairing by deletion could silently upgrade an installed older
@@ -7090,6 +7122,7 @@ final class ASRService: ObservableObject {
     }
 
     private func cachedDeletionProvider(for model: SettingsStore.SpeechModel) -> TranscriptionProvider {
+        if model == .indic, let indicProvider { return indicProvider }
         // Nemotron keeps providers for both modes; retire the target's existing instance.
         if model == .nemotronOffline || model == .nemotronStreaming || model == .nemotronStreaming320,
            let cached = self.nemotronProviders[model.nemotronProviderMode]
@@ -7107,14 +7140,24 @@ final class ASRService: ObservableObject {
     private func startStreamingTranscription() {
         self.streamingSchedulingSessionID = nil
         _ = self.streamingTaskLifecycle.cancelScheduler()
-        guard self.isAsrReady else { return }
+        self.indicProvider?.resetStreamingPreview()
+        // Capture and model preparation race. Remember only the requesting recording.
+        // Stop clears this ID, so a late warmup cannot restart a stopped recording.
         self.streamingSchedulingSessionID = self.benchmarkSessionID
+        self.scheduleFirstPreviewIfReady()
+    }
 
+    private func scheduleFirstPreviewIfReady() {
+        guard let sessionID = streamingWorkState.readyPreviewSession(
+            requested: self.streamingSchedulingSessionID,
+            providerReady: self.isAsrReady,
+            supportsStreaming: SettingsStore.shared.selectedSpeechModel.supportsStreaming
+        ) else { return }
         DebugLogger.shared.debug(
             "Starting streaming transcription task (interval: \(self.streamingChunkDurationSeconds)s, minSamples: \(self.minimumStreamingPreviewSamples))",
             source: "ASRService"
         )
-        self.scheduleNextStreamingChunk(sessionID: self.benchmarkSessionID, delayNanoseconds: 0)
+        self.scheduleNextStreamingChunk(sessionID: sessionID, delayNanoseconds: 0)
     }
 
     private func scheduleNextStreamingChunk(sessionID: Int, delayNanoseconds: UInt64) {
@@ -7236,6 +7279,7 @@ final class ASRService: ObservableObject {
 
         // Thread-safe count check
         let currentSampleCount = self.audioBuffer.count
+        let capturedAt = ProcessInfo.processInfo.systemUptime
         // Most ASR models require at least 1 second of 16kHz audio (16,000 samples) to transcribe
         let minSamples = self.minimumStreamingPreviewSamples
         guard currentSampleCount >= minSamples else {
@@ -7382,6 +7426,7 @@ final class ASRService: ObservableObject {
             if !newText.isEmpty {
                 // Smart diff: only show truly new words
                 let updatedText = self.smartDiffUpdate(previous: self.previousFullTranscription, current: newText)
+                self.partialTranscriptionCapturedAt = capturedAt
                 self.partialTranscription = updatedText
                 self.previousFullTranscription = newText
 
@@ -7541,6 +7586,7 @@ final class ASRService: ObservableObject {
         postInsertionKey: SettingsStore.SpokenSendKey? = nil,
         beforePostInsertionAction: (@MainActor () async -> Void)? = nil,
         requiredFocusTarget: TypingService.CapturedFocusTarget? = nil,
+        rejectsSendAfterInputSince: TimeInterval? = nil,
         preserveTranscriptOnClipboard: Bool = false,
         isOutputValid: @escaping @MainActor () -> Bool = { true }
     ) async -> TypingService.DeliveryOutcome {
@@ -7562,6 +7608,7 @@ final class ASRService: ObservableObject {
                 postInsertionKey: postInsertionKey,
                 beforePostInsertionAction: beforePostInsertionAction,
                 requiredFocusTarget: requiredFocusTarget,
+                rejectsSendAfterInputSince: rejectsSendAfterInputSince,
                 preserveTranscriptOnClipboard: preserveTranscriptOnClipboard,
                 isOutputValid: isOutputValid
             ) { outcome in
@@ -7876,6 +7923,7 @@ private extension ASRService {
     func stopStreamingScheduler(sessionID: Int) {
         let startedAt = Date().timeIntervalSince1970
         if self.streamingSchedulingSessionID == sessionID {
+            self.indicProvider?.resetStreamingPreview()
             self.streamingSchedulingSessionID = nil
         }
         let cancelled = self.streamingTaskLifecycle.cancelScheduler()

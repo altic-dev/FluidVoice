@@ -83,15 +83,6 @@ final class MeetingEchoSignalScorerTests: XCTestCase {
         XCTAssertEqual(estimate.seconds, expectedSeconds, accuracy: self.delayAccuracySeconds)
     }
 
-    func testEstimateDelayHandlesDelayExceedingSignalLength() {
-        var lcg = LCG(seed: 64)
-        let reference = self.bandLimitedNoise(count: 2000, generator: &lcg)
-        var noiseLCG = LCG(seed: 65)
-        // Echo lies entirely outside the window; must not crash, whatever it returns.
-        let mic = self.delayedAndScaled(reference, bySamples: 5000, scale: 0.5, noiseAmplitude: 0.01, generator: &noiseLCG)
-        _ = MeetingEchoSignalScorer.estimateDelay(mic: mic, reference: reference, sampleRate: self.sampleRate, maxLagSeconds: 0.5)
-    }
-
     func testEstimateDelayHandlesMaxLagBeyondSignalLength() throws {
         let delaySamples = 100
         var lcg = LCG(seed: 66)

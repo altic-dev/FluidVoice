@@ -17,12 +17,13 @@ struct SpeechModelPickerContent {
     }
 }
 
-struct SpeechModelPicker: View {
+struct SpeechModelPicker<Back: View>: View {
     @Environment(\.theme) private var theme
     @ObservedObject var viewModel: VoiceEngineSettingsViewModel
     @ObservedObject var settings: SettingsStore
     let memoryBytes: UInt64?
-    let close: () -> Void
+    let preview: SettingsStore.SpeechModel?
+    @ViewBuilder let back: () -> Back
     @State private var content: SpeechModelPickerContent?
     @State private var selectedModel: SettingsStore.SpeechModel
     @State private var drafts: [SettingsStore.SpeechModel: VoiceEngineLanguageRoute.LanguageBinding] = [:]
@@ -31,19 +32,22 @@ struct SpeechModelPicker: View {
     @State private var removalTarget: SettingsStore.SpeechModel?
     @State private var sort = ModelPickerSort.suggested
 
-    init(viewModel: VoiceEngineSettingsViewModel, settings: SettingsStore, memoryBytes: UInt64?, close: @escaping () -> Void) {
+    init(viewModel: VoiceEngineSettingsViewModel, settings: SettingsStore, memoryBytes: UInt64?, preview: SettingsStore.SpeechModel? = nil, @ViewBuilder back: @escaping () -> Back) {
         self.viewModel = viewModel
         self.settings = settings
         self.memoryBytes = memoryBytes
-        self.close = close
-        self._selectedModel = State(initialValue: settings.selectedSpeechModel)
+        self.back = back
+        self.preview = preview
+        self._selectedModel = State(initialValue: preview ?? settings.selectedSpeechModel)
     }
 
     private var language: VoiceEngineLanguageRoute.LanguageBinding {
         self.drafts[self.selectedModel] ?? VoiceEngineLanguageCatalog.binding(for: self.selectedModel, settings: self.settings)
     }
 
-    private static let columns = ModelPickerColumns(first: "Speed", second: "Accuracy")
+    private static var columns: ModelPickerColumns {
+        ModelPickerColumns(first: "Speed", second: "Accuracy")
+    }
 
     private var rows: [ModelPickerRow] {
         let allowed = self.viewModel.providerFilter == .all ? nil : Set(self.viewModel.filteredSpeechModels)
@@ -52,9 +56,9 @@ struct SpeechModelPicker: View {
                 id: model.id,
                 name: model.humanReadableName,
                 logo: .speech(model),
-                firstValue: Int((model.speedPercent * 100).rounded()),
-                secondValue: Int((model.accuracyPercent * 100).rounded()),
-                badge: model.isNew ? "New" : nil,
+                firstValue: model.hasPerformanceRatings ? Int((model.speedPercent * 100).rounded()) : nil,
+                secondValue: model.hasPerformanceRatings ? Int((model.accuracyPercent * 100).rounded()) : nil,
+                badges: model.isNew ? ["New"] : [],
                 isInUse: model == self.settings.selectedSpeechModel && self.viewModel.isSpeechModelInstalled(model),
                 tag: model == self.content?.recommended ? .recommended : nil
             )
@@ -64,7 +68,7 @@ struct SpeechModelPicker: View {
     var body: some View {
         let rows = self.sort.apply(self.rows)
         let best = ModelPickerColumns.bestValues(rows)
-        ModelPickerSheet(title: "Speech model", close: self.close) {
+        ModelPickerPage(title: "Speech model", back: self.back) {
             if let memory = self.memoryText { Text("This Mac: \(memory) ·") }
             FluidDropdownPicker("Provider", selectedTitle: self.viewModel.providerFilter == .all ? "All providers" : self.viewModel.providerFilter.displayName, selection: self.$viewModel.providerFilter) {
                 ForEach(SpeechProviderFilter.allCases) { Text($0.displayName).tag($0) }
@@ -88,10 +92,7 @@ struct SpeechModelPicker: View {
                 self.detail(self.selectedModel)
             }
         } footer: {
-            if rows.isEmpty {
-                Spacer()
-                Button("Done", action: self.close).fluidAction(size: .large)
-            } else {
+            if !rows.isEmpty {
                 self.footer(self.selectedModel)
             }
         }
@@ -110,7 +111,10 @@ struct SpeechModelPicker: View {
         } message: { model in
             Text("This removes the files for \(model.humanReadableName) from this Mac.")
         }
-        .onAppear { self.viewModel.refreshCatalog() }
+        .onAppear {
+            if self.preview != nil { self.viewModel.providerFilter = .all }
+            self.viewModel.refreshCatalog()
+        }
         .task(id: self.memoryBytes) {
             let active = self.settings.selectedSpeechModel
             let language = VoiceEngineLanguageCatalog.boundLanguageID(settings: self.settings) ?? self.settings.onboardingSelectedLanguageID
@@ -141,7 +145,12 @@ struct SpeechModelPicker: View {
                 ModelPickerLanguagesRow(yourLanguage: first.displayName, supportsYourLanguage: true, otherLanguages: supported.dropFirst().map(\.displayName).sorted())
             }
         } else if self.language != .automatic {
-            let options = self.choices[model] ?? []
+            let options = (self.choices[model] ?? []).map { option in
+                if case let .indic(language, _) = option, case let .indic(_, script) = self.language {
+                    return VoiceEngineLanguageRoute.LanguageBinding.indic(language, script)
+                }
+                return option
+            }
             FluidFactRow(label: "Dictation language") {
                 FluidDropdownPicker("Dictation language", selectedTitle: self.language.title, selection: Binding(
                     get: { self.language },
@@ -164,6 +173,18 @@ struct SpeechModelPicker: View {
             summary: isRecommended ? self.recommendationReason : model.cardDescription
         )
         self.languageRow(model)
+        if case let .indic(language, script) = self.language {
+            FluidFactRow(label: "Writing style") {
+                FluidDropdownPicker("Writing style", selectedTitle: script.title, selection: Binding(
+                    get: { script },
+                    set: { self.drafts[model] = .indic(language, $0) }
+                )) {
+                    ForEach(IndicScript.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .fluidDropdownStyle()
+                .disabled(self.viewModel.areSpeechModelActionsBlocked)
+            }
+        }
         FluidFactRow(label: "Words while you talk", value: model.supportsStreaming ? "Yes" : "No, they appear when you stop")
         if let metal = self.viewModel.availableFastMode(for: model) {
             let downloaded = self.viewModel.installations.value.result.fastModeInstalledIDs.contains(model.id)
@@ -201,7 +222,7 @@ struct SpeechModelPicker: View {
                     if self.viewModel.isSpeechModelUpdateAvailable(model) {
                         Button("Update") { self.viewModel.downloadSpeechModel(model, updateWeights: true) }.fluidAction()
                     }
-                    Button("Remove…") { self.removalTarget = model }.fluidAction()
+                    Button("Remove…") { self.removalTarget = model }.fluidAction(.destructive)
                 }
                 .disabled(self.viewModel.areSpeechModelActionsBlocked)
             } else if !installed, model.cohereV2Descriptor?.hasPinnedArchive != false {
@@ -216,7 +237,9 @@ struct SpeechModelPicker: View {
         }
     }
 
-    private static let fastModeNote = "Up to \(CohereFastModeCopy.speedup) faster. Uses more battery."
+    private static var fastModeNote: String {
+        "Up to \(CohereFastModeCopy.speedup) faster. Uses more battery."
+    }
 
     /// The header already shows this Mac's memory, so the reason does not repeat it.
     private var recommendationReason: String {
@@ -271,15 +294,8 @@ struct SpeechModelPicker: View {
             Text("This model needs to be installed locally.")
                 .fluidText(.label)
                 .foregroundStyle(self.theme.look.secondaryText)
-            Spacer(minLength: 0)
-            Button("Done", action: self.close)
-                .fluidAction(size: .large)
-                .keyboardShortcut(.cancelAction)
         } else if active && installed && sameLanguage && self.viewModel.asr.isAsrReady {
-            Spacer(minLength: 0)
-            Button("Done", action: self.close)
-                .fluidAction(.primary, size: .large)
-                .keyboardShortcut(.cancelAction)
+            FluidStatusLabel(text: "In use")
         } else {
             if self.viewModel.areSpeechModelActionsBlocked {
                 Text("Another model is busy. Try again in a moment.")
@@ -288,13 +304,9 @@ struct SpeechModelPicker: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            Button("Cancel", action: self.close)
-                .fluidAction(size: .large)
-                .keyboardShortcut(.cancelAction)
             Button(installed ? (active && !sameLanguage ? "Apply language" : "Use this model") : "Download and use") {
                 if installed {
                     self.viewModel.activateSpeechModel(model, language: self.language)
-                    self.close()
                 } else if self.viewModel.installations.usesFastMode(for: model) {
                     self.fastModeOffer = self.viewModel.fastModeOffer(for: model)
                 } else {
@@ -302,7 +314,6 @@ struct SpeechModelPicker: View {
                 }
             }
             .fluidAction(.primary, size: .large)
-            .keyboardShortcut(.defaultAction)
             .disabled(self.viewModel.areSpeechModelActionsBlocked)
         }
     }
@@ -325,7 +336,7 @@ private struct CohereFastModePresenter: ViewModifier {
     @State private var accepted: CohereFastModeOffer?
 
     func body(content: Content) -> some View {
-        content.sheet(item: self.$offer, onDismiss: {
+        content.fluidPopup(item: self.$offer, size: .fitted, dismissesOnOutsideClick: false, onDismiss: {
             guard let accepted = self.accepted else { return }
             self.accepted = nil
             self.activate(accepted)
@@ -337,7 +348,6 @@ private struct CohereFastModePresenter: ViewModifier {
                 self.accepted = current
                 self.offer = nil
             }
-            .interactiveDismissDisabled()
         }
     }
 }

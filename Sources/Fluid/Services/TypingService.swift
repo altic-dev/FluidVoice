@@ -72,6 +72,53 @@ final class TypingService {
         return !isSecureTextField && modifiersReleased && exactFocusIsActive
     }
 
+    /// When the last key press that was not a FluidVoice shortcut reached another app (`systemUptime`).
+    @MainActor static var lastKeyDownPassedToAppAt: TimeInterval = 0
+    /// Start of the current unbroken period of key press observation, or nil when keys are not observed.
+    @MainActor static var keyDownsObservedSince: () -> TimeInterval? = { nil }
+
+    /// Electron apps can reuse one Accessibility element for every conversation, so an unchanged
+    /// element does not prove the conversation is unchanged. Any key press or click after the
+    /// destination was chosen means it may not be. So does any gap in observing key presses.
+    nonisolated static func userInputAllowsSend(
+        since destinationChosenAt: TimeInterval,
+        keyDownsObservedSince: TimeInterval?,
+        lastKeyDownAt: TimeInterval,
+        lastMouseDownAt: TimeInterval
+    ) -> Bool {
+        guard let keyDownsObservedSince, keyDownsObservedSince <= destinationChosenAt else { return false }
+        return max(lastKeyDownAt, lastMouseDownAt) <= destinationChosenAt
+    }
+
+    @MainActor
+    private static func userInputAllowsSend(since destinationChosenAt: TimeInterval?) -> Bool {
+        guard let destinationChosenAt else { return true }
+        let now = ProcessInfo.processInfo.systemUptime
+        let sinceMouseDown = [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown]
+            .map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }
+            .min() ?? .infinity
+        // The event tap misses key presses while Secure Input is on.
+        let observedSince = self.keyDownsObservedSince().flatMap { tapSince in
+            SecureInputMonitor.shared.clearSince().map { max(tapSince, $0) }
+        }
+        let allowed = self.userInputAllowsSend(
+            since: destinationChosenAt,
+            keyDownsObservedSince: observedSince,
+            lastKeyDownAt: self.lastKeyDownPassedToAppAt,
+            lastMouseDownAt: now - sinceMouseDown
+        )
+        if !allowed { DebugLogger.shared.info("SPOKEN_SEND suppressed reason=user_input_or_unobserved", source: "TypingService") }
+        return allowed
+    }
+
+    static func needsSendInputCheck(pid: pid_t?) async -> Bool {
+        // A missing application identity must not relax the send guard.
+        guard let pid, pid > 0, let bundleURL = NSRunningApplication(processIdentifier: pid)?.bundleURL else { return true }
+        return await Task.detached(priority: .userInitiated) {
+            DictationAccessibilityPreparationWorker.isElectronApp(bundleURL: bundleURL)
+        }.value
+    }
+
     nonisolated static func canInsertBeforePostInsertionAction(
         preferredTargetPID: pid_t?,
         requiredTargetPID: pid_t?,
@@ -983,6 +1030,7 @@ final class TypingService {
         postInsertionKey: SettingsStore.SpokenSendKey? = nil,
         beforePostInsertionAction: (@MainActor () async -> Void)? = nil,
         requiredFocusTarget: CapturedFocusTarget? = nil,
+        rejectsSendAfterInputSince: TimeInterval? = nil,
         preserveTranscriptOnClipboard: Bool = false,
         isOutputValid: @escaping @MainActor () -> Bool = { true },
         completion: (@MainActor (DeliveryOutcome) -> Void)? = nil
@@ -1059,13 +1107,14 @@ final class TypingService {
                 isSecureTextField: requiredFocusTarget.isSecureTextField,
                 modifiersReleased: modifiersReleased,
                 exactFocusIsActive: Self.isExactFocusTargetActive(requiredFocusTarget)
-            ) else {
+            ), Self.userInputAllowsSend(since: rejectsSendAfterInputSince) else {
                 completion?(hasTextToInsert ? .insertedActionSuppressed : .actionSuppressed)
                 return
             }
 
             try? await Task.sleep(nanoseconds: 50_000_000)
             guard isOutputValid(), Self.isExactFocusTargetActive(requiredFocusTarget),
+                  Self.userInputAllowsSend(since: rejectsSendAfterInputSince),
                   await self.postReturnKey(postInsertionKey, targetPID: preferredTargetPID)
             else {
                 completion?(hasTextToInsert ? .insertedActionSuppressed : .actionSuppressed)

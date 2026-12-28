@@ -67,7 +67,7 @@ struct SpokenSendIndicatorView: View {
             case .sent:
                 self.symbol("paperplane.fill", color: self.color, accessibilityLabel: "Sent")
             case .failed:
-                self.symbol("exclamationmark.circle.fill", color: .orange, accessibilityLabel: "Send skipped")
+                self.symbol("exclamationmark.triangle", color: .white, accessibilityLabel: "Send skipped")
             }
         }
         .frame(width: self.size, height: self.size)
@@ -420,7 +420,7 @@ extension OverlayMode {
         case .write:
             return Color(red: 0.4, green: 0.6, blue: 1.0) // Blue
         case .command:
-            return Color(red: 1.0, green: 0.35, blue: 0.35) // Red
+            return Color(nsColor: .systemRed)
         }
     }
 }
@@ -820,31 +820,8 @@ struct NotchExpandedView: View {
     }
 
     private func promptMenuRowBackground(isSelected: Bool, rowID: String) -> some View {
-        let isHovered = self.hoveredPromptMenuRowID == rowID
-        let fillColor: Color
-        if isSelected {
-            fillColor = Color.white.opacity(0.18)
-        } else if isHovered {
-            fillColor = Color.white.opacity(0.10)
-        } else {
-            fillColor = .clear
-        }
-
-        let strokeColor: Color
-        if isSelected {
-            strokeColor = Color.white.opacity(0.24)
-        } else if isHovered {
-            strokeColor = Color.white.opacity(0.14)
-        } else {
-            strokeColor = .clear
-        }
-
-        return RoundedRectangle(cornerRadius: 7)
-            .fill(fillColor)
-            .overlay(
-                RoundedRectangle(cornerRadius: 7)
-                    .stroke(strokeColor, lineWidth: 1)
-            )
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(FluidInteractionVisuals.fill(AppTheme.dark.palette, isSelected: isSelected, isHovered: self.hoveredPromptMenuRowID == rowID))
     }
 
     private func promptMenuRow(
@@ -1113,21 +1090,15 @@ struct NotchExpandedView: View {
                 HStack(spacing: 6) {
                     Text(self.contentState.textDeliveryFailureMessage)
                         .font(.fluidSystem(size: 10, weight: .semibold))
-                        .foregroundStyle(Color.orange.opacity(0.9))
+                        .foregroundStyle(.white.opacity(0.9))
                         .lineLimit(1)
                         .truncationMode(.tail)
 
                     Spacer(minLength: 2)
 
-                    Button {
-                        _ = ClipboardService.copyToClipboard(self.contentState.textDeliveryFailureTranscript)
-                    } label: {
-                        Image(systemName: "doc.on.doc")
-                            .font(.fluidSystem(size: 9, weight: .bold))
-                            .frame(width: 16, height: 16)
+                    FluidCopyButton(help: "Copy transcript", quiet: true) {
+                        ClipboardService.copyToClipboard(self.contentState.textDeliveryFailureTranscript)
                     }
-                    .buttonStyle(.plain)
-                    .help("Copy transcript")
 
                     Button {
                         let transcript = self.contentState.textDeliveryFailureTranscript
@@ -1135,35 +1106,25 @@ struct NotchExpandedView: View {
                         self.contentState.onRetryTextDeliveryRequested?(transcript)
                     } label: {
                         Image(systemName: "arrow.down.doc")
-                            .font(.fluidSystem(size: 9, weight: .bold))
-                            .frame(width: 16, height: 16)
                     }
-                    .buttonStyle(.plain)
+                    .fluidAction(size: .icon, quiet: true)
                     .help("Paste last transcript")
+                    .accessibilityLabel("Paste last transcript")
 
-                    Button {
+                    FluidCloseButton(title: "Dismiss") {
                         self.contentState.clearTextDeliveryFailure()
                         NotchOverlayManager.shared.hide()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.fluidSystem(size: 9, weight: .bold))
-                            .frame(width: 16, height: 16)
                     }
-                    .buttonStyle(.plain)
-                    .help("Dismiss")
                 }
                 .foregroundStyle(.white.opacity(0.9))
                 .frame(width: self.previewMaxWidth, alignment: .leading)
+                .padding(.vertical, -4)
                 .transition(.opacity.combined(with: .scale(scale: 0.95)))
             } else if self.contentState.isAIProcessingFailureVisible && !self.contentState.isProcessing {
                 HStack(spacing: 6) {
                     Text(self.contentState.aiProcessingFailureMessage)
                         .font(.fluidSystem(size: 10, weight: .semibold))
-                        .foregroundStyle(
-                            self.contentState.canRetryAIProcessingFailure
-                                ? Color.white.opacity(0.82)
-                                : Color.orange.opacity(0.9)
-                        )
+                        .foregroundStyle(.white.opacity(0.9))
                         .lineLimit(1)
                         .truncationMode(.tail)
 
@@ -1175,11 +1136,10 @@ struct NotchExpandedView: View {
                             self.contentState.onReprocessLastRequested?()
                         } label: {
                             Image(systemName: "arrow.clockwise")
-                                .font(.fluidSystem(size: 9, weight: .bold))
-                                .frame(width: 16, height: 16)
                         }
-                        .buttonStyle(.plain)
+                        .fluidAction(size: .icon, quiet: true)
                         .help("Try again")
+                        .accessibilityLabel("Try again")
                     }
 
                     if let download = self.contentState.aiProcessingFailureDownloadAction {
@@ -1188,23 +1148,17 @@ struct NotchExpandedView: View {
                             NotchOverlayManager.shared.hide()
                             download()
                         }
-                        .font(.fluidSystem(size: 10, weight: .bold))
-                        .buttonStyle(.plain)
+                        .fluidAction()
                     }
 
-                    Button {
+                    FluidCloseButton(title: "Dismiss") {
                         self.contentState.clearAIProcessingFailure()
                         NotchOverlayManager.shared.hide()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.fluidSystem(size: 9, weight: .bold))
-                            .frame(width: 16, height: 16)
                     }
-                    .buttonStyle(.plain)
-                    .help("Dismiss")
                 }
                 .foregroundStyle(.white.opacity(0.9))
                 .frame(width: self.previewMaxWidth, alignment: .leading)
+                .padding(.vertical, -4)
                 .transition(.opacity.combined(with: .scale(scale: 0.95)))
             } else if self.presentationPolicy.showsStreamingPreview && self.hasTranscription && !self.contentState.isProcessing {
                 let previewText = self.visiblePreviewText
@@ -1233,143 +1187,6 @@ struct NotchExpandedView: View {
 }
 
 // MARK: - Minimal Notch Waveform (Color-matched)
-
-struct NotchWaveformView: View {
-    let audioPublisher: AnyPublisher<CGFloat, Never>
-    let color: Color
-
-    @StateObject private var data: AudioVisualizationData
-    @ObservedObject private var contentState = NotchContentState.shared
-    @State private var barHeights: [CGFloat] = Array(repeating: 3, count: 5)
-    @State private var noiseThreshold: CGFloat = .init(SettingsStore.shared.visualizerNoiseThreshold)
-
-    private let barCount = 5
-    private let barWidth: CGFloat = 2.5
-    private let barSpacing: CGFloat = 2
-    private let minHeight: CGFloat = 3
-    private let maxHeight: CGFloat = 12
-    private let processingFlatHeight: CGFloat = 3
-
-    private var currentGlowIntensity: CGFloat {
-        self.contentState.isProcessing ? 0.0 : 0.35
-    }
-
-    private var currentGlowRadius: CGFloat {
-        self.contentState.isProcessing ? 0.0 : 1.5
-    }
-
-    private var currentOuterGlowRadius: CGFloat {
-        0
-    }
-
-    init(audioPublisher: AnyPublisher<CGFloat, Never>, color: Color, isProcessing: Bool = false) {
-        self.audioPublisher = audioPublisher
-        self.color = color
-        _data = StateObject(wrappedValue: AudioVisualizationData(audioLevelPublisher: audioPublisher))
-    }
-
-    var body: some View {
-        ZStack {
-            self.barsView(using: { index in
-                self.displayHeight(for: index)
-            })
-            .foregroundStyle(self.color.opacity(self.contentState.isProcessing ? 0.16 : 1.0))
-
-            if self.contentState.isProcessing {
-                CompositorShimmerSweep(duration: 1.05, peakOpacity: 0.9)
-                    .mask {
-                        self.barsView(using: { index in
-                            self.displayHeight(for: index)
-                        })
-                    }
-                    .shadow(color: .white.opacity(0.28), radius: 2.5, x: 0, y: 0)
-            }
-        }
-        .onChange(of: self.data.audioLevel) { _, level in
-            if !self.contentState.isProcessing {
-                self.updateBars(level: level)
-            }
-        }
-        .onChange(of: self.contentState.isProcessing) { _, processing in
-            if processing {
-                self.resetBarsToBaseline(animated: false)
-            } else {
-                self.updateBars(level: self.data.audioLevel)
-            }
-        }
-        .onAppear {
-            if self.contentState.isProcessing {
-                self.resetBarsToBaseline(animated: false)
-            } else {
-                self.updateBars(level: self.data.audioLevel)
-            }
-        }
-        .onDisappear {
-            // No timers to clean up.
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
-            // Update threshold when user changes sensitivity setting
-            let newThreshold = CGFloat(SettingsStore.shared.visualizerNoiseThreshold)
-            if newThreshold != self.noiseThreshold {
-                self.noiseThreshold = newThreshold
-            }
-        }
-    }
-
-    private func barsView(using height: @escaping (Int) -> CGFloat) -> some View {
-        HStack(spacing: self.barSpacing) {
-            ForEach(0..<self.barCount, id: \.self) { index in
-                RoundedRectangle(cornerRadius: self.barWidth / 2)
-                    .frame(width: self.barWidth, height: height(index))
-                    .shadow(color: self.color.opacity(self.currentGlowIntensity), radius: self.currentGlowRadius, x: 0, y: 0)
-                    .shadow(color: self.color.opacity(self.currentGlowIntensity * 0.5), radius: self.currentOuterGlowRadius, x: 0, y: 0)
-            }
-        }
-    }
-
-    private func displayHeight(for index: Int) -> CGFloat {
-        guard self.contentState.isProcessing else {
-            return self.barHeights[index]
-        }
-        return self.processingFlatHeight
-    }
-
-    private func resetBarsToBaseline(animated: Bool) {
-        let update = {
-            for index in 0..<self.barCount {
-                self.barHeights[index] = self.minHeight
-            }
-        }
-
-        if animated {
-            withAnimation(.easeOut(duration: 0.1)) {
-                update()
-            }
-        } else {
-            update()
-        }
-    }
-
-    private func updateBars(level: CGFloat) {
-        let normalizedLevel = min(max(level, 0), 1)
-        let adjustedLevel = normalizedLevel > self.noiseThreshold
-            ? (normalizedLevel - self.noiseThreshold) / (1.0 - self.noiseThreshold)
-            : 0
-
-        guard adjustedLevel > 0 else {
-            self.resetBarsToBaseline(animated: false)
-            return
-        }
-
-        withAnimation(.easeOut(duration: 0.1)) {
-            for index in 0..<self.barCount {
-                let centerDistance = abs(CGFloat(index) - CGFloat(self.barCount - 1) / 2)
-                let centerFactor = 1.0 - (centerDistance / CGFloat(self.barCount / 2)) * 0.28
-                self.barHeights[index] = self.minHeight + (self.maxHeight - self.minHeight) * adjustedLevel * centerFactor
-            }
-        }
-    }
-}
 
 // MARK: - Compact Views (Small States)
 
@@ -1500,12 +1317,8 @@ struct NotchCommandOutputExpandedView: View {
     @FocusState private var isInputFocused: Bool
     @State private var scrollProxy: ScrollViewProxy?
     @State private var pendingScrollWorkItem: DispatchWorkItem?
-    @State private var isHoveringNewChat = false
-    @State private var isHoveringRecent = false
-    @State private var isHoveringClear = false
-    @State private var isHoveringDismiss = false
 
-    private let commandRed = Color(red: 1.0, green: 0.35, blue: 0.35)
+    private let commandRed = Color(nsColor: .systemRed)
 
     private var previewMaxHeight: CGFloat {
         70
@@ -1549,8 +1362,7 @@ struct NotchCommandOutputExpandedView: View {
             // Transcription preview (shown while recording)
             self.transcriptionPreview
 
-            Divider()
-                .background(self.commandRed.opacity(0.3))
+            FluidHairline()
 
             // Scrollable conversation area
             self.conversationArea
@@ -1608,20 +1420,12 @@ struct NotchCommandOutputExpandedView: View {
             HStack(spacing: 6) {
                 // New Chat Button (+)
                 Button(action: self.onNewChat) {
-                    ZStack {
-                        Circle()
-                            .fill(self.isHoveringNewChat ? self.commandRed.opacity(0.25) : self.commandRed.opacity(0.12))
-                            .frame(width: 22, height: 22)
-                        Image(systemName: "plus")
-                            .font(.fluidSystem(size: 10, weight: .semibold))
-                            .foregroundStyle(self.contentState.isCommandProcessing ? .white.opacity(0.3) : self.commandRed.opacity(0.85))
-                    }
+                    Image(systemName: "plus")
                 }
-                .buttonStyle(.plain)
-                .contentShape(Circle())
-                .onHover { self.isHoveringNewChat = $0 }
+                .fluidAction(size: .icon, quiet: true)
                 .disabled(self.contentState.isCommandProcessing)
                 .help("New chat")
+                .accessibilityLabel("New chat")
 
                 // Recent Chats Menu
                 Menu {
@@ -1654,38 +1458,20 @@ struct NotchCommandOutputExpandedView: View {
                         }
                     }
                 } label: {
-                    ZStack {
-                        Circle()
-                            .fill(self.isHoveringRecent ? self.commandRed.opacity(0.25) : self.commandRed.opacity(0.12))
-                            .frame(width: 22, height: 22)
-                        Image(systemName: "clock.arrow.circlepath")
-                            .font(.fluidSystem(size: 9, weight: .semibold))
-                            .foregroundStyle(self.commandRed.opacity(0.85))
-                    }
+                    Image(systemName: "clock.arrow.circlepath")
                 }
-                .menuIndicator(.hidden)
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .frame(width: 22, height: 22)
-                .onHover { self.isHoveringRecent = $0 }
+                .fluidActionMenu(size: .icon)
                 .help("Recent chats")
+                .accessibilityLabel("Recent chats")
 
                 // Delete Chat Button - deletes the current chat entirely
                 Button(action: self.onClearChat) {
-                    ZStack {
-                        Circle()
-                            .fill(self.isHoveringClear ? self.commandRed.opacity(0.25) : self.commandRed.opacity(0.12))
-                            .frame(width: 22, height: 22)
-                        Image(systemName: "trash")
-                            .font(.fluidSystem(size: 9, weight: .semibold))
-                            .foregroundStyle(self.contentState.isCommandProcessing ? .white.opacity(0.3) : self.commandRed.opacity(0.85))
-                    }
+                    Image(systemName: "trash")
                 }
-                .buttonStyle(.plain)
-                .contentShape(Circle())
-                .onHover { self.isHoveringClear = $0 }
+                .fluidAction(.destructive, size: .icon, quiet: true)
                 .disabled(self.contentState.isCommandProcessing)
                 .help("Delete chat")
+                .accessibilityLabel("Delete chat")
 
                 // Vertical divider
                 Rectangle()
@@ -1694,20 +1480,7 @@ struct NotchCommandOutputExpandedView: View {
                     .padding(.horizontal, 2)
 
                 // Dismiss Button (X)
-                Button(action: self.onDismiss) {
-                    ZStack {
-                        Circle()
-                            .fill(self.isHoveringDismiss ? self.commandRed.opacity(0.25) : self.commandRed.opacity(0.12))
-                            .frame(width: 22, height: 22)
-                        Image(systemName: "xmark")
-                            .font(.fluidSystem(size: 9, weight: .bold))
-                            .foregroundStyle(self.commandRed.opacity(0.85))
-                    }
-                }
-                .buttonStyle(.plain)
-                .contentShape(Circle())
-                .onHover { self.isHoveringDismiss = $0 }
-                .help("Close (Escape)")
+                FluidCloseButton(title: "Close (Escape)", action: self.onDismiss)
             }
         }
         .padding(.horizontal, 12)

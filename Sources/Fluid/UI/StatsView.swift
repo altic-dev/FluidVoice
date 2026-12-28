@@ -1,13 +1,15 @@
 import SwiftUI
 
 struct StatsView: View {
+    @Binding var playingYear: Int?
     @ObservedObject private var historyStore = TranscriptionHistoryStore.shared
     @ObservedObject private var statsStore = StatsSnapshotStore.shared
+    @ObservedObject private var invitation = YearReviewInvitation.shared
+    @State private var presented = false
     @State private var statsOwner = UUID()
     @ObservedObject private var settings = SettingsStore.shared
     @Environment(\.theme) private var theme
 
-    @State private var showResetConfirmation: Bool = false
     @State private var showShareSheet = false
     @State private var showWPMEditor: Bool = false
     @State private var editingWPM: String = ""
@@ -16,49 +18,72 @@ struct StatsView: View {
     }
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            if self.statsStore.snapshot == nil {
-                ProgressView("Loading statistics…")
-                    .frame(maxWidth: .infinity, minHeight: 240)
-            } else {
-                VStack(spacing: self.theme.metrics.spacing.lg) {
-                    self.todayHeaderCard
+        ScrollViewReader { proxy in
+            self.statsPage
+                .onChange(of: self.readyRequest, initial: true) { _, request in
+                    guard let request else { return }
+                    let year = request.year
+                    self.invitation.request = nil
+                    guard self.stats.yearReview?.period.year == year else { return }
+                    self.playingYear = year
+                    AnalyticsService.shared.recordReview(.played(request.source))
+                    proxy.scrollTo(year, anchor: .top)
+                    self.invitation.consume(year: year)
+                }
+        }
+        .onAppear { self.statsStore.activate(self.statsOwner) }
+        .onFluidPagePresented { self.presented = true }
+        .onDisappear {
+            self.presented = false
+            self.statsStore.deactivate(self.statsOwner)
+        }
+    }
 
+    private var readyRequest: YearReviewRequest? {
+        guard self.presented, self.historyStore.hasLoaded, !self.statsStore.isUpdating, self.statsStore.snapshot != nil else { return nil }
+        return self.invitation.request
+    }
+
+    private var isLoading: Bool {
+        self.statsStore.snapshot == nil
+    }
+
+    private var statsPage: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: self.theme.metrics.spacing.lg) {
+                // First, so the parts that load later never move today's numbers.
+                self.todayHeaderCard
+
+                if let review = self.stats.yearReview {
+                    YearReviewView(review: review, playingYear: self.$playingYear)
+                        .id(review.period.year)
+                } else if self.isLoading, let year = ReviewPeriod.currentYear {
+                    YearReviewPlaceholder(year: year)
+                }
+
+                Group {
                     StatsActivityView(snapshot: self.stats)
 
-                    FluidHairline()
-
-                    VStack(spacing: 0) {
-                        FluidGroupHeader(title: "All-time impact", hint: "From your saved history")
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: self.theme.metrics.spacing.lg)], spacing: self.theme.metrics.spacing.lg) {
-                            self.timeSavedCard
-                            self.totalWordsCard
-                            self.streakCard
-                            self.transcriptionsCard
-                            self.fluidIntelligenceCard
-                            self.keystrokesCard
-                        }
+                    VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+                        StatsSectionHeading(title: "All time", subtitle: "From your saved history")
+                        self.allTimeCards
                     }
 
                     StatsHighlightsView(snapshot: self.stats)
-
-                    // Reset Button
-                    self.resetSection
                 }
-                .fluidPageContent(width: .overview)
+                .fluidPlaceholder(self.isLoading ? "Loading statistics" : nil)
             }
+            .fluidPageContent(width: .overview)
         }
         .fluidCanvas()
         .fluidPageActions {
             Button("Share my stats", systemImage: "square.and.arrow.up") { self.showShareSheet = true }
-                .disabled(self.statsStore.snapshot == nil)
+                .disabled(self.isLoading)
                 .help("Make an image of your stats to post or send")
         }
-        .sheet(isPresented: self.$showShareSheet) {
+        .fluidPopup(isPresented: self.$showShareSheet, size: .fitted) {
             StatsShareSheet(content: self.shareContent) { self.showShareSheet = false }
         }
-        .onAppear { self.statsStore.activate(self.statsOwner) }
-        .onDisappear { self.statsStore.deactivate(self.statsOwner) }
     }
 
     private var shareContent: StatsShareContent {
@@ -84,30 +109,49 @@ struct StatsView: View {
             words: summary.words,
             sessions: summary.transcriptions,
             savedMinutes: summary.timeSavedMinutes(typingWPM: self.settings.userTypingWPM),
-            streak: self.stats.currentStreak,
-            activity: self.stats.dailyWordCounts(days: 7)
+            streak: self.isLoading ? nil : self.stats.currentStreak,
+            // Seven blank days while loading, so the row of dots keeps its place.
+            activity: self.isLoading
+                ? (-6...0).map { (date: Calendar.current.startOfDay(for: Date()).addingTimeInterval(Double($0) * 86_400), words: 0) }
+                : self.stats.dailyWordCounts(days: 7)
         )
     }
 
-    // MARK: - Time Saved Card
+    // MARK: - All time
+
+    private var allTimeCards: some View {
+        let gap = self.theme.metrics.spacing.lg
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: gap) {
+                self.timeSavedCard.frame(minWidth: 220)
+                self.keystrokesCard.frame(minWidth: 220)
+                self.fluidIntelligenceCard.frame(minWidth: 220)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: gap) {
+                self.timeSavedCard
+                self.keystrokesCard
+                self.fluidIntelligenceCard
+            }
+        }
+    }
 
     private var timeSavedCard: some View {
-        StatCard(title: "Estimated time saved") {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(self.stats.formattedTimeSaved(typingWPM: self.settings.userTypingWPM))
-                    .fluidText(.metric)
-                    .foregroundStyle(self.theme.look.text)
-
-                Button {
-                    self.editingWPM = "\(self.settings.userTypingWPM)"
-                    self.showWPMEditor = true
-                } label: {
-                    Label("Based on \(self.settings.userTypingWPM) WPM typing", systemImage: "pencil")
-                        .fluidText(.label)
-                }
-                .fluidGlassAction(quiet: true)
-                .help("Change your typing speed")
+        StatCard(
+            title: "Estimated time saved",
+            value: self.stats.formattedTimeSaved(typingWPM: self.settings.userTypingWPM),
+            note: "Compared with typing at \(self.settings.userTypingWPM) WPM"
+        )
+        // Over the card, so the button doesn't make it taller than its neighbors.
+        .overlay(alignment: .topTrailing) {
+            Button("Change your typing speed", systemImage: "pencil") {
+                self.editingWPM = "\(self.settings.userTypingWPM)"
+                self.showWPMEditor = true
             }
+            .labelStyle(.iconOnly)
+            .fluidAction(size: .icon, quiet: true)
+            .help("Change your typing speed")
+            .padding(self.theme.metrics.spacing.sm)
         }
         .fluidPopover(isPresented: self.$showWPMEditor) {
             self.wpmEditorPopover
@@ -122,8 +166,7 @@ struct StatsView: View {
                 .foregroundStyle(look.text)
 
             HStack {
-                TextField("WPM", text: self.$editingWPM)
-                    .textFieldStyle(.roundedBorder)
+                FluidTextField("WPM", text: self.$editingWPM)
                     .frame(width: 60)
                     .multilineTextAlignment(.center)
 
@@ -155,155 +198,45 @@ struct StatsView: View {
         .frame(width: 220)
     }
 
-    // MARK: - Total Words Card
-
-    private var totalWordsCard: some View {
-        StatCard(title: "Total words") {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(self.formatNumber(self.stats.totalWords))
-                    .fluidText(.metric)
-                    .foregroundStyle(self.theme.look.text)
-
-                let today = self.historyStore.wordsToday
-                if today > 0 {
-                    Text("+\(self.formatNumber(today)) today")
-                        .fluidText(.label)
-                        .foregroundStyle(self.theme.look.secondaryText)
-                } else {
-                    Text("Start dictating")
-                        .fluidText(.label)
-                        .foregroundStyle(self.theme.look.secondaryText)
-                }
-            }
-        }
+    private var keystrokesCard: some View {
+        StatCard(title: "Keystrokes saved", value: self.stats.totalCharacters.formatted(), note: "Characters dictated instead of typed")
     }
-
-    // MARK: - Streak Card
-
-    private var streakCard: some View {
-        StatCard(title: "Current streak") {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text("\(self.stats.currentStreak)")
-                        .fluidText(.metric)
-                        .foregroundStyle(self.theme.look.text)
-
-                    Text(self.stats.currentStreak == 1 ? "day" : "days")
-                        .fluidText(.body)
-                        .foregroundStyle(self.theme.look.secondaryText)
-                }
-
-                Text("Best: \(self.stats.bestStreak) days")
-                    .fluidText(.label)
-                    .foregroundStyle(self.theme.look.secondaryText)
-            }
-        }
-    }
-
-    // MARK: - Transcriptions Card
 
     private var fluidIntelligenceCard: some View {
-        StatCard(title: "Fluid Intelligence") {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(self.formatNumber(self.stats.fluidFixedWords))
-                    .fluidText(.metric)
-                    .foregroundStyle(self.theme.look.text)
-
-                Text(self.stats.fluidFixedWords == 0 ? "Words fixed by Smart mode show up here" : "words fixed for you by Smart mode")
-                    .fluidText(.label)
-                    .foregroundStyle(self.theme.look.secondaryText)
-            }
-        }
-    }
-
-    private var keystrokesCard: some View {
-        StatCard(title: "Keystrokes saved") {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(self.formatNumber(self.stats.totalCharacters))
-                    .fluidText(.metric)
-                    .foregroundStyle(self.theme.look.text)
-
-                Text("keys you never had to press")
-                    .fluidText(.label)
-                    .foregroundStyle(self.theme.look.secondaryText)
-            }
-        }
-    }
-
-    private var transcriptionsCard: some View {
-        StatCard(title: "Transcriptions") {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("\(self.historyStore.entries.count)")
-                    .fluidText(.metric)
-                    .foregroundStyle(self.theme.look.text)
-
-                Text("Avg: \(self.stats.averageWordsPerTranscription) words each")
-                    .fluidText(.label)
-                    .foregroundStyle(self.theme.look.secondaryText)
-            }
-        }
-    }
-
-    // MARK: - Reset Section
-
-    private var resetSection: some View {
-        HStack {
-            Spacer()
-
-            Button("Reset All Stats") {
-                self.showResetConfirmation = true
-            }
-            .fluidGlassAction(quiet: true)
-            .disabled(self.historyStore.entries.isEmpty)
-
-            Spacer()
-        }
-        .padding(.top, self.theme.metrics.spacing.sm)
-        .alert("Reset All Stats", isPresented: self.$showResetConfirmation) {
-            Button("Cancel", role: .cancel) {}
-            Button("Reset Everything", role: .destructive) {
-                self.historyStore.clearAllHistory()
-            }
-        } message: {
-            Text("This will permanently delete all \(self.historyStore.entries.count) transcriptions and reset all statistics. This action cannot be undone.")
-        }
-    }
-
-    // MARK: - Helpers
-
-    private func formatNumber(_ number: Int) -> String {
-        number.formatted(.number)
-    }
-
-    private func dayLabel(_ date: Date) -> String {
-        date.formatted(.dateTime.weekday(.abbreviated))
+        StatCard(title: "Words fixed", value: self.stats.fluidFixedWords.formatted(), note: "By Fluid Intelligence in Smart mode")
     }
 }
 
-// MARK: - Stat Card Component
-
 /// One all-time number: what it counts on top, the number and a short note under it.
-private struct StatCard<Content: View>: View {
+private struct StatCard: View {
     @Environment(\.theme) private var theme
     let title: String
-    @ViewBuilder let content: Content
+    let value: String
+    let note: String
 
     var body: some View {
+        let look = self.theme.look
         FluidSurfaceCard(padding: self.theme.metrics.spacing.lg) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
                 Text(self.title)
                     .fluidText(.label)
-                    .foregroundStyle(self.theme.look.secondaryText)
-
-                self.content
+                    .foregroundStyle(look.secondaryText)
+                Text(self.value)
+                    .fluidText(.metric)
+                    .foregroundStyle(look.text)
+                    .fluidMonospacedDigit()
+                Text(self.note)
+                    .fluidText(.label)
+                    .foregroundStyle(look.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 }
 
 #Preview {
-    StatsView()
+    StatsView(playingYear: .constant(nil))
         .frame(width: 600, height: 800)
         .environment(\.theme, AppTheme.dark)
 }

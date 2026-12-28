@@ -401,6 +401,22 @@ final class DirectAudioReliabilityTests: XCTestCase {
         XCTAssertFalse(state.ownsOperation(sessionID: 31, operationID: secondOperation))
     }
 
+    func testWarmupStartsOnlyTheRecordingThatRequestedPreviews() throws {
+        var state = StreamingTranscriptionWorkState()
+        state.beginSession(7)
+        XCTAssertNil(state.readyPreviewSession(requested: 7, providerReady: false, supportsStreaming: true))
+        XCTAssertEqual(state.readyPreviewSession(requested: 7, providerReady: true, supportsStreaming: true), 7)
+        XCTAssertNil(state.readyPreviewSession(requested: nil, providerReady: true, supportsStreaming: true))
+        XCTAssertNil(state.readyPreviewSession(requested: 7, providerReady: true, supportsStreaming: false))
+        _ = try XCTUnwrap(state.beginOperation(sessionID: 7, operationID: UUID()))
+        XCTAssertNil(state.readyPreviewSession(requested: 7, providerReady: true, supportsStreaming: true))
+        state.endSession(7)
+        XCTAssertNil(state.readyPreviewSession(requested: 7, providerReady: true, supportsStreaming: true))
+        state.beginSession(8)
+        XCTAssertNil(state.readyPreviewSession(requested: 7, providerReady: true, supportsStreaming: true))
+        XCTAssertEqual(state.readyPreviewSession(requested: 8, providerReady: true, supportsStreaming: true), 8)
+    }
+
     func testStreamingWorkStatePublishesOnlyForRunningCurrentSession() throws {
         var state = StreamingTranscriptionWorkState()
         state.beginSession(41)
@@ -903,8 +919,9 @@ final class DirectAudioReliabilityTests: XCTestCase {
                 timeoutNanoseconds: 10_000_000_000
             )
         }
-        for _ in 0..<100 where !gate.hasRegisteredWaiter(sessionID: 41, attemptID: 1) {
-            await Task.yield()
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !gate.hasRegisteredWaiter(sessionID: 41, attemptID: 1), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(1))
         }
         XCTAssertTrue(gate.hasRegisteredWaiter(sessionID: 41, attemptID: 1))
 

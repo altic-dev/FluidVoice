@@ -18,6 +18,8 @@ enum SettingsSearchTarget: Hashable {
     case showWindowAtLogin
     case dockVisibility
     case accentColor
+    case snowfall
+    case summerSun
     case transcriptionSounds
     case automaticUpdates
     case analyticsPrivacy
@@ -86,6 +88,8 @@ enum SettingsSearchTarget: Hashable {
              .showWindowAtLogin,
              .dockVisibility,
              .accentColor,
+             .snowfall,
+             .summerSun,
              .automaticUpdates:
             return .general
 
@@ -175,6 +179,7 @@ struct SettingsSearchAvailability {
     let savesAudioWithTranscriptionHistory: Bool
     let overlayAtBottom: Bool
     let privateAIAvailable: Bool
+    let seasonalTheme: SeasonalTheme.Kind?
 
     static var current: Self {
         let settings = SettingsStore.shared
@@ -184,7 +189,8 @@ struct SettingsSearchAvailability {
             savesTranscriptionHistory: settings.saveTranscriptionHistory,
             savesAudioWithTranscriptionHistory: settings.saveAudioWithTranscriptionHistory,
             overlayAtBottom: settings.overlayPosition == .bottom,
-            privateAIAvailable: PrivateAIProviderFeature.shared.isAvailable
+            privateAIAvailable: PrivateAIProviderFeature.shared.isAvailable,
+            seasonalTheme: SeasonalTheme.shared.current
         )
     }
 
@@ -210,8 +216,7 @@ struct SettingsSearchAvailability {
              .usageStreak,
              .skipSilentRecordings,
              .pauseMedia,
-             .dictionarySuggestions,
-             .analyticsPrivacy:
+             .dictionarySuggestions:
             return self.accessibilityEnabled
         case .audioStorage:
             return self.accessibilityEnabled &&
@@ -221,6 +226,10 @@ struct SettingsSearchAvailability {
             return self.overlayAtBottom
         case .dictationScreenContext:
             return self.privateAIAvailable
+        case .snowfall:
+            return self.seasonalTheme == .snow
+        case .summerSun:
+            return self.seasonalTheme == .summer
         default:
             return true
         }
@@ -260,6 +269,8 @@ enum SettingsSearchIndex {
             terms: ["menu bar only", "dock icon command tab cmd tab app switcher"]
         ),
         .init(target: .accentColor, title: "Accent Color", terms: ["appearance theme tint colour preset custom wheel picker"]),
+        .init(target: .snowfall, title: "Snowfall", terms: ["appearance snow winter holiday background animation"]),
+        .init(target: .summerSun, title: "Summer Sun", terms: ["appearance summer sunshine sunlight holiday background animation"]),
         .init(
             target: .transcriptionSounds,
             title: "Transcription Sounds",
@@ -272,8 +283,11 @@ enum SettingsSearchIndex {
         ),
         .init(
             target: .analyticsPrivacy,
-            title: "Share Detailed Anonymous Analytics",
-            terms: ["Analytics Privacy what we collect telemetry data active use weekly opt out"]
+            title: "Share daily usage and detailed analytics",
+            terms: [
+                "Share Analytics", "Share daily usage", "Share detailed analytics", "Share Detailed Anonymous Analytics",
+                "Privacy what we collect telemetry data active use weekly opt out chip RAM hardware GeoIP approximate location",
+            ]
         ),
 
         .init(target: .dictation, title: "Dictation", terms: ["typing transcription keyboard preferences"]),
@@ -403,7 +417,7 @@ enum SettingsSearchIndex {
         .init(
             target: .overlayPosition,
             title: "Overlay Position",
-            terms: ["recording indicator screen notch pill bottom location"]
+            terms: ["recording indicator screen notch panel pill top bottom location"]
         ),
         .init(
             target: .transcriptionPreviewLength,

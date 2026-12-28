@@ -74,6 +74,12 @@ struct ReleaseHighlightsPresenter: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .overlay(alignment: .topTrailing) {
+                ReviewInvitationBanner(
+                    ready: self.visible && self.canExplore && self.scenePhase == .active &&
+                        self.session == nil && self.fastModeOffer == nil && !self.popupOpen && self.appServices.isUIReady
+                )
+            }
             .background(ReleaseHighlightsWindowReader { window in
                 self.host.window = window
                 self.presentIfNeeded()
@@ -81,7 +87,11 @@ struct ReleaseHighlightsPresenter: ViewModifier {
             .onGeometryChange(for: Bool.self) { proxy in
                 proxy.size.height - proxy.safeAreaInsets.top - proxy.safeAreaInsets.bottom >= AppTheme.Look.releaseHighlightsExpandedHeight
             } action: { self.showsIllustrations = $0 }
-            .sheet(isPresented: self.$isPresented, onDismiss: self.didDismiss) {
+            .fluidPopup(
+                isPresented: Binding(get: { self.isPresented }, set: { if !$0 { self.close(nil) } }),
+                size: .fitted,
+                onDismiss: self.didDismiss
+            ) {
                 ReleaseHighlightsView(
                     canExplore: self.canExplore,
                     showsIllustrations: self.showsIllustrations,
@@ -199,6 +209,7 @@ struct ReleaseHighlightsPresenter: ViewModifier {
             case .dashboard: self.onExplore(.welcome)
             case .aiProviders: self.onExplore(.models)
             case .voiceEngine: AppNavigationRouter.shared.request(.speechModel)
+            case .cleanupModel: AppNavigationRouter.shared.request(.previewCleanupModel(PrivateAIModelRegistry.featuredCleanupID))
             case .cleanupStyles: AppNavigationRouter.shared.request(.cleanupStyles)
             }
         } else if result != nil {
@@ -229,6 +240,50 @@ private struct ReleaseHighlightsWindowReader: NSViewRepresentable {
                 guard let self else { return }
                 self.onWindow?(self.window)
             }
+        }
+    }
+}
+
+private struct ReviewInvitationBanner: View {
+    let ready: Bool
+    @ObservedObject private var invitation = YearReviewInvitation.shared
+    @Environment(\.controlActiveState) private var state
+    @Environment(\.theme) private var theme
+    private var available: Bool {
+        self.ready && self.state == .key
+    }
+
+    var body: some View {
+        ZStack {
+            if self.available, let year = self.invitation.bannerYear {
+                Button {
+                    self.invitation.bannerYear = nil
+                    AppNavigationRouter.shared.request(.yearReview(YearReviewRequest(year: year, source: .popup)))
+                } label: {
+                    HStack(spacing: 14) {
+                        FluidVoiceBrandIcon(size: 40)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Your year out loud is ready")
+                                .fluidText(.rowTitle).foregroundStyle(self.theme.look.text)
+                            Text("Open Stats to see your " + String(year) + " highlights.")
+                                .fluidText(.body).foregroundStyle(self.theme.look.secondaryText)
+                        }
+                    }
+                    .padding(.trailing, 40)
+                }
+                .fluidCardButton()
+                .overlay(alignment: .trailing) {
+                    Button("Dismiss", systemImage: "xmark") { self.invitation.bannerYear = nil }
+                        .labelStyle(.iconOnly).fluidAction(size: .icon, quiet: true).help("Dismiss")
+                        .padding(.trailing, 14)
+                }
+                .shadow(color: .black.opacity(0.12), radius: 10, y: 4).padding(18)
+            }
+        }
+        .task(id: self.available ? self.invitation.permissionYear : nil) {
+            guard self.available, let year = self.invitation.permissionYear else { return }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            self.invitation.requestPermissionIfNeeded(year: year)
         }
     }
 }

@@ -1,4 +1,5 @@
 @testable import FluidVoice_Debug
+import SwiftUI
 import XCTest
 
 @MainActor
@@ -7,9 +8,101 @@ final class ModelPickerTests: XCTestCase {
 
     // MARK: - Size contract
 
-    func testModelPopupsFitTheSharedPopupSize() {
-        // The model pop-ups fill the shared pop-up size; at its smallest the detail panel keeps room beside the list.
-        XCTAssertGreaterThanOrEqual(FluidPopupLayout.minimumSize.width - ModelPickerLayout.listWidth, 520)
+    func testPopupWindowSitsInsideItsParentAndLeavesNothingBehind() throws {
+        let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        parent.isReleasedWhenClosed = false
+        let anchor = NSView()
+        parent.contentView?.addSubview(anchor)
+        let frameView = try XCTUnwrap(parent.contentView?.superview)
+
+        let controller = FluidPopupController()
+        controller.anchor = anchor
+        var dismissals = 0
+        controller.onDismiss = { dismissals += 1 }
+        controller.dismissesOnOutsideClick = false
+        controller.show(AnyView(Color.black))
+        let popup = try XCTUnwrap(controller.window)
+        XCTAssertTrue(popup.parent === parent)
+        XCTAssertTrue(popup.canBecomeKey)
+        XCTAssertFalse(popup is NSPanel, "Dictation ignores the app while a panel has focus")
+        XCTAssertTrue(parent.frame.contains(popup.frame))
+
+        parent.setContentSize(FluidPopupLayout.minimumWindowContentSize)
+        XCTAssertTrue(parent.frame.contains(popup.frame), "The pop-up follows a smaller window")
+
+        XCTAssertEqual(parent.contentView?.isAccessibilityHidden(), true)
+
+        let scrim = try XCTUnwrap(frameView.subviews.last)
+        let click = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: NSPoint(x: 5, y: 5),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: parent.windowNumber,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 1,
+            pressure: 1
+        ))
+        scrim.mouseDown(with: click)
+        XCTAssertEqual(dismissals, 0)
+        XCTAssertFalse(scrim.isAccessibilityElement(), "VoiceOver must not find a Close that does nothing")
+        controller.dismissesOnOutsideClick = true
+        XCTAssertTrue(scrim.isAccessibilityElement())
+        scrim.mouseDown(with: click)
+        XCTAssertEqual(dismissals, 1)
+
+        controller.close()
+        XCTAssertNil(controller.window)
+        XCTAssertEqual(parent.contentView?.isAccessibilityHidden(), false)
+        XCTAssertEqual(parent.childWindows?.count ?? 0, 0)
+        XCTAssertNil(scrim.superview)
+    }
+
+    func testPopupFollowsAHiddenParentThatMovesWhenShown() throws {
+        let screen = try XCTUnwrap(NSScreen.main).frame
+        let parent = NSWindow(contentRect: NSRect(x: 0, y: screen.maxY - 300, width: 1000, height: 640), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        parent.isReleasedWhenClosed = false
+        let anchor = NSView()
+        parent.contentView?.addSubview(anchor)
+        let hiddenFrame = parent.frame
+
+        let controller = FluidPopupController()
+        controller.anchor = anchor
+        controller.show(AnyView(Color.black))
+        defer { controller.close() }
+
+        XCTAssertNotEqual(parent.frame, hiddenFrame, "macOS should move the window onto the screen")
+        XCTAssertTrue(try parent.frame.contains(XCTUnwrap(controller.window).frame))
+    }
+
+    func testPopupWaitsForItsPageAndClosesWhenThePageLeaves() async throws {
+        let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled], backing: .buffered, defer: false)
+        parent.isReleasedWhenClosed = false
+        let anchor = NSView()
+        let controller = FluidPopupController()
+        controller.anchor = anchor
+        var dismissals = 0
+        controller.onDismiss = { dismissals += 1 }
+
+        controller.show(AnyView(Color.black))
+        XCTAssertNil(controller.window)
+
+        parent.contentView?.addSubview(anchor)
+        controller.anchorMoved()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNotNil(controller.window)
+        XCTAssertEqual(dismissals, 0)
+
+        anchor.removeFromSuperview()
+        controller.anchorMoved()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNil(controller.window)
+        XCTAssertEqual(dismissals, 1)
+    }
+
+    func testDetailsHaveRoomBesideTheListOrGoUnderIt() {
+        XCTAssertGreaterThanOrEqual(ModelPickerLayout.sideBySideMinWidth - ModelPickerLayout.listWidth, 360)
     }
 
     func testPopupPresenceKeepsTheWindowRuleUntilEveryPopupCloses() {
@@ -171,13 +264,26 @@ final class ModelPickerTests: XCTestCase {
         return [self.cleanupModel("pico", []), self.cleanupModel("splash", five), self.cleanupModel("ripple", five), self.cleanupModel("english", ["en"])]
     }
 
-    func testNewCleanupModelsGoByTheirOwnNameAndCarryTheNewLabel() throws {
+    func testNewAndExperimentalBadgesStayTogetherOnTheFeaturedModel() {
+        var preview = self.cleanupModel(PrivateAIModelRegistry.featuredCleanupID, ["en"])
+        preview.presentation = .init(summary: "", useCase: "", badge: "Experimental")
+        XCTAssertEqual(preview.cleanupPickerBadges, ["New", "Experimental"])
+        var other = self.cleanupModel("other", ["en"])
+        other.presentation = preview.presentation
+        XCTAssertEqual(other.cleanupPickerBadges, ["Experimental"])
+        XCTAssertTrue(self.cleanupModel("fluid-1.1-splash", ["en"]).cleanupPickerBadges.isEmpty)
+        XCTAssertTrue(self.cleanupModel("fluid-1.1-ripple", ["en"]).cleanupPickerBadges.isEmpty)
+    }
+
+    func testOnlySplash12CarriesTheNewLabelInTheCleanupCatalog() throws {
         guard PrivateAIProviderFeature.shared.isAvailable else { throw XCTSkip("Needs Fluid Intelligence") }
+        let preview = try XCTUnwrap(PrivateAIModelRegistry.model(id: "fluid-1.2-splash"))
+        XCTAssertEqual(preview.cleanupPickerBadges, ["New", "Experimental"])
         for (id, name) in [("fluid-1.1-ripple", "Ripple"), ("fluid-1.1-splash", "Splash")] {
             let model = try XCTUnwrap(PrivateAIModelRegistry.model(id: id), id)
             XCTAssertEqual(model.displayName, name)
             XCTAssertTrue(model.supportedLanguageIDs.contains("en"), id)
-            XCTAssertEqual(model.presentation?.badge, "New", id)
+            XCTAssertTrue(model.cleanupPickerBadges.isEmpty, id)
         }
         for (id, name) in [("fluid-1-pico-96k-dflash", "Fluid 1 Pico"), ("fluid-1-mini-96k-dflash", "Fluid 1 Mini")] {
             let model = try XCTUnwrap(PrivateAIModelRegistry.model(id: id), id)
@@ -195,11 +301,17 @@ final class ModelPickerTests: XCTestCase {
         }
     }
 
+    func testCleanupListOmitsTheNoteWhenAllModelsAreVisible() {
+        let english = CleanupModelPickerContent(languageID: "en", languageName: "English", models: self.cleanupModels, recommendedModelID: "splash")
+        XCTAssertNil(english.listNote)
+    }
+
     func testCleanupListShowsSupportingAndUnlistedModelsAndHidesTheRest() {
         let german = CleanupModelPickerContent(languageID: "de", languageName: "German", models: self.cleanupModels, recommendedModelID: "splash")
         XCTAssertFalse(german.hasNoListedMatch)
         XCTAssertEqual(german.listed.map(\.id), ["splash", "pico", "ripple"])
         XCTAssertEqual(german.hidden.map(\.id), ["english"])
+        XCTAssertEqual(german.listNote, "english doesn’t support German.")
         XCTAssertEqual(german.suggestedModelID, "splash")
         XCTAssertEqual(german.tag, .recommended)
         XCTAssertEqual(german.support(self.cleanupModels[0]), .notListed)

@@ -1,6 +1,6 @@
 import CoreGraphics
 
-/// The one size every pop-up uses: Settings, the model pickers and any new pop-up.
+/// The one size every pop-up uses: Settings and any new pop-up.
 ///
 /// A pop-up never gets smaller than `minimumSize`. In a bigger window it grows with the window up to
 /// `maximumSize`. While one is open the window may not shrink below `minimumWindowContentSize`, so
@@ -10,6 +10,7 @@ struct FluidPopupLayout: Equatable {
     /// Wide enough for the sidebar plus a full-width settings page (720) and its scroll bar, and no
     /// wider, so a big window never leaves empty margins beside the page. Height still grows.
     static let maximumSize = CGSize(width: 960, height: 820)
+    static let cornerRadius: CGFloat = 16
     static let windowMargin = CGSize(width: 50, height: 30)
     static let minimumWindowContentSize = CGSize(
         width: minimumSize.width + windowMargin.width * 2,

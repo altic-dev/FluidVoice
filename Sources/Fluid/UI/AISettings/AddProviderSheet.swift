@@ -1,9 +1,11 @@
 import SwiftUI
 
 struct AddProviderSheet<Logo: View>: View {
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
     @ObservedObject var viewModel: AIEnhancementSettingsViewModel
+    /// Set when this is a subpage of a pop-up rather than a pop-up of its own.
+    var backTitle: String?
+    let close: () -> Void
     @ViewBuilder let logo: (String, String) -> Logo
     @State private var draft = ProviderSetupDraft()
     @State private var isEditing = false
@@ -24,14 +26,27 @@ struct AddProviderSheet<Logo: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
             HStack {
-                Text(self.isEditing ? self.draft.name : "Add Provider")
-                    .fluidText(.detailTitle)
-                    .foregroundStyle(self.theme.look.text)
-                    .accessibilityAddTraits(.isHeader)
+                if self.isEditing {
+                    FluidSubpageHeader(title: self.draft.name, backTitle: "all providers") {
+                        self.cancelModelFetch()
+                        self.isEditing = false
+                        self.saveFailed = false
+                        self.showingManualModel = false
+                    }
+                } else if let backTitle {
+                    FluidSubpageHeader(title: "Add Provider", backTitle: backTitle, back: self.close)
+                } else {
+                    Text("Add Provider")
+                        .fluidText(.detailTitle)
+                        .foregroundStyle(self.theme.look.text)
+                        .accessibilityAddTraits(.isHeader)
+                }
                 Spacer()
-                Button("Cancel") { self.dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                    .fluidAction()
+                if self.backTitle == nil {
+                    Button("Cancel", action: self.close)
+                        .keyboardShortcut(self.isEditing ? nil : .cancelAction)
+                        .fluidAction()
+                }
             }
 
             if self.isEditing {
@@ -41,8 +56,7 @@ struct AddProviderSheet<Logo: View>: View {
             }
         }
         .padding(self.theme.metrics.spacing.xxl)
-        .frame(width: 720, height: 650)
-        .background(self.theme.look.sheet)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onChange(of: self.draft.connectionIdentity) { _, _ in
             self.cancelModelFetch()
             self.modelFetchError = nil
@@ -136,11 +150,9 @@ struct AddProviderSheet<Logo: View>: View {
             }
             Spacer()
             HStack {
-                Button("Back") { self.cancelModelFetch(); self.isEditing = false; self.saveFailed = false; self.showingManualModel = false }
-                    .fluidAction()
                 Spacer()
                 Button("Add Provider") {
-                    if self.viewModel.addProvider(self.draft) { self.dismiss() } else { self.saveFailed = true }
+                    if self.viewModel.addProvider(self.draft) { self.close() } else { self.saveFailed = true }
                 }
                 .keyboardShortcut(.defaultAction)
                 .fluidAction(.primary)
@@ -172,16 +184,15 @@ struct AddProviderSheet<Logo: View>: View {
                                     Image(systemName: "arrow.clockwise")
                                 }
                             }
-                            .fluidToolbarIcon()
                         }
-                        .buttonStyle(FluidHoverIconButtonStyle())
+                        .fluidAction(size: .icon, quiet: true)
                         .disabled(!self.draft.isValid || self.modelFetchID != nil)
                         .help("Load models from this provider")
                         .accessibilityLabel("Load models")
                         Button { self.showingManualModel.toggle() } label: {
-                            Image(systemName: "plus").fluidToolbarIcon()
+                            Image(systemName: "plus")
                         }
-                        .buttonStyle(FluidHoverIconButtonStyle())
+                        .fluidAction(size: .icon, quiet: true)
                         .help("Enter a model ID manually")
                         .accessibilityLabel("Enter model ID manually")
                     }

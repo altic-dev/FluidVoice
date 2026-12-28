@@ -533,7 +533,7 @@ final class MeetingRecordingSourceTests: XCTestCase {
         XCTAssertTrue(captions.canBecomeKey)
     }
 
-    func testPromptRendersAllChoicesWithoutRecordingOrChangingPreferences() async throws {
+    func testPromptRendersAllChoicesWithoutRecordingOrChangingPreferences() async {
         let defaultsBefore = SettingsStore.shared.meetingRecordingDefaults
         var starts = 0
         var empty = self.snapshot()
@@ -545,8 +545,7 @@ final class MeetingRecordingSourceTests: XCTestCase {
         unavailable.sourceMessage = "The selected app is no longer available. Refresh sources to choose it again."
         var recent = self.snapshot()
         recent.recentApplication = self.zoom
-        let scenarios = [("selected", self.snapshot()), ("empty", empty), ("in-person", inRoom), ("unavailable", unavailable), ("recent", recent)]
-        for (name, snapshot) in scenarios {
+        for snapshot in [self.snapshot(), empty, inRoom, unavailable, recent] {
             SettingsStore.shared.meetingRecentApplication = snapshot.recentApplication
             let controller = MeetingRecordingSourcePromptController(showsPanel: false, load: { _ in snapshot }, start: { _ in starts += 1 })
             controller.handleShortcut()
@@ -562,12 +561,6 @@ final class MeetingRecordingSourceTests: XCTestCase {
                 window.contentView = host
                 host.layoutSubtreeIfNeeded()
                 host.displayIfNeeded()
-                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                host.cacheDisplay(in: host.bounds, to: bitmap)
-                let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                let directory = URL(fileURLWithPath: "/tmp/meeting-source-prompt-review", isDirectory: true)
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                try png.write(to: directory.appendingPathComponent("\(name)-\(scheme).png"))
                 window.close()
             }
             controller.cancel()

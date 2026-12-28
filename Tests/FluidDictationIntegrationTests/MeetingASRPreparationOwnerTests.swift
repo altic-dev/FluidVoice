@@ -1,8 +1,4 @@
-#if FLUID_ASR_BASELINE_TESTS
-@testable import FluidASRBaselineHost
-#else
 @testable import FluidVoice_Debug
-#endif
 import Foundation
 import XCTest
 
@@ -1618,12 +1614,16 @@ final class ASRServiceMeetingASRScopeTests: XCTestCase {
         settings.vocabularyBoostingEnabled = true
 
         let provider = try FluidAudioProvider(meetingConfiguration: MeetingFinalProcessingConfiguration())
+        #if arch(arm64)
         XCTAssertEqual(provider.modelOverride, .fluidParakeetPro)
         #if DEBUG
         let options = provider.effectiveEnhancementOptionsForTesting
         XCTAssertFalse(options.experimentalUnifiedFinalEnabled)
         XCTAssertFalse(options.pronunciationMatchingEnabled)
         XCTAssertTrue(options.customDictionaryEntries.isEmpty)
+        #endif
+        #else
+        XCTAssertFalse(provider.isAvailable)
         #endif
         // Dictation selection is untouched by meeting provider construction.
         XCTAssertEqual(settings.selectedSpeechModel, .parakeetTDT)

@@ -4,7 +4,8 @@ struct StatsTodayHero: View {
     let words: Int
     let sessions: Int
     let savedMinutes: Double
-    let streak: Int
+    /// Nil while the history behind it is still loading.
+    let streak: Int?
     let activity: [(date: Date, words: Int)]
     @Environment(\.theme) private var theme
 
@@ -21,6 +22,7 @@ struct StatsTodayHero: View {
     }
 
     private var savedTime: String {
+        if self.savedMinutes <= 0 { return "0 min" }
         if self.savedMinutes < 1 { return "< 1 min" }
         if self.savedMinutes < 60 { return "\(Int(self.savedMinutes)) min" }
         return "\(Int(self.savedMinutes) / 60)h \(Int(self.savedMinutes) % 60)m"
@@ -51,23 +53,14 @@ struct StatsTodayHero: View {
     private var headline: some View {
         let look = self.theme.look
         return VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-            if self.words > 0, self.savedMinutes > 0 {
-                Text(self.savedTime)
-                    .fluidText(.pageTitle)
-                    .foregroundStyle(look.text)
-                    .fluidMonospacedDigit()
-                Text("back in your day.")
-                    .fluidText(.subtitle)
-                    .foregroundStyle(look.secondaryText)
-            } else {
-                Text(self.words == 0 ? "Great ideas\nstart with a word." : "Look at you go.")
-                    .fluidText(.pageTitle)
-                    .foregroundStyle(look.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(self.words == 0 ? "Make a little space for your next big thought." : "\(self.words.formatted()) words captured, without the typing.")
-                    .fluidText(.subtitle)
-                    .foregroundStyle(look.secondaryText)
-            }
+            Text(self.words == 0 ? "No dictations yet today" : self.savedTime)
+                .fluidText(.pageTitle)
+                .foregroundStyle(look.text)
+                .fluidMonospacedDigit()
+                .fixedSize(horizontal: false, vertical: true)
+            Text(self.words == 0 ? "Words and time saved show here after you dictate." : "saved today")
+                .fluidText(.subtitle)
+                .foregroundStyle(look.secondaryText)
         }
     }
 
@@ -75,7 +68,7 @@ struct StatsTodayHero: View {
         let look = self.theme.look
         return VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
             HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.xs + 2) {
-                Text("\(self.streak)")
+                Text("\(self.streak ?? 0)")
                     .fluidText(.detailTitle)
                     .foregroundStyle(look.text)
                     .fluidMonospacedDigit()
@@ -83,10 +76,6 @@ struct StatsTodayHero: View {
                     .fluidText(.body)
                     .foregroundStyle(look.secondaryText)
             }
-            Text(self.streak == 0 ? "Your next streak starts with today." : "One day at a time. Look how far you've come.")
-                .fluidText(.label)
-                .foregroundStyle(look.tertiaryText)
-                .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: self.theme.metrics.spacing.sm) {
                 ForEach(Array(self.activity.enumerated()), id: \.element.date) { index, day in
                     StatsStreakDay(
@@ -98,36 +87,42 @@ struct StatsTodayHero: View {
                 }
             }
         }
+        .fluidPlaceholder(self.streak == nil ? "Loading streak" : nil)
     }
 
     private var nextStep: some View {
         let look = self.theme.look
         return VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
-            Text(self.nextTarget.map { "You're \(($0 - self.words).formatted()) words from your next win." } ?? "Look how far your voice has taken you today.")
-                .fluidText(.detailTitle)
-                .foregroundStyle(look.text)
-                .fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .firstTextBaseline) {
-                Text(self.nextTarget.map { "\(self.words.formatted()) spoken. Let's make it \($0.formatted())." } ?? "\(self.words.formatted()) words spoken. Keep your ideas coming.")
-                    .fluidText(.body)
-                    .foregroundStyle(look.secondaryText)
-                Spacer(minLength: self.theme.metrics.spacing.md)
-                Text("\(Int(self.progress * 100))%")
-                    .fluidText(.value)
-                    .foregroundStyle(look.text)
-                    .fluidMonospacedDigit()
+                if let target = self.nextTarget {
+                    let remaining = self.milestone.remaining
+                    Text("You're \(remaining.formatted()) \(remaining == 1 ? "word" : "words") from your next win")
+                        .fluidText(.itemTitle)
+                        .foregroundStyle(look.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: self.theme.metrics.spacing.md)
+                    Text("\(self.words.formatted()) of \(target.formatted()) words")
+                        .fluidText(.value)
+                        .foregroundStyle(look.secondaryText)
+                        .fluidMonospacedDigit()
+                } else {
+                    Text("\(self.words.formatted()) words today")
+                        .fluidText(.itemTitle)
+                        .foregroundStyle(look.text)
+                        .fluidMonospacedDigit()
+                }
             }
             FluidProgressBar(fraction: self.progress)
                 .accessibilityLabel("Today's word milestone")
                 .accessibilityValue("\(Int(self.progress * 100)) percent")
-            Text("\(self.sessions.formatted()) dictations")
+            Text(self.sessions == 1 ? "1 dictation" : "\(self.sessions.formatted()) dictations")
                 .fluidText(.label)
                 .foregroundStyle(look.tertiaryText)
         }
     }
 }
 
-/// Hover changes only an overlay in this cell, never the streak caption or page layout.
+/// Hover changes only an overlay in this cell, never the page layout.
 private struct StatsStreakDay: View {
     let date: Date
     let words: Int

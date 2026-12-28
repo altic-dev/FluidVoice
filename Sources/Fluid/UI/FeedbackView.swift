@@ -310,11 +310,11 @@ struct FeedbackView: View {
             Text("Enjoying FluidVoice?")
             if let url = Self.starURL {
                 Link("Star it on GitHub", destination: url)
-                    .fluidGlassAction(quiet: true)
+                    .fluidAction(quiet: true)
             }
             if let url = Self.sponsorURL {
                 Link("Support development", destination: url)
-                    .fluidGlassAction(quiet: true)
+                    .fluidAction(quiet: true)
             }
         }
         .fluidText(.label)

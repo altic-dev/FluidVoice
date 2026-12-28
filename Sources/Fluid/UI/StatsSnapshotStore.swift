@@ -32,6 +32,7 @@ final class StatsSnapshotStore: ObservableObject {
             NotificationCenter.default.publisher(for: name).receive(on: DispatchQueue.main).sink { [weak self] _ in
                 guard let self else { return }
                 self.revision &+= 1
+                self.clearExpiredReview()
                 if !self.owners.isEmpty { self.refresh(entries: self.history.entries) }
             }.store(in: &self.subscriptions)
         }
@@ -58,7 +59,15 @@ final class StatsSnapshotStore: ObservableObject {
 
     private func refreshIfNeeded() {
         guard self.completedRevision != self.revision || self.completedDay != Calendar.current.startOfDay(for: Date()) else { return }
+        self.clearExpiredReview()
         self.refresh(entries: self.history.entries)
+    }
+
+    /// Don't leave the old banner or an open player on screen while history is reaggregated.
+    private func clearExpiredReview() {
+        if let year = self.snapshot?.yearReview?.period.year, year != ReviewPeriod.currentYear {
+            self.snapshot?.yearReview = nil
+        }
     }
 
     private func refresh(entries: [TranscriptionHistoryEntry]) {

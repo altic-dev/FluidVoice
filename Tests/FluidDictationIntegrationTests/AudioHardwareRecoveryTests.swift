@@ -652,39 +652,30 @@ final class MonitorTopologyRecoveryTests: XCTestCase {
 
 /// This same class is also run against the original controller for comparison.
 final class NormalAudioCaptureCompatibilityTests: XCTestCase {
-    func testHealthySlowNativeStartsAtFiveAndTenSecondsSucceed() async throws {
-        for delay in [5.2, 10.0] {
-            let input = RecoveryInput(delays: ["start": delay])
-            let controller = makeDefaultRecoveryController(input)
-            let started = try await controller.start(deviceID: 144, deviceName: "Test", reason: "healthy_slow")
-            XCTAssertEqual(started.phase, .running)
-            XCTAssertEqual(input.count("open"), 1)
-            XCTAssertEqual(input.count("invalidate"), 0)
-            input.emit()
-            XCTAssertEqual(input.count("delivered"), 1)
-            await controller.shutdown(reason: "test_complete")
+    func testHealthySlowHardwareOperationsDoNotTimeOut() async throws {
+        // Each fake has a private queue, no hardware listeners and no shared state.
+        // Keep the real five- and ten-second boundaries without adding the waits.
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for (operation, delay) in [("start", 5.2), ("start", 10.0), ("post_start_fingerprint", 5.2), ("stop", 5.2)] {
+                group.addTask {
+                    let input = RecoveryInput(delays: [operation: delay])
+                    let controller = makeDefaultRecoveryController(input)
+                    let scenario = "slow \(operation) (\(delay)s)"
+                    let started = try await controller.start(deviceID: 144, deviceName: "Test", reason: scenario)
+                    XCTAssertEqual(started.phase, .running, scenario)
+                    XCTAssertEqual(input.count("open"), 1, scenario)
+                    input.emit()
+                    XCTAssertEqual(input.count("delivered"), 1, scenario)
+                    let stopped = await controller.stop(retainPrepared: true, reason: scenario)
+                    XCTAssertEqual(stopped.status, noErr, scenario)
+                    XCTAssertTrue(stopped.retainedPreparedCapture, scenario)
+                    XCTAssertGreaterThan(input.count(operation), 0, scenario)
+                    XCTAssertEqual(input.count("invalidate"), 0, scenario)
+                    await controller.shutdown(reason: "test_complete")
+                }
+            }
+            try await group.waitForAll()
         }
-    }
-
-    func testHealthySlowPostStartFingerprintStillSucceeds() async throws {
-        let input = RecoveryInput(delays: ["post_start_fingerprint": 5.2])
-        let controller = makeDefaultRecoveryController(input)
-        let started = try await controller.start(deviceID: 144, deviceName: "Test", reason: "healthy_slow_fingerprint")
-        XCTAssertEqual(started.phase, .running)
-        XCTAssertEqual(input.count("open"), 1)
-        XCTAssertEqual(input.count("invalidate"), 0)
-        await controller.shutdown(reason: "test_complete")
-    }
-
-    func testHealthySlowStopStillRetainsPreparedInput() async throws {
-        let input = RecoveryInput(delays: ["stop": 5.2])
-        let controller = makeDefaultRecoveryController(input)
-        _ = try await controller.start(deviceID: 144, deviceName: "Test", reason: "before_slow_stop")
-        let stopped = await controller.stop(retainPrepared: true, reason: "normal_slow_stop")
-        XCTAssertEqual(stopped.status, noErr)
-        XCTAssertTrue(stopped.retainedPreparedCapture)
-        XCTAssertEqual(input.count("invalidate"), 0)
-        await controller.shutdown(reason: "test_complete")
     }
 
     func testFiftyHealthyPreparedStartStopCyclesRetainOneInput() async throws {
@@ -989,7 +980,9 @@ final class AudioRouteRecoveryIntegrationTests: XCTestCase {
 
     @MainActor
     func testFailedRecoveryCancelsWaitingRetryAndResumesMediaBeforeNativeCleanup() async throws {
-        try await withASRRecoveryFixture(queryDelay: 0, builtInStartDelay: 0.8) { fixture in
+        let input = RecoveryInput(deviceID: 100, block: "start", automaticPCM: true)
+        defer { input.release.signal() }
+        try await withASRRecoveryFixture(queryDelay: 0, builtInInput: input) { fixture in
             await fixture.service.stopWithoutTranscription()
             fixture.service.micStatus = .authorized
             let first = Task { await fixture.service.start(forDictionaryTraining: true) }
@@ -1019,13 +1012,9 @@ final class AudioRouteRecoveryIntegrationTests: XCTestCase {
                 XCTAssertEqual(fixture.service.errorTitle, "Recording Stopped")
             }
             defer { observation.cancel() }
-            let began = ProcessInfo.processInfo.systemUptime
             await fixture.service.failAudioRouteRecoveryForTesting()
             let retryOutcome = await retry.value
             await media.waitUntilSettled()
-            let elapsed = ProcessInfo.processInfo.systemUptime - began
-            print("MONITOR_RECOVERY_TEST failed_recovery_release_ms=\(elapsed * 1000)")
-            XCTAssertLessThan(elapsed, 0.2)
             XCTAssertEqual(retryOutcome, .failed)
             XCTAssertFalse(fixture.service.isStarting)
             XCTAssertFalse(fixture.service.isRunning)
@@ -1035,6 +1024,9 @@ final class AudioRouteRecoveryIntegrationTests: XCTestCase {
             XCTAssertEqual(fixture.hardware.startCount(deviceID: 100), 1)
             let resumed = await transport.commands
             XCTAssertEqual(resumed, [.pause, .play])
+            // The retry and playback must finish while the native start is still parked.
+            XCTAssertEqual(input.count("invalidate"), 0)
+            input.release.signal()
             try await waitForRecovery(fixture.controller)
             let afterDrain = await transport.commands
             XCTAssertEqual(afterDrain, [.pause, .play], "Late cleanup must not change playback or restart recording")
@@ -1149,11 +1141,13 @@ final class AudioRouteRecoveryIntegrationTests: XCTestCase {
     }
 
     @MainActor
-    func testTwentyOrdinaryStartsAndStopsKeepRecoveryIdle() async throws {
+    func testRepeatedOrdinaryStartsAndStopsKeepRecoveryIdle() async throws {
         try await withASRRecoveryFixture(queryDelay: 0) { fixture in
             await fixture.service.stopWithoutTranscription()
             fixture.service.micStatus = .authorized
-            for _ in 0..<20 {
+            // Cover first use and reuse here. The controller stress test runs 50 cycles.
+            let cycles = 3
+            for _ in 0..<cycles {
                 let outcome = await fixture.service.start(forDictionaryTraining: true)
                 XCTAssertEqual(outcome, .started)
                 XCTAssertTrue(fixture.service.isRunning)
@@ -1166,7 +1160,7 @@ final class AudioRouteRecoveryIntegrationTests: XCTestCase {
                 XCTAssertFalse(fixture.service.showError)
                 fixture.assertSettingsPreserved()
             }
-            XCTAssertEqual(fixture.hardware.startCount(deviceID: 100), 20)
+            XCTAssertEqual(fixture.hardware.startCount(deviceID: 100), cycles)
         }
     }
 
@@ -1375,6 +1369,7 @@ private func withASRRecoveryFixture(
     queryFailures: Int = 0,
     externalStopDelay: TimeInterval = 0,
     externalInput: RecoveryInput? = nil,
+    builtInInput: RecoveryInput? = nil,
     operationTimeout: TimeInterval? = nil,
     firstQueryDelay: TimeInterval? = nil,
     builtInStartDelay: TimeInterval = 0,
@@ -1391,6 +1386,7 @@ private func withASRRecoveryFixture(
         liveInputs: liveInputs,
         externalStopDelay: externalStopDelay,
         externalInput: externalInput,
+        builtInInput: builtInInput,
         operationTimeout: operationTimeout,
         firstQueryDelay: firstQueryDelay,
         builtInStartDelay: builtInStartDelay
@@ -1424,6 +1420,7 @@ private final class ASRRecoveryFixture {
         liveInputs: [AudioDevice.Device],
         externalStopDelay: TimeInterval,
         externalInput: RecoveryInput?,
+        builtInInput: RecoveryInput?,
         operationTimeout: TimeInterval?,
         firstQueryDelay: TimeInterval?,
         builtInStartDelay: TimeInterval
@@ -1463,6 +1460,7 @@ private final class ASRRecoveryFixture {
             queryFailures: queryFailures,
             externalStopDelay: externalStopDelay,
             externalInput: externalInput,
+            builtInInput: builtInInput,
             firstQueryDelay: firstQueryDelay,
             builtInStartDelay: builtInStartDelay
         )
@@ -1585,6 +1583,7 @@ private final nonisolated class ASRRecoveryHardware: @unchecked Sendable {
     private let builtInStartDelay: TimeInterval
     private let externalStopDelay: TimeInterval
     private let externalInput: RecoveryInput?
+    private let builtInInput: RecoveryInput?
     private let firstQueryDelay: TimeInterval?
     private var queryFailures: Int
     private var queries = 0
@@ -1595,6 +1594,7 @@ private final nonisolated class ASRRecoveryHardware: @unchecked Sendable {
         queryFailures: Int,
         externalStopDelay: TimeInterval,
         externalInput: RecoveryInput?,
+        builtInInput: RecoveryInput?,
         firstQueryDelay: TimeInterval?,
         builtInStartDelay: TimeInterval
     ) {
@@ -1602,6 +1602,7 @@ private final nonisolated class ASRRecoveryHardware: @unchecked Sendable {
         self.firstQueryDelay = firstQueryDelay
         self.externalStopDelay = externalStopDelay
         self.externalInput = externalInput
+        self.builtInInput = builtInInput
         self.queryDelay = queryDelay
         self.queryFailures = queryFailures
     }
@@ -1612,7 +1613,8 @@ private final nonisolated class ASRRecoveryHardware: @unchecked Sendable {
     }
 
     func makeInput(_ id: AudioObjectID, handler: @escaping DirectCoreAudioPacketHandler) -> RecoveryInput {
-        let input = (id == 200 ? self.externalInput : nil) ?? RecoveryInput(
+        let injected = id == self.builtIn.id ? self.builtInInput : nil
+        let input = (id == 200 ? self.externalInput : injected) ?? RecoveryInput(
             deviceID: id,
             delays: id == 200 ? ["stop": self.externalStopDelay] : ["start": self.builtInStartDelay],
             automaticPCM: true

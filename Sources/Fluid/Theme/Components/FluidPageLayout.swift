@@ -174,6 +174,21 @@ private struct FluidPageActions<Actions: View>: ViewModifier {
     }
 }
 
+private struct FluidBackBar: ViewModifier {
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        VStack(spacing: 0) {
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, FluidPageLayout.inset)
+                .padding(.top, FluidPageLayout.inset)
+                .padding(.bottom, self.theme.metrics.spacing.md)
+            FluidHairline()
+        }
+    }
+}
+
 private struct FluidPagePresented: ViewModifier {
     @Environment(\.fluidPagePrewarmState) private var prewarmState
     let action: () -> Void
@@ -208,6 +223,11 @@ extension View {
         self.padding(FluidPageLayout.inset)
             .frame(maxWidth: width.maximum, alignment: .leading)
             .frame(maxWidth: .infinity)
+    }
+
+    /// Keeps a detail page's back button above its scrolling content, over a hairline.
+    func fluidBackBar() -> some View {
+        self.modifier(FluidBackBar())
     }
 
     func fluidPageActions<Actions: View>(enabled: Bool = true, @ViewBuilder actions: () -> Actions) -> some View {

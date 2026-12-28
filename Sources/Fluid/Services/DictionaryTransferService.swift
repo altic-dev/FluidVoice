@@ -266,17 +266,18 @@ final class DictionaryTransferService {
 
     @discardableResult
     func restore(_ document: DictionaryTransferDocument, mode: DictionaryTransferImportMode) throws -> DictionaryTransferSummary {
+        let currentWords = try ParakeetVocabularyStore.shared.loadUserBoostTerms()
         let state = try Self.importState(
             document: document,
             mode: mode,
             currentReplacements: SettingsStore.shared.customDictionaryEntries,
-            currentCustomWords: ParakeetVocabularyStore.shared.loadUserBoostTerms()
+            currentCustomWords: currentWords
         )
 
-        try ParakeetVocabularyStore.shared.saveUserBoostTerms(state.customWords)
+        if state.customWords != currentWords {
+            try ParakeetVocabularyStore.shared.saveUserBoostTerms(state.customWords)
+        }
         SettingsStore.shared.customDictionaryEntries = state.replacements
-        ASRService.invalidateDictionaryCache()
-        NotificationCenter.default.post(name: .parakeetVocabularyDidChange, object: nil)
 
         return DictionaryTransferSummary(
             replacementCount: state.replacements.count,

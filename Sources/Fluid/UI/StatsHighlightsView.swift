@@ -12,7 +12,7 @@ struct StatsHighlightsView: View {
     var body: some View {
         let gap = self.theme.metrics.spacing.lg
         VStack(alignment: .leading, spacing: gap) {
-            self.sectionHeading("Your next chapter", subtitle: "\(self.snapshot.totalMilestonesAchieved) of 18 milestones reached")
+            StatsSectionHeading(title: "Milestones", subtitle: "\(self.snapshot.totalMilestonesAchieved) of 18 reached")
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: gap) {
                     self.wordMilestone.frame(minWidth: 220)
@@ -25,7 +25,7 @@ struct StatsHighlightsView: View {
                     self.streakMilestone
                 }
             }
-            self.sectionHeading("Made for the way you work", subtitle: "Patterns across your saved history")
+            StatsSectionHeading(title: "Apps and hours")
                 .padding(.top, self.theme.metrics.spacing.sm)
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: gap) {
@@ -37,7 +37,7 @@ struct StatsHighlightsView: View {
                     StatsHoursCard(snapshot: self.snapshot, pointer: self.pointer)
                 }
             }
-            self.sectionHeading("Personal bests", subtitle: "Your standout moments, so far")
+            StatsSectionHeading(title: "Personal bests")
                 .padding(.top, self.theme.metrics.spacing.sm)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: gap) {
@@ -54,36 +54,30 @@ struct StatsHighlightsView: View {
         }
     }
 
-    private func sectionHeading(_ title: String, subtitle: String) -> some View {
-        StatsSectionHeading(title: title, subtitle: subtitle)
-    }
-
     private var wordMilestone: some View {
         self.milestoneCard(
-            title: "Words spoken",
+            title: "Total words",
             icon: "text.word.spacing",
             value: self.snapshot.totalWords,
-            unit: "words",
             milestones: self.snapshot.wordMilestones
         )
     }
 
     private var sessionMilestone: some View {
         self.milestoneCard(
-            title: "Ideas captured",
+            title: "Total dictations",
             icon: "waveform",
             value: self.snapshot.totalTranscriptions,
-            unit: "dictations",
             milestones: self.snapshot.transcriptionMilestones
         )
     }
 
     private var streakMilestone: some View {
         self.milestoneCard(
-            title: "Showing up",
+            title: "Best streak",
             icon: "flame.fill",
             value: self.snapshot.bestStreak,
-            unit: "days in your best streak",
+            unit: self.snapshot.bestStreak == 1 ? "day" : "days",
             milestones: self.snapshot.streakMilestones
         )
     }
@@ -92,7 +86,7 @@ struct StatsHighlightsView: View {
         title: String,
         icon: String,
         value: Int,
-        unit: String,
+        unit: String? = nil,
         milestones: [(target: Int, achieved: Bool, label: String)]
     ) -> some View {
         let next = milestones.first { !$0.achieved }
@@ -120,22 +114,16 @@ struct StatsHighlightsView: View {
                             .fluidMonospacedDigit()
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
-                        Text(unit)
-                            .fluidText(.label)
-                            .foregroundStyle(look.secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
+                        if let unit {
+                            Text(unit)
+                                .fluidText(.label)
+                                .foregroundStyle(look.secondaryText)
+                        }
                     }
                 }
-                VStack(alignment: .leading, spacing: spacing.xs) {
-                    Text(next.map { "Next stop: \($0.label)" } ?? "Every milestone reached")
-                        .fluidText(.rowTitle)
-                        .foregroundStyle(look.text)
-                    Text(next == nil ? "Look how far your voice has taken you." : "\((target - value).formatted()) to go · \(Int(fraction * 100))% there")
-                        .fluidText(.label)
-                        .foregroundStyle(look.secondaryText)
-                        .lineLimit(2)
-                        .frame(minHeight: 30, alignment: .topLeading)
-                }
+                Text(next.map { "\((target - value).formatted()) to go until \($0.label)" } ?? "All milestones reached")
+                    .fluidText(.label)
+                    .foregroundStyle(look.secondaryText)
                 HStack(spacing: 5) {
                     ForEach(milestones.indices, id: \.self) { index in
                         let milestone = milestones[index]
@@ -170,25 +158,25 @@ struct StatsHighlightsView: View {
 
     private var longestRecord: some View {
         self.recordCard(
-            title: "One thought, fully expressed",
+            title: "Longest dictation",
             value: self.snapshot.longestTranscriptionWords,
-            unit: "words in a single dictation"
+            unit: "words"
         )
     }
 
     private var wordsRecord: some View {
         self.recordCard(
-            title: "Your biggest day",
+            title: "Most words in a day",
             value: self.snapshot.mostWordsInDay,
-            unit: "words in one day"
+            unit: "words"
         )
     }
 
     private var sessionsRecord: some View {
         self.recordCard(
-            title: "In the flow",
+            title: "Most dictations in a day",
             value: self.snapshot.mostTranscriptionsInDay,
-            unit: "dictations in one day"
+            unit: "dictations"
         )
     }
 
@@ -223,15 +211,17 @@ final class StatsHighlightPointer {
 }
 
 /// A section or card title with the line under it.
-private struct StatsSectionHeading: View {
+struct StatsSectionHeading: View {
     let title: String
-    let subtitle: String
+    var subtitle: String?
     @Environment(\.theme) private var theme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(self.title).fluidText(.groupTitle).foregroundStyle(self.theme.look.text)
-            Text(self.subtitle).fluidText(.label).foregroundStyle(self.theme.look.secondaryText)
+            if let subtitle {
+                Text(subtitle).fluidText(.label).foregroundStyle(self.theme.look.secondaryText)
+            }
         }
     }
 }
@@ -244,7 +234,7 @@ private struct StatsAppsCard: View {
     var body: some View {
         FluidSurfaceCard(padding: self.theme.metrics.spacing.xl) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-                StatsSectionHeading(title: "Where your words go", subtitle: self.appCaption)
+                StatsSectionHeading(title: "Dictations by app", subtitle: self.appCaption)
                 if self.snapshot.topAppUsage.isEmpty {
                     Text("Dictate into an app to see it here.")
                         .fluidText(.body)
@@ -277,15 +267,8 @@ private struct StatsAppsCard: View {
                         .foregroundStyle(self.theme.look.secondaryText)
                         .fluidMonospacedDigit()
                 }
-                GeometryReader { geometry in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(self.theme.look.quietFill)
-                        Capsule().fill(self.theme.look.data)
-                            .frame(width: geometry.size.width * share)
-                    }
-                }
-                .frame(height: 6)
-                .accessibilityHidden(true)
+                FluidProgressBar(fraction: share)
+                    .accessibilityHidden(true)
             }
             .contentShape(Rectangle())
         }
@@ -303,7 +286,7 @@ private struct StatsAppsCard: View {
 
     private var appCaption: String {
         guard let app = self.snapshot.topAppUsage.first(where: { $0.name == (self.pointer.hoveredApp ?? self.pointer.pinnedApp) }) else {
-            return "Hover an app to explore · click to pin"
+            return "Your most used apps"
         }
         return "\(app.name) · \(app.sessions.formatted()) of \(self.snapshot.totalTranscriptions.formatted()) dictations"
     }
@@ -316,7 +299,7 @@ private struct StatsHoursCard: View {
 
     private var hourCaption: String {
         guard let hour = self.pointer.hoveredHour ?? self.pointer.pinnedHour, self.snapshot.hourlySessions.indices.contains(hour) else {
-            return "Hover an hour to explore · click to pin"
+            return "Hover to see an hour, click to pin it"
         }
         return String(format: "%02d:00–%02d:00", hour, hour + 1) + " · \(self.snapshot.hourlySessions[hour].formatted()) dictations"
     }
@@ -324,7 +307,7 @@ private struct StatsHoursCard: View {
     var body: some View {
         FluidSurfaceCard(padding: self.theme.metrics.spacing.xl) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-                StatsSectionHeading(title: "Your golden hour", subtitle: self.hourCaption)
+                StatsSectionHeading(title: "Dictations by hour", subtitle: self.hourCaption)
                 Chart(Array(self.snapshot.hourlySessions.enumerated()), id: \.offset) { hour, count in
                     BarMark(x: .value("Hour", hour), y: .value("Dictations", count))
                         .foregroundStyle(self.theme.look.data.opacity(count > 0 && count == self.snapshot.hourlySessions.max() ? 1 : 0.35))

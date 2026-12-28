@@ -92,8 +92,9 @@ jobs:
 
   build:
     name: Build FluidVoice
-    if: needs.changes.outputs.relevant == 'true' && needs.lint.result == 'success'
-    needs: [changes, lint]
+    # Lint and formatting report independently while the Mac starts building.
+    if: needs.changes.outputs.relevant == 'true' && (github.event_name == 'push' || github.event.pull_request.draft == false)
+    needs: changes
     # macos-latest stops at Xcode 26; this image has the Xcode 27 release builds use.
     runs-on: xcode-27
     timeout-minutes: 30

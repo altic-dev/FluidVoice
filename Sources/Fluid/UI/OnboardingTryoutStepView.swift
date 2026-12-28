@@ -14,7 +14,6 @@ struct OnboardingTryoutStepView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.theme) private var theme
-    @State private var isChangeHovered = false
     @FocusState private var isEditorFocused: Bool
     @State private var isShortcutKeyPressed = false
     @State private var isShortcutGlowActive = false
@@ -181,9 +180,7 @@ struct OnboardingTryoutStepView: View {
                self.isRecordingShortcut,
                !shortcutRecordingMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             {
-                Label(shortcutRecordingMessage, systemImage: "exclamationmark.triangle.fill")
-                    .font(self.theme.typography.captionSmall)
-                    .foregroundStyle(Color.orange.opacity(0.92))
+                FluidWarningLabel(shortcutRecordingMessage)
                     .lineLimit(1)
                     .minimumScaleFactor(0.82)
             }
@@ -207,42 +204,10 @@ struct OnboardingTryoutStepView: View {
     }
 
     private var changeShortcutButton: some View {
-        let shape = Capsule()
-        let isEnabled = !self.isRunning
-        let title = self.isRecordingShortcut ? "Cancel" : "Change"
-        let fillOpacity = isEnabled ? (self.isChangeHovered ? 0.11 : 0.07) : 0.045
-        let foregroundOpacity = isEnabled ? (self.isChangeHovered ? 0.94 : 0.78) : 0.42
-        let ringOpacity = self.isChangeHovered && isEnabled ? 0.50 : 0
-
-        return Button {
-            self.onToggleShortcut()
-        } label: {
-            Text(title)
-                .font(self.theme.typography.captionStrong)
-                .foregroundStyle(.white.opacity(foregroundOpacity))
-                .lineLimit(1)
-                .minimumScaleFactor(0.72)
-                .frame(width: 72, height: 32)
-                .background(
-                    shape
-                        .fill(Color.white.opacity(fillOpacity))
-                        .overlay(shape.stroke(self.isChangeHovered && isEnabled ? FluidOnboardingLandingColors.blue.opacity(0.30) : Color.white.opacity(0.07), lineWidth: 1))
-                        .overlay(
-                            shape
-                                .stroke(FluidOnboardingLandingColors.blue.opacity(ringOpacity), lineWidth: self.isChangeHovered && isEnabled ? 1.4 : 1)
-                                .padding(-2)
-                        )
-                        .shadow(color: FluidOnboardingLandingColors.blue.opacity(self.isChangeHovered && isEnabled ? 0.08 : 0), radius: 16, x: 0, y: 6)
-                )
-                .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .focusable(false)
-        .contentShape(shape)
-        .disabled(!isEnabled)
-        .onHover { isHovered in
-            self.setChangeHovered(isHovered && isEnabled)
-        }
+        Button(self.isRecordingShortcut ? "Cancel" : "Change", action: self.onToggleShortcut)
+            .fluidAction()
+            .focusable(false)
+            .disabled(self.isRunning)
     }
 
     private var actionHintRow: some View {
@@ -325,17 +290,6 @@ struct OnboardingTryoutStepView: View {
                             .stroke(FluidOnboardingLandingColors.blue.opacity(0.16), lineWidth: 1)
                     )
             )
-    }
-
-    private func setChangeHovered(_ isHovered: Bool) {
-        guard self.isChangeHovered != isHovered else { return }
-        if self.reduceMotion {
-            self.isChangeHovered = isHovered
-        } else {
-            withAnimation(.easeOut(duration: 0.14)) {
-                self.isChangeHovered = isHovered
-            }
-        }
     }
 
     private func animateShortcutKeyToggle(to isListening: Bool) {

@@ -207,8 +207,56 @@ final class PrivateAIProviderPromptFormatTests: XCTestCase {
         settings.setDictationPromptConfiguration(.init(providerID: PrivateAIProviderFeature.shared.providerID, modelName: "private-model"), for: .profile(profile.id))
         XCTAssertNotNil(request(), "A profile using the private provider still needs warmup")
         settings.dictationPromptRoutingScope = .selectedAppsOnly
-        XCTAssertNil(request(app: "warmup.other"))
+        XCTAssertNotNil(request(app: "warmup.other"), "The primary built-in style still needs warmup outside the list")
         XCTAssertEqual(settings.selectedDictationPromptID, PrivateAIProviderPromptFormat.promptSelectionID)
+        settings.setDictationPromptSelection(.profile(profile.id), for: .primary)
+        XCTAssertNil(request(app: "warmup.other"), "A custom style must remain limited to listed apps")
+    }
+
+    func testPrimaryOnDeviceCleanupPreservesListedAppRulesAndSecondaryShortcut() {
+        let settings = SettingsStore.shared
+        let restore = self.saveOverlaySettings(settings)
+        defer { restore() }
+        let profile = SettingsStore.DictationPromptProfile(id: "activation-work", name: "Work", prompt: "Clean up")
+        settings.dictationPromptProfiles = [profile]
+        settings.dictationPromptRoutingScope = .selectedAppsOnly
+        settings.setCleanupLevel(.balanced, forMode: "everything-else")
+        settings.setDictationPromptSelection(.default, for: .secondary)
+        settings.setDictationPromptSelection(.off, for: .primary)
+        settings.appPromptBindings = []
+        func selection(_ app: String?, slot: SettingsStore.DictationShortcutSlot = .primary, verified: Bool = true) -> SettingsStore.DictationPromptSelection {
+            settings.resolvedDictationPromptSelection(for: slot, appBundleID: app, privateAIAvailable: verified)
+        }
+        let other = "activation.other"
+        XCTAssertEqual(selection(other), .off)
+        settings.setDictationPromptSelection(.privateAI)
+        XCTAssertEqual(selection(nil), .privateAI)
+        XCTAssertEqual(selection(other), .privateAI)
+        XCTAssertEqual(selection(other, slot: .secondary), .off)
+
+        let rules: [SettingsStore.AppPromptBinding] = [
+            .init(mode: .dictate, appBundleID: "activation.work", appName: "Work", promptID: profile.id),
+            .init(mode: .dictate, appBundleID: "activation.default", appName: "Editor", promptID: nil),
+        ]
+        settings.appPromptBindings = rules
+        settings.setDictationPromptSelection(.privateAI)
+        XCTAssertEqual(selection(nil), .privateAI)
+        let route = DictationProviderRoute.resolve(settings: settings, selection: selection(other), appBundleID: other, verifiedPrivateModelID: "test-splash")
+        XCTAssertTrue(route.usesPrivateAI)
+        XCTAssertEqual(route.model, "test-splash")
+        XCTAssertEqual(selection("activation.work"), .profile(profile.id))
+        XCTAssertEqual(selection("activation.default"), .default)
+        XCTAssertEqual(selection(other, verified: false), .off)
+        XCTAssertEqual(selection(other, slot: .secondary), .off)
+        XCTAssertEqual(settings.dictationPromptRoutingScope, .selectedAppsOnly)
+        XCTAssertEqual(settings.appPromptBindings, rules)
+
+        settings.setCleanupLevel(.none, forMode: "everything-else")
+        XCTAssertEqual(selection(other), .off)
+        XCTAssertTrue(settings.dictationFollowsCleanupStyles(for: .primary, appBundleID: other, privateAIAvailable: true))
+        XCTAssertEqual(selection("activation.work"), .profile(profile.id))
+        settings.setDictationPromptSelection(.default)
+        XCTAssertEqual(selection(other), .off)
     }
 
     func testOverlayWorkerCoalescesChangesRejectsStaleResultAndNeverRunsOnMain() async {

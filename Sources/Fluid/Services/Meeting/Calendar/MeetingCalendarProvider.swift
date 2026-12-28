@@ -82,10 +82,10 @@ nonisolated struct EventKitMeetingCalendarProvider: MeetingCalendarProviding {
     }
 
     /// The home page needs only titles and times. Avoid resolving links, names or addresses.
-    static func upcoming(in store: EKEventStore, from now: Date, until end: Date, excluding ids: Set<String>) -> [MeetingInviteSummary] {
-        guard Self().access() == .granted else { return [] }
+    static func next(in store: EKEventStore, from now: Date, until end: Date, excluding ids: Set<String>) -> MeetingInviteSummary? {
+        guard Self().access() == .granted else { return nil }
         let calendars = store.calendars(for: .event).filter { !ids.contains($0.calendarIdentifier) }
-        guard !calendars.isEmpty else { return [] }
+        guard !calendars.isEmpty else { return nil }
         let predicate = store.predicateForEvents(withStart: now, end: end, calendars: calendars)
         let invites = store.events(matching: predicate).compactMap { event -> MeetingInviteSummary? in
             guard !event.isAllDay, event.status != .canceled,
@@ -101,7 +101,7 @@ nonisolated struct EventKitMeetingCalendarProvider: MeetingCalendarProviding {
                 end: end
             )
         }
-        return MeetingInviteSummary.upcoming(invites, at: now)
+        return MeetingInviteSummary.next(in: invites, after: now)
     }
 
     private static func declined(_ event: EKEvent) -> Bool {

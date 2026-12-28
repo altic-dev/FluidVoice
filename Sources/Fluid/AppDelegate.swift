@@ -54,17 +54,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         self.updateUISimulationObserver = UpdatePromptSimulation.register(self)
         #endif
         #if DEBUG
-        // Stage 0.5, Trial A, and C2 autoruns must return before Core Audio observers,
-        // logging, AppServices, and UI startup. Each owns one bounded diagnostic stream.
-        if MeetingStage05EvidenceAutorun.startIfRequested() {
-            return
-        }
-        if MeetingExternalReferenceTrialAAutorun.startIfRequested() {
-            return
-        }
-        if MeetingSCKPairedAutorun.startIfRequested() {
-            return
-        }
         // Must precede every Core Audio observer. Disabled unless explicitly
         // requested through the Phase 0 diagnostics environment.
         AudioTopologyDiagnostics.shared.startIfRequested()
@@ -118,6 +107,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         }
         OnboardingAISetupController.live.resumePendingDownload()
         LocalAPIServer.shared.start()
+        MeetingLiveSocketServer.shared.start()
         if let tool = FluidServeSkillInstaller.bundledToolURL() {
             let home = FileManager.default.homeDirectoryForCurrentUser
             DispatchQueue.global(qos: .utility).async {
@@ -130,6 +120,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         let isTrueFirstOpen = AnalyticsIdentityStore.shared.ensureFirstOpenRecorded()
         SettingsStore.shared.bootstrapOnboardingState(isTrueFirstOpen: isTrueFirstOpen)
 
+        YearReviewInvitation.shared.prepare(fresh: isTrueFirstOpen)
         AnalyticsService.shared.bootstrap()
 
         // Check for updates automatically if enabled (initial check on launch)
@@ -190,6 +181,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         }
         self.closeZeppelinForTermination()
         LocalAPIServer.shared.stop()
+        MeetingLiveSocketServer.shared.stop()
         // Clean up the update check timer
         self.updateCheckTimer?.invalidate()
         self.updateCheckTimer = nil
@@ -307,8 +299,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let userInfo = response.notification.request.content.userInfo
-        if userInfo[NotificationService.UserInfoKey.kind] as? String == NotificationService.Kind.aiProcessingFallback {
+        let payload = NotificationService.Payload(userInfo: response.notification.request.content.userInfo)
+        if case let .yearReview(year) = payload,
+           response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+           year == ReviewPeriod.currentYear
+        {
+            DispatchQueue.main.async {
+                AppNavigationRouter.shared.request(.yearReview(YearReviewRequest(year: year, source: .notification)))
+                self.bringMainWindowToFront()
+            }
+        } else if payload == .aiProcessingFallback {
             DispatchQueue.main.async {
                 AppNavigationRouter.shared.request(.history)
                 self.bringMainWindowToFront()

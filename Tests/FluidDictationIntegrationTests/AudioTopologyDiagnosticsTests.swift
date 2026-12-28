@@ -9,56 +9,60 @@ final class AudioTopologyDiagnosticsTests: XCTestCase {
         XCTAssertTrue(AudioInputAvailabilityPolicy.hasAvailableInput(liveness: [false, true]))
     }
 
-    override func setUp() {
-        super.setUp()
-        fv_audio_topology_trace_reset()
-        fv_audio_topology_trace_set_enabled(true)
-    }
+    // The host app can publish real device events at any time. Never reset its
+    // live ring. Read only this test's records after its starting sequence.
+    private static let testGeneration = UInt64.max
 
-    override func tearDown() {
-        fv_audio_topology_trace_reset()
-        super.tearDown()
+    private func beginTrace(enabled: Bool = true) -> UInt64 {
+        let previous = fv_audio_topology_trace_is_enabled()
+        self.addTeardownBlock { fv_audio_topology_trace_set_enabled(previous) }
+        fv_audio_topology_trace_set_enabled(enabled)
+        return fv_audio_topology_trace_latest_sequence()
     }
 
     func testDisabledRingDoesNotReserveSequence() {
-        fv_audio_topology_trace_set_enabled(false)
-        let sequence = Self.record(.callback, objectID: 41)
-        XCTAssertEqual(sequence, 0)
-        XCTAssertEqual(fv_audio_topology_trace_latest_sequence(), 0)
+        let start = self.beginTrace(enabled: false)
+        XCTAssertEqual(Self.record(.callback, objectID: 41), 0)
+        XCTAssertEqual(fv_audio_topology_trace_latest_sequence(), start)
     }
 
     func testRingPublishesMonotonicEventsInOrder() {
+        let start = self.beginTrace()
         let first = Self.record(.listenerRemoveBegin, objectID: 71)
         let second = Self.record(.listenerRemoveEnd, objectID: 71, status: noErr)
 
-        let snapshot = Self.snapshot()
-        XCTAssertEqual(first, 1)
-        XCTAssertEqual(second, 2)
-        XCTAssertEqual(snapshot.latest, 2)
-        XCTAssertEqual(snapshot.events.map(\.sequence), [1, 2])
-        XCTAssertEqual(snapshot.events.map(\.objectID), [71, 71])
+        let events = Self.events(after: start)
+        XCTAssertGreaterThan(first, start)
+        XCTAssertGreaterThan(second, first)
+        XCTAssertEqual(events.map(\.sequence), [first, second])
+        XCTAssertEqual(events.map(\.objectID), [71, 71])
     }
 
     func testRingWrapRetainsNewestCapacityWithoutReordering() {
+        let start = self.beginTrace()
         let capacity = Int(fv_audio_topology_trace_capacity())
-        for index in 0..<(capacity + 17) {
-            _ = Self.record(.callback, objectID: AudioObjectID(index + 1))
+        let written = (1...(capacity + 17)).map { index in
+            Self.record(.callback, objectID: AudioObjectID(index))
         }
 
-        let snapshot = Self.snapshot()
-        XCTAssertEqual(snapshot.events.count, capacity)
-        XCTAssertEqual(snapshot.events.first?.sequence, 18)
-        XCTAssertEqual(snapshot.events.last?.sequence, UInt64(capacity + 17))
-        XCTAssertEqual(snapshot.events.map(\.sequence), snapshot.events.map(\.sequence).sorted())
+        let (events, latest) = AudioTopologyDiagnostics.snapshot(after: start)
+        XCTAssertEqual(events.count, capacity)
+        XCTAssertGreaterThanOrEqual(latest, start + UInt64(written.count))
+        let cutoff = latest > UInt64(capacity) ? latest - UInt64(capacity) : 0
+        let retained = written.enumerated().filter { $0.element > cutoff }
+        let ours = events.filter { $0.generation == Self.testGeneration }
+        XCTAssertEqual(ours.map(\.sequence), retained.map(\.element))
+        XCTAssertEqual(ours.map(\.objectID), retained.map { AudioObjectID($0.offset + 1) })
     }
 
     func testUnmatchedBeginSurvivesSnapshotAndClassifiesPhaseOpen() throws {
+        let start = self.beginTrace()
         _ = Self.record(.listenerRemoveBegin, objectID: 99)
-        let snapshot = Self.snapshot()
+        let events = Self.events(after: start)
 
-        XCTAssertEqual(snapshot.events.count, 1)
-        XCTAssertTrue(AudioTopologyDiagnostics.hasOpenTopologyPhase(snapshot.events))
-        let line = try AudioTopologyDiagnostics.jsonLine(for: XCTUnwrap(snapshot.events.first))
+        XCTAssertEqual(events.count, 1)
+        XCTAssertTrue(AudioTopologyDiagnostics.hasOpenTopologyPhase(events))
+        let line = try AudioTopologyDiagnostics.jsonLine(for: XCTUnwrap(events.first))
         let object = try XCTUnwrap(
             JSONSerialization.jsonObject(with: Data(line)) as? [String: Any]
         )
@@ -91,42 +95,45 @@ final class AudioTopologyDiagnosticsTests: XCTestCase {
             (.mainHopBegin, .mainHopEnd),
         ]
 
+        let start = self.beginTrace()
         for (begin, end) in pairs {
-            fv_audio_topology_trace_reset()
-            fv_audio_topology_trace_set_enabled(true)
             _ = Self.record(begin, objectID: 17)
-            XCTAssertTrue(AudioTopologyDiagnostics.hasOpenTopologyPhase(Self.snapshot().events), "\(begin)")
+            XCTAssertTrue(AudioTopologyDiagnostics.hasOpenTopologyPhase(Self.events(after: start)), "\(begin)")
             _ = Self.record(end, objectID: 17)
-            XCTAssertFalse(AudioTopologyDiagnostics.hasOpenTopologyPhase(Self.snapshot().events), "\(end)")
+            XCTAssertFalse(AudioTopologyDiagnostics.hasOpenTopologyPhase(Self.events(after: start)), "\(end)")
         }
     }
 
     func testRecoveryCancelCannotCloseAnUnrelatedPhase() {
+        let start = self.beginTrace()
         _ = Self.record(.phaseBegin, objectID: 17)
         _ = Self.record(.recoveryCancel, objectID: 17)
-        XCTAssertTrue(AudioTopologyDiagnostics.hasOpenTopologyPhase(Self.snapshot().events))
+        XCTAssertTrue(AudioTopologyDiagnostics.hasOpenTopologyPhase(Self.events(after: start)))
     }
 
     func testDifferentPropertyAddressCannotCloseOpenBoundary() {
+        let start = self.beginTrace()
         _ = Self.record(.listenerRemoveBegin, objectID: 17, selector: 100)
         _ = Self.record(.listenerRemoveEnd, objectID: 17, selector: 200)
-        XCTAssertTrue(AudioTopologyDiagnostics.hasOpenTopologyPhase(Self.snapshot().events))
+        XCTAssertTrue(AudioTopologyDiagnostics.hasOpenTopologyPhase(Self.events(after: start)))
 
         _ = Self.record(.listenerRemoveEnd, objectID: 17, selector: 100)
-        XCTAssertFalse(AudioTopologyDiagnostics.hasOpenTopologyPhase(Self.snapshot().events))
+        XCTAssertFalse(AudioTopologyDiagnostics.hasOpenTopologyPhase(Self.events(after: start)))
     }
 
     func testInterleavedListenerBoundariesRemainOpenUntilBothEnd() {
+        let start = self.beginTrace()
         _ = Self.record(.listenerRemoveBegin, objectID: 17, selector: 100)
         _ = Self.record(.listenerRemoveBegin, objectID: 17, selector: 200)
         _ = Self.record(.listenerRemoveEnd, objectID: 17, selector: 100)
-        XCTAssertTrue(AudioTopologyDiagnostics.hasOpenTopologyPhase(Self.snapshot().events))
+        XCTAssertTrue(AudioTopologyDiagnostics.hasOpenTopologyPhase(Self.events(after: start)))
 
         _ = Self.record(.listenerRemoveEnd, objectID: 17, selector: 200)
-        XCTAssertFalse(AudioTopologyDiagnostics.hasOpenTopologyPhase(Self.snapshot().events))
+        XCTAssertFalse(AudioTopologyDiagnostics.hasOpenTopologyPhase(Self.events(after: start)))
     }
 
     func testMainThreadFlagIsCapturedPerEvent() async throws {
+        let start = self.beginTrace()
         await MainActor.run {
             _ = Self.record(.callbackBegin, objectID: 101)
         }
@@ -134,7 +141,7 @@ final class AudioTopologyDiagnosticsTests: XCTestCase {
             _ = Self.record(.callbackBegin, objectID: 202)
         }.value
 
-        let events = Self.snapshot().events
+        let events = Self.events(after: start)
         XCTAssertEqual(events.first(where: { $0.objectID == 101 })?.isMainThread, 1)
         XCTAssertEqual(events.first(where: { $0.objectID == 202 })?.isMainThread, 0)
     }
@@ -154,19 +161,22 @@ final class AudioTopologyDiagnosticsTests: XCTestCase {
     }
 
     func testConcurrentProducersAndSnapshotsRemainOrdered() {
+        let start = self.beginTrace()
         DispatchQueue.concurrentPerform(iterations: 1000) { index in
             _ = Self.record(.callback, objectID: AudioObjectID(index + 1))
-            if index.isMultiple(of: 17) { _ = Self.snapshot() }
+            if index.isMultiple(of: 17) { _ = AudioTopologyDiagnostics.snapshot(after: start) }
         }
-        let snapshot = Self.snapshot()
-        XCTAssertEqual(snapshot.latest, 1000)
-        XCTAssertEqual(snapshot.events.map(\.sequence), snapshot.events.map(\.sequence).sorted())
-        XCTAssertEqual(Set(snapshot.events.map(\.sequence)).count, snapshot.events.count)
+        let events = Self.events(after: start)
+        XCTAssertEqual(events.count, 1000)
+        XCTAssertEqual(Set(events.map(\.objectID)), Set(1...1000))
+        XCTAssertEqual(events.map(\.sequence), events.map(\.sequence).sorted())
+        XCTAssertEqual(Set(events.map(\.sequence)).count, events.count)
     }
 
     func testJSONSchemaContainsOnlyPrivacyAllowlistedKeys() throws {
+        let start = self.beginTrace()
         _ = Self.record(.topologySnapshot, objectID: 123)
-        let event = try XCTUnwrap(Self.snapshot().events.first)
+        let event = try XCTUnwrap(Self.events(after: start).first)
         let object = try XCTUnwrap(
             JSONSerialization.jsonObject(
                 with: Data(AudioTopologyDiagnostics.jsonLine(for: event))
@@ -581,14 +591,11 @@ final class AudioTopologyDiagnosticsTests: XCTestCase {
             AudioTopologyTracePhase.listener.rawValue,
             AudioTopologyTraceTransport.unknown.rawValue,
             status,
-            7
+            Self.testGeneration
         )
     }
 
-    private static func snapshot(after sequence: UInt64 = 0) -> (
-        events: [FVAudioTopologyTraceEvent],
-        latest: UInt64
-    ) {
-        AudioTopologyDiagnostics.snapshot(after: sequence)
+    private static func events(after sequence: UInt64) -> [FVAudioTopologyTraceEvent] {
+        AudioTopologyDiagnostics.snapshot(after: sequence).0.filter { $0.generation == Self.testGeneration }
     }
 }

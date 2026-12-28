@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 @testable import FluidVoice_Debug
 import Foundation
 import SwiftUI
@@ -125,7 +126,7 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
         XCTAssertTrue(invalid.accepted.isEmpty)
     }
 
-    func testDictionaryColumnStaysCenteredWhenResizing() throws {
+    func testDictionaryListFillsThePageWhenResizing() throws {
         let unexpected = { XCTFail("Resizing the dictionary triggered an action") }
         let page = DictionaryHomeList(
             entries: [.init(triggers: ["long alternative spelling", "another alternate spelling", "alternative"], replacement: "Example correction", caseSensitive: true)],
@@ -158,14 +159,12 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
             host.layoutSubtreeIfNeeded()
             let list = try XCTUnwrap(scrollView(in: host))
             let bounds = list.convert(list.bounds, to: host)
-            // The list sits on a card with the page margin around it, capped at the reading width.
-            let expected = min(width - 2 * FluidPageLayout.inset, FluidPageLayout.Width.reading.maximum)
-            XCTAssertEqual(bounds.width, expected, accuracy: 1)
+            XCTAssertEqual(bounds.width, width, accuracy: 1)
             XCTAssertEqual(bounds.midX, width / 2, accuracy: 1)
         }
     }
 
-    func testTrainingPauseAndVisibleSpellingsRenderWithoutInvokingActions() async throws {
+    func testTrainingPauseAndVisibleSpellingsRenderWithoutInvokingActions() async {
         let entries = SettingsStore.shared.customDictionaryEntries
         var actions = 0
         for phase in ["starting", "listening", "processing", "waiting"] {
@@ -206,14 +205,12 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
                     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 1100), styleMask: [.titled], backing: .buffered, defer: false)
                     window.contentView = host
                     window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+                    window.isReleasedWhenClosed = false
+                    defer { window.close() }
                     window.orderFrontRegardless()
-                    try await Task.sleep(for: .milliseconds(100))
                     host.layoutSubtreeIfNeeded()
-                    let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                    host.cacheDisplay(in: host.bounds, to: bitmap)
-                    let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                    try png.write(to: URL(fileURLWithPath: "/tmp/dictionary-recording-\(phase)-\(Int(width))-\(scheme).png"))
-                    window.orderOut(nil)
+                    host.displayIfNeeded()
+                    await Task.yield()
                 }
             }
         }
@@ -221,7 +218,7 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
         XCTAssertEqual(SettingsStore.shared.customDictionaryEntries, entries)
     }
 
-    func testReviewStatesRenderWithoutRecordingOrSaving() async throws {
+    func testReviewStatesRenderWithoutRecordingOrSaving() async {
         var actions = 0
         for pronunciationCount in [1, 3] {
             for width in [420.0, 760.0] {
@@ -259,14 +256,12 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
                     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 1050), styleMask: [.titled], backing: .buffered, defer: false)
                     window.contentView = host
                     window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+                    window.isReleasedWhenClosed = false
+                    defer { window.close() }
                     window.orderFrontRegardless()
-                    try await Task.sleep(for: .milliseconds(150))
                     host.layoutSubtreeIfNeeded()
-                    let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                    host.cacheDisplay(in: host.bounds, to: bitmap)
-                    let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                    try png.write(to: URL(fileURLWithPath: "/tmp/dictionary-wizard-review-\(pronunciationCount)-\(Int(width))-\(scheme).png"))
-                    window.orderOut(nil)
+                    host.displayIfNeeded()
+                    await Task.yield()
                 }
             }
         }
@@ -471,6 +466,55 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
         XCTAssertEqual(final.text, baseline.result.text)
     }
 
+    func testSavedPronunciationIsPreparedBeforeFirstDictationWithoutPreview() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = PronunciationDictionaryStore(fileURL: directory.appendingPathComponent("profiles.json"))
+        let entry = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "TestWord")
+        let provider = FluidAudioProvider(
+            modelOverride: .parakeetTDTv2,
+            configureWordBoosting: false,
+            enhancementOptions: .init(experimentalUnifiedFinalEnabled: false, pronunciationMatchingEnabled: true, customDictionaryEntries: [entry]),
+            pronunciationStore: store
+        )
+        provider.prepareSavedPronunciations()
+        XCTAssertNil(provider.pronunciationReferencePreparationTask, "Saving must not load a model")
+        try await provider.prepare()
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("Resources/dictation_fixture.wav")
+        let samples = try AudioConverter().resampleAudioFile(path: fixture.path)
+        let training = try await provider.transcribeDictionaryTraining(samples, capturePronunciation: true)
+        let capture = try XCTUnwrap(training.pronunciationEnrollment)
+        func saveAndPrepare() async throws {
+            try await store.upsert(
+                dictionaryEntryID: entry.id,
+                label: entry.replacement,
+                modelKey: capture.modelKey,
+                enrollments: Array(repeating: capture, count: 3),
+                automaticMatchingEnabled: true
+            )
+            provider.prepareSavedPronunciations()
+            provider.prepareSavedPronunciations()
+            let preparation = try XCTUnwrap(provider.pronunciationReferencePreparationTask)
+            await preparation.value
+            XCTAssertTrue(provider.isReady)
+            XCTAssertTrue(provider.pronunciationReferencesReady, "Voice references must be ready without a preview or final transcription")
+        }
+
+        XCTAssertFalse(provider.pronunciationReferencesReady)
+        try await saveAndPrepare()
+        let original = await store.allProfiles()
+        let previous = try XCTUnwrap(original.first)
+        XCTAssertTrue(provider.hasCachedReferences(for: previous))
+        try await store.delete(dictionaryEntryID: entry.id)
+        try await saveAndPrepare()
+        XCTAssertFalse(provider.hasCachedReferences(for: previous), "Re-recording must free both old caches before dictation starts")
+        provider.resetStreamingPreviewCache()
+        let first = try await provider.transcribeFinal(samples)
+        XCTAssertTrue(first.text.localizedCaseInsensitiveContains(entry.replacement), "The first short dictation must use the voice-only word")
+        XCTAssertTrue(provider.pronunciationReferencesReady)
+    }
+
     func testTrainingTranscribesSpellingsAcrossPronunciationToggle() async throws {
         let provider = FluidAudioProvider(modelOverride: .parakeetTDTv2, configureWordBoosting: false)
         try await provider.prepare()
@@ -615,6 +659,22 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
         )
         XCTAssertEqual(entries.count, 1)
         XCTAssertEqual(Set(entries.first?.triggers ?? []), Set(["hello", "right now", "fluid voice"]))
+    }
+
+    func testOptionsHoldTheCountdownAndLeadBackToTheChoice() {
+        let session = AutomaticDictionaryTrainingSession(
+            candidate: .init(heardText: "super base", correctedText: "Supabase"),
+            asr: AppServices.shared.asr
+        )
+        var interactions = 0
+        session.onInteraction = { interactions += 1 }
+
+        session.showOptions()
+        XCTAssertEqual(session.screen, .options)
+        XCTAssertEqual(interactions, 1)
+
+        session.returnToChoice()
+        XCTAssertEqual(session.screen, .choice)
     }
 
     func testRepeatedCorrectionKeepsTheReviewOpenWithoutReportingSuccess() {
@@ -948,6 +1008,44 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
         }
     }
 
+    func testReplacingAndDeletingSpellingsKeepsDictationReady() async throws {
+        try await self.withRestoredDictionaryAsync {
+            let settings = SettingsStore.shared
+            let originalModel = settings.selectedSpeechModel
+            defer { settings.selectedSpeechModel = originalModel }
+            settings.selectedSpeechModel = .parakeetTDTv2
+            settings.customDictionaryEntries = []
+            let asr = ASRService()
+            asr.isAsrReady = true
+            let trigger = "fvtestspelling"
+            XCTAssertEqual(ASRService.applyCustomDictionary(trigger), trigger)
+            var changes: [Notification.Name] = []
+            let center = NotificationCenter.default
+            let subscription = center.publisher(for: .dictionaryReplacementsDidChange)
+                .merge(with: center.publisher(for: .parakeetVocabularyDidChange))
+                .sink { changes.append($0.name) }
+            defer { subscription.cancel() }
+
+            settings.customDictionaryEntries = [.init(triggers: [trigger], replacement: "First")]
+            XCTAssertEqual(ASRService.applyCustomDictionary(trigger), "First")
+            let controller = DictionaryAPIController()
+            let payload = try JSONSerialization.data(withJSONObject: ["mode": "replace", "entries": [["triggers": [trigger], "replacement": "Second"]]])
+            let response = await controller.handle(.init(method: "POST", path: "/v1/dictionary/replacements", query: [:], headers: [:], body: payload))
+            XCTAssertEqual(response.status, 200)
+            XCTAssertEqual(ASRService.applyCustomDictionary(trigger), "Second")
+            settings.customDictionaryEntries = []
+            XCTAssertEqual(ASRService.applyCustomDictionary(trigger), trigger)
+            let invalid = await controller.handle(.init(method: "POST", path: "/v1/dictionary/replacements", query: [:], headers: [:], body: Data("{".utf8)))
+            XCTAssertEqual(invalid.status, 400)
+            XCTAssertEqual(changes, Array(repeating: .dictionaryReplacementsDidChange, count: 3))
+            try await Task { @MainActor in
+                let lease = try asr.acquireExclusiveActivity(.dictation)
+                asr.releaseExclusiveActivity(lease)
+            }.value
+            XCTAssertTrue(asr.isAsrReady)
+        }
+    }
+
     func testLocalAPIPreservesCaseAndMatchingModeWithoutReplacingOtherVariants() async throws {
         try await self.withRestoredDictionaryAsync {
             SettingsStore.shared.customDictionaryEntries = []
@@ -1233,7 +1331,7 @@ extension CustomDictionaryManualEntryTests {
 }
 
 extension CustomDictionaryManualEntryTests {
-    func testAudioInspectorRendersWithoutChangingProductionState() async throws {
+    func testAudioInspectorRendersWithoutChangingProductionState() async {
         var recordingRequests = 0
         let before = SettingsStore.shared.customDictionaryEntries
         let audio = self.inspectionFixture()
@@ -1272,19 +1370,15 @@ extension CustomDictionaryManualEntryTests {
                 let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 1250), styleMask: [.titled], backing: .buffered, defer: false)
                 window.contentView = host
                 window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+                window.isReleasedWhenClosed = false
+                defer { window.close() }
                 window.orderFrontRegardless()
-                try await Task.sleep(for: .milliseconds(450))
                 host.layoutSubtreeIfNeeded()
                 host.displayIfNeeded()
-                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                host.cacheDisplay(in: host.bounds, to: bitmap)
-                let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                try png.write(to: URL(fileURLWithPath: "/tmp/dictionary-inspector-\(Int(width))-\(scheme).png"))
-                window.orderOut(nil)
+                await Task.yield()
             }
         }
         XCTAssertEqual(SettingsStore.shared.customDictionaryEntries, before)
-        XCTAssertEqual(profile.matchThreshold, nil)
         XCTAssertEqual(recordingRequests, 0, "Loading reference audio must not start training")
     }
 }

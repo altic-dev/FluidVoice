@@ -304,6 +304,10 @@ actor PrivateAIIntegrationService {
         self.provider.shouldHandleDictation(model: model)
     }
 
+    nonisolated static func offersCleanupStyles(model: String) -> Bool {
+        self.provider.offersCleanupStyles(model: model)
+    }
+
     nonisolated static func readsDictationContext(model: String) -> Bool {
         self.provider.readsDictationContext(model: model)
     }

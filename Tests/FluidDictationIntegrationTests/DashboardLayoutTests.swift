@@ -202,6 +202,37 @@ final class DashboardRecommendationTests: XCTestCase {
         XCTAssertFalse(controller.operation.isBusy)
     }
 
+    func testIndiaTimeZoneOffersIndicWithoutGuessingLanguage() throws {
+        let gib: UInt64 = 1_073_741_824
+        func preview(
+            _ zone: TimeZone, memory: UInt64 = 8 * 1_073_741_824,
+            available: [SettingsStore.SpeechModel] = [.indic], active: SettingsStore.SpeechModel = .fluidParakeetPro,
+            dismissed: String? = nil
+        ) -> DashboardModelRecommendation? {
+            DashboardModelRecommendationPolicy.indicPreview(
+                timeZone: zone,
+                memoryBytes: memory,
+                available: available,
+                selected: active,
+                dismissedID: dismissed
+            )
+        }
+        let india = try XCTUnwrap(TimeZone(identifier: "Asia/Kolkata"))
+        let card = try XCTUnwrap(preview(india))
+        XCTAssertTrue(card.isIndicPreview)
+        XCTAssertFalse(card.isCleanupPreview)
+        XCTAssertNil(card.languageID)
+        XCTAssertEqual(preview(try XCTUnwrap(TimeZone(identifier: "Asia/Calcutta"))), card)
+        XCTAssertNil(preview(try XCTUnwrap(TimeZone(identifier: "Asia/Colombo"))))
+        XCTAssertNil(preview(try XCTUnwrap(TimeZone(secondsFromGMT: 19800))))
+        XCTAssertNil(preview(try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))))
+        XCTAssertNil(preview(india, memory: 8 * gib - 1))
+        XCTAssertNil(preview(india, available: []))
+        XCTAssertNil(preview(india, active: .indic))
+        XCTAssertNil(preview(india, dismissed: card.modelID))
+        XCTAssertEqual(preview(india, dismissed: SettingsStore.SpeechModel.cohereV2.id), card)
+    }
+
     func testSpeechRecommendationRespectsMemoryAvailabilityAndLanguage() {
         let gib: UInt64 = 1024 * 1024 * 1024
         let available: [SettingsStore.SpeechModel] = [.fluidParakeetPro, .fluidParakeetMini]
@@ -343,8 +374,40 @@ final class DashboardRecommendationTests: XCTestCase {
         XCTAssertFalse(DashboardRecommendationsController.speechDetail(for: .fluidParakeetPro, languageID: "en").contains("stop talking"))
     }
 
+    func testSplashPreviewOnlyAppearsForEligibleMacsAndNeverSelectsTheModel() {
+        let id = PrivateAIModelRegistry.featuredCleanupID
+        let previous = "fluid-1.1-splash"
+        var model = PrivateAIRegisteredModel.unavailable
+        model.artifact.identifier = id
+        model.artifact.downloadURL = URL(string: "https://example.com/model")
+        model.artifact.sha256 = String(repeating: "a", count: 64)
+        model.isEnabled = true
+        model.supportedLanguageIDs = ["en", "ja"]
+        model.presentation = PrivateAIModelPresentation(summary: "Cleanup", useCase: "On device")
+        model.recommendedMemoryGB = 8
+        let minimum: UInt64 = 8 * 1_073_741_824
+        func preview(memory: UInt64, language: String = "ja", selected: String = previous, dismissed: String? = nil) -> DashboardModelRecommendation? {
+            DashboardModelRecommendationPolicy.cleanupPreview(
+                model: model, memoryBytes: memory, language: language, selectedID: selected, dismissedID: dismissed
+            )
+        }
+        let before = UserDefaults.standard.string(forKey: PrivateAIIntegrationService.selectedModelDefaultsKey)
+        XCTAssertEqual(preview(memory: minimum, dismissed: previous)?.modelID, id)
+        XCTAssertEqual(preview(memory: minimum)?.isCleanupPreview, true)
+        XCTAssertNil(preview(memory: minimum - 1))
+        XCTAssertNil(preview(memory: minimum, language: "sv"))
+        XCTAssertNil(preview(memory: minimum, selected: id))
+        XCTAssertNil(preview(memory: minimum, dismissed: id))
+        model.isEnabled = false
+        XCTAssertNil(preview(memory: minimum))
+        model.isEnabled = true
+        model.artifact.downloadURL = nil
+        XCTAssertNil(preview(memory: minimum))
+        XCTAssertEqual(UserDefaults.standard.string(forKey: PrivateAIIntegrationService.selectedModelDefaultsKey), before)
+    }
+
     func testCleanupSuggestionRequiresEnabledAndVerifiedCurrentModel() {
-        let current = ["fluid-1.1-ripple", "fluid-1.1-splash"]
+        let current = ["fluid-1.1-ripple", "fluid-1.1-splash", PrivateAIModelRegistry.featuredCleanupID]
         for target in current {
             for selected in current + ["fluid-1-pico-96k-dflash", "unknown"] {
                 for enabled in [false, true] {

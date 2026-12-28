@@ -62,6 +62,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
     private let manifestURL: URL
     private let chunkDuration: TimeInterval
     private let eventHandler: EventHandler
+    private let pauseGate: MeetingCapturePauseGate?
     private let diagnosticSampleObserver: (@Sendable (CMSampleBuffer, UInt64) -> Void)?
     private let storageEncoding: MeetingAudioEncoding
     private let encoder: JSONEncoder
@@ -112,6 +113,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         // queue bounded, but allow roughly 1.3 seconds of capture jitter at a 48 kHz/10 ms tap
         // cadence while the filesystem drains a burst.
         pendingSlotLimit: Int = 128,
+        pauseGate: MeetingCapturePauseGate? = nil,
         storageEncoding: MeetingAudioEncoding = .linearPCMFloat32CAFV1,
         diagnosticSampleObserver: (@Sendable (CMSampleBuffer, UInt64) -> Void)? = nil
     ) throws {
@@ -124,6 +126,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         self.manifestURL = self.trackDirectory.appendingPathComponent("track.json")
         self.chunkDuration = max(60, chunkDuration)
         self.eventHandler = eventHandler
+        self.pauseGate = pauseGate
         self.storageEncoding = storageEncoding.isLosslessCaptureAnalysis ? storageEncoding : .alac16kMonoCAFV1
         self.diagnosticSampleObserver = diagnosticSampleObserver
         self.ledger = MeetingAudioChunkLedgerStore(sessionDirectory: sessionDirectory)
@@ -386,7 +389,15 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         }
     }
 
-    private func consume(_ sourceSampleBuffer: CMSampleBuffer, producerEpoch: UInt64) {
+    private func consume(_ capturedSampleBuffer: CMSampleBuffer, producerEpoch: UInt64) {
+        let isPaused = self.pauseGate?.excludes(capturedSampleBuffer) ?? false
+        guard let sourceSampleBuffer = isPaused
+            ? MeetingCapturePauseGate.silentCopy(of: capturedSampleBuffer)
+            : capturedSampleBuffer
+        else {
+            self.recordDroppedSample(detail: "Paused audio could not be silenced.")
+            return
+        }
         self.diagnosticSampleObserver?(sourceSampleBuffer, producerEpoch)
         guard CMSampleBufferIsValid(sourceSampleBuffer), CMSampleBufferDataIsReady(sourceSampleBuffer) else {
             self.recordDroppedSample(detail: "Capture delivered an invalid audio sample.")
@@ -524,8 +535,11 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
             let now = Date()
             self.track.health.lastSampleAt = now
 
-            let peak = Self.peakAmplitude(sampleBuffer)
-            if let peak {
+            let peak = isPaused ? nil : Self.peakAmplitude(sampleBuffer)
+            if isPaused {
+                // A deliberate pause must not trip the silent-meeting watchdog on resume.
+                self.silenceAccumulatedSeconds = 0
+            } else if let peak {
                 self.silenceAccumulatedSeconds = peak < Self.silenceAmplitudeThreshold
                     ? self.silenceAccumulatedSeconds + max(0, CMTimeGetSeconds(duration))
                     : 0

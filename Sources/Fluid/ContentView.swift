@@ -277,21 +277,23 @@ struct ContentView: View {
     /// search match until the user searches or leaves settings.
     @State private var settingsRevealTarget: SettingsSearchTarget?
     @ObservedObject private var appSearch = AppSearchService.shared
+    @ObservedObject private var seasonalTheme = SeasonalTheme.shared
     @State private var appSearchCursor: AppSearchHit.Target?
     /// A dictionary, vocabulary, or punctuation row chosen from the sidebar
     /// search. The screen it belongs to opens that row and clears this.
     @State private var appSearchRevealTarget: AppSearchHit.Target?
     @State private var appSearchExpanded: Set<AppSearchKind> = []
 
-    @FocusState private var isSettingsSearchFocused: Bool
     @State private var playgroundUsed: Bool = SettingsStore.shared.playgroundUsed
     @State private var showsFluidIntelligenceDemo = false
     @State private var showsReleaseHighlights = false
+    @State private var playingYear: Int?
     @State private var isHelpMenuPresented = false
     @State private var recordingAppInfo: (name: String, bundleId: String, windowTitle: String)? = nil
     @State private var recordingPrecedingText: String = ""
     @State private var dictationContextCapture: DictationContextCapture?
     @State private var recordingFocusTarget: TypingService.CapturedFocusTarget? = nil
+    @State private var recordingFocusCapturedAt: TimeInterval = 0
 
     // Command Mode State
     // @State private var showCommandMode: Bool = false
@@ -334,9 +336,7 @@ struct ContentView: View {
     @State private var spokenSendAutoStopTask: Task<Void, Never>?
     @State private var spokenSendAutoStopTriggered = false
     @State private var spokenSendArming = SpokenSendArmingState()
-    @State private var spokenSendCountdownStartedAt: TimeInterval?
-    @State private var spokenSendLastVoiceActivityAt: TimeInterval = 0
-    @State private var spokenSendVoiceActivityCancellable: AnyCancellable?
+    @State private var spokenSendQuietGate = SpokenSendQuietGate()
 
     private var isRecordingAnyShortcutCapture: Bool {
         self.activeShortcutRecordingTarget != nil
@@ -439,11 +439,25 @@ struct ContentView: View {
                     .background {
                         self.theme.palette.sidebarBackground.ignoresSafeArea()
                     }
+                    .disabled(self.playingYear != nil)
+                    .allowsHitTesting(self.playingYear == nil)
+                    .accessibilityHidden(self.playingYear != nil)
+                    .overlay {
+                        if let year = self.playingYear {
+                            ReviewWindowContent(year: year, meetingHistory: self.meetingHistorySnapshot) {
+                                self.playingYear = nil
+                            }
+                        }
+                    }
                     .fluidPopup(isPresented: Binding(
                         get: { self.settingsNavigation.isPresented },
                         set: { presented in if !presented, self.settingsNavigation.isPresented { self.closeSettings() } }
-                    )) {
+                    ), dismissesOnOutsideClick: self.activeShortcutRecordingTarget == nil) {
                         self.settingsPopup
+                            .environmentObject(self.appServices)
+                            .environmentObject(self.menuBarManager)
+                            .environmentObject(self.mouseTracker)
+                            .environment(\.fluidPopupPresence, self.popupPresence)
                     }
                 }
             }
@@ -468,12 +482,6 @@ struct ContentView: View {
         return withToolbar
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 self.refreshAccessibilityPermissionState()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .openCustomDictionaryFromVoiceEngine)) { _ in
-                self.navigateToApp(.customDictionary)
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .openScreenContextSettings)) { _ in
-                self.openSettings(.experimental)
             }
             .onReceive(NotificationCenter.default.publisher(for: .fluidMeetEnabledChanged)) { _ in
                 if self.settings.fluidMeetEnabled, self.appServices.isUIReady {
@@ -508,19 +516,18 @@ struct ContentView: View {
                 self.reloadSettingsStateAfterBackupRestore()
             }
             .onReceive(self.asr.$partialTranscription) { text in
-                self.handleSpokenSendPartialTranscription(text)
                 self.handleLivePartialAIPrefill(text)
             }
             .overlay(alignment: .center) {}
             .modifier(ReleaseHighlightsPresenter(
                 requested: self.$showsReleaseHighlights,
                 popupOpen: self.popupPresence.isAnyOpen,
-                isEligible: !self.settings.shouldShowOnboarding && !self.showsFluidIntelligenceDemo &&
+                isEligible: self.playingYear == nil && !self.settings.shouldShowOnboarding && !self.showsFluidIntelligenceDemo &&
                     !self.asr.isRunningOrStarting && self.asr.activeExclusiveActivity == nil &&
                     !self.asr.showError && !self.showRestartPrompt,
                 onExplore: { self.navigateToApp($0) }
             ))
-            .sheet(isPresented: self.$showsFluidIntelligenceDemo) {
+            .fluidPopup(isPresented: self.$showsFluidIntelligenceDemo) {
                 FluidIntelligenceDemoView(
                     asr: self.asr,
                     onStart: { _ = self.startRecording() },
@@ -535,6 +542,8 @@ struct ContentView: View {
                     }
                 )
             }
+            // Pop-ups attached out here count toward the window's minimum size too.
+            .environment(\.fluidPopupPresence, self.popupPresence)
             .alert(
                 self.asr.errorTitle,
                 isPresented: Binding(
@@ -578,6 +587,7 @@ struct ContentView: View {
                 self.hotkeyManager?.updatePrimaryShortcuts(storedShortcuts)
             }
             .onChange(of: self.selectedSidebarItem) { oldValue, newValue in
+                if newValue != .stats { self.playingYear = nil }
                 if oldValue == .meetingTranscription {
                     let generation = self.appServices.meetingSummaryGeneration
                     self.meetingSummaryToResume = generation.isRunning ? generation.request?.sessionID : nil
@@ -1211,14 +1221,21 @@ struct ContentView: View {
         switch destination {
         case .speechModel:
             self.navigateToApp(.models, modelsSection: .speechPicker)
+        case let .previewSpeechModel(model):
+            self.navigateToApp(.models, modelsSection: .speechPreview(model))
         case .cleanupModel:
             self.navigateToApp(.models, modelsSection: .cleanupPicker)
+        case let .previewCleanupModel(id):
+            self.navigateToApp(.models, modelsSection: .cleanupPreview(id))
         case .cloudProviders:
             self.navigateToApp(.models, modelsSection: .cloudProviders)
         case .cleanupStyles:
             self.navigateToApp(.models, modelsSection: .cleanupStyles)
         case .history:
             self.navigateToApp(.history)
+        case let .yearReview(request):
+            self.navigateToApp(.stats)
+            YearReviewInvitation.shared.request = request
         case .dictationShortcuts:
             self.openSettings(.shortcuts)
         case .meetingTranscription:
@@ -1613,9 +1630,12 @@ struct ContentView: View {
         case let .chat(id):
             self.commandModeService.switchToChat(id: id)
             self.navigateToApp(.commandMode)
-        case .dictionaryEntry, .vocabulary, .punctuation:
+        case .dictionaryEntry, .vocabulary:
             self.appSearchRevealTarget = hit.target
             self.navigateToApp(.customDictionary)
+        case let .punctuation(id):
+            self.openSettings(.dictationFormatting)
+            self.settingsNavigation.subpage = .spokenFormatting(rule: id)
         case let .prompt(id):
             self.cleanupStyleToReveal = id
             self.navigateToApp(.models, modelsSection: .cleanupStyles)
@@ -1647,7 +1667,11 @@ struct ContentView: View {
                 onCommand: { command in
                     // The search box has focus when Settings opens, so Escape arrives here first.
                     guard command == #selector(NSResponder.cancelOperation(_:)) else { return false }
-                    self.closeSettings()
+                    if self.settingsNavigation.subpage != nil {
+                        self.settingsNavigation.subpage = nil
+                    } else {
+                        self.closeSettings()
+                    }
                     return true
                 }
             )
@@ -1727,7 +1751,8 @@ struct ContentView: View {
                 savesTranscriptionHistory: SettingsStore.shared.saveTranscriptionHistory,
                 savesAudioWithTranscriptionHistory: SettingsStore.shared.saveAudioWithTranscriptionHistory,
                 overlayAtBottom: self.settings.overlayPosition == .bottom,
-                privateAIAvailable: PrivateAIProviderFeature.shared.isAvailable
+                privateAIAvailable: PrivateAIProviderFeature.shared.isAvailable,
+                seasonalTheme: self.seasonalTheme.current
             )
         )
     }
@@ -1841,7 +1866,7 @@ struct ContentView: View {
             canPrewarm: { !self.asr.isRunningOrStarting },
             content: self.pageContent(for:prewarmState:)
         )
-        .navigationTitle((self.selectedSidebarItem ?? .welcome).title)
+        .navigationTitle(self.playingYear == nil ? (self.selectedSidebarItem ?? .welcome).title : "")
     }
 
     /// Settings open over the app at the shared pop-up size, so every settings page has one known width.
@@ -1855,25 +1880,24 @@ struct ContentView: View {
             FluidHairline(axis: .vertical)
 
             VStack(spacing: 0) {
+                let section = self.settingsNavigation.selectedSection ?? .general
                 HStack {
-                    Text((self.settingsNavigation.selectedSection ?? .general).title)
-                        .fluidText(.detailTitle)
-                        .foregroundStyle(self.theme.look.text)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 0)
-                    Button {
-                        self.closeSettings()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.fluidSystem(size: 12, weight: .semibold))
-                            .frame(width: 22, height: 22)
+                    if let subpage = self.settingsNavigation.subpage {
+                        FluidSubpageHeader(title: subpage.title, backTitle: section.title) {
+                            self.settingsNavigation.subpage = nil
+                        }
+                    } else {
+                        Text(section.title)
+                            .fluidText(.detailTitle)
+                            .foregroundStyle(self.theme.look.text)
+                            .accessibilityAddTraits(.isHeader)
                     }
-                    .buttonStyle(FluidHoverIconButtonStyle())
-                    .focusable(false)
-                    // Escape belongs to shortcut recording while a shortcut is being captured.
-                    .keyboardShortcut(self.activeShortcutRecordingTarget == nil ? .cancelAction : nil)
-                    .help("Close Settings")
-                    .accessibilityLabel("Close Settings")
+                    Spacer(minLength: 0)
+                    FluidCloseButton(title: "Close Settings") { self.closeSettings() }
+                        .focusable(false)
+                        // Escape belongs to shortcut recording while a shortcut is being captured,
+                        // and to the back button on a subpage.
+                        .keyboardShortcut(self.activeShortcutRecordingTarget == nil && self.settingsNavigation.subpage == nil ? .cancelAction : nil)
                 }
                 // Same column as the page below: the title lines up with the cards' leading edge and
                 // the close button with their trailing edge, at every popup width.
@@ -1973,6 +1997,9 @@ struct ContentView: View {
             theme: self.theme
         )
         .environmentObject(self.appServices)
+        // The backdrop is dark whatever the theme, so the controls on it are too.
+        .appTheme(AppTheme.adaptive(accent: self.theme.palette.accent, colorScheme: .dark))
+        .environment(\.colorScheme, .dark)
         .ignoresSafeArea(.container, edges: .top)
     }
 
@@ -1988,85 +2015,6 @@ struct ContentView: View {
             openFluidIntelligenceDemo: { self.showsFluidIntelligenceDemo = true },
             openShortcutSettings: { self.openSettings(.shortcuts) }
         )
-    }
-
-    // MARK: - Microphone Permission View (Kept inline for RecordingView)
-
-    private var microphonePermissionView: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                // Status indicator
-                Circle()
-                    .fill(self.asr.micStatus == .authorized ? self.theme.palette.success : self.theme.palette.warning)
-                    .frame(width: 10, height: 10)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(self.labelFor(status: self.asr.micStatus))
-                        .fontWeight(.medium)
-                        .foregroundStyle(self.asr.micStatus == .authorized ? self.theme.palette.primaryText : self.theme.palette.warning)
-
-                    if self.asr.micStatus != .authorized {
-                        Text("Microphone access is required for voice recording")
-                            .font(self.theme.typography.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
-
-                self.microphoneActionButton
-            }
-
-            // Step-by-step instructions when microphone is not authorized
-            if self.asr.micStatus != .authorized {
-                self.microphoneInstructionsView
-            }
-        }
-    }
-
-    /// Drawn inside the sidebar rather than as a toolbar item, so no macOS version can
-    /// wrap it in its own glass capsule. Sits up in the title bar band, just right of the
-    /// traffic lights, well clear of the detail toolbar's glass group.
-    /// Same height, font and corner as the section rows below it, so it reads as part of the list.
-    private var settingsSearchRow: some View {
-        HStack(spacing: self.theme.metrics.spacing.sm) {
-            Image(systemName: "magnifyingglass")
-                .font(.fluidSystem(size: 13, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 16, height: 16)
-            TextField("Search Settings", text: Binding(
-                get: { self.settingsSearchQuery },
-                set: { self.updateSettingsSearchQuery($0) }
-            ))
-            .textFieldStyle(.plain)
-            .font(self.theme.typography.sidebarItem)
-            .focused(self.$isSettingsSearchFocused)
-            if !self.settingsSearchQuery.isEmpty {
-                Button {
-                    self.updateSettingsSearchQuery("")
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.fluidSystem(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.primary.opacity(self.isSettingsSearchFocused ? 0.10 : 0.06))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(self.theme.palette.accent.opacity(self.isSettingsSearchFocused ? 0.5 : 0), lineWidth: 1)
-        )
-        .animation(.easeOut(duration: 0.12), value: self.isSettingsSearchFocused)
-        .onChange(of: self.settingsNavigation.isPresented) { _, presented in
-            if !presented { self.isSettingsSearchFocused = false }
-        }
-        .accessibilityLabel("Search Settings")
     }
 
     private func toggleSidebar() {
@@ -2104,16 +2052,19 @@ struct ContentView: View {
         } else {
             content
                 .toolbar {
-                    MainWindowToolbar(
-                        isSidebarCollapsed: self.isSidebarCollapsed,
-                        showsTodaySummary: !(self.selectedSidebarItem ?? .welcome).showsTodaySummary,
-                        pageWithActions: self.hasPageToolbarActions ? (self.selectedSidebarItem ?? .welcome) : nil,
-                        actions: self.toolbarActions,
-                        pageToolbarStore: self.pageToolbarStore
-                    )
+                    if self.playingYear == nil {
+                        MainWindowToolbar(
+                            isSidebarCollapsed: self.isSidebarCollapsed,
+                            showsTodaySummary: !(self.selectedSidebarItem ?? .welcome).showsTodaySummary,
+                            pageWithActions: self.hasPageToolbarActions ? (self.selectedSidebarItem ?? .welcome) : nil,
+                            actions: self.toolbarActions,
+                            pageToolbarStore: self.pageToolbarStore
+                        )
+                    }
                 }
                 .toolbar(removing: .sidebarToggle)
                 .toolbarBackground(.hidden, for: .windowToolbar)
+                .toolbarVisibility(self.playingYear == nil ? .automatic : .hidden, for: .windowToolbar)
                 .onAppear { self.configureToolbarActions() }
                 .onChange(of: self.accessibilityReduceMotion) { _, _ in self.configureToolbarActions() }
         }
@@ -2122,79 +2073,8 @@ struct ContentView: View {
     private var hasPageToolbarActions: Bool {
         guard !self.settingsNavigation.isPresented else { return false }
         return switch self.selectedSidebarItem ?? .welcome {
-        case .models, .stats, .commandMode, .customDictionary, .changelog: true
+        case .models, .meetingTranscription, .stats, .commandMode, .customDictionary, .changelog: true
         default: false
-        }
-    }
-
-    private var microphoneActionButton: some View {
-        Group {
-            if self.asr.micStatus == .notDetermined {
-                Button {
-                    self.asr.requestMicAccess()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "mic.fill")
-                        Text("Grant Access")
-                            .fontWeight(.medium)
-                    }
-                }
-                .buttonStyle(GlassButtonStyle())
-
-            } else if self.asr.micStatus == .denied {
-                Button {
-                    self.asr.openSystemSettingsForMic()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "gear")
-                        Text("Open Settings")
-                            .fontWeight(.medium)
-                    }
-                }
-                .buttonStyle(GlassButtonStyle())
-            }
-        }
-    }
-
-    private var microphoneInstructionsView: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "info.circle.fill")
-                    .foregroundStyle(self.theme.palette.accent)
-                    .font(self.theme.typography.caption)
-                Text("How to enable microphone access:")
-                    .font(self.theme.typography.caption)
-                    .fontWeight(.medium)
-                    .foregroundStyle(.secondary)
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                if self.asr.micStatus == .notDetermined {
-                    self.instructionStep(number: "1", text: "Click **Grant Access** above")
-                    self.instructionStep(number: "2", text: "Choose **Allow** in the system dialog")
-                } else if self.asr.micStatus == .denied {
-                    self.instructionStep(number: "1", text: "Click **Open Settings** above")
-                    self.instructionStep(number: "2", text: "Find **FluidVoice** in the microphone list")
-                    self.instructionStep(number: "3", text: "Toggle **FluidVoice ON** to allow access")
-                }
-            }
-            .padding(.leading, 4)
-        }
-        .padding(12)
-        .background(self.theme.palette.accent.opacity(0.12))
-        .cornerRadius(8)
-    }
-
-    private func instructionStep(number: String, text: String) -> some View {
-        HStack(spacing: 8) {
-            Text(number + ".")
-                .font(self.theme.typography.captionSmall)
-                .foregroundStyle(self.theme.palette.accent)
-                .fontWeight(.semibold)
-                .frame(width: 16)
-            Text(text)
-                .font(self.theme.typography.caption)
-                .foregroundStyle(.primary)
         }
     }
 
@@ -2213,6 +2093,7 @@ struct ContentView: View {
         } else {
             SettingsView(
                 selectedSection: self.settingsNavigation.selectedSection ?? .general,
+                subpage: self.$settingsNavigation.subpage,
                 searchResults: self.settingsSearchResults,
                 searchScrollRequest: self.settingsSearchScrollRequest,
                 meetingSettingsEditor: { AnyView(self.meetingSettingsEditor) },
@@ -2247,14 +2128,6 @@ struct ContentView: View {
                 openApplicationsFolder: self.openApplicationsFolder
             )
         }
-    }
-
-    private var recordingView: some View {
-        RecordingView(
-            appear: self.$appear,
-            stopAndProcessTranscription: { await self.stopAndProcessTranscription() },
-            startRecording: { _ = self.startRecording() }
-        )
     }
 
     private var commandModeView: some View {
@@ -2316,7 +2189,7 @@ struct ContentView: View {
     // MARK: - Stats View
 
     private var statsView: some View {
-        StatsView()
+        StatsView(playingYear: self.$playingYear)
     }
 
     // Audio settings merged into SettingsView
@@ -2434,6 +2307,7 @@ struct ContentView: View {
         stopSnapshot: DictationStopSnapshot? = nil,
         sendKey: SettingsStore.SpokenSendKey? = nil,
         waitsBeforeAutoSend: Bool = false,
+        rejectsSendAfterInputSince: TimeInterval? = nil,
         isOutputValid: @escaping @MainActor () -> Bool = { true }
     ) async -> TypingService.DeliveryOutcome {
         let sendsExistingDraft = outputPlan.plainText.isEmpty
@@ -2459,6 +2333,7 @@ struct ContentView: View {
             postInsertionKey: sendKey ?? self.settings.spokenSendKey,
             beforePostInsertionAction: beforeSend,
             requiredFocusTarget: stopSnapshot == nil ? self.recordingFocusTarget : stopSnapshot?.focusTarget,
+            rejectsSendAfterInputSince: rejectsSendAfterInputSince,
             preserveTranscriptOnClipboard: preserveTranscriptOnClipboard,
             isOutputValid: isOutputValid
         )
@@ -2500,6 +2375,10 @@ struct ContentView: View {
     private func captureRecordingTargetContext() {
         // Capture the focused target PID BEFORE any overlay/UI changes.
         // Used to restore focus when the user interacts with overlay dropdowns.
+        self.recordingFocusCapturedAt = SecureInputMonitor.shared.start(
+            enabled: self.settings.spokenSendEnabled || self.activeDictationAutoSend,
+            isRecording: self.asr.isRunning
+        )
         let targetContext = TypingService.captureRecordingTargetContext()
         if let targetContext, let element = targetContext.element {
             self.recordingFocusTarget = TypingService.CapturedFocusTarget(
@@ -3097,6 +2976,8 @@ struct ContentView: View {
         guard self.processingDictationLifecycleID == nil else { return }
         let outputLifecycleID = self.overlayLifecycleID
         self.processingDictationLifecycleID = outputLifecycleID
+        // The recording is ending: Spoken Send needs no more of the room.
+        self.stopSpokenSendVoiceActivityMonitoring()
         defer {
             if self.processingDictationLifecycleID == outputLifecycleID {
                 self.processingDictationLifecycleID = nil
@@ -3119,7 +3000,9 @@ struct ContentView: View {
     // swiftlint:disable:next function_body_length
     private func processStoppedTranscription(route: DictationOutputRoute, pipelineID: String, toggleStopRequestedAt: TimeInterval?) async {
         let contextCapture = self.dictationContextCapture
+        let focusCapturedAt = self.recordingFocusCapturedAt
         defer {
+            SecureInputMonitor.shared.stop(startedAt: focusCapturedAt)
             contextCapture?.cancel()
             if self.dictationContextCapture === contextCapture { self.dictationContextCapture = nil }
         }
@@ -3632,6 +3515,16 @@ struct ContentView: View {
                 && targetMatchesRecordingFocus
                 && (typingTarget.shouldRestoreOriginalFocus || sendFocus.map { TypingService.isExactFocusTargetActive($0) } == true)
                 && !self.isSpokenSendBlockedApp(appInfo)
+            let sendDestinationChosenAt = stopSnapshot?.destinationChosenAt(
+                recordingStartedAt: focusCapturedAt,
+                stopRequestedAt: toggleStopRequestedAt ?? pipelineStartedAt
+            ) ?? focusCapturedAt
+            let rejectsSendAfterInputSince: TimeInterval?
+            if spokenSendAllowed, await TypingService.needsSendInputCheck(pid: typingTarget.pid) {
+                rejectsSendAfterInputSince = sendDestinationChosenAt
+            } else {
+                rejectsSendAfterInputSince = nil
+            }
             // Dispatch insertion as soon as the destination app is ready; the
             // overlay hides asynchronously after output so it cannot delay paste.
             let focusReady = await self.prepareStoppedDictationDelivery(
@@ -3669,6 +3562,7 @@ struct ContentView: View {
                     stopSnapshot: stopSnapshot,
                     sendKey: autoSendRequested ? self.settings.spokenSendKey : nil,
                     waitsBeforeAutoSend: autoSendRequested,
+                    rejectsSendAfterInputSince: rejectsSendAfterInputSince,
                     isOutputValid: { self.cancelledOutputLifecycleID != expectedOverlayLifecycleID }
                 )
                 self.logPipelineCompletion(
@@ -4051,8 +3945,7 @@ struct ContentView: View {
         self.stopSpokenSendVoiceActivityMonitoring()
         self.spokenSendAutoStopTriggered = false
         self.spokenSendArming.reset()
-        self.spokenSendCountdownStartedAt = nil
-        self.spokenSendLastVoiceActivityAt = ProcessInfo.processInfo.systemUptime
+        self.spokenSendQuietGate.restart(at: ProcessInfo.processInfo.systemUptime)
         self.overlayLifecycleID &+= 1
         NotchContentState.shared.clearAIProcessingFailure()
         NotchContentState.shared.clearTextDeliveryFailure()
@@ -4071,12 +3964,15 @@ struct ContentView: View {
             isEligible: isEligible,
             phrase: self.settings.spokenSendPhrase
         )
+        if isEligible {
+            // Learn the room for the whole recording, not only once the phrase is heard.
+            self.startSpokenSendVoiceActivityMonitoring()
+            self.spokenSendQuietGate.notePreview(capturedAt: self.asr.partialTranscriptionCapturedAt)
+        }
 
         guard isArmed else {
             self.spokenSendAutoStopTask?.cancel()
             self.spokenSendAutoStopTask = nil
-            self.stopSpokenSendVoiceActivityMonitoring()
-            self.spokenSendCountdownStartedAt = nil
             if !self.spokenSendAutoStopTriggered,
                NotchContentState.shared.spokenSendIndicatorState == .countingDown
             {
@@ -4085,15 +3981,19 @@ struct ContentView: View {
             return
         }
 
-        guard self.spokenSendAutoStopTask == nil else {
-            return
+        let armedWords = SpokenSendParser.wordCount(self.spokenSendArming.armedText ?? text)
+        // A phrase whose countdown gave up stays aside until new words arrive.
+        guard self.spokenSendQuietGate.mayCountDown(armedWords: armedWords) else { return }
+        if self.spokenSendAutoStopTask != nil {
+            // Keep one countdown across refinements; a message that grew and ends in the phrase
+            // again counts down afresh from its new end.
+            guard armedWords > self.spokenSendQuietGate.armedWords else { return }
+            self.spokenSendAutoStopTask?.cancel()
+            self.spokenSendAutoStopTask = nil
         }
 
         let expectedOverlayLifecycleID = self.overlayLifecycleID
-        let countdownStartedAt = ProcessInfo.processInfo.systemUptime
-        self.spokenSendCountdownStartedAt = countdownStartedAt
-        self.spokenSendLastVoiceActivityAt = countdownStartedAt
-        self.startSpokenSendVoiceActivityMonitoring()
+        self.spokenSendQuietGate.beginCountdown(armedWords: armedWords)
         // Read once, so changing the setting mid-countdown can't make the ring and the send disagree.
         let wait = self.settings.spokenSendWait.seconds
         let expectedCountdownID = NotchContentState.shared.beginSpokenSendCountdown(duration: wait)
@@ -4101,11 +4001,38 @@ struct ContentView: View {
             // Keep one countdown across harmless streaming refinements such as punctuation or casing.
             try? await Task.sleep(for: .seconds(wait))
             guard !Task.isCancelled else { return }
-            // Audio at the tail of the phrase can overlap the shortest wait.
-            let silenceStillNeeded = SpokenSendParser.remainingSilence(since: self.spokenSendLastVoiceActivityAt, now: ProcessInfo.processInfo.systemUptime)
-            if silenceStillNeeded > 0 { try? await Task.sleep(for: .seconds(silenceStillNeeded)) }
-            let quietDuration = ProcessInfo.processInfo.systemUptime - self.spokenSendLastVoiceActivityAt
+            // Send after a short quiet once every voice heard is in a live preview: words said then
+            // either cancel the send or it still ends in the phrase. If previews never catch up,
+            // give up rather than send unseen words, and set this phrase aside.
+            let waitEndedAt = ProcessInfo.processInfo.systemUptime
+            let gate = self.spokenSendQuietGate
+            var gaveUp = false
+            while !Task.isCancelled {
+                let now = ProcessInfo.processInfo.systemUptime
+                // The deadline comes first: a preview landing after it must not turn a give-up
+                // into a send.
+                if now - waitEndedAt >= SpokenSendParser.longestWaitForRecognition {
+                    gaveUp = true
+                    break
+                }
+                let quietNeeded = gate.remainingQuiet(now: now)
+                if quietNeeded <= 0, gate.recognitionCaughtUp { break }
+                try? await Task.sleep(for: .seconds(max(min(quietNeeded, 0.25), 0.05)))
+            }
+            if gaveUp, self.overlayLifecycleID == expectedOverlayLifecycleID,
+               NotchContentState.shared.spokenSendCountdownID == expectedCountdownID
+            {
+                gate.setAside(armedWords: armedWords)
+                self.spokenSendAutoStopTask = nil
+                if NotchContentState.shared.spokenSendIndicatorState == .countingDown {
+                    NotchContentState.shared.setSpokenSendIndicatorState(.hidden)
+                }
+                return
+            }
+            let checkedAt = ProcessInfo.processInfo.systemUptime
+            let quietDuration = checkedAt - self.spokenSendQuietGate.lastVoiceAt
             guard !Task.isCancelled,
+                  !gaveUp,
                   self.overlayLifecycleID == expectedOverlayLifecycleID,
                   NotchContentState.shared.spokenSendCountdownID == expectedCountdownID,
                   self.asr.isRunning,
@@ -4117,6 +4044,7 @@ struct ContentView: View {
                       phrase: self.settings.spokenSendPhrase,
                       spokenSendEnabled: self.settings.spokenSendEnabled,
                       quietDuration: quietDuration,
+                      recognitionCaughtUp: gate.recognitionCaughtUp,
                       armedText: self.spokenSendArming.armedText
                   )
             else {
@@ -4124,8 +4052,6 @@ struct ContentView: View {
                    NotchContentState.shared.spokenSendCountdownID == expectedCountdownID
                 {
                     self.spokenSendAutoStopTask = nil
-                    self.stopSpokenSendVoiceActivityMonitoring()
-                    self.spokenSendCountdownStartedAt = nil
                     if NotchContentState.shared.spokenSendIndicatorState == .countingDown {
                         NotchContentState.shared.setSpokenSendIndicatorState(.hidden)
                     }
@@ -4135,7 +4061,6 @@ struct ContentView: View {
 
             self.spokenSendAutoStopTask = nil
             self.stopSpokenSendVoiceActivityMonitoring()
-            self.spokenSendCountdownStartedAt = nil
             self.spokenSendAutoStopTriggered = true
             NotchContentState.shared.setSpokenSendIndicatorState(.sending)
             DebugLogger.shared.info("Spoken Send countdown completed; stopping dictation", source: "ContentView")
@@ -4143,42 +4068,23 @@ struct ContentView: View {
         }
     }
 
-    private func handleSpokenSendAudioLevel(_ level: CGFloat) {
-        guard SpokenSendParser.isMeaningfulVoiceActivity(level) else { return }
-
-        let activityAt = ProcessInfo.processInfo.systemUptime
-        self.spokenSendLastVoiceActivityAt = activityAt
-        guard let countdownStartedAt = self.spokenSendCountdownStartedAt,
-              SpokenSendParser.shouldCancelCountdownForVoiceActivity(
-                  countdownStartedAt: countdownStartedAt,
-                  voiceActivityAt: activityAt
-              ),
-              self.spokenSendAutoStopTask != nil
-        else {
-            return
-        }
-
-        self.spokenSendAutoStopTask?.cancel()
-        self.spokenSendAutoStopTask = nil
-        self.stopSpokenSendVoiceActivityMonitoring()
-        self.spokenSendCountdownStartedAt = nil
-        if NotchContentState.shared.spokenSendIndicatorState == .countingDown {
-            NotchContentState.shared.setSpokenSendIndicatorState(.hidden)
-        }
+    /// Sound alone never cancels a send: steady room noise used to cancel every countdown and the
+    /// next identical preview restarted it, forever. New words cancel it; the voice only holds it.
+    /// The gate keeps its own subscription, so starting and stopping it redraws nothing here.
+    /// Spoken Send learns the room from the first audio of every dictation, notch or bottom, so
+    /// speech carrying on past the phrase is never taken for the room. Runs once capture has
+    /// started, so it never delays the first words.
+    private func startSpokenSendRoomListeningIfNeeded() {
+        guard self.settings.spokenSendEnabled else { return }
+        self.startSpokenSendVoiceActivityMonitoring()
     }
 
     private func startSpokenSendVoiceActivityMonitoring() {
-        guard self.spokenSendVoiceActivityCancellable == nil else { return }
-        self.spokenSendVoiceActivityCancellable = self.asr.audioLevelPublisher
-            .receive(on: RunLoop.main)
-            .sink { level in
-                self.handleSpokenSendAudioLevel(level)
-            }
+        self.spokenSendQuietGate.listen(to: self.asr.audioLevelPublisher)
     }
 
     private func stopSpokenSendVoiceActivityMonitoring() {
-        self.spokenSendVoiceActivityCancellable?.cancel()
-        self.spokenSendVoiceActivityCancellable = nil
+        self.spokenSendQuietGate.stopListening()
     }
 
     private func hideOverlayAsync(reason: String) {
@@ -4390,7 +4296,6 @@ struct ContentView: View {
                 self.spokenSendAutoStopTask?.cancel()
                 self.spokenSendAutoStopTask = nil
                 self.stopSpokenSendVoiceActivityMonitoring()
-                self.spokenSendCountdownStartedAt = nil
                 self.hotkeyManager?.resetModifierOnlyShortcutTracking(reason: .cancel)
                 await self.asr.stopWithoutTranscription()
                 // Escape during the teardown above marks this reserved lifecycle
@@ -5067,6 +4972,7 @@ struct ContentView: View {
                 self.captureRecordingContext()
                 self.startDictationContextCaptureIfNeeded(for: .primary)
                 self.prewarmPrivateAIDictationIfNeeded(for: .primary)
+                self.startSpokenSendRoomListeningIfNeeded()
                 DebugLogger.shared.benchmark(
                     "APP_BENCH",
                     message: "overlay_phase phase=recording trigger=first_pcm",
@@ -5079,6 +4985,7 @@ struct ContentView: View {
             }
             if startOutcome == .failed {
                 if self.overlayLifecycleID == captureOverlayLifecycleID {
+                    SecureInputMonitor.shared.stop(startedAt: self.recordingFocusCapturedAt)
                     self.activeDictationAutoSend = false
                     NotchContentState.shared.isAutoSendArmed = false
                 }
@@ -5116,6 +5023,7 @@ struct ContentView: View {
               !self.asr.isRunningOrStarting,
               self.activeRecordingMode == mode || self.activeRecordingMode == .none
         else { return }
+        SecureInputMonitor.shared.stop(startedAt: self.recordingFocusCapturedAt)
         self.cancelPrewarmDictationIfNeeded()
         self.cancelDictationContextCapture()
         self.clearActiveRecordingMode()
@@ -5438,6 +5346,12 @@ struct ContentView: View {
             self.prewarmPrivateAIDictationIfNeeded(for: slot)
         }
 
+        // Keep Spoken Send with the active shortcut owner when the settings window closes.
+        // Rebinding must not replay a partial from the previous session.
+        manager.spokenSendPartials = self.asr.$partialTranscription.dropFirst().sink { text in
+            self.handleSpokenSendPartialTranscription(text)
+        }
+
         manager.bindWindowActions(
             startRecordingCallback: {
                 DebugLogger.shared.debug("ContentView: startRecordingCallback invoked by hotkey", source: "ContentView")
@@ -5596,7 +5510,6 @@ struct ContentView: View {
             self.spokenSendAutoStopTask?.cancel()
             self.spokenSendAutoStopTask = nil
             self.stopSpokenSendVoiceActivityMonitoring()
-            self.spokenSendCountdownStartedAt = nil
             self.hotkeyManager?.resetModifierOnlyShortcutTracking(reason: .cancel)
         }
         return handled ? .cancelled : .unhandled
@@ -5868,6 +5781,7 @@ extension ContentView {
                 self.captureRecordingContext()
                 self.startDictationContextCaptureIfNeeded(for: slot)
                 self.prewarmPrivateAIDictationIfNeeded(for: slot)
+                self.startSpokenSendRoomListeningIfNeeded()
                 self.appBench("overlay_phase phase=recording trigger=first_pcm")
             })
             guard !Task.isCancelled else {
@@ -5876,6 +5790,7 @@ extension ContentView {
             }
             if startOutcome == .failed {
                 if self.overlayLifecycleID == captureOverlayLifecycleID {
+                    SecureInputMonitor.shared.stop(startedAt: self.recordingFocusCapturedAt)
                     self.activeDictationAutoSend = false
                     NotchContentState.shared.isAutoSendArmed = false
                 }
@@ -6033,16 +5948,6 @@ extension ContentView {
         self.asr.errorTitle = "Setup Isn't Complete"
         self.asr.errorMessage = "Finish \(missingText) to continue."
         self.asr.showError = true
-    }
-
-    func labelFor(status: AVAuthorizationStatus) -> String {
-        switch status {
-        case .authorized: return "Microphone: Authorized"
-        case .denied: return "Microphone: Denied"
-        case .restricted: return "Microphone: Restricted"
-        case .notDetermined: return "Microphone: Not Determined"
-        @unknown default: return "Microphone: Unknown"
-        }
     }
 
     func checkAccessibilityPermissions() -> Bool {
@@ -6384,6 +6289,7 @@ private struct SidebarOptionHoverModifier: ViewModifier {
     let isSelected: Bool
     let reduceMotion: Bool
 
+    @Environment(\.theme) private var theme
     @State private var isHovered = false
 
     func body(content: Content) -> some View {
@@ -6403,8 +6309,7 @@ private struct SidebarOptionHoverModifier: ViewModifier {
     }
 
     private var backgroundColor: Color {
-        if self.isSelected { return Color.primary.opacity(0.10) }
-        return Color.primary.opacity(self.isHovered ? 0.08 : 0)
+        FluidInteractionVisuals.fill(self.theme.palette, isSelected: self.isSelected, isHovered: self.isHovered)
     }
 }
 
@@ -6441,19 +6346,8 @@ private struct AccessibilitySettingsFloatingGuideView: View {
 
                 Spacer()
 
-                Button {
-                    self.onClose()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.fluidSystem(size: 11, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.58))
-                        .frame(width: 26, height: 26)
-                        .background(Circle().fill(Color.white.opacity(0.075)))
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .focusable(false)
-                .help("Close guide")
+                FluidCloseButton(title: "Close guide") { self.onClose() }
+                    .focusable(false)
             }
 
             HStack(spacing: 12) {
@@ -6461,13 +6355,8 @@ private struct AccessibilitySettingsFloatingGuideView: View {
                     self.onReturnToApp()
                 } label: {
                     Image(systemName: "chevron.left")
-                        .font(.fluidSystem(size: 15, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.72))
-                        .frame(width: 34, height: 34)
-                        .background(Circle().fill(Color.white.opacity(0.075)))
-                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .fluidAction(size: .icon, quiet: true)
                 .focusable(false)
                 .help("Return to \(self.appName)")
 
@@ -6737,15 +6626,3 @@ private struct TodayStatsToolbarButton: View {
 }
 
 // MARK: - Card Animation Modifier
-
-struct CardAppearAnimation: ViewModifier {
-    let delay: Double
-    @Binding var appear: Bool
-
-    func body(content: Content) -> some View {
-        content
-            .scaleEffect(self.appear ? 1.0 : 0.96)
-            .opacity(self.appear ? 1.0 : 0)
-            .animation(.spring(response: 0.8, dampingFraction: 0.75, blendDuration: 0.2).delay(self.delay), value: self.appear)
-    }
-}

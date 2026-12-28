@@ -13,8 +13,8 @@ struct EditableTitleMenuAction {
     }
 }
 
-/// A shared, keyboard-accessible rename affordance. Losing focus cancels rather
-/// than silently saving a draft while the user navigates to another document.
+/// A shared, keyboard-accessible rename affordance. Enter or a click elsewhere saves;
+/// Escape or losing focus any other way cancels.
 private struct EditableTitleModifier: ViewModifier {
     let title: String
     let identity: String
@@ -36,10 +36,13 @@ private struct EditableTitleModifier: ViewModifier {
         Group {
             if self.editing {
                 TextField("Name", text: self.$draft)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
                     .font(self.editorFont)
-                    .frame(minHeight: self.restingHeight)
                     .focused(self.$focused)
+                    .padding(.horizontal, 6)
+                    .frame(minHeight: max(self.restingHeight, 24))
+                    .fluidFieldChrome(isFocused: self.focused, padding: 0)
+                    .background(OutsideClickMonitor(onClick: self.commitOrCancel))
                     .accessibilityLabel("Rename \(self.title)")
                     .onSubmit(self.commit)
                     .onKeyPress(.escape) {
@@ -63,9 +66,8 @@ private struct EditableTitleModifier: ViewModifier {
                                 FluidPencilShape()
                                     .stroke(style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round))
                                     .frame(width: 20, height: 20)
-                                    .frame(width: 24, height: 24)
                             }
-                            .buttonStyle(FluidHoverIconButtonStyle())
+                            .fluidAction(size: .icon, quiet: true)
                             .help("Rename")
                             .accessibilityLabel("Rename \(self.title)")
                         }
@@ -124,6 +126,53 @@ private struct EditableTitleModifier: ViewModifier {
         guard !value.isEmpty else { return }
         self.cancel()
         if self.submitUnchanged || value != self.title { self.onRename(value) }
+    }
+
+    /// Unlike Enter, clicking away never confirms an untouched title and never leaves an empty field open.
+    private func commitOrCancel() {
+        if self.draft != self.title { self.commit() }
+        self.cancel()
+    }
+}
+
+/// AppKit keeps a text field focused when a click lands on something that can't take focus.
+private struct OutsideClickMonitor: NSViewRepresentable {
+    let onClick: () -> Void
+
+    func makeNSView(context _: Context) -> MonitorView {
+        MonitorView()
+    }
+
+    func updateNSView(_ view: MonitorView, context _: Context) {
+        view.onClick = self.onClick
+    }
+
+    final class MonitorView: NSView {
+        var onClick: () -> Void = {}
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            self.stopMonitoring()
+            guard self.window != nil else { return }
+            self.monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+                guard let self, event.window === self.window else { return event }
+                if !self.bounds.contains(self.convert(event.locationInWindow, from: nil)) {
+                    self.onClick()
+                }
+                return event
+            }
+        }
+
+        deinit {
+            self.stopMonitoring()
+        }
+
+        private func stopMonitoring() {
+            guard let monitor else { return }
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
     }
 }
 

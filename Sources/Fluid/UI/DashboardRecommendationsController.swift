@@ -7,6 +7,7 @@ final class DashboardRecommendationsController: ObservableObject {
         let speech: SettingsStore.SpeechModel
         let language: String?
         let cleanupID: String
+        let cleanupLanguage: String
         let backend: String
         let prompt: SettingsStore.DictationPromptSelection
         let verification: PrivateAIProviderPromptFormat.VerificationInput
@@ -14,6 +15,7 @@ final class DashboardRecommendationsController: ObservableObject {
 
         init(settings: SettingsStore) {
             self.speech = settings.selectedSpeechModel
+            self.cleanupLanguage = VoiceEngineLanguageCatalog.preferredLanguageID(settings: settings)
             self.language = DashboardModelRecommendationPolicy.speechLanguage(settings: settings)
             let stored = UserDefaults.standard.string(forKey: PrivateAIIntegrationService.selectedModelDefaultsKey) ?? PrivateAIModelRegistry.defaultModelID
             self.verification = PrivateAIProviderPromptFormat.VerificationInput(settings: settings)
@@ -35,9 +37,14 @@ final class DashboardRecommendationsController: ObservableObject {
     private var observation: AnyCancellable?
     private var lease: ASRActivityLease?
     private var refreshRevision = 0
+    private var zoneObservation: AnyCancellable?
 
     init(asr: ASRService) {
         self.asr = asr
+        self.zoneObservation = NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in await self?.refresh() }
+            }
         self.observation = self.operation.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
     }
 
@@ -80,10 +87,28 @@ final class DashboardRecommendationsController: ObservableObject {
                 languageID: selection.language
             ))
         }
-        if let cleanupID = PrivateAIModelRegistry.recommendedModelID(for: .dictation, on: hardware),
-           CPUArchitecture.isAppleSilicon, PrivateAIProviderFeature.shared.isAvailable,
-           let model = PrivateAIModelRegistry.model(id: cleanupID), model.isEnabled, model.canDownload,
-           hardware.memoryBytes >= UInt64(max(0, model.recommendedMemoryGB ?? 8)) * 1024 * 1024 * 1024
+        if let indic = DashboardModelRecommendationPolicy.indicPreview(
+            timeZone: .current,
+            memoryBytes: hardware.memoryBytes,
+            available: available,
+            selected: selection.speech,
+            dismissedID: self.dismissals.dismissedID(for: .speech, targetID: SettingsStore.SpeechModel.indic.id)
+        ) {
+            result.insert(indic, at: 0)
+        }
+        let canUseCleanup = CPUArchitecture.isAppleSilicon && PrivateAIProviderFeature.shared.isAvailable
+        let featuredID = PrivateAIModelRegistry.featuredCleanupID
+        if canUseCleanup, let preview = DashboardModelRecommendationPolicy.cleanupPreview(
+            model: PrivateAIModelRegistry.model(id: featuredID),
+            memoryBytes: hardware.memoryBytes,
+            language: selection.cleanupLanguage,
+            selectedID: selection.cleanupID,
+            dismissedID: self.dismissals.dismissedID(for: .cleanup, targetID: featuredID)
+        ) {
+            result.insert(preview, at: 0)
+        } else if canUseCleanup, let cleanupID = PrivateAIModelRegistry.recommendedModelID(for: .dictation, on: hardware),
+                  let model = PrivateAIModelRegistry.model(id: cleanupID), model.isEnabled, model.canDownload,
+                  hardware.memoryBytes >= UInt64(max(0, model.recommendedMemoryGB ?? 8)) * 1024 * 1024 * 1024
         {
             let (installed, selectedReady) = await Task.detached(priority: .utility) {
                 (
@@ -136,6 +161,18 @@ final class DashboardRecommendationsController: ObservableObject {
     func use(_ recommendation: DashboardModelRecommendation) {
         guard !self.actionsBlocked, self.recommendations.contains(recommendation) else { return }
         let selection = Selection(settings: self.settings)
+        if recommendation.isIndicPreview {
+            guard DashboardModelRecommendationPolicy.isIndiaTimeZone(.current),
+                  selection.speech != .indic, SettingsStore.SpeechModel.availableModels.contains(.indic)
+            else { return }
+            AppNavigationRouter.shared.request(.previewSpeechModel(.indic))
+            return
+        }
+        if recommendation.isCleanupPreview {
+            guard selection.cleanupLanguage == recommendation.languageID, selection.cleanupID != recommendation.modelID else { return }
+            AppNavigationRouter.shared.request(.previewCleanupModel(recommendation.modelID))
+            return
+        }
         guard recommendation.kind != .speech || selection.language == recommendation.languageID else { return }
         self.operation.start(
             id: recommendation.id,

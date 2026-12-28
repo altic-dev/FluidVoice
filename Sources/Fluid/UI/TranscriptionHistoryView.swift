@@ -162,12 +162,11 @@ struct TranscriptionHistoryView: View {
         } message: {
             Text("Thank you for helping improve FluidVoice dictation.")
         }
-        .sheet(item: self.$selectedReportEntry) { entry in
+        .fluidPopup(item: self.$selectedReportEntry, size: .fitted, dismissesOnOutsideClick: false) { entry in
             TranscriptionFeedbackReportSheet(entry: entry) {
                 self.selectedReportEntry = nil
                 self.showReportConfirmation = true
             }
-            .environment(\.theme, self.theme)
         }
     }
 
@@ -188,11 +187,7 @@ struct TranscriptionHistoryView: View {
             }
             .padding(self.theme.metrics.spacing.md)
 
-            if self.historyStore.isLoading {
-                ProgressView("Loading history…")
-                    .controlSize(.small)
-                    .padding(self.theme.metrics.spacing.md)
-            } else if let error = self.historyStore.persistenceError {
+            if let error = self.historyStore.persistenceError {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .fluidText(.label)
@@ -208,7 +203,9 @@ struct TranscriptionHistoryView: View {
             FluidHairline()
 
             // Entry List
-            if self.filteredEntries.isEmpty {
+            if self.historyStore.isLoading, self.historyStore.entries.isEmpty {
+                self.loadingList
+            } else if self.filteredEntries.isEmpty {
                 self.emptyStateView
             } else {
                 self.entryListView(compact: compact)
@@ -218,6 +215,32 @@ struct TranscriptionHistoryView: View {
             self.footerView
                 .disabled(self.historyStore.isLoading)
         }
+    }
+
+    /// Same row shape as `entryRow`, so the list doesn't move when it loads.
+    private var loadingList: some View {
+        VStack(spacing: self.theme.metrics.spacing.xs) {
+            ForEach(0..<8, id: \.self) { _ in
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs + 2) {
+                    HStack {
+                        HistoryAppIcon(appName: "")
+                        Spacer()
+                        Text("10m ago").fluidText(.label)
+                    }
+                    .padding(.trailing, 36)
+                    .frame(minHeight: 28)
+                    Text("The words of a dictation usually fill more than one line of this list.")
+                        .fluidText(.body)
+                        .lineLimit(2)
+                    Color.clear.frame(height: 28)
+                }
+                .padding(self.theme.metrics.spacing.md)
+            }
+        }
+        .padding(self.theme.metrics.spacing.sm)
+        .fluidPlaceholder("Loading history")
+        .frame(maxHeight: .infinity, alignment: .top)
+        .clipped()
     }
 
     private func entryListView(compact: Bool) -> some View {
@@ -333,11 +356,12 @@ struct TranscriptionHistoryView: View {
                                 self.speedLabel(entry)
                                 Spacer(minLength: 0)
                             }
-                            .padding(.trailing, 2 * FluidButtonSize.small.controlHeight + self.theme.metrics.spacing.xs)
-                            .frame(minHeight: FluidButtonSize.small.controlHeight)
+                            .padding(.trailing, 2 * FluidActionSize.regular.height + self.theme.metrics.spacing.xs)
+                            .frame(minHeight: FluidActionSize.regular.height)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(self.theme.metrics.spacing.md)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -361,32 +385,26 @@ struct TranscriptionHistoryView: View {
                 // under the pointer only changes opacity. Disabled while hidden so keyboard focus never
                 // lands on an invisible button; the row's accessibility actions cover every row.
                 HStack(spacing: self.theme.metrics.spacing.xs) {
-                    // A tick means "selected" in this look, so a copy says so in words.
-                    if isCopied {
-                        Text("Copied")
-                            .fluidText(.label)
-                            .foregroundStyle(look.secondaryText)
-                    } else {
-                        Button {
-                            self.copyFinalText(entry)
-                        } label: {
-                            Image(systemName: "doc.on.doc")
-                        }
-                        .fluidGlassAction(circular: true, quiet: true)
-                        .focusable(false)
-                        .help("Copy final text")
-                        .accessibilityLabel("Copy final text")
+                    Button {
+                        self.copyFinalText(entry)
+                    } label: {
+                        FluidCopyLabel(isCopied: isCopied)
                     }
+                    .fluidAction(size: .icon, quiet: true)
+                    .focusable(false)
+                    .help(isCopied ? "Copied" : "Copy final text")
+                    .accessibilityLabel(isCopied ? "Copied" : "Copy final text")
                     Button {
                         self.openFeedbackReport(for: entry)
                     } label: {
                         Image(systemName: "flag")
                     }
-                    .fluidGlassAction(circular: true, quiet: true)
+                    .fluidAction(size: .icon, quiet: true)
                     .focusable(false)
                     .help("Report an issue with this dictation")
                     .accessibilityLabel("Report issue")
                 }
+                .padding(self.theme.metrics.spacing.md)
                 .opacity(showsActions ? 1 : 0)
                 .disabled(!showsActions)
                 .allowsHitTesting(showsActions)
@@ -399,14 +417,14 @@ struct TranscriptionHistoryView: View {
                     Image(systemName: entry.isStarred ? "pin.fill" : "pin")
                         .foregroundStyle(entry.isStarred ? look.text : look.tertiaryText)
                 }
-                .fluidGlassAction(circular: true, quiet: true)
+                .fluidAction(size: .icon, quiet: true)
                 .focusable(false)
                 .help(entry.isStarred ? "Unpin transcription" : "Pin transcription")
                 .accessibilityLabel(entry.isStarred ? "Unpin transcription" : "Pin transcription")
                 .accessibilityIdentifier("History.Pin.\(entry.id.uuidString)")
+                .padding(self.theme.metrics.spacing.md)
             }
         }
-        .padding(self.theme.metrics.spacing.md)
         .contextMenu { self.entryActions(entry) }
     }
 
@@ -548,9 +566,11 @@ struct TranscriptionHistoryView: View {
             FluidHairline()
 
             HStack {
-                Text(self.filteredEntries.count == 1 ? "1 entry" : "\(self.filteredEntries.count) entries")
-                    .fluidText(.label)
-                    .foregroundStyle(self.theme.look.tertiaryText)
+                if !self.historyStore.isLoading {
+                    Text(self.filteredEntries.count == 1 ? "1 entry" : "\(self.filteredEntries.count) entries")
+                        .fluidText(.label)
+                        .foregroundStyle(self.theme.look.tertiaryText)
+                }
 
                 Spacer()
 
@@ -558,7 +578,7 @@ struct TranscriptionHistoryView: View {
                     Button("Clear All") {
                         self.showClearConfirmation = true
                     }
-                    .fluidGlassAction(quiet: true)
+                    .fluidAction(.destructive, quiet: true)
                 }
             }
             .padding(.leading, self.theme.metrics.spacing.lg)
@@ -676,14 +696,16 @@ struct TranscriptionHistoryView: View {
         if compact {
             Button("Report issue", systemImage: "flag") { self.openFeedbackReport(for: entry) }
                 .labelStyle(.iconOnly)
-                .fluidGlassAction(circular: true)
+                .fluidAction(size: .icon)
                 .help("Report issue")
         } else {
             Button("Report issue") { self.openFeedbackReport(for: entry) }
                 .fluidAction()
         }
-        Button(self.copiedEntryID == entry.id ? "Copied" : "Copy text") { self.copyFinalText(entry) }
+        let isCopied = self.copiedEntryID == entry.id
+        Button { self.copyFinalText(entry) } label: { FluidCopyLabel(title: "Copy text", isCopied: isCopied) }
             .fluidAction(.primary)
+            .accessibilityLabel(isCopied ? "Copied" : "Copy text")
             .disabled(entry.clipboardText == nil)
         if self.hasAudio(entry) {
             Button(self.audioEntryID == entry.id ? "Close audio" : "Audio") {
@@ -693,7 +715,7 @@ struct TranscriptionHistoryView: View {
         }
         Menu { self.entryActions(entry) } label: { Image(systemName: "ellipsis") }
             .menuIndicator(.hidden)
-            .fluidGlassAction(circular: true, quiet: true)
+            .fluidAction(size: .icon, quiet: true)
             .accessibilityLabel("Dictation actions")
     }
 
@@ -711,8 +733,7 @@ struct TranscriptionHistoryView: View {
     }
 
     private func copyFinalText(_ entry: TranscriptionHistoryEntry) {
-        guard let text = entry.clipboardText else { return }
-        self.copyToClipboard(text)
+        guard let text = entry.clipboardText, self.copyToClipboard(text) else { return }
         self.showCopiedFeedback(for: entry)
     }
 
@@ -747,11 +768,13 @@ struct TranscriptionHistoryView: View {
         return [NSItemProvider(object: text as NSString)]
     }
 
-    private func copyToClipboard(_ text: String) {
+    @discardableResult
+    private func copyToClipboard(_ text: String) -> Bool {
         ClipboardAudit.record("ui_copy_begin")
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        let copied = NSPasteboard.general.setString(text, forType: .string)
         ClipboardAudit.record("ui_copy_end")
+        return copied
     }
 
     private func openFeedbackReport(for entry: TranscriptionHistoryEntry) {
@@ -820,12 +843,13 @@ struct TranscriptionHistoryView: View {
                 .fluidText(.rowTitle)
                 .foregroundStyle(self.theme.look.secondaryText)
         }
+        .opacity(self.historyStore.isLoading ? 0 : 1)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
 private struct TranscriptionFeedbackReportSheet: View {
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.fluidPopupClose) private var dismiss
     @Environment(\.theme) private var theme
 
     @State private var inputText: String
@@ -864,10 +888,7 @@ private struct TranscriptionFeedbackReportSheet: View {
             self.feedbackField(title: "Comment optional", text: self.$comment, height: 72)
 
             if let errorMessage {
-                Label(errorMessage, systemImage: "exclamationmark.triangle")
-                    .fluidText(.label)
-                    .foregroundStyle(look.text)
-                    .fixedSize(horizontal: false, vertical: true)
+                FluidWarningLabel(errorMessage)
             }
 
             HStack(spacing: spacing.sm) {
@@ -900,7 +921,6 @@ private struct TranscriptionFeedbackReportSheet: View {
         }
         .padding(spacing.xl)
         .frame(width: 520)
-        .background(look.sheet)
     }
 
     private var isSendDisabled: Bool {

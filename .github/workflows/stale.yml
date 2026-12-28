@@ -16,9 +16,8 @@ jobs:
     steps:
       - uses: actions/stale@v10
         with:
-          days-before-stale: 5
+          days-before-stale: 14
           days-before-close: 2
-          days-before-issue-stale: 7
           days-before-issue-close: 3
           start-date: "2026-07-08T00:00:00Z"
 
@@ -27,11 +26,11 @@ jobs:
 
           stale-issue-message: >
             This issue has been marked stale because it has had no activity for
-            7 days. It will be closed in 3 days if there is no further activity.
+            14 days. It will be closed in 3 days if there is no further activity.
             Add the `keep-open` or `pinned` label to prevent automatic closure.
           stale-pr-message: >
             This pull request has been marked stale because it has had no activity
-            for 5 days. It will be closed in 2 days if there is no further activity.
+            for 14 days. It will be closed in 2 days if there is no further activity.
             Add the `keep-open` or `pinned` label to prevent automatic closure.
 
           close-issue-message: >

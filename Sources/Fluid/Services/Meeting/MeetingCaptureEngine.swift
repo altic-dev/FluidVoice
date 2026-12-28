@@ -21,6 +21,9 @@ nonisolated protocol MeetingCaptureControlling: Sendable {
         liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?
     ) async throws -> MeetingCaptureStartResult
 
+    /// Takes effect immediately, so quick pause/resume presses cannot be applied out of order.
+    nonisolated func setPaused(_ paused: Bool)
+
     func stop(sessionID: MeetingSessionID) async throws -> MeetingCaptureStopResult
     func shutdownForTermination() async
 }
@@ -38,6 +41,11 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
     private var stopTask: Task<MeetingCaptureStopResult, Error>?
     private var displaySleepAssertionID: IOPMAssertionID?
     private var terminating = false
+    private nonisolated let pauseGate = MeetingCapturePauseGate()
+
+    nonisolated func setPaused(_ paused: Bool) {
+        self.pauseGate.setPaused(paused)
+    }
 
     func preflightPermissions() async throws {
         try await Self.requestMicrophonePermissionIfNeeded()
@@ -56,6 +64,12 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         }
         self.startingSessionID = session.id
         defer { self.startingSessionID = nil }
+        let pauseGate = self.pauseGate
+        pauseGate.reset()
+        let pausableLiveAudioHandler: @Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void = { kind, sample in
+            guard let sample = pauseGate.silencingPaused(sample) else { return }
+            liveAudioHandler?(kind, sample)
+        }
         try Self.preflightStorage(
             at: sessionDirectory,
             trackCount: MeetingPCMStoragePolicy.trackCount(for: configuration.mode)
@@ -67,7 +81,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             let directory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("FluidVoice-AudioComparison", isDirectory: true)
                 .appendingPathComponent(session.id.uuidString, isDirectory: true)
-            comparisonProbe = try? MeetingAudioComparisonProbe(session: session, directory: directory, onUsefulComparison: {
+            comparisonProbe = try? MeetingAudioComparisonProbe(session: session, directory: directory, pauseGate: pauseGate, onUsefulComparison: {
                 MeetingAudioComparisonProbe.completeRequest(expiration: expiration)
             })
             DebugLogger.shared.info("Audio comparison probe \(comparisonProbe == nil ? "failed to start" : "armed") at \(directory.path)", source: "MeetingCaptureEngine")
@@ -87,6 +101,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
                 sessionDirectory: sessionDirectory,
                 chunkDuration: configuration.chunkDuration,
                 eventHandler: eventHandler,
+                pauseGate: pauseGate,
                 storageEncoding: .alac16kMonoCAFV1,
                 diagnosticSampleObserver: comparisonProbe.map { probe in
                     let stage: MeetingAudioComparisonProbe.Stage = track.kind == .microphone ? .microphoneOutput : .browser
@@ -106,17 +121,11 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             else { throw MeetingCaptureError.applicationNotSelected }
 
             let outputRoute = Self.currentOutputRouteSnapshot()
-            #if DEBUG
-            let forcePairedScreenCaptureKit = MeetingSCKPairedDiagnosticGate.enabled()
-            #else
-            let forcePairedScreenCaptureKit = false
-            #endif
             let preferDirectAEC3 = MeetingDirectAEC3Gate.enabled()
             let decision = MeetingCapturePathDecider.decide(
                 mode: configuration.mode,
                 microphone: configuration.microphone,
                 outputRoute: outputRoute,
-                forcePairedScreenCaptureKit: forcePairedScreenCaptureKit,
                 preferDirectAEC3: preferDirectAEC3
             )
             switch decision {
@@ -129,11 +138,8 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
                     )
                     #endif
                 } else {
-                    let captureDecisionMessage = reason == MeetingCapturePathDecider.diagnosticForceScreenCaptureKitReason
-                        ? "C2 diagnostic forced paired ScreenCaptureKit; this is not a production fallback."
-                        : "Meeting voice-processing capture declined: \(reason)"
                     DebugLogger.shared.log(
-                        captureDecisionMessage,
+                        "Meeting voice-processing capture declined: \(reason)",
                         source: "MeetingCaptureEngine"
                     )
                     eventHandler(.interrupted(kind: .voiceProcessingDeclined, trackID: nil, detail: reason))
@@ -157,7 +163,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
                     applicationWriter: applicationWriter,
                     microphoneWriter: microphoneWriter,
                     eventHandler: eventHandler,
-                    liveAudioHandler: liveAudioHandler
+                    liveAudioHandler: pausableLiveAudioHandler
                 )
             case .voiceProcessing:
                 runtime = try await VoiceProcessingMeetingRuntime.make(
@@ -166,7 +172,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
                     applicationWriter: applicationWriter,
                     microphoneWriter: microphoneWriter,
                     eventHandler: eventHandler,
-                    liveAudioHandler: liveAudioHandler
+                    liveAudioHandler: pausableLiveAudioHandler
                 )
             }
         case .inRoom:
@@ -177,7 +183,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
                 microphone: configuration.microphone,
                 writer: microphoneWriter,
                 eventHandler: eventHandler,
-                liveAudioHandler: liveAudioHandler
+                liveAudioHandler: pausableLiveAudioHandler
             )
         }
 
@@ -626,13 +632,6 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
         qos: .userInteractive
     )
     private let callbackQueueKey = DispatchSpecificKey<UInt8>()
-    #if DEBUG
-    private let pairedDiagnosticCollector: MeetingSCKPairedDiagnosticCollector
-    // Keep the descriptive diagnostic contract name consistent with its persisted field.
-    // swiftlint:disable:next identifier_name
-    private var pairedDiagnosticProvenanceFailureReported = false
-    private var pairedDiagnosticReportEmitted = false
-    #endif
     private let stateLock = NSLock()
     private var stream: SCStream
     /// The device actually bound into the current SCK producer epoch. The requested microphone is
@@ -703,9 +702,6 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
         self.microphoneWriter = microphoneWriter
         self.eventHandler = eventHandler
         self.liveAudioHandler = liveAudioHandler
-        #if DEBUG
-        self.pairedDiagnosticCollector = MeetingSCKPairedDiagnosticCollector()
-        #endif
         super.init()
         self.callbackQueue.setSpecific(key: self.callbackQueueKey, value: 1)
     }
@@ -966,9 +962,6 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
 
     func stop() async throws {
         #if DEBUG
-        defer { self.emitPairedDiagnosticReportIfNeeded() }
-        #endif
-        #if DEBUG
         AudioTopologyDiagnostics.record(.phaseBegin, owner: .screenCapture, queueRole: .actorControl, phase: .screenCaptureStop)
         defer { AudioTopologyDiagnostics.record(.phaseEnd, owner: .screenCapture, queueRole: .actorControl, phase: .screenCaptureStop) }
         #endif
@@ -1057,9 +1050,6 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
         guard let (aecState, pipeline, streamToken) = callbackState else { return }
         switch outputType {
         case .audio:
-            #if DEBUG
-            self.recordPairedDiagnostic(sampleBuffer, output: .applicationAudio)
-            #endif
             switch aecState {
             case .active:
                 pipeline?.consumeRender(sampleBuffer, stream: streamToken)
@@ -1076,9 +1066,6 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
             self.applicationWriter.enqueue(sampleBuffer, producerEpoch: streamToken.generation)
             self.liveAudioHandler?(.applicationAudio, sampleBuffer)
         case .microphone:
-            #if DEBUG
-            self.recordPairedDiagnostic(sampleBuffer, output: .microphone)
-            #endif
             let sampleBuffer = self.microphonePCMNormalizer.normalize(sampleBuffer)
             self.comparisonProbe?.offer(sampleBuffer, stage: .microphoneInput, producerEpoch: streamToken.generation)
             switch aecState {
@@ -1369,66 +1356,6 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
             detail: "AEC microphone pipeline failed closed (\(failure.rawValue)); recording was stopped to preserve transcript safety."
         ))
     }
-
-    #if DEBUG
-    /// Captures only callback-boundary numeric metadata. The selected-app scope assertion is
-    /// reconstructed from the active SCK filter; no application identity enters the diagnostic.
-    private func recordPairedDiagnostic(_ sampleBuffer: CMSampleBuffer, output: MeetingSCKPairedOutput) {
-        guard self.pairedDiagnosticCollector.enabled else { return }
-        let scope = self.stateLock.withLock { self.scope }
-        let diagnosticScope: MeetingSCKPairedDiagnosticScope
-        switch scope {
-        case .window: diagnosticScope = .selectedApplicationWindow
-        case .display: diagnosticScope = .selectedApplicationDisplay
-        }
-        let provenance = MeetingSCKPairedDiagnosticProvenance(
-            scope: diagnosticScope,
-            applicationSelectionConfirmed: true
-        )
-        let accepted = self.pairedDiagnosticCollector.record(
-            sampleBuffer: sampleBuffer,
-            output: output,
-            provenance: provenance
-        )
-        guard !accepted else { return }
-        let shouldReport = self.stateLock.withLock { () -> Bool in
-            guard !self.pairedDiagnosticProvenanceFailureReported else { return false }
-            self.pairedDiagnosticProvenanceFailureReported = true
-            return true
-        }
-        if shouldReport {
-            let message = "SCK paired diagnostic callback rejected due to scope/provenance change."
-            Task { @MainActor in
-                DebugLogger.shared.warning(message, source: "MeetingSCKPairedDiagnostics")
-            }
-        }
-    }
-
-    private func emitPairedDiagnosticReportIfNeeded() {
-        guard self.pairedDiagnosticCollector.enabled else { return }
-        let shouldEmit = self.stateLock.withLock { () -> Bool in
-            guard !self.pairedDiagnosticReportEmitted else { return false }
-            self.pairedDiagnosticReportEmitted = true
-            return true
-        }
-        guard shouldEmit else { return }
-        do {
-            let data = try self.pairedDiagnosticCollector.report().jsonData()
-            // Diagnostic JSON is emitted as UTF-8; decoding keeps the report output nonoptional.
-            // swiftlint:disable:next optional_data_string_conversion
-            let json = String(decoding: data, as: UTF8.self)
-            let message = "SCK paired diagnostic report " + json
-            Task { @MainActor in
-                DebugLogger.shared.log(message, source: "MeetingSCKPairedDiagnostics")
-            }
-        } catch {
-            let message = "SCK paired diagnostic report serialization failed."
-            Task { @MainActor in
-                DebugLogger.shared.warning(message, source: "MeetingSCKPairedDiagnostics")
-            }
-        }
-    }
-    #endif
 
     /// Route observation closes the live gate and publishes `.raw` synchronously. The shared SCK
     /// queue then resets/detaches the old engine and orders the conservative era before later raw
@@ -3202,8 +3129,6 @@ final nonisolated class MeetingAsyncTaskChain: @unchecked Sendable {
 
 /// Pure decision table. Capture safety is independent of semantic speaker ownership.
 nonisolated enum MeetingCapturePathDecider {
-    static let diagnosticForceScreenCaptureKitReason =
-        "DEBUG C2 diagnostic forced paired ScreenCaptureKit; not a production fallback."
     static let directAEC3DefaultReason =
         "DEBUG direct AEC3 selected for the built-in-speaker pre-production path."
 
@@ -3211,7 +3136,6 @@ nonisolated enum MeetingCapturePathDecider {
         mode: MeetingCaptureMode,
         microphone: MeetingMicrophoneIdentity,
         outputRoute: MeetingOutputRouteSnapshot,
-        forcePairedScreenCaptureKit: Bool = false,
         preferDirectAEC3: Bool = false
     ) -> MeetingCapturePathDecision {
         guard mode.capturesComputerAudio else {
@@ -3223,11 +3147,6 @@ nonisolated enum MeetingCapturePathDecider {
         if let reason = Self.outputRouteDeclineReason(outputRoute) {
             return .screenCaptureKit(reason: reason)
         }
-        #if DEBUG
-        if forcePairedScreenCaptureKit {
-            return .screenCaptureKit(reason: Self.diagnosticForceScreenCaptureKitReason)
-        }
-        #endif
         if preferDirectAEC3 {
             return .screenCaptureKit(reason: Self.directAEC3DefaultReason)
         }

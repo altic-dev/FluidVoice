@@ -8,7 +8,7 @@ enum FluidSettingsLayout {
     static let rowInset: CGFloat = 16
     /// Space above and below a row's words.
     static let rowVerticalPadding: CGFloat = 12
-    static let cornerRadius: CGFloat = 12
+    static let cornerRadius = AppTheme.Metrics.CornerRadius.standard.group
     /// Space between groups on a page.
     static let groupSpacing: CGFloat = 24
 }
@@ -196,17 +196,6 @@ extension EnvironmentValues {
 extension View {
     /// The look's switch: small, labels hidden (the row says what it is), monochrome when on.
     func fluidSettingsSwitch() -> some View {
-        self.modifier(FluidSwitchStyle())
-    }
-}
-
-private struct FluidSwitchStyle: ViewModifier {
-    @Environment(\.theme) private var theme
-
-    func body(content: Content) -> some View {
-        content
-            .fluidSwitch()
-            .labelsHidden()
-            .tint(self.theme.look.switchOn)
+        self.fluidSwitch().labelsHidden()
     }
 }

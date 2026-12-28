@@ -24,6 +24,8 @@ struct SettingsBackupPayload: Codable, Equatable {
     var cohereV2FastModeAutomatic: Bool? = nil
     // swiftlint:disable:next discouraged_optional_collection
     var cohereV2FastModeModelIDs: [String]? = nil
+    var selectedIndicLanguage: IndicLanguage? = nil
+    var selectedIndicScript: IndicScript? = nil
     let selectedNemotronLanguage: SettingsStore.NemotronLanguage?
     let selectedAppleSpeechLocaleIdentifier: String?
     /// Stable final-meeting backend ID. Optional so backups from before backend selection decode.
@@ -59,6 +61,7 @@ struct SettingsBackupPayload: Codable, Equatable {
     let showMainWindowAtLoginLaunch: Bool?
     let accentColorOption: SettingsStore.AccentColorOption
     var customAccentColorHex: String? = nil
+    var seasonalThemeEnabled: Bool? = nil
     let transcriptionStartSound: SettingsStore.TranscriptionStartSound
     let transcriptionSoundVolume: Float
     // Independent Volume was removed, but the key is still written (always false) so backups
@@ -70,6 +73,7 @@ struct SettingsBackupPayload: Codable, Equatable {
     let betaReleasesEnabled: Bool
     let enableDebugLogs: Bool
     let shareAnonymousAnalytics: Bool
+    var shareDailyUsage: Bool? = nil
     let pressAndHoldMode: Bool
     let hotkeyMode: HotkeyActivationMode?
     var holdSpaceToMute: Bool? = nil

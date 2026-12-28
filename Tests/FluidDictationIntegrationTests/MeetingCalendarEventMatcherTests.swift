@@ -54,11 +54,12 @@ final class MeetingCalendarEventMatcherTests: XCTestCase {
         XCTAssertNil(request.matchingInvite(in: [invite], at: self.t0))
     }
 
-    func testUpcomingShowsFirstThreeDistinctInvitesAndDropsExpiredOnes() {
+    func testNextIsTheSoonestInviteThatHasNotStarted() {
         let list = [("past", -20, 0), ("now", -5, 5), ("next", 2, 32), ("next", 2, 32), ("later", 5, 10), ("last", 6, 10)]
         let invites = list.map { MeetingInviteSummary(self.event($0.0, start: Double($0.1), end: Double($0.2))) }
-        XCTAssertEqual(MeetingInviteSummary.upcoming(invites.reversed(), at: self.t0).map(\.title), ["now", "next", "later"])
-        XCTAssertEqual(MeetingInviteSummary.upcoming(invites, at: self.t0.addingTimeInterval(3600)), [])
+        XCTAssertEqual(MeetingInviteSummary.next(in: invites.reversed(), after: self.t0)?.title, "next")
+        XCTAssertEqual(MeetingInviteSummary.next(in: invites, after: self.t0.addingTimeInterval(120))?.title, "later")
+        XCTAssertNil(MeetingInviteSummary.next(in: invites, after: self.t0.addingTimeInterval(3600)))
     }
 
     private func match(

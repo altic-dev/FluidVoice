@@ -48,9 +48,12 @@ enum SidebarItem: Hashable, CaseIterable {
     }
 }
 
-enum ModelsSection {
+enum ModelsSection: Equatable {
     case speechPicker
+    case speechPreview(SettingsStore.SpeechModel)
     case cleanupPicker
+    case cleanupPreview(String)
+    case cleanupManagement
     case overview
     case cloudProviders
     case cleanupStyles
@@ -104,8 +107,26 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
+/// A page opened from a row of a settings section, inside the same pop-up.
+enum SettingsSubpage: Equatable {
+    case analyticsPrivacy
+    /// `rule` is the punctuation rule to open for editing, when a search led here.
+    case spokenFormatting(rule: UUID?)
+
+    var title: String {
+        switch self {
+        case .analyticsPrivacy: "What we collect"
+        case .spokenFormatting: "Spoken Formatting"
+        }
+    }
+}
+
 struct SettingsNavigationState: Equatable {
-    var selectedSection: SettingsSection?
+    var selectedSection: SettingsSection? {
+        didSet { self.subpage = nil }
+    }
+
+    var subpage: SettingsSubpage?
     private(set) var returnDestination: SidebarItem = .welcome
 
     var isPresented: Bool {

@@ -58,7 +58,20 @@ extension AppTheme {
             static let shineFade = [Stop(at: 0, share: 1), Stop(at: 0.3, share: 0)]
         }
 
+        struct Sun: Equatable {
+            let color: Color
+            let core: Color
+            let rim: Color
+            let washOpacity: Double
+            let primaryRayOpacity: Double
+            let secondaryRayOpacity: Double
+        }
+
         let canvas: Color
+        /// Seasonal snow on the canvas.
+        let snow: Color
+        /// Seasonal sunlight on the canvas.
+        let sun: Sun
         /// The sidebar and the window frame around the page.
         let sidebar: Color
         let sheet: Color
@@ -89,12 +102,18 @@ extension AppTheme {
         let tileGlyph: Color
         /// The selected row in a sidebar. Opaque, because the system list paints it as a solid fill.
         let selection: Color
-        /// A switch that is on.
+        /// The track of a switch that is on. Also the filled part of a slider.
         let switchOn: Color
+        /// The knob on that track. In dark mode it is dark, so "on" is the inverse of "off".
+        let switchOnKnob: Color
+        let switchOff: Color
+        let switchOffKnob: Color
         /// Words a cleanup removed and added, where History shows what changed. The one place
         /// besides the accent where color carries meaning.
         let removed: Color
         let added: Color
+        /// The app's only red: the label of a destructive action, and the mark for "recording".
+        let destructive: Color
         /// The one main action in a view.
         let primaryAction: Action
         /// Every other action.
@@ -104,8 +123,19 @@ extension AppTheme {
         /// The same accent on a lead search box or text field, kept flat: a raised edge reads odd on a field.
         let fieldGlow: Glow
 
+        private static let red = Color(nsColor: .systemRed)
+
         static let dark = Look(
             canvas: Color.black,
+            snow: Color.white,
+            sun: Sun(
+                color: Color(rgb: 0xffc561),
+                core: Color(rgb: 0xfff7e0),
+                rim: Color(rgb: 0xffd684),
+                washOpacity: 0.42,
+                primaryRayOpacity: 0.46,
+                secondaryRayOpacity: 0.22
+            ),
             sidebar: Color(red: 0.06, green: 0.06, blue: 0.06),
             sheet: Color(red: 0.071, green: 0.071, blue: 0.075),
             card: .flat(Color.white.opacity(0.04), edge: Color.white.opacity(0.08)),
@@ -124,9 +154,13 @@ extension AppTheme {
             data: Color.white.opacity(0.85),
             tileGlyph: Color.white.opacity(0.8),
             selection: Color(white: 0.2),
-            switchOn: Color(white: 0.55),
-            removed: Color.red,
+            switchOn: Color(white: 0.92),
+            switchOnKnob: Color(white: 0.09),
+            switchOff: Color.white.opacity(0.16),
+            switchOffKnob: Color(white: 0.75),
+            removed: Self.red,
             added: Color.green,
+            destructive: Self.red,
             primaryAction: Action(body: .flat(Color.white), label: Color.black),
             secondaryAction: Action(body: .flat(Color.white.opacity(0.08)), label: Color.white.opacity(0.9)),
             // Lit like the iPhone keyboard's dictation button: a bright, slightly white top edge that
@@ -154,6 +188,16 @@ extension AppTheme {
         /// Paper: warm cream surfaces with warm near-black text.
         static let light = Look(
             canvas: Color(rgb: 0xf0eee6),
+            // White vanishes on the cream page, so light mode snow is a cool grey.
+            snow: Color(rgb: 0x6f87a3),
+            sun: Sun(
+                color: Color(rgb: 0xeb9a1c),
+                core: Color(rgb: 0xffe08a),
+                rim: Color(rgb: 0xeb9a1c),
+                washOpacity: 0.34,
+                primaryRayOpacity: 0.52,
+                secondaryRayOpacity: 0.24
+            ),
             sidebar: Color(rgb: 0xe8e6dc),
             sheet: Color(rgb: 0xf7f5ee),
             card: .flat(Color(rgb: 0xfaf9f5), edge: Color(rgb: 0xe3e0d5)),
@@ -175,8 +219,12 @@ extension AppTheme {
             tileGlyph: Color.black.opacity(0.7),
             selection: Color(rgb: 0xe1ded3),
             switchOn: Color(white: 0.2),
-            removed: Color.red,
+            switchOnKnob: Color.white,
+            switchOff: Color.black.opacity(0.16),
+            switchOffKnob: Color.white,
+            removed: Self.red,
             added: Color.green,
+            destructive: Self.red,
             primaryAction: Action(body: .flat(Color(rgb: 0x141413)), label: Color(rgb: 0xfaf9f5)),
             secondaryAction: Action(body: .flat(Color.black.opacity(0.06)), label: Color.black.opacity(0.88)),
             glow: Self.lightGlow,

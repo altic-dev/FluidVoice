@@ -79,7 +79,7 @@ struct OverlayAppearanceEditor: View {
                                 }
                                 .frame(width: 30, height: 30)
                         }
-                        .buttonStyle(FluidHoverIconButtonStyle())
+                        .fluidAction(size: .icon, quiet: true)
                         .accessibilityLabel(tint.rawValue.capitalized)
                         .accessibilityAddTraits(self.settings.overlayTint == tint ? .isSelected : [])
                     }
@@ -178,7 +178,7 @@ struct OverlayAppearanceEditor: View {
                 endPoint: .bottomTrailing
             )
         }
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: self.theme.metrics.corners.group, style: .continuous))
     }
 
     private func backdropOption(_ title: String, symbol: String, value: Int) -> some View {
@@ -214,7 +214,7 @@ struct OverlayAppearanceEditor: View {
                 HStack {
                     Text(low).fluidText(.label).foregroundStyle(self.theme.look.secondaryText).frame(width: 48, alignment: .leading)
                     Slider(value: value, in: range, step: 0.05)
-                        .tint(self.theme.look.switchOn)
+                        .fluidSlider()
                         .accessibilityLabel(title)
                     Text(high).fluidText(.label).foregroundStyle(self.theme.look.secondaryText).frame(width: 48, alignment: .trailing)
                 }
@@ -223,7 +223,8 @@ struct OverlayAppearanceEditor: View {
     }
 }
 
-private struct OverlayAppearanceSample: View {
+/// The bottom overlay as it looks while recording, drawn at its real size.
+struct OverlayAppearanceSample: View {
     private static let appIcon = NSImage(named: "AppIcon") ?? NSApplication.shared.applicationIconImage ?? NSImage(size: NSSize(width: 32, height: 32))
     let size: SettingsStore.OverlaySize
     let appearance: BottomOverlayAppearance

@@ -76,17 +76,17 @@ struct FileTranscriptSpeakersSheet: View {
                     .foregroundStyle(self.theme.look.secondaryText)
                 Spacer(minLength: 0)
                 Button("Cancel", action: self.onCancel)
-                    .meetingGlassAction()
+                    .fluidAction()
                     .keyboardShortcut(.cancelAction)
                 Button("Save") { self.onSave(self.drafts) }
-                    .meetingGlassAction(prominent: true)
+                    .fluidAction(.primary)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!self.hasChanges)
             }
             .padding(self.theme.metrics.spacing.xl)
         }
-        .frame(width: 560, height: min(640, 220 + CGFloat(self.speakers.count) * 140))
-        .background(self.theme.look.sheet)
+        .frame(width: 560)
+        .frame(minHeight: 0, idealHeight: min(640, 220 + CGFloat(self.speakers.count) * 140), maxHeight: .infinity)
         .task {
             await Task.yield()
             guard !Task.isCancelled else { return }

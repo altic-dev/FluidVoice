@@ -13,7 +13,6 @@ struct MeetingHomeActions {
     let rename: (MeetingSessionID, String) -> Void
     let recordAgain: (MeetingSession) -> Void
     let openIntegrations: () -> Void
-    let openSettings: () -> Void
     /// Nil where this macOS has no on-device model.
     var autoGenerateTitle: ((MeetingSessionID) -> Void)? = nil
 }
@@ -93,8 +92,7 @@ struct MeetingHomeList: View {
             self.header
             self.content
         }
-        .fluidPageColumn(.standard)
-        .background(self.theme.palette.windowBackground)
+        .fluidPageColumn()
         .alert("Rename Meeting", isPresented: Binding(
             get: { self.renameSessionID != nil },
             set: { if !$0 { self.renameSessionID = nil } }
@@ -119,10 +117,7 @@ struct MeetingHomeList: View {
             // Sits right above the list it searches.
             self.controlRow
             if let actionErrorMessage, !actionErrorMessage.isEmpty {
-                Label(actionErrorMessage, systemImage: "exclamationmark.triangle.fill")
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.warning)
-                    .fixedSize(horizontal: false, vertical: true)
+                FluidWarningLabel(actionErrorMessage)
             }
             if let historyErrorMessage, !self.sessions.isEmpty {
                 Text(historyErrorMessage)
@@ -148,26 +143,12 @@ struct MeetingHomeList: View {
             itemsName: "meetings",
             searchLeads: true
         ) {
-            FluidGlassControlGroup {
-                HStack(spacing: self.theme.metrics.spacing.sm) {
-                    Button(action: self.actions.startRecording) {
-                        Label("Start recording", systemImage: "record.circle")
-                    }
-                    .meetingGlassAction(prominent: true)
-                    .disabled(!self.canStartRecording)
-                    .keyboardShortcut("n", modifiers: .command)
-
-                    Button(action: self.actions.openSettings) {
-                        Label("FluidMeet settings", systemImage: "gearshape")
-                            .foregroundStyle(self.theme.palette.primaryText)
-                    }
-                    .labelStyle(.iconOnly)
-                    .meetingGlassAction(circular: true)
-                    .help("FluidMeet settings")
-                    .accessibilityHint("Change the saved recording application, microphone, and meeting defaults")
-                }
+            Button(action: self.actions.startRecording) {
+                Label("New meeting", systemImage: "plus")
             }
-            .fixedSize()
+            .fluidAction(.primary)
+            .disabled(!self.canStartRecording)
+            .keyboardShortcut("n", modifiers: .command)
         }
     }
 
@@ -180,8 +161,7 @@ struct MeetingHomeList: View {
                 description: Text(historyErrorMessage)
             )
         } else if self.isLoading, self.sessions.isEmpty {
-            ProgressView("Loading meetings…")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            self.loadingList
         } else if self.filteredSessions.isEmpty {
             ContentUnavailableView(
                 self.searchText.isEmpty ? "No meetings yet" : "No matching meetings",
@@ -204,19 +184,45 @@ struct MeetingHomeList: View {
                     Section {
                         ForEach(group.sessions, content: self.row(for:))
                     } header: {
-                        Text(group.key)
-                            .fluidText(.sectionLabel)
-                            .foregroundStyle(self.theme.look.tertiaryText)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, self.rowOutset)
-                            .padding(.top, self.theme.metrics.spacing.xl)
-                            .padding(.bottom, self.theme.metrics.spacing.sm)
+                        self.dayHeader(group.key)
                     }
                 }
             }
             .padding(.horizontal, FluidPageLayout.inset - self.rowOutset)
             .padding(.bottom, FluidPageLayout.inset)
         }
+    }
+
+    private func dayHeader(_ day: String) -> some View {
+        Text(day)
+            .fluidText(.sectionLabel)
+            .foregroundStyle(self.theme.look.tertiaryText)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, self.rowOutset)
+            .padding(.top, self.theme.metrics.spacing.xl)
+            .padding(.bottom, self.theme.metrics.spacing.sm)
+    }
+
+    /// Same day headers and row shape as `sessionList`, so the page doesn't move when it loads.
+    private var loadingList: some View {
+        let spacing = self.theme.metrics.spacing
+        return VStack(alignment: .leading, spacing: 2) {
+            ForEach(0..<4, id: \.self) { _ in
+                self.dayHeader("Today, Jan 1")
+                HStack(spacing: spacing.md) {
+                    FluidGlyphTile(systemImage: "doc.text", size: MeetingHomeRow.tileSize)
+                    VStack(alignment: .leading, spacing: spacing.xs) {
+                        Text("Meeting title").fluidText(.rowTitle)
+                        Text("10:00 AM").fluidText(.body)
+                    }
+                }
+                .padding(spacing.md)
+            }
+        }
+        .fluidPlaceholder("Loading meetings")
+        .padding(.horizontal, FluidPageLayout.inset - self.rowOutset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .clipped()
     }
 
     private func row(for session: MeetingSession) -> some View {
@@ -353,10 +359,7 @@ private struct MeetingHomeRow: View {
             )
             if let actionLabel {
                 Button(actionLabel, action: self.performAction)
-                    .buttonStyle(.borderless)
-                    .meetingHoverFeedback()
-                    .fluidText(.label)
-                    .foregroundStyle(self.theme.look.text)
+                    .fluidAction()
                     .disabled(!self.isQuiescent)
                     .accessibilityLabel(self.actionAccessibilityLabel ?? actionLabel)
                     .padding(.leading, Self.tileSize + self.theme.metrics.spacing.md * 2)
@@ -377,7 +380,7 @@ private struct MeetingHomeRow: View {
         .accessibilityElement(children: .contain)
     }
 
-    private static let tileSize: CGFloat = 36
+    static let tileSize: CGFloat = 36
 
     private var secondaryLine: some View {
         HStack(spacing: self.theme.metrics.spacing.xs) {
@@ -443,8 +446,7 @@ private struct MeetingHomeRow: View {
     }
 
     private var rowBackground: Color {
-        if self.isHovered && self.isEnabled { return self.theme.palette.primaryText.opacity(0.06) }
-        return .clear
+        FluidInteractionVisuals.fill(self.theme.palette, isHovered: self.isHovered && self.isEnabled)
     }
 
     private var sourceName: String {
