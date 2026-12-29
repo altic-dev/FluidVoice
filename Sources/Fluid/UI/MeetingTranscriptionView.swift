@@ -259,6 +259,7 @@ struct MeetingTranscriptionView: View {
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.fluidPageToolbarVisible) private var isPageVisible
+    @Environment(\.fluidPagePrewarmState) private var prewarmState
 
     @State private var setupDraft: MeetingTranscriptionSetupDraft
     @State private var setupDraftBeforeEditing: MeetingTranscriptionSetupDraft
@@ -452,6 +453,7 @@ struct MeetingTranscriptionView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task {
+                guard SettingsStore.shared.fluidMeetEnabled else { return }
                 async let sources: Void = self.refreshSources(requestPermissions: false)
                 await self.loadMeetingHistory()
                 await sources
@@ -750,11 +752,20 @@ struct MeetingTranscriptionView: View {
 
     @MainActor
     private func refreshPageData() async {
+        guard !Task.isCancelled else { return }
+        guard SettingsStore.shared.fluidMeetEnabled else {
+            // An invisible page can be enabled and opened before SwiftUI detaches it.
+            // In that case there is no second appearance task to load the first rows.
+            if let prewarmState, prewarmState.isPrewarming {
+                prewarmState.whenPresented { Task { await self.refreshPageData() } }
+            }
+            return
+        }
         if let lastRefresh = self.lastSourceRefresh {
             guard Date().timeIntervalSince(lastRefresh) >= 30 else { return }
             // The cached setup is on screen, so the check can wait for the page to settle.
             try? await Task.sleep(for: .milliseconds(600))
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, SettingsStore.shared.fluidMeetEnabled else { return }
         } else {
             self.pendingSourceChoiceRefresh = true
             self.applyPendingSourceChoiceRefresh()
