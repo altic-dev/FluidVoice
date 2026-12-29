@@ -110,6 +110,31 @@ final class MeetingExporterTests: XCTestCase {
         XCTAssertTrue(try self.text().contains("Two"))
     }
 
+    func testTextAddedBelowASectionStaysAboveTheNextOne() async throws {
+        let meeting = try await self.saveMeeting(notes: "- First")
+        await self.finish(meeting)
+        try self.text().replacingOccurrences(of: "- First", with: "- First\n- Mine").write(to: self.note(), atomically: true, encoding: .utf8)
+        try await self.summarize("Agreed to ship", meeting)
+        let text = try self.text()
+        let positions = try ["- First\n- Mine", "## Summary", "Agreed to ship"].map {
+            try XCTUnwrap(text.range(of: $0)?.lowerBound, $0)
+        }
+        XCTAssertEqual(positions, positions.sorted())
+    }
+
+    func testSummariesCannotLoadRemoteContent() async throws {
+        let meeting = try await self.saveMeeting(notes: nil)
+        try await self.summarize(
+            "### Plan\n\n- **Ship** [notes](https://example.com)\n- a < b\n\n![](https://example.com/a) ![\u{301}](https://example.com/c) \\![](https://example.com/b) <img src=x> \\<iframe src=x>",
+            meeting
+        )
+        let text = try self.text()
+        for blocked in ["![", "<img", "<iframe"] {
+            XCTAssertNil(text.range(of: blocked, options: .literal), blocked)
+        }
+        XCTAssertTrue(text.contains("### Plan\n\n- **Ship** [notes](https://example.com)\n- a < b"), "Other Markdown is kept")
+    }
+
     func testAMovedNoteIsUpdatedAndADeletedOneStaysDeleted() async throws {
         var meeting = try await self.saveMeeting(notes: "First")
         await self.finish(meeting)

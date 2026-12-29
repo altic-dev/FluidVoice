@@ -101,10 +101,9 @@ nonisolated struct ObsidianMeetingExportDestination: MeetingExportDestination {
 
     private static func insert(_ section: MeetingExportSection, into text: inout String, beside sections: [MeetingExportSection]) {
         let placed = sections.compactMap { known in self.range(of: known.markdown, in: text).map { (order: known.order, range: $0) } }
-        if let before = placed.filter({ $0.order < section.order }).max(by: { $0.order < $1.order }) {
-            text.insert(contentsOf: "\n\n\(section.markdown)", at: before.range.upperBound)
-        } else if let after = placed.min(by: { $0.order < $1.order }) {
-            text.insert(contentsOf: "\(section.markdown)\n\n", at: after.range.lowerBound)
+        // Not right after the previous section, which would cut off text the user added below it.
+        if let next = placed.filter({ $0.order > section.order }).min(by: { $0.order < $1.order }) {
+            text.insert(contentsOf: "\(section.markdown)\n\n", at: next.range.lowerBound)
         } else {
             text = text.trimmingCharacters(in: .newlines) + "\n\n\(section.markdown)\n"
         }

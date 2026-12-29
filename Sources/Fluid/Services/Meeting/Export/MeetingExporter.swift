@@ -160,7 +160,11 @@ nonisolated enum MeetingExportRun {
         )
         let title = kind == .custom ? "Custom summary" : kind.title
         let order = 3 + (MeetingSummaryKind.allCases.firstIndex(of: kind) ?? 0)
+        // A transcript can steer the model into adding an image or HTML that loads when the note is opened.
+        // Entities rather than backslashes, which a backslash already in the text would undo.
         let text = saved.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "![", with: "&#33;[", options: .literal)
+            .replacingOccurrences(of: "<(?=[A-Za-z/!?])", with: "&lt;", options: .regularExpression)
         return [
             .init(key: self.summaryHeadingKey, order: 2, markdown: "## Summary"),
             .init(key: "summary-\(kind.rawValue)", order: order, markdown: "### \(title)\n\n\(text)\n\n*\(saved.notice)*"),
