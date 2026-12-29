@@ -54,6 +54,11 @@ final class WhisperProvider: TranscriptionProvider {
         return self.ready
     }
 
+    /// Qwen3-ASR attends over the whole request, so file windows stay near 30 seconds.
+    var maxFileChunkSeconds: Double {
+        Self.maxFileChunkSeconds(for: self.selectedModel)
+    }
+
     private var selectedModel: SettingsStore.SpeechModel {
         self.modelOverride ?? SettingsStore.shared.selectedSpeechModel
     }
@@ -315,17 +320,25 @@ final class WhisperProvider: TranscriptionProvider {
         return Double(availableBytes) / (1024 * 1024 * 1024)
     }
 
+    private static let sampleRate = 16_000
+    private static let quietSplitSearchSamples = 4 * sampleRate
+    private static let quietSplitAnalysisWindowSamples = 1280
+    private static let quietSplitAnalysisStrideSamples = 320
+    private static let minimumTruncationSplitSamples = 4 * sampleRate
+    private static let maxTruncationSplitDepth = 3
+
     func transcribe(_ samples: [Float]) async throws -> ASRTranscriptionResult {
         try await self.transcribe(samples, languageCode: nil)
     }
 
     func transcribe(_ samples: [Float], languageCode: String?) async throws -> ASRTranscriptionResult {
-        let minSamples = 16_000
+        let targetModel = self.selectedModel
+        let minSamples = Self.sampleRate
         guard samples.count >= minSamples else {
             throw NSError(
                 domain: "WhisperProvider",
                 code: -2,
-                userInfo: [NSLocalizedDescriptionKey: "Audio too short for \(self.selectedModel.displayName) transcription"]
+                userInfo: [NSLocalizedDescriptionKey: "Audio too short for \(targetModel.displayName) transcription"]
             )
         }
 
@@ -333,22 +346,193 @@ final class WhisperProvider: TranscriptionProvider {
             throw NSError(
                 domain: "WhisperProvider",
                 code: -1,
-                userInfo: [NSLocalizedDescriptionKey: "\(self.selectedModel.displayName) model not loaded"]
+                userInfo: [NSLocalizedDescriptionKey: "\(targetModel.displayName) model not loaded"]
             )
         }
 
         let resolvedLanguageCode = languageCode
             ?? self.languageCodeOverride
-        let transcript = try await session.run(
-            samples,
-            options: Self.runOptions(
-                languageCode: resolvedLanguageCode,
-                model: self.selectedModel,
-                whisperLanguageCode: SettingsStore.shared.selectedWhisperLanguageCode
-            )
+        let options = Self.runOptions(
+            languageCode: resolvedLanguageCode,
+            model: targetModel,
+            whisperLanguageCode: SettingsStore.shared.selectedWhisperLanguageCode
         )
-        let fullText = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return ASRTranscriptionResult(text: fullText, confidence: 1.0)
+        let maxSamples = Int(Self.maxFileChunkSeconds(for: targetModel) * Double(Self.sampleRate))
+        if targetModel == .qwen3Asr17B, samples.count > maxSamples {
+            var texts: [String] = []
+            for piece in Self.splitSamples(samples, maxSamples: maxSamples, minimumSamples: minSamples) {
+                try Task.checkCancellation()
+                let result = try await self.transcribeSingleWindow(
+                    piece,
+                    session: session,
+                    options: options
+                )
+                if !result.text.isEmpty {
+                    texts.append(result.text)
+                }
+            }
+            return ASRTranscriptionResult(text: texts.joined(separator: " "), confidence: 1.0)
+        }
+
+        return try await self.transcribeSingleWindow(
+            samples,
+            session: session,
+            options: options
+        )
+    }
+
+    static func maxFileChunkSeconds(for model: SettingsStore.SpeechModel) -> Double {
+        model == .qwen3Asr17B ? 30 : 20 * 60
+    }
+
+    static func splitSamples(
+        _ samples: [Float],
+        maxSamples: Int,
+        minimumSamples: Int = WhisperProvider.sampleRate
+    ) -> [[Float]] {
+        guard maxSamples > 0, !samples.isEmpty else { return [] }
+        if samples.count <= maxSamples {
+            var piece = samples
+            if piece.count < minimumSamples {
+                piece.append(contentsOf: repeatElement(Float(0), count: minimumSamples - piece.count))
+            }
+            return [piece]
+        }
+
+        let floorSamples = max(1, min(minimumSamples, maxSamples))
+        var pieces: [[Float]] = []
+        var offset = 0
+        while offset < samples.count {
+            let remaining = samples.count - offset
+            let end: Int
+            if remaining <= maxSamples {
+                end = samples.count
+            } else {
+                let maxEnd = offset + maxSamples
+                let upperBound = maxSamples >= floorSamples * 2
+                    ? min(maxEnd, samples.count - floorSamples)
+                    : maxEnd
+                let lowerBound = max(offset + floorSamples, upperBound - Self.quietSplitSearchSamples)
+                end = lowerBound < upperBound
+                    ? Self.quietestSplitIndex(
+                        in: samples,
+                        lowerBound: lowerBound,
+                        upperBound: upperBound,
+                        preferred: upperBound
+                    )
+                    : upperBound
+            }
+            var piece = Array(samples[offset..<end])
+            if piece.count < minimumSamples {
+                piece.append(contentsOf: repeatElement(Float(0), count: minimumSamples - piece.count))
+            }
+            pieces.append(piece)
+            offset = end
+        }
+        return pieces
+    }
+
+    private static func quietestSplitIndex(
+        in samples: [Float],
+        lowerBound: Int,
+        upperBound: Int,
+        preferred: Int
+    ) -> Int {
+        let clampedPreferred = min(max(preferred, lowerBound), upperBound)
+        let span = max(1, upperBound - lowerBound)
+        let analysisWindow = min(Self.quietSplitAnalysisWindowSamples, span)
+        let halfWindow = max(1, analysisWindow / 2)
+
+        func score(at boundary: Int) -> Float {
+            let windowStart = max(0, boundary - halfWindow)
+            let windowEnd = min(samples.count, boundary + halfWindow)
+            var energy: Float = 0
+            for index in windowStart..<windowEnd {
+                energy += abs(samples[index])
+            }
+            let sampleCount = max(1, windowEnd - windowStart)
+            let distancePenalty = Float(abs(boundary - clampedPreferred)) / Float(span) * 0.0001
+            return energy / Float(sampleCount) + distancePenalty
+        }
+
+        var bestBoundary = clampedPreferred
+        var bestScore = score(at: clampedPreferred)
+        var boundary = lowerBound
+        while boundary <= upperBound {
+            let candidate = score(at: boundary)
+            if candidate < bestScore {
+                bestScore = candidate
+                bestBoundary = boundary
+            }
+            boundary += Self.quietSplitAnalysisStrideSamples
+        }
+        return bestBoundary
+    }
+
+    static func transcribeRecoveringTruncation(
+        samples: [Float],
+        maxSplitDepth: Int = WhisperProvider.maxTruncationSplitDepth,
+        run: ([Float]) async throws -> ASRTranscriptionResult
+    ) async throws -> ASRTranscriptionResult {
+        do {
+            return try await run(samples)
+        } catch let error as TranscribeError {
+            guard case let .outputTruncated(_, partial) = error else { throw error }
+            if maxSplitDepth > 0, samples.count >= Self.minimumTruncationSplitSamples {
+                try Task.checkCancellation()
+                let midpoint = samples.count / 2
+                let searchRadius = min(Self.sampleRate * 2, midpoint - Self.sampleRate)
+                let splitIndex = searchRadius > 0
+                    ? Self.quietestSplitIndex(
+                        in: samples,
+                        lowerBound: midpoint - searchRadius,
+                        upperBound: midpoint + searchRadius,
+                        preferred: midpoint
+                    )
+                    : midpoint
+                DebugLogger.shared.warning(
+                    "Transcription output truncated; retrying as two shorter windows",
+                    source: "WhisperProvider"
+                )
+                let left = try await Self.transcribeRecoveringTruncation(
+                    samples: Array(samples[..<splitIndex]),
+                    maxSplitDepth: maxSplitDepth - 1,
+                    run: run
+                )
+                let right = try await Self.transcribeRecoveringTruncation(
+                    samples: Array(samples[splitIndex...]),
+                    maxSplitDepth: maxSplitDepth - 1,
+                    run: run
+                )
+                let text = [left.text, right.text]
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " ")
+                return ASRTranscriptionResult(text: text, confidence: 1.0)
+            }
+
+            let partialText = partial?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !partialText.isEmpty {
+                DebugLogger.shared.warning(
+                    "Transcription output truncated; keeping partial text",
+                    source: "WhisperProvider"
+                )
+                return ASRTranscriptionResult(text: partialText, confidence: 1.0)
+            }
+            throw error
+        }
+    }
+
+    private func transcribeSingleWindow(
+        _ samples: [Float],
+        session: Session,
+        options: RunOptions
+    ) async throws -> ASRTranscriptionResult {
+        try await Self.transcribeRecoveringTruncation(samples: samples) { window in
+            let transcript = try await session.run(window, options: options)
+            let fullText = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return ASRTranscriptionResult(text: fullText, confidence: 1.0)
+        }
     }
 
     static func runOptions(

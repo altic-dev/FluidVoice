@@ -1,4 +1,5 @@
 @testable import FluidVoice_Debug
+import TranscribeCpp
 import XCTest
 
 final class WhisperLanguageSelectionTests: XCTestCase {
@@ -103,5 +104,151 @@ final class WhisperLanguageSelectionTests: XCTestCase {
             VoiceEngineLanguageCatalog.whisperLanguageCode(for: $0.id)
         }
         XCTAssertEqual(languageCodes.count, Set(languageCodes).count)
+    }
+
+    func testQwenUsesThirtySecondFileWindowsAndWhisperKeepsTwentyMinutes() {
+        XCTAssertEqual(WhisperProvider.maxFileChunkSeconds(for: .qwen3Asr17B), 30)
+        XCTAssertEqual(WhisperProvider.maxFileChunkSeconds(for: .whisperTiny), 20 * 60)
+        XCTAssertEqual(WhisperProvider.maxFileChunkSeconds(for: .whisperLargeTurbo), 20 * 60)
+        XCTAssertEqual(
+            WhisperProvider(modelOverride: .qwen3Asr17B).maxFileChunkSeconds,
+            30
+        )
+        XCTAssertEqual(
+            WhisperProvider(modelOverride: .whisperTiny).maxFileChunkSeconds,
+            20 * 60
+        )
+    }
+
+    func testSplitSamplesKeepsWindowsAtOrUnderTheLimitWithoutTinySilentTail() {
+        let samples = Array(repeating: Float(0.25), count: 30 * 16_000 * 2 + 4000)
+        let pieces = WhisperProvider.splitSamples(samples, maxSamples: 30 * 16_000)
+
+        XCTAssertEqual(pieces.count, 3)
+        XCTAssertEqual(pieces.map(\.count), [480_000, 468_000, 16_000])
+        XCTAssertTrue(pieces.allSatisfy { $0.count >= 16_000 && $0.count <= 30 * 16_000 })
+        XCTAssertEqual(pieces.flatMap { $0 }, samples)
+    }
+
+    func testSplitSamplesPrefersQuietPauseOverMidWordCut() {
+        var samples = Array(repeating: Float(0.5), count: 50 * 16_000)
+        let pauseCenter = 28 * 16_000
+        for index in (pauseCenter - 2000)..<(pauseCenter + 2000) {
+            samples[index] = 0
+        }
+
+        let pieces = WhisperProvider.splitSamples(samples, maxSamples: 30 * 16_000)
+
+        XCTAssertEqual(pieces.count, 2)
+        guard pieces.count == 2 else { return }
+        XCTAssertTrue((pauseCenter - 2000...pauseCenter + 2000).contains(pieces[0].count))
+        XCTAssertTrue(pieces.allSatisfy { $0.count <= 30 * 16_000 })
+        XCTAssertEqual(pieces.flatMap { $0 }, samples)
+    }
+
+    func testSplitSamplesHandlesOneSampleOverLimitWithoutTinySliver() {
+        let samples = Array(repeating: Float(0.25), count: 30 * 16_000 + 1)
+        let pieces = WhisperProvider.splitSamples(samples, maxSamples: 30 * 16_000)
+
+        XCTAssertEqual(pieces.count, 2)
+        XCTAssertTrue(pieces.allSatisfy { $0.count >= 16_000 && $0.count <= 30 * 16_000 })
+        XCTAssertEqual(pieces.flatMap { $0 }, samples)
+    }
+
+    func testTruncatedOutputIsRetriedAsShorterWindows() async throws {
+        let samples = Array(repeating: Float(0.1), count: 80_000)
+        var calls: [Int] = []
+
+        let result = try await WhisperProvider.transcribeRecoveringTruncation(samples: samples) { window in
+            calls.append(window.count)
+            if window.count > 40_000 {
+                throw TranscribeError.outputTruncated(message: "output truncated", partial: nil)
+            }
+            return ASRTranscriptionResult(text: "w\(window.count)", confidence: 1)
+        }
+
+        XCTAssertEqual(calls, [80_000, 40_000, 40_000])
+        XCTAssertEqual(result.text, "w40000 w40000")
+    }
+
+    func testTruncatedOutputPrefersQuietSplitNearMidpoint() async throws {
+        var samples = Array(repeating: Float(0.5), count: 80_000)
+        let pauseCenter = 36_000
+        for index in (pauseCenter - 2000)..<(pauseCenter + 2000) {
+            samples[index] = 0
+        }
+        var calls: [Int] = []
+
+        let result = try await WhisperProvider.transcribeRecoveringTruncation(samples: samples) { window in
+            calls.append(window.count)
+            if window.count > 50_000 {
+                throw TranscribeError.outputTruncated(message: "output truncated", partial: nil)
+            }
+            return ASRTranscriptionResult(text: "w\(window.count)", confidence: 1)
+        }
+
+        XCTAssertEqual(calls.count, 3)
+        guard calls.count == 3 else { return }
+        XCTAssertEqual(calls[0], 80_000)
+        XCTAssertTrue((pauseCenter - 1600...pauseCenter + 1600).contains(calls[1]))
+        XCTAssertEqual(calls[1] + calls[2], 80_000)
+        XCTAssertEqual(result.text, "w\(calls[1]) w\(calls[2])")
+    }
+
+    func testTruncatedOutputStopsAtSplitDepthLimit() async {
+        let samples = Array(repeating: Float(0.1), count: 160_000)
+        var calls: [Int] = []
+        do {
+            _ = try await WhisperProvider.transcribeRecoveringTruncation(
+                samples: samples,
+                maxSplitDepth: 1
+            ) { window in
+                calls.append(window.count)
+                throw TranscribeError.outputTruncated(message: "output truncated", partial: nil)
+            }
+            XCTFail("Truncated output past the split depth limit should fail")
+        } catch let error as TranscribeError {
+            guard case .outputTruncated = error else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+            XCTAssertEqual(calls.count, 2)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testShortTruncatedOutputWithoutPartialTextStillFails() async {
+        let samples = Array(repeating: Float(0.1), count: 20_000)
+        do {
+            _ = try await WhisperProvider.transcribeRecoveringTruncation(samples: samples) { _ in
+                throw TranscribeError.outputTruncated(message: "output truncated", partial: nil)
+            }
+            XCTFail("A short truncated window with no partial text should still fail")
+        } catch let error as TranscribeError {
+            guard case .outputTruncated = error else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testNonTruncationErrorIsNotRetried() async {
+        let samples = Array(repeating: Float(0.1), count: 80_000)
+        var calls: [Int] = []
+        do {
+            _ = try await WhisperProvider.transcribeRecoveringTruncation(samples: samples) { window in
+                calls.append(window.count)
+                throw TranscribeError.outOfMemory("oom")
+            }
+            XCTFail("Non-truncation errors must be rethrown")
+        } catch let error as TranscribeError {
+            guard case .outOfMemory = error else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+            XCTAssertEqual(calls, [80_000])
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
     }
 }

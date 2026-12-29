@@ -181,6 +181,10 @@ protocol TranscriptionProvider {
     /// This is useful when the backend already has model-native long-audio chunking/reassembly.
     var prefersNativeFileTranscription: Bool { get }
 
+    /// Longest file-audio window this provider should receive in one request.
+    /// Callers that chunk files themselves use this instead of a single global duration.
+    var maxFileChunkSeconds: Double { get }
+
     /// Transcribe a complete audio/video file.
     /// Providers that do not implement this can rely on MeetingTranscriptionService fallback chunking.
     func transcribeFile(at fileURL: URL) async throws -> ASRTranscriptionResult
@@ -223,6 +227,10 @@ extension TranscriptionProvider {
 
     var prefersNativeFileTranscription: Bool {
         false
+    }
+
+    var maxFileChunkSeconds: Double {
+        20 * 60
     }
 
     var supportsWordTimings: Bool {

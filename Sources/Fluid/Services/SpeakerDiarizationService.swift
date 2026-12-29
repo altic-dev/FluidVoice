@@ -45,8 +45,8 @@ actor SpeakerDiarizationService {
     /// Diarize an audio file into chronological speaker turns.
     /// Speaker labels are assigned in order of first appearance ("Speaker 1" spoke first).
     /// Returns an empty array when no speech is detected.
-    func diarize(fileURL: URL) async throws -> [SpeakerTurn] {
-        try await self.diarizeWithProfiles(fileURL: fileURL).turns
+    func diarize(fileURL: URL, maxTurnSeconds: Double = 20 * 60) async throws -> [SpeakerTurn] {
+        try await self.diarizeWithProfiles(fileURL: fileURL, maxTurnSeconds: maxTurnSeconds).turns
     }
 
     /// Includes one bounded centroid per local cluster so callers can stitch the
@@ -187,8 +187,8 @@ actor SpeakerDiarizationService {
 
     init(expectedSpeakers: Int? = nil) {}
 
-    func diarize(fileURL: URL) async throws -> [SpeakerTurn] {
-        try await self.diarizeWithProfiles(fileURL: fileURL).turns
+    func diarize(fileURL: URL, maxTurnSeconds: Double = 20 * 60) async throws -> [SpeakerTurn] {
+        try await self.diarizeWithProfiles(fileURL: fileURL, maxTurnSeconds: maxTurnSeconds).turns
     }
 
     func diarizeWithProfiles(
