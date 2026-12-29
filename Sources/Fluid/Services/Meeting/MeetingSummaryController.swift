@@ -357,15 +357,18 @@ final class MeetingSummaryGeneration: ObservableObject {
     private let store: any MeetingSessionStoring
     private let remoteService: MeetingSummaryRemoteService
     private let activity: MeetingSummaryActivityCoordinator
+    private let hooks: [any MeetingLifecycleHook]
 
     init(
         store: any MeetingSessionStoring = MeetingSessionStore.shared,
         remoteService: MeetingSummaryRemoteService = .shared,
-        activity: MeetingSummaryActivityCoordinator = .shared
+        activity: MeetingSummaryActivityCoordinator = .shared,
+        hooks: [any MeetingLifecycleHook] = []
     ) {
         self.store = store
         self.remoteService = remoteService
         self.activity = activity
+        self.hooks = hooks
     }
 
     func summarize(session: MeetingSession, kind: MeetingSummaryKind, route: MeetingSummaryRoute, customPrompt: String) {
@@ -466,6 +469,9 @@ final class MeetingSummaryGeneration: ObservableObject {
             do {
                 try await work(instructions, promptHash)
                 self.savedRevision += 1
+                for hook in self.hooks {
+                    hook.meetingSummarized(session.id, kind: kind)
+                }
             } catch is CancellationError {
                 self.error = nil
             } catch {

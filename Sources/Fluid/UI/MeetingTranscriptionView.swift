@@ -590,7 +590,7 @@ struct MeetingTranscriptionView: View {
     }
 
     private var canvasState: MeetingTranscriptionCanvasState {
-        if let selectedMeeting, self.isCaptureIdle {
+        if let selectedMeeting, !self.coordinator.state.isInProgress {
             switch selectedMeeting.state {
             case .failed:
                 let message = selectedMeeting.failures.last?.message ?? "This meeting failed."
@@ -653,17 +653,8 @@ struct MeetingTranscriptionView: View {
     }
 
     private var closeCanvasAction: (() -> Void)? {
-        guard self.summaryActivity.selectionLock == nil, self.isCaptureIdle else { return nil }
+        guard self.summaryActivity.selectionLock == nil, !self.coordinator.state.isInProgress else { return nil }
         return self.goHome
-    }
-
-    private var isCaptureIdle: Bool {
-        switch self.coordinator.state {
-        case .idle, .completed, .interrupted, .failed:
-            return true
-        case .preparing, .recording, .recordingDegraded, .stopping, .processing:
-            return false
-        }
     }
 
     private var effectiveCaptureMode: MeetingCaptureMode {
@@ -1332,13 +1323,13 @@ struct MeetingTranscriptionView: View {
     }
 
     private func openMeeting(_ id: MeetingSessionID) {
-        guard self.isCaptureIdle, self.summaryActivity.selectionLock == nil else { return }
+        guard !self.coordinator.state.isInProgress, self.summaryActivity.selectionLock == nil else { return }
         self.actionErrorMessage = nil
         self.route = .meeting(id)
     }
 
     private func openRecordingView() {
-        guard self.isCaptureIdle, self.startNewMeeting() else { return }
+        guard !self.coordinator.state.isInProgress, self.startNewMeeting() else { return }
         self.route = .newRecording
     }
 

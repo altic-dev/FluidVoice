@@ -14,21 +14,25 @@ nonisolated enum MeetingTranscriptExporter {
     }
 
     static func markdown(for session: MeetingSession, includeEchoes: Bool = false) -> String {
+        var blocks = ["# \(Self.markdownHeading(session.title))"]
+        // The user's own markdown, so it is not escaped.
+        if let notes = session.notes { blocks += ["## Notes", notes] }
+        blocks.append(Self.transcriptSection(for: session, includeEchoes: includeEchoes))
+        return blocks.joined(separator: "\n\n") + "\n"
+    }
+
+    static func transcriptSection(for session: MeetingSession, includeEchoes: Bool = false) -> String {
         let speakerNames = Dictionary(uniqueKeysWithValues: session.activeSpeakers.map { ($0.id, $0.displayName) })
-        let title = Self.markdownHeading(session.title)
         let segments = session.transcriptSegments
             .filter { includeEchoes || !$0.isEcho }
             .sorted { $0.start.seconds < $1.start.seconds }
-        var blocks = ["# \(title)"]
-        // The user's own markdown, so it is not escaped.
-        if let notes = session.notes { blocks += ["## Notes", notes] }
-        blocks.append("## Transcript")
+        var blocks = ["## Transcript"]
         for segment in segments {
             let speaker = Self.markdownHeading(Self.speakerLabel(for: segment, in: session, speakerNames: speakerNames))
             blocks.append("### [\(Self.timestampText(segment.start.seconds))] \(speaker)")
             blocks.append(Self.escapeMarkdown(segment.text))
         }
-        return blocks.joined(separator: "\n\n") + "\n"
+        return blocks.joined(separator: "\n\n")
     }
 
     private static func markdownHeading(_ text: String) -> String {

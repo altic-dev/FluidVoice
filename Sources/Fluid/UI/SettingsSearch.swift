@@ -252,6 +252,11 @@ enum SettingsSearchIndex {
 
     private static let entries: [Entry] = [
         .init(target: .fluidMeet, title: "Enable FluidMeet", terms: ["meetings recording disable turn off enable"]),
+        .init(
+            target: .meetingIntegrations,
+            title: "Meeting integrations",
+            terms: ["Meeting export Obsidian vault transcript notes summary folder markdown", "Apple Calendar", "coding agents"]
+        ),
         .init(target: .general, title: "General", terms: ["app settings preferences"]),
         .init(
             target: .launchAtStartup,
