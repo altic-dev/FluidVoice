@@ -127,18 +127,32 @@ final class DictionaryCorrectionOverlayController {
             return
         }
 
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            self.finishHide(generation: hideGeneration)
+            return
+        }
+
         NSAnimationContext.runAnimationGroup { context in
             context.duration = Self.dismissalDuration
             context.allowsImplicitAnimation = true
             panel.animator().alphaValue = 0
         } completionHandler: { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.generation == hideGeneration else { return }
-                self.panel?.orderOut(nil)
-                self.panel?.alphaValue = 1
-                self.clearSession()
+                self?.finishHide(generation: hideGeneration)
             }
         }
+        // AppKit can drop completionHandler on an inactive nonactivating panel.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            self?.finishHide(generation: hideGeneration)
+        }
+    }
+
+    private func finishHide(generation: UInt64) {
+        guard self.generation == generation, self.panel?.isVisible == true || self.session != nil else { return }
+        self.panel?.orderOut(nil)
+        self.panel?.alphaValue = 1
+        self.clearSession()
     }
 
     func dismiss() {

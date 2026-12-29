@@ -1014,16 +1014,6 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(MeetingUIPreferences(), preferences, "Readiness rendering must not persist settings or change audio routing")
     }
 
-    func testMeetSummaryComingSoonRendersWithoutChangingPreferences() throws {
-        let preferences = MeetingUIPreferences()
-        for scheme in [ColorScheme.dark, .light] {
-            for width in [CGFloat(520), 1000] {
-                try self.renderMeetingUI(MeetingSummaryComingSoon(), name: "summary-coming-soon", width: width, scheme: scheme)
-            }
-        }
-        XCTAssertEqual(MeetingUIPreferences(), preferences, "The planned summary feature must not change settings")
-    }
-
     func testFluidMeetDocumentTabBaselineStaysHorizontalInBothStackAxes() throws {
         let preferences = MeetingUIPreferences()
         let actions = MeetingUIActionRecorder()

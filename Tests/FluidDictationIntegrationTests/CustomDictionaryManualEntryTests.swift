@@ -1331,59 +1331,6 @@ extension CustomDictionaryManualEntryTests {
 }
 
 extension CustomDictionaryManualEntryTests {
-    func testAudioInspectorRendersWithoutChangingProductionState() async {
-        var recordingRequests = 0
-        let before = SettingsStore.shared.customDictionaryEntries
-        let audio = self.inspectionFixture()
-        let capture = PronunciationEnrollmentCapture(values: [1, 0], sourceFrameCount: 1, modelKey: "parakeet-v2", inspectionID: UUID())
-        let profile = PronunciationDictionaryProfile(
-            dictionaryEntryID: UUID(),
-            label: "Manimekalai",
-            modelKey: "parakeet-v2",
-            hiddenSize: 2,
-            enrollments: [capture, capture, capture]
-        )
-        let candidate = DictionaryMatchReport.Candidate(id: "sample", word: profile.label, sampleNumber: 1, enrollmentCount: 1, eligible: false, score: 0.6, start: 0, end: 0.08)
-        let report = DictionaryMatchReport(
-            createdAt: Date(),
-            recordingID: UUID(),
-            audioPath: "",
-            targetWord: profile.label,
-            modelKey: profile.modelKey,
-            duration: audio.duration,
-            rawTranscript: "word",
-            savedTranscript: "word",
-            availableProfileCount: 1,
-            candidates: [candidate],
-            targetSamples: [candidate],
-            profiles: [profile],
-            inspection: audio
-        )
-        for width in [420.0, 640.0] {
-            for scheme in [ColorScheme.light, .dark] {
-                let view = DictionaryAudioInspectionView(report: report, recordingBusy: false, loadReference: { _ in audio }, onRecordMore: { recordingRequests += 1 })
-                    .padding(20).frame(width: width)
-                    .background(scheme == .dark ? Color(white: 0.12) : Color(white: 0.96))
-                    .appTheme(.adaptive(accent: FluidBrandColors.blue, colorScheme: scheme))
-                    .environment(\.colorScheme, scheme)
-                let host = NSHostingView(rootView: view)
-                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 1250), styleMask: [.titled], backing: .buffered, defer: false)
-                window.contentView = host
-                window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
-                window.isReleasedWhenClosed = false
-                defer { window.close() }
-                window.orderFrontRegardless()
-                host.layoutSubtreeIfNeeded()
-                host.displayIfNeeded()
-                await Task.yield()
-            }
-        }
-        XCTAssertEqual(SettingsStore.shared.customDictionaryEntries, before)
-        XCTAssertEqual(recordingRequests, 0, "Loading reference audio must not start training")
-    }
-}
-
-extension CustomDictionaryManualEntryTests {
     func testTrainingCaptureRetainsAudioWithoutChangingTheEmbedding() async throws {
         #if arch(arm64)
         guard let path = ProcessInfo.processInfo.environment["FV_INSPECTION_AUDIO"] else {

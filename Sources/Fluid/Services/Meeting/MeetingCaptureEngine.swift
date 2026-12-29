@@ -1808,7 +1808,9 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
                 guard self.stateLock.withLock({ !self.stopping && self.rebuildOwner == owner }) else { return }
 
                 do {
-                    let microphone = self.stateLock.withLock { self.activeMicrophone }
+                    let (microphone, authorizedRevision) = self.stateLock.withLock {
+                        (self.activeMicrophone, self.outputRouteRevision)
+                    }
                     let built = try await Self.buildStream(
                         application: self.application, microphone: microphone, includeMicrophone: self.includeMicrophone, allowApplicationRelaunch: true
                     )
@@ -1829,7 +1831,7 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
 
                     let publication = self.stateLock.withLock { () -> MeetingCaptureStreamPublication in
                         let decision = MeetingCaptureOwnershipGate.mayPublishReplacement(
-                            authorizedRevision: self.outputRouteRevision,
+                            authorizedRevision: authorizedRevision,
                             currentRevision: self.outputRouteRevision,
                             stopping: self.stopping,
                             candidateFailed: self.pendingStreamFailed,
@@ -4033,9 +4035,8 @@ nonisolated enum MeetingCaptureDeviceTransition: Equatable {
     case unavailable
 }
 
-// Owns a swappable mic component (VPIO or AVCaptureSession) plus an app-audio-only SCStream that never stops across a swap.
-// Keep this existing processing state machine intact during integration.
-// swiftlint:disable:next type_body_length
+/// Owns a swappable mic component (VPIO or AVCaptureSession) plus an app-audio-only SCStream that never stops across a swap.
+/// Keep this existing processing state machine intact during integration.
 private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRuntime, @unchecked Sendable {
     private static let totalStartDeadlineSeconds: Double = 10
     private static let firstBufferDeadlineSeconds: Double = 2
@@ -5308,225 +5309,6 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             clockDrift: track.clockDrift
         )
     }
-
-    #if false
-    /// Retained only as source history during the transition rollout. Compiled out so
-    /// an AVCapture fallback cannot create a second VPIO owner in this meeting.
-    /// `dwellArming` reserves the slot in the SAME critical section as the `dwellTask == nil` check.
-    private func armUpgradeDwellIfViable() {
-        guard MeetingCaptureTransitionPolicy.allowsWithinSessionVoiceProcessingUpgrade else { return }
-        guard self.stateLock.withLock({
-            guard self.phase == .avCapture, self.dwellTask == nil, !self.dwellArming, !self.quarantined,
-                  !self.stopRequested, self.upgradeAttempts < Self.maxUpgradeAttemptsPerSession
-            else { return false }
-            self.dwellArming = true
-            return true
-        }) else { return }
-        let decision = MeetingCapturePathDecider.decide(
-            mode: .onlineCall,
-            microphone: self.originalMicrophone,
-            outputRoute: MeetingCaptureEngine.currentOutputRouteSnapshot()
-        )
-        guard case .voiceProcessing = decision else {
-            self.stateLock.withLock { self.dwellArming = false }
-            return
-        }
-
-        let attemptIndex = self.stateLock.withLock { self.upgradeAttempts }
-        let backoffSeconds = attemptIndex == 0 ? 0 : Self.upgradeBackoffBaseSeconds * pow(2, Double(attemptIndex - 1))
-        let task = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(backoffSeconds * 1_000_000_000))
-            try? await Task.sleep(nanoseconds: UInt64(Self.upgradeDwellSeconds * 1_000_000_000))
-            guard let self, !Task.isCancelled else { return }
-            self.stateLock.withLock { self.dwellTask = nil }
-            guard !(self.stateLock.withLock { self.stopRequested }), self.stateLock.withLock({ self.phase == .avCapture }) else { return }
-            let stillViable = MeetingCapturePathDecider.decide(
-                mode: .onlineCall,
-                microphone: self.originalMicrophone,
-                outputRoute: MeetingCaptureEngine.currentOutputRouteSnapshot()
-            )
-            guard case .voiceProcessing = stillViable else { return }
-            await self.attemptUpgrade()
-        }
-        self.stateLock.withLock { self.dwellTask = task; self.dwellArming = false }
-    }
-
-    private func attemptUpgrade() async {
-        let shouldStart = self.stateLock.withLock { () -> Bool in
-            guard self.phase == .avCapture, !self.stopRequested else { return false }
-            self.phase = .transitioning
-            self.upgradeAttempts += 1
-            return true
-        }
-        guard shouldStart else { return }
-        let task = Task { [weak self] in
-            guard let self else { return }
-            await self.runUpgrade()
-        }
-        self.stateLock.withLock { self.transitionTask = task }
-        await task.value
-    }
-
-    private func runUpgrade() async {
-        try? await Task.sleep(nanoseconds: UInt64(Self.upgradeSettleSeconds * 1_000_000_000))
-        guard !(self.stateLock.withLock { self.stopRequested }) else {
-            self.finishTransition()
-            return
-        }
-        guard case .voiceProcessing = MeetingCapturePathDecider.decide(
-            mode: .onlineCall,
-            microphone: self.originalMicrophone,
-            outputRoute: MeetingCaptureEngine.currentOutputRouteSnapshot()
-        ) else {
-            self.stateLock.withLock { self.phase = .avCapture }
-            self.finishTransition()
-            return
-        }
-
-        let elected = await MeetingCaptureDeviceElection.elect(original: self.originalMicrophone)
-        let candidateMicCapture = MeetingMicrophoneCapture()
-        let candidateGate = MeetingVoiceProcessingCommitGate()
-        let candidateFence = MeetingEraAcceptanceFence()
-
-        let outcome: MeetingMicrophoneBindingOutcome
-        do {
-            outcome = try await candidateMicCapture.start(
-                microphone: elected.identity,
-                onSample: { sample in
-                    guard candidateFence.beginSample() else { return }
-                    defer { candidateFence.endSample() }
-                    _ = candidateGate.offer(sample) // ring-gated: AVCapture stays authoritative
-                },
-                onEvent: { [weak self] event in
-                    self?.handleMicEvent(event, owner: candidateMicCapture)
-                }
-            )
-        } catch {
-            self.abortUpgrade(candidateMicCapture: candidateMicCapture, reason: error.localizedDescription)
-            return
-        }
-        if case .unavailable = outcome {
-            self.abortUpgrade(candidateMicCapture: candidateMicCapture, reason: "Voice-processing microphone capture was unavailable.")
-            return
-        }
-        guard await self.waitForBufferProgress(timeoutSeconds: Self.firstBufferDeadlineSeconds, using: candidateMicCapture) else {
-            self.abortUpgrade(candidateMicCapture: candidateMicCapture, reason: "No microphone audio was captured within 2s.")
-            return
-        }
-        guard !(self.stateLock.withLock { self.stopRequested }) else {
-            self.abortUpgrade(candidateMicCapture: candidateMicCapture, reason: nil)
-            return
-        }
-        guard case .voiceProcessing = MeetingCapturePathDecider.decide(
-            mode: .onlineCall,
-            microphone: self.originalMicrophone,
-            outputRoute: MeetingCaptureEngine.currentOutputRouteSnapshot()
-        ) else {
-            self.abortUpgrade(candidateMicCapture: candidateMicCapture, reason: "Route changed back before the upgrade committed.")
-            return
-        }
-
-        // Fence AVCapture's own acceptance so exactly one producer feeds the post-boundary chunk.
-        let oldFence = self.stateLock.withLock { self.currentFence }
-        let oldComponent = self.stateLock.withLock { self.avCaptureComponent }
-        await oldFence.quiesce()
-
-        await self.routeProtectionTasks.drain()
-        let boundary = await self.microphoneWriter.beginSplice()
-        let boundaryTime = boundary.map { CMTime(value: $0.value, timescale: $0.timescale) }
-
-        guard let ring = candidateGate.beginCommitFlush() else {
-            self.abortUpgrade(candidateMicCapture: candidateMicCapture, reason: "Voice-processing commit gate aborted before commit.")
-            return
-        }
-        // Discard ring samples at/behind the boundary — else every upgrade duplicates ~2s.
-        var pendingRing = MeetingUpgradeRingDiscard.discardingSamples(atOrBehind: boundaryTime, from: ring)
-
-        let settled = await candidateMicCapture.settledConfiguration()
-        // A nil or non-monotonic boundary would misattribute audio; skip the era record instead.
-        var recordedNewEra = false
-        try? await self.microphoneWriter.updateTrackMetadata { track in
-            var eras = track.captureEras ?? []
-            if let boundary, boundary.seconds > (eras.last?.startSeconds ?? -.infinity) {
-                eras.append(MeetingCaptureEra(
-                    method: .voiceProcessing,
-                    deviceUID: elected.identity.coreAudioUID,
-                    deviceName: elected.identity.displayName,
-                    roleAtElection: elected.role,
-                    echoProtection: .voiceProcessed,
-                    startSeconds: boundary.seconds,
-                    settledConfig: settled
-                ))
-                recordedNewEra = true
-            }
-            track.captureEras = eras
-            track.captureMethod = .avCaptureSession // still multi-era: conservative legacy value
-            track.voiceProcessingConfig = settled
-        }
-        if !recordedNewEra {
-            DebugLogger.shared.warning(
-                "Meeting upgrade: no valid splice boundary (nil or non-monotonic) — the voice-processing era was not recorded; turns after this point stay attributed to the prior era.",
-                source: "MeetingCaptureEngine"
-            )
-        } else {
-            self.publishTranscriptProtection(.voiceProcessed)
-        }
-
-        // Awaited: the MainActor hop (filter re-arm, history entry) must land before the gate opens.
-        let ack = MeetingCaptureMethodChangeAck()
-        self.eventHandler(.captureMethodChanged(trackID: self.microphoneWriter.trackID, method: .voiceProcessing, ack: ack))
-        await ack.wait()
-
-        self.stateLock.withLock {
-            self.currentFence = candidateFence
-            self.micCapture = candidateMicCapture
-            self.gate = candidateGate
-            self.phase = .vpio
-            self.interruptedThisEra = false
-            self.upgradeAttempts = 0
-            self.avCaptureComponent = nil
-        }
-
-        while true {
-            await self.flushBatch(pendingRing)
-            guard let next = candidateGate.continueCommitFlush() else { break }
-            pendingRing = next
-        }
-
-        self.startWatchdog()
-
-        if let oldComponent {
-            oldComponent.stopDetached(supervisedSeconds: Self.oldProducerStopSupervisionSeconds) { [weak self] completedInTime in
-                guard let self, !completedInTime else { return }
-                self.stateLock.withLock { self.quarantined = true }
-            }
-        }
-
-        self.finishTransition()
-    }
-
-    private func abortUpgrade(candidateMicCapture: MeetingMicrophoneCapture, reason: String?) {
-        if let reason {
-            DebugLogger.shared.log("Meeting VPIO upgrade aborted: \(reason)", source: "MeetingCaptureEngine")
-        }
-        // Tracked in `abortedCaptureDrain` so stop() can wait it out instead of leaking it.
-        self.abortedCaptureDrain.enter()
-        candidateMicCapture.stopDetachedSupervised(seconds: Self.oldProducerStopSupervisionSeconds) { [weak self] _ in
-            self?.abortedCaptureDrain.leave()
-        }
-        self.stateLock.withLock { self.phase = .avCapture }
-        self.finishTransition()
-        // Sticky fallback intentionally does not schedule another VPIO owner.
-    }
-
-    private func drainAbortedCaptures() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            self.abortedCaptureDrain.notify(queue: .global(qos: .userInitiated)) {
-                continuation.resume()
-            }
-        }
-    }
-    #endif
 
     // MARK: - Stop-first AVCapture -> VPIO recovery
 

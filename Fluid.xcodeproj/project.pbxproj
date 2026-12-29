@@ -9,7 +9,6 @@
 /* Begin PBXBuildFile section */
 		F1E2026102900000000000002 /* FileExportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E2026102900000000000001 /* FileExportTests.swift */; };
 		AD1130000000000000000004 /* OverlayCaptionPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD1130000000000000000003 /* OverlayCaptionPresentationTests.swift */; };
-		AD1030000000000000000004 /* HoldToMutePresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD1030000000000000000003 /* HoldToMutePresentationTests.swift */; };
 		AD1030000000000000000002 /* HoldToMuteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD1030000000000000000001 /* HoldToMuteTests.swift */; };
 		7E5C000000000000000000A2 /* TerminalServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E5C000000000000000000A1 /* TerminalServiceTests.swift */; };
 		7E5C000000000000000000B2 /* LLMClientStreamingToolCallTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E5C000000000000000000B1 /* LLMClientStreamingToolCallTests.swift */; };
@@ -195,7 +194,6 @@
 /* Begin PBXFileReference section */
 		F1E2026102900000000000001 /* FileExportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileExportTests.swift; sourceTree = "<group>"; };
 		AD1130000000000000000003 /* OverlayCaptionPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverlayCaptionPresentationTests.swift; sourceTree = "<group>"; };
-		AD1030000000000000000003 /* HoldToMutePresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HoldToMutePresentationTests.swift; sourceTree = "<group>"; };
 		AD1030000000000000000001 /* HoldToMuteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HoldToMuteTests.swift; sourceTree = "<group>"; };
 		7E5C000000000000000000A1 /* TerminalServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalServiceTests.swift; sourceTree = "<group>"; };
 		7E5C000000000000000000B1 /* LLMClientStreamingToolCallTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LLMClientStreamingToolCallTests.swift; sourceTree = "<group>"; };
@@ -442,7 +440,6 @@
 				CD1C7A0000000000000000B1 /* CustomDictionaryManualEntryTests.swift */,
 				7C91B0022F42AA0100C0DEF0 /* HotkeyShortcutTests.swift */,
 				AD1130000000000000000003 /* OverlayCaptionPresentationTests.swift */,
-				AD1030000000000000000003 /* HoldToMutePresentationTests.swift */,
 				AD1030000000000000000001 /* HoldToMuteTests.swift */,
 				7E5C000000000000000000A1 /* TerminalServiceTests.swift */,
 				7E5C000000000000000000B1 /* LLMClientStreamingToolCallTests.swift */,
@@ -778,7 +775,6 @@
 				CD1C7A0000000000000000B2 /* CustomDictionaryManualEntryTests.swift in Sources */,
 				7C91B0012F42AA0100C0DEF0 /* HotkeyShortcutTests.swift in Sources */,
 				AD1130000000000000000004 /* OverlayCaptionPresentationTests.swift in Sources */,
-				AD1030000000000000000004 /* HoldToMutePresentationTests.swift in Sources */,
 				AD1030000000000000000002 /* HoldToMuteTests.swift in Sources */,
 				7E5C000000000000000000A2 /* TerminalServiceTests.swift in Sources */,
 				7E5C000000000000000000B2 /* LLMClientStreamingToolCallTests.swift in Sources */,

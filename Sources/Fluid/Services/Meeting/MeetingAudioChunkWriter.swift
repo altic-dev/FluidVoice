@@ -175,8 +175,9 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         }
 
         let sampleBox = SampleBox(sampleBuffer, producerEpoch: producerEpoch)
-        self.queue.async { [weak self, sampleBox] in
-            defer { self?.pendingSlots.signal() }
+        let pendingSlots = self.pendingSlots
+        self.queue.async { [weak self, pendingSlots, sampleBox] in
+            defer { pendingSlots.signal() }
             self?.consume(sampleBox.sampleBuffer, producerEpoch: sampleBox.producerEpoch)
             onConsumed?()
         }

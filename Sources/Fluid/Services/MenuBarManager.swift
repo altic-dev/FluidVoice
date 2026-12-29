@@ -51,6 +51,8 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
     private var openMeetingTranscriptionMenuItem: NSMenuItem?
     private var meetingMenuSeparator: NSMenuItem?
     private var meetingMenuPresentation = MeetingMenuPresentation()
+    private var lastRenderedMenuBarActivity: MeetingMenuActivity?
+    private var lastRenderedMenuBarAttentionStatus: String?
     private var meetingStopRequested = false
     private var stopMeetingRecordingHandler: (() -> Void)?
 
@@ -886,13 +888,22 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
     }
 
     private func updateMenuBarIcon() {
-        guard let statusItem = statusItem, statusItem.button?.image == nil else { return }
+        guard let statusItem = statusItem else { return }
+        let activity = self.meetingMenuPresentation.activity
+        let attentionStatus = self.meetingMenuPresentation.attentionStatus
+        if statusItem.button?.image != nil,
+           self.lastRenderedMenuBarActivity == activity,
+           self.lastRenderedMenuBarAttentionStatus == attentionStatus
+        {
+            return
+        }
 
-        // The template icon is identical in every state. Assigning a fresh
-        // NSImage on each recording change forced a status item redraw plus a
-        // WindowServer fence (about 200 ms measured) on every start and stop.
+        // Skip redundant redraws when the activity is unchanged; assigning a fresh
+        // NSImage on every dictation start/stop caused a ~200 ms WindowServer fence.
         if let image = NSImage(named: "MenuBarIcon") {
-            switch self.meetingMenuPresentation.activity {
+            self.lastRenderedMenuBarActivity = activity
+            self.lastRenderedMenuBarAttentionStatus = attentionStatus
+            switch activity {
             case .recording, .stopping:
                 statusItem.button?.image = self.menuBarActivityImage(baseImage: image, activity: .recording)
                 statusItem.button?.setAccessibilityLabel(

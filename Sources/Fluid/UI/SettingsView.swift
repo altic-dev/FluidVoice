@@ -270,7 +270,6 @@ struct SettingsView: View {
                     } else {
                         self.accessibilityAccessGroup
                             .settingsSearchTarget(.globalHotkey)
-                            .shownInSettingsSection(.shortcuts, selectedSection: self.selectedSection)
                     }
                 }
 
@@ -286,10 +285,7 @@ struct SettingsView: View {
                     self.switchRow(
                         title: "AI Enhancement Failures",
                         description: "Notify when AI Enhancement fails and raw transcription is typed.",
-                        isOn: Binding(
-                            get: { SettingsStore.shared.notifyAIProcessingFailures },
-                            set: { SettingsStore.shared.notifyAIProcessingFailures = $0 }
-                        )
+                        isOn: self.$settings.notifyAIProcessingFailures
                     )
                     .settingsSearchTarget(.aiEnhancementFailures)
 
@@ -311,10 +307,7 @@ struct SettingsView: View {
                     self.switchRow(
                         title: "Paste Check",
                         description: "Show a card when FluidVoice can't confirm that pasted text landed.",
-                        isOn: Binding(
-                            get: { self.settings.showPasteCheckAlerts },
-                            set: { self.settings.showPasteCheckAlerts = $0 }
-                        )
+                        isOn: self.$settings.showPasteCheckAlerts
                     )
                     .settingsSearchTarget(.pasteCheck)
                 }
@@ -591,10 +584,7 @@ struct SettingsView: View {
                         self.switchRow(
                             title: "Show Debug Logs in App",
                             description: "File logs are always collected for diagnostics.",
-                            isOn: Binding(
-                                get: { SettingsStore.shared.enableDebugLogs },
-                                set: { SettingsStore.shared.enableDebugLogs = $0 }
-                            )
+                            isOn: self.$settings.enableDebugLogs
                         )
                         FluidSettingsRow(
                             title: "Debug Log",
@@ -626,20 +616,14 @@ struct SettingsView: View {
                             title: "Faster Long Dictation",
                             description: "For long recordings, reuse completed live windows and process only the remaining tail when you stop.",
                             footnote: "Parakeet only. Falls back to normal transcription if reuse is unavailable or fails.",
-                            isOn: Binding(
-                                get: { SettingsStore.shared.experimentalParakeetUnifiedFinalEnabled },
-                                set: { SettingsStore.shared.experimentalParakeetUnifiedFinalEnabled = $0 }
-                            )
+                            isOn: self.$settings.experimentalParakeetUnifiedFinalEnabled
                         )
                         .settingsSearchTarget(.fasterLongDictation)
                         self.overlayClosingAnimationSetting
                         self.switchRow(
                             title: "Show Performance in History",
                             description: "Display transcription time, cleanup time, and Fluid Intelligence speed.",
-                            isOn: Binding(
-                                get: { SettingsStore.shared.showHistoryPerformanceMetrics },
-                                set: { SettingsStore.shared.showHistoryPerformanceMetrics = $0 }
-                            )
+                            isOn: self.$settings.showHistoryPerformanceMetrics
                         )
                         .settingsSearchTarget(.historyPerformance)
                     }
@@ -838,22 +822,21 @@ struct SettingsView: View {
         }
     }
 
-    private func presentInfoAlert(title: String, message: String) {
+    private func presentAlert(title: String, message: String, style: NSAlert.Style) {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
-        alert.alertStyle = .informational
+        alert.alertStyle = style
         alert.addButton(withTitle: "OK")
         alert.runModal()
     }
 
+    private func presentInfoAlert(title: String, message: String) {
+        self.presentAlert(title: title, message: message, style: .informational)
+    }
+
     private func presentErrorAlert(title: String, message: String) {
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = message
-        alert.alertStyle = .critical
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
+        self.presentAlert(title: title, message: message, style: .critical)
     }
 
     // MARK: - Helper Views
@@ -989,7 +972,6 @@ struct SettingsView: View {
         }
         .padding(.top, 4)
         .settingsSearchTarget(.globalHotkey)
-        .shownInSettingsSection(.shortcuts, selectedSection: self.selectedSection)
     }
 
     private func shortcutsSection<Content: View>(
@@ -1772,10 +1754,7 @@ private extension SettingsView {
                     title: "Send Key",
                     description: "The key Auto-send and Spoken Send press. Pick what the app expects."
                 ) {
-                    FluidDropdownPicker("Send key", selectedTitle: self.settings.spokenSendKey.displayName, selection: Binding(
-                        get: { self.settings.spokenSendKey },
-                        set: { self.settings.spokenSendKey = $0 }
-                    )) {
+                    FluidDropdownPicker("Send key", selectedTitle: self.settings.spokenSendKey.displayName, selection: self.$settings.spokenSendKey) {
                         ForEach(SettingsStore.SpokenSendKey.allCases) { key in
                             Text(key.displayName).tag(key)
                         }
@@ -1791,10 +1770,7 @@ private extension SettingsView {
                     description: "Say the phrase and pause. It stops and sends by itself."
                 ) {
                     self.shortcutsSwitch(
-                        isOn: Binding(
-                            get: { self.settings.spokenSendEnabled },
-                            set: { self.settings.spokenSendEnabled = $0 }
-                        ),
+                        isOn: self.$settings.spokenSendEnabled,
                         label: "Spoken Send"
                     )
                 }
@@ -1808,15 +1784,9 @@ private extension SettingsView {
                         description: "Say “literal \(self.settings.spokenSendPhrase)” to type it instead.",
                         indent: Self.shortcutsSubRowIndent
                     ) {
-                        FluidTextField(
-                            "send it",
-                            text: Binding(
-                                get: { self.settings.spokenSendPhrase },
-                                set: { self.settings.spokenSendPhrase = $0 }
-                            )
-                        )
-                        .frame(width: ShortcutKeyField.width)
-                        .accessibilityLabel("Spoken Send phrase")
+                        FluidTextField("send it", text: self.$settings.spokenSendPhrase)
+                            .frame(width: ShortcutKeyField.width)
+                            .accessibilityLabel("Spoken Send phrase")
                     }
 
                     self.shortcutsRowDivider
@@ -1827,10 +1797,7 @@ private extension SettingsView {
                         description: "How long to stay quiet after the phrase. Talk again to cancel.",
                         indent: Self.shortcutsSubRowIndent
                     ) {
-                        FluidDropdownPicker("Wait before sending", selectedTitle: self.settings.spokenSendWait.displayName, selection: Binding(
-                            get: { self.settings.spokenSendWait },
-                            set: { self.settings.spokenSendWait = $0 }
-                        )) {
+                        FluidDropdownPicker("Wait before sending", selectedTitle: self.settings.spokenSendWait.displayName, selection: self.$settings.spokenSendWait) {
                             ForEach(SettingsStore.SpokenSendWait.allCases) { wait in
                                 Text(wait.displayName).tag(wait)
                             }
@@ -1934,10 +1901,7 @@ private extension SettingsView {
             title: "Return to Starting Field",
             description: "Paste dictation into the field where you started recording, even if you switch apps.",
             footnote: "Off by default. When off, dictation follows your current cursor. Applies to dictation only.",
-            isOn: Binding(
-                get: { SettingsStore.shared.returnDictationToStartingField },
-                set: { SettingsStore.shared.returnDictationToStartingField = $0 }
-            )
+            isOn: self.$settings.returnDictationToStartingField
         )
         .settingsSearchTarget(.returnToStartingField)
     }
@@ -1992,41 +1956,26 @@ private extension SettingsView {
             FluidSettingsGroup {
                 self.switchRow(
                     title: "Lowercase First Letter",
-                    isOn: Binding(
-                        get: { self.settings.gaavLowercaseFirstLetterEnabled },
-                        set: { self.settings.gaavLowercaseFirstLetterEnabled = $0 }
-                    )
+                    isOn: self.$settings.gaavLowercaseFirstLetterEnabled
                 )
                 self.switchRow(
                     title: "Remove Trailing Period",
-                    isOn: Binding(
-                        get: { self.settings.gaavRemoveTrailingPeriodEnabled },
-                        set: { self.settings.gaavRemoveTrailingPeriodEnabled = $0 }
-                    )
+                    isOn: self.$settings.gaavRemoveTrailingPeriodEnabled
                 )
                 self.switchRow(
                     title: "Slash Commands & @ Formatting",
                     description: "Type “/” and “@” when you say “slash” or “at” in a command or mention.",
-                    isOn: Binding(
-                        get: { self.settings.literalDictationFormattingEnabled },
-                        set: { self.settings.literalDictationFormattingEnabled = $0 }
-                    )
+                    isOn: self.$settings.literalDictationFormattingEnabled
                 )
                 self.switchRow(
                     title: "Space Between Dictations",
                     description: "So one dictation doesn't run into the next.",
-                    isOn: Binding(
-                        get: { self.settings.continuousDictationSpacingEnabled },
-                        set: { self.settings.continuousDictationSpacingEnabled = $0 }
-                    )
+                    isOn: self.$settings.continuousDictationSpacingEnabled
                 )
                 self.switchRow(
                     title: "Smart Capitalization",
                     description: "Use text before the cursor to choose uppercase or lowercase.",
-                    isOn: Binding(
-                        get: { self.settings.contextAwareCapitalizationEnabled },
-                        set: { self.settings.contextAwareCapitalizationEnabled = $0 }
-                    )
+                    isOn: self.$settings.contextAwareCapitalizationEnabled
                 )
             }
             .settingsSearchTarget(.textFormatting)
@@ -2040,11 +1989,8 @@ private extension SettingsView {
                         Button("Edit") { self.subpage = .spokenFormatting(rule: nil) }
                             .fluidAction()
                             .accessibilityLabel("Edit Spoken Formatting")
-                        Toggle("Spoken Formatting", isOn: Binding(
-                            get: { self.settings.autoConvertPunctuationEnabled },
-                            set: { self.settings.autoConvertPunctuationEnabled = $0 }
-                        ))
-                        .fluidSettingsSwitch()
+                        Toggle("Spoken Formatting", isOn: self.$settings.autoConvertPunctuationEnabled)
+                            .fluidSettingsSwitch()
                     }
                     .fixedSize()
                 }
@@ -2055,10 +2001,7 @@ private extension SettingsView {
                 self.switchRow(
                     title: "Remove Filler Words",
                     description: "Such as “um”, “uh” and “er”.",
-                    isOn: Binding(
-                        get: { self.settings.removeFillerWordsEnabled },
-                        set: { self.settings.removeFillerWordsEnabled = $0 }
-                    )
+                    isOn: self.$settings.removeFillerWordsEnabled
                 )
                 if self.settings.removeFillerWordsEnabled {
                     FluidSettingsBlock { FillerWordsEditor() }
@@ -2210,12 +2153,9 @@ private extension SettingsView {
         FluidSettingsGroup(title: "Typing") {
             FluidSettingsRow(
                 title: "Text Insertion Mode",
-                description: SettingsStore.shared.textInsertionMode.description
+                description: self.settings.textInsertionMode.description
             ) {
-                FluidDropdownPicker("Text insertion", selectedTitle: SettingsStore.shared.textInsertionMode.displayName, selection: Binding(
-                    get: { SettingsStore.shared.textInsertionMode },
-                    set: { SettingsStore.shared.textInsertionMode = $0 }
-                )) {
+                FluidDropdownPicker("Text insertion", selectedTitle: self.settings.textInsertionMode.displayName, selection: self.$settings.textInsertionMode) {
                     ForEach(SettingsStore.TextInsertionMode.allCases) { mode in
                         Text(mode.displayName).tag(mode)
                     }
@@ -2241,20 +2181,14 @@ private extension SettingsView {
             self.switchRow(
                 title: "Skip Silent Recordings",
                 description: "Avoid transcription when a recording up to four seconds contains only clear silence. Off by default to preserve quiet speech.",
-                isOn: Binding(
-                    get: { SettingsStore.shared.skipSilentRecordingsEnabled },
-                    set: { SettingsStore.shared.skipSilentRecordingsEnabled = $0 }
-                )
+                isOn: self.$settings.skipSilentRecordingsEnabled
             )
             .settingsSearchTarget(.skipSilentRecordings)
 
             self.switchRow(
                 title: "Pause Media During Transcription",
                 description: "Pause playing audio or video when transcription starts. It resumes only if FluidVoice paused it.",
-                isOn: Binding(
-                    get: { SettingsStore.shared.pauseMediaDuringTranscription },
-                    set: { SettingsStore.shared.pauseMediaDuringTranscription = $0 }
-                )
+                isOn: self.$settings.pauseMediaDuringTranscription
             )
             .settingsSearchTarget(.pauseMedia)
         }
@@ -2296,10 +2230,7 @@ private extension SettingsView {
             self.switchRow(
                 title: "Weekends Don't Break Streak",
                 description: "Skip Saturday and Sunday when counting usage streaks.",
-                isOn: Binding(
-                    get: { SettingsStore.shared.weekendsDontBreakStreak },
-                    set: { SettingsStore.shared.weekendsDontBreakStreak = $0 }
-                )
+                isOn: self.$settings.weekendsDontBreakStreak
             )
             .settingsSearchTarget(.usageStreak)
         }
@@ -2383,10 +2314,7 @@ private extension SettingsView {
                 self.switchRow(
                     title: "Show window when launched at login",
                     description: "When off, FluidVoice starts quietly in the menu bar at login. Opening the app yourself always shows the window.",
-                    isOn: Binding(
-                        get: { SettingsStore.shared.showMainWindowAtLoginLaunch },
-                        set: { SettingsStore.shared.showMainWindowAtLoginLaunch = $0 }
-                    )
+                    isOn: self.$settings.showMainWindowAtLoginLaunch
                 )
                 .settingsSearchTarget(.showWindowAtLogin)
             }
@@ -2396,10 +2324,7 @@ private extension SettingsView {
                     title: "Hide from Dock & App Switcher",
                     description: "Keep FluidVoice in the menu bar only, without a Dock icon or a Cmd+Tab entry.",
                     footnote: "May need a restart to take effect.",
-                    isOn: Binding(
-                        get: { SettingsStore.shared.hideFromDockAndAppSwitcher },
-                        set: { SettingsStore.shared.hideFromDockAndAppSwitcher = $0 }
-                    )
+                    isOn: self.$settings.hideFromDockAndAppSwitcher
                 )
                 .settingsSearchTarget(.dockVisibility)
 
@@ -2414,10 +2339,7 @@ private extension SettingsView {
                         description: theme == .snow
                             ? "Snow falls behind your pages from December 15 and stops on January 15."
                             : "Sunlight glows behind your pages from December 15 and stops on January 15.",
-                        isOn: Binding(
-                            get: { SettingsStore.shared.seasonalThemeEnabled },
-                            set: { SettingsStore.shared.seasonalThemeEnabled = $0 }
-                        )
+                        isOn: self.$settings.seasonalThemeEnabled
                     )
                     .settingsSearchTarget(theme == .snow ? .snowfall : .summerSun)
                 }
@@ -2486,26 +2408,17 @@ private extension SettingsView {
             self.switchRow(
                 title: "Automatic update checks",
                 description: "Check for new versions once per hour.",
-                isOn: Binding(
-                    get: { self.settings.autoUpdateCheckEnabled },
-                    set: { self.settings.autoUpdateCheckEnabled = $0 }
-                )
+                isOn: self.$settings.autoUpdateCheckEnabled
             )
             self.switchRow(
                 title: "Show update pop-ups",
                 description: "When off, available updates still appear in the top bar and here.",
-                isOn: Binding(
-                    get: { self.settings.showUpdatePopups },
-                    set: { self.settings.showUpdatePopups = $0 }
-                )
+                isOn: self.$settings.showUpdatePopups
             )
             self.switchRow(
                 title: "Include beta releases",
                 description: "Check stable and preview releases. Preview builds may be less reliable.",
-                isOn: Binding(
-                    get: { self.settings.betaReleasesEnabled },
-                    set: { self.settings.betaReleasesEnabled = $0 }
-                )
+                isOn: self.$settings.betaReleasesEnabled
             )
             self.rollbackControls
         }

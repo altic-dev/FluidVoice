@@ -791,20 +791,25 @@ final class MeetingSessionCoordinator: ObservableObject {
         guard session.hasRetryableAudio else { throw MeetingCoordinatorError.noRecoverableAudio }
 
         // Acquire before displacing/adopting so a throw here never strands activeSession mid-transition.
-        if self.activityLease == nil {
+        let acquiredLease = self.activityLease == nil
+        if acquiredLease {
             self.activityLease = try await self.audioArbiter.acquireMeetingCapture()
         }
 
         // Target is valid — only now displace the passive recovery offer it replaces.
         if var offer = self.activeSession {
             guard offer.state == .interrupted || offer.state == .failed else {
+                if acquiredLease { await self.releaseActivityLease() }
                 throw MeetingCoordinatorError.activityInProgress
             }
             offer.recoveryResolvedAt = Date()
             offer.updatedAt = Date()
             try? await self.store.save(offer)
             Task { @MainActor [weak self] in await self?.sweepExpiredAudio() }
-            guard self.terminationTask == nil else { throw MeetingCoordinatorError.activityInProgress }
+            guard self.terminationTask == nil else {
+                if acquiredLease { await self.releaseActivityLease() }
+                throw MeetingCoordinatorError.activityInProgress
+            }
             self.activeSession = nil
             self.trackHealth = [:]
             self.state = .idle

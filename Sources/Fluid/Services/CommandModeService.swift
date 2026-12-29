@@ -495,8 +495,16 @@ final class CommandModeService: ObservableObject {
 
     /// Cancel pending command
     func cancelPendingCommand() {
+        let cancelled = self.pendingCommand
         self.pendingCommand = nil
         self.pendingVoiceCommandCancellation = nil
+        if cancelled != nil, self.conversationHistory.last?.toolCall != nil {
+            self.conversationHistory.append(Message(
+                role: .tool,
+                content: "Command cancelled by user.",
+                stepType: .failure
+            ))
+        }
         self.conversationHistory.append(Message(
             role: .assistant,
             content: "Command cancelled.",
@@ -504,6 +512,8 @@ final class CommandModeService: ObservableObject {
         ))
         self.isProcessing = false
         self.currentStep = nil
+        self.saveCurrentChat()
+        self.syncToNotchState()
     }
 
     /// Escape invalidates the voice owner before canceling its deferred confirmation.

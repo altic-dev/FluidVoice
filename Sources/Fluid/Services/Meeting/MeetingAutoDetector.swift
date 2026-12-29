@@ -606,62 +606,65 @@ final class MeetingAutoDetector {
 
     func handleWindowSnapshot(_ snapshots: [WindowSnapshot], at now: Date) {
         for pid in self.records.keys where self.records[pid]?.tier == .nativeTier1 {
-            guard let bundleIdentifier = self.records[pid]?.bundleIdentifier else { continue }
-            let ownedWindows = snapshots.filter { $0.processID == pid && $0.layer == 0 }
-            let matched = self.matchingNativeWindow(ownedWindows, bundleIdentifier: bundleIdentifier)
+            self.updateNativeWindowEvidence(for: pid, snapshots: snapshots, at: now)
+        }
+    }
 
-            if matched == nil, bundleIdentifier == "us.zoom.xos",
-               let unreadableWindow = ownedWindows.first(where: { $0.title == nil })
-            {
-                guard !self.titleEnrichmentInFlight.contains(pid) else { continue }
-                self.titleEnrichmentInFlight.insert(pid)
-                let generation = (self.titleEnrichmentGeneration[pid] ?? 0) &+ 1
-                self.titleEnrichmentGeneration[pid] = generation
-                let provider = self.windowSnapshotProvider
-                Task { [weak self] in
-                    let titles = await provider.titles(processID: pid)
-                    guard let self else { return }
-                    guard self.titleEnrichmentGeneration[pid] == generation else {
-                        self.titleEnrichmentInFlight.remove(pid)
-                        return
-                    }
+    private func updateNativeWindowEvidence(for pid: pid_t, snapshots: [WindowSnapshot], at now: Date) {
+        guard let bundleIdentifier = self.records[pid]?.bundleIdentifier else { return }
+        let ownedWindows = snapshots.filter { $0.processID == pid && $0.layer == 0 }
+        let matched = self.matchingNativeWindow(ownedWindows, bundleIdentifier: bundleIdentifier)
+
+        if matched == nil, bundleIdentifier == "us.zoom.xos",
+           let unreadableWindow = ownedWindows.first(where: { $0.title == nil })
+        {
+            guard !self.titleEnrichmentInFlight.contains(pid) else { return }
+            self.titleEnrichmentInFlight.insert(pid)
+            let generation = (self.titleEnrichmentGeneration[pid] ?? 0) &+ 1
+            self.titleEnrichmentGeneration[pid] = generation
+            let provider = self.windowSnapshotProvider
+            Task { [weak self] in
+                let titles = await provider.titles(processID: pid)
+                guard let self else { return }
+                guard self.titleEnrichmentGeneration[pid] == generation else {
                     self.titleEnrichmentInFlight.remove(pid)
-                    guard self.titleEnrichmentGeneration[pid] == generation,
-                          let current = self.records[pid], current.bundleIdentifier == bundleIdentifier
-                    else { return }
-                    guard let title = titles.first(where: MeetingAppRegistry.isZoomMeetingWindowTitle) else {
-                        self.publishHealth(titles.isEmpty ? .zoomWindowTitleUnreadable : .ready)
-                        return
-                    }
-                    self.publishHealth(.ready)
-                    self.handleWindowSnapshot(
-                        ownedWindows.map { snapshot in
-                            snapshot.windowID == unreadableWindow.windowID
-                                ? WindowSnapshot(processID: snapshot.processID, windowID: snapshot.windowID, title: title, layer: snapshot.layer)
-                                : snapshot
-                        }, at: self.clock.now()
-                    )
+                    return
                 }
+                self.titleEnrichmentInFlight.remove(pid)
+                guard self.titleEnrichmentGeneration[pid] == generation,
+                      let current = self.records[pid], current.bundleIdentifier == bundleIdentifier
+                else { return }
+                guard let title = titles.first(where: MeetingAppRegistry.isZoomMeetingWindowTitle) else {
+                    self.publishHealth(titles.isEmpty ? .zoomWindowTitleUnreadable : .ready)
+                    return
+                }
+                self.publishHealth(.ready)
+                let enrichedWindows = ownedWindows.map { snapshot in
+                    snapshot.windowID == unreadableWindow.windowID
+                        ? WindowSnapshot(processID: snapshot.processID, windowID: snapshot.windowID, title: title, layer: snapshot.layer)
+                        : snapshot
+                }
+                self.updateNativeWindowEvidence(for: pid, snapshots: enrichedWindows, at: self.clock.now())
             }
+        }
 
-            if let matched {
-                if bundleIdentifier == "us.zoom.xos" { self.publishHealth(.ready) }
-                let wasLiveWindow = self.records[pid]?.hasLiveWindow == true
-                self.records[pid]?.hasLiveWindow = true
-                self.records[pid]?.windowLostAt = nil
-                self.records[pid]?.windowEvidenceAt = now
-                self.records[pid]?.windowEvidenceKey = "win:\(matched.windowID)"
-                self.records[pid]?.windowEvidenceWindowID = matched.windowID
-                if !wasLiveWindow {
-                    DebugLogger.shared.log("window-evidence-found bundle=\(bundleIdentifier)", source: "MeetingAutoDetector")
-                }
-                self.attemptConfirm(pid: pid, at: now)
-            } else if self.records[pid]?.hasLiveWindow == true {
-                self.records[pid]?.hasLiveWindow = false
-                if self.records[pid]?.windowLostAt == nil {
-                    self.records[pid]?.windowLostAt = now
-                    DebugLogger.shared.log("window-evidence-lost bundle=\(bundleIdentifier)", source: "MeetingAutoDetector")
-                }
+        if let matched {
+            if bundleIdentifier == "us.zoom.xos" { self.publishHealth(.ready) }
+            let wasLiveWindow = self.records[pid]?.hasLiveWindow == true
+            self.records[pid]?.hasLiveWindow = true
+            self.records[pid]?.windowLostAt = nil
+            self.records[pid]?.windowEvidenceAt = now
+            self.records[pid]?.windowEvidenceKey = "win:\(matched.windowID)"
+            self.records[pid]?.windowEvidenceWindowID = matched.windowID
+            if !wasLiveWindow {
+                DebugLogger.shared.log("window-evidence-found bundle=\(bundleIdentifier)", source: "MeetingAutoDetector")
+            }
+            self.attemptConfirm(pid: pid, at: now)
+        } else if self.records[pid]?.hasLiveWindow == true {
+            self.records[pid]?.hasLiveWindow = false
+            if self.records[pid]?.windowLostAt == nil {
+                self.records[pid]?.windowLostAt = now
+                DebugLogger.shared.log("window-evidence-lost bundle=\(bundleIdentifier)", source: "MeetingAutoDetector")
             }
         }
     }

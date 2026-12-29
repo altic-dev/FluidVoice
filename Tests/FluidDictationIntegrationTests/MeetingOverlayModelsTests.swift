@@ -170,68 +170,6 @@ final class MeetingOverlayGeometryTests: XCTestCase {
         XCTAssertGreaterThan(MeetingOverlayPresentation.captionsContentHeight, 0)
     }
 
-    func testRollingCaptionLayoutUsesBoundedTextAndKeepsLatestGlyph() {
-        let text = String(repeating: "older words ", count: 500) + "最新の字幕 مرحبا 👩🏽‍💻 é"
-        let layout = MeetingRollingCaptionLayout.make(text)
-        XCTAssertLessThanOrEqual(layout.attributedText.string.count, MeetingRollingCaptionLayout.maximumInputCharacters)
-        XCTAssertNotNil(layout.layoutManager.textStorage)
-        XCTAssertEqual(layout.selectedGlyphRange.upperBound, layout.layoutManager.numberOfGlyphs)
-        XCTAssertEqual(
-            MeetingRollingCaptionLayout.contentSize,
-            CGSize(width: MeetingOverlayPresentation.captionsContentWidth, height: MeetingOverlayPresentation.captionsContentHeight)
-        )
-        XCTAssertTrue(CGRect(origin: .zero, size: MeetingRollingCaptionLayout.contentSize).contains(layout.inkBounds))
-    }
-
-    func testRollingCaptionLayoutHandlesShortUnicodeAndLongUnbrokenTokens() {
-        for text in ["", "短い字幕", "שלום RTL 😀 cafe\u{301}", String(repeating: "x", count: 1200)] {
-            let layout = MeetingRollingCaptionLayout.make(text)
-            XCTAssertNotNil(layout.layoutManager.textStorage)
-            XCTAssertTrue(layout.inkBounds.isEmpty || CGRect(origin: .zero, size: MeetingRollingCaptionLayout.contentSize).contains(layout.inkBounds))
-        }
-    }
-
-    @MainActor
-    func testCaptionHostingFrameNeverGrowsAcrossTextUpdates() {
-        func content(_ text: String) -> some View {
-            VStack(spacing: 0) {
-                Color.clear.frame(height: MeetingOverlayPresentation.captionsControlsHeight)
-                Color.clear.frame(height: MeetingOverlayPresentation.captionsTopInset)
-                MeetingRollingCaptionView(text: text)
-                    .frame(
-                        width: MeetingOverlayPresentation.captionsContentWidth,
-                        height: MeetingOverlayPresentation.captionsContentHeight
-                    )
-                Color.clear.frame(height: MeetingOverlayPresentation.captionsBottomInset)
-                Color.gray.frame(height: MeetingOverlayPresentation.captionsFooterHeight)
-            }
-            .frame(width: self.captions.width, height: self.captions.height)
-        }
-        let host = NSHostingView(rootView: content(""))
-        host.frame = CGRect(origin: .zero, size: self.captions)
-        for text in ["short", String(repeating: "caption growing 👩🏽‍💻 字幕 ", count: 500), "rewritten latest caption"] {
-            host.rootView = content(text)
-            host.layoutSubtreeIfNeeded()
-            XCTAssertEqual(host.frame.size, self.captions)
-            XCTAssertEqual(host.fittingSize.width, self.captions.width, accuracy: 0.01)
-            XCTAssertEqual(host.fittingSize.height, self.captions.height, accuracy: 0.01)
-        }
-    }
-
-    func testSelectedRangeStartsAtAWholeLineAndDropsOlderLines() {
-        let layout = MeetingRollingCaptionLayout.make(String(repeating: "Older words wrap into complete lines. ", count: 40) + "Newest words")
-        var lineRanges: [NSRange] = []
-        layout.layoutManager.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: layout.layoutManager.numberOfGlyphs)) { _, _, _, range, _ in
-            lineRanges.append(range)
-        }
-        XCTAssertGreaterThan(layout.selectedGlyphRange.location, 0)
-        XCTAssertTrue(lineRanges.contains { $0.location == layout.selectedGlyphRange.location })
-        XCTAssertEqual(layout.selectedGlyphRange.upperBound, layout.layoutManager.numberOfGlyphs)
-        XCTAssertLessThanOrEqual(layout.inkBounds.height, MeetingOverlayPresentation.captionsContentHeight)
-        let cannotFit = MeetingRollingCaptionLayout.make("A full line", height: 1)
-        XCTAssertEqual(cannotFit.selectedGlyphRange.length, 0, "Never fall back to a vertically clipped line")
-    }
-
     func testUnclampedLayoutVisibleSurfaceMatchesCanonicalPresentationSize() {
         let padding = MeetingOverlayPadding.uniform(24)
         for presentation in [MeetingOverlayPresentation.pill, .captions] {

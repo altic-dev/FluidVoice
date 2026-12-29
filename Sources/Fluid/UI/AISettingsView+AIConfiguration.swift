@@ -8,13 +8,7 @@
 import AppKit
 import SwiftUI
 
-// MARK: - Conditional Drawing Group Modifier
-
 extension AIEnhancementSettingsView {
-    // MARK: - Helper Functions
-
-    // MARK: - AI Configuration Card
-
     var cleanupManagementContent: some View {
         FluidIntelligenceLiveSection(
             controller: self.privateAIController,
@@ -394,11 +388,6 @@ extension AIEnhancementSettingsView {
         let isBuiltIn: Bool
     }
 
-    private struct PrivateAIProviderModelStatus {
-        let detail: String
-        let color: Color
-    }
-
     /// Use cached provider items from ViewModel for scroll performance
     private var verifiedProviderItems: [ProviderItem] {
         self.viewModel.cachedVerifiedProviderItems.filter {
@@ -455,7 +444,6 @@ extension AIEnhancementSettingsView {
     }
 
     private func providerCard(_ item: ProviderItem) -> some View {
-        let isPrivateAIProvider = item.id == PrivateAIProviderFeature.shared.providerID
         let isExpanded = self.expandedProviderID == item.id
         let status = self.providerStatus(for: item)
         let borderColor = isExpanded
@@ -512,15 +500,9 @@ extension AIEnhancementSettingsView {
                     .background(self.theme.palette.separator.opacity(0.5))
                     .padding(.horizontal, 14)
 
-                if isPrivateAIProvider {
-                    self.privateAIRuntimeSection
-                        .padding(14)
-                        .padding(.top, 4)
-                } else {
-                    self.providerDetailsSection(for: item)
-                        .padding(14)
-                        .padding(.top, 4)
-                }
+                self.providerDetailsSection(for: item)
+                    .padding(14)
+                    .padding(.top, 4)
             }
         }
         .frame(maxWidth: .infinity)
@@ -560,160 +542,6 @@ extension AIEnhancementSettingsView {
         }
     }
 
-    private var privateAIRuntimeSection: some View {
-        let model = self.privateAIController.selectedPrivateAIModel
-        let status = self.privateAIModelStatus(for: model)
-        let isInstalled = !self.privateAIController.privateAILoadState.needsDownload(model.id) && PrivateAIIntegrationService.isModelInstalled(model)
-        let isDownloading = self.privateAIController.privateAILoadState.isDownloading(model.id)
-        let downloadProgress = self.privateAIController.privateAILoadState.downloadProgress(for: model.id)
-        let isLoading = self.privateAIController.privateAILoadState.isLoading(model.id)
-        let isLoaded = self.privateAIController.privateAILoadState.isLoaded(model.id)
-        let hasLoadFailure = self.privateAIController.privateAILoadState.failureMessage(for: model.id) != nil
-        let isVerified = self.isPrivateAIModelVerified(model)
-        let isTesting = self.viewModel.isTestingConnection && self.viewModel.selectedProviderID == PrivateAIProviderFeature.shared.providerID
-        let isBusy = self.privateAIController.isBusy || isDownloading || isLoading || isTesting
-        let hasUpdate = isInstalled && self.privateAIController.privateAIModelUpdateStatusByID[model.id]?.state == .updateAvailable
-        let canVerify = isInstalled && (!isVerified || hasLoadFailure) && !self.privateAIController.privateAISelectedModelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text("Model")
-                    .font(.fluidSystem(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 50, alignment: .leading)
-
-                SearchableModelPicker(
-                    models: PrivateAIModelRegistry.modelIDs(),
-                    selectedModel: self.privateAIModelBinding,
-                    selectionEnabled: !isBusy,
-                    displayName: self.privateAIModelDisplayName,
-                    controlWidth: 180,
-                    controlHeight: AISettingsLayout.providerRowControlHeight
-                )
-
-                self.companionIconButton(systemName: "folder", help: "Open downloaded model folder") {
-                    self.privateAIController.revealPrivateAIModelFolder()
-                }
-            }
-
-            self.privateAIBackendRow(isBusy: isBusy)
-
-            if isDownloading || isLoading || isLoaded || hasLoadFailure || isVerified || !isInstalled {
-                self.privateAIModelStatusRow(
-                    status: status,
-                    progress: downloadProgress,
-                    isDownloading: isDownloading,
-                    showsLoadingIndicator: isLoading
-                )
-            }
-
-            self.privateAIPrefixCacheRow(isBusy: isBusy)
-            if self.privateAIShowsBoostRow {
-                self.privateAIBoostRow(isBusy: isBusy)
-            }
-
-            if self.viewModel.connectionStatus(for: PrivateAIProviderFeature.shared.providerID) == .failed,
-               !self.viewModel.connectionErrorMessage.isEmpty
-            {
-                FluidWarningLabel(self.viewModel.connectionErrorMessage)
-            }
-
-            if !isInstalled {
-                if model.canDownload {
-                    Button(action: { self.privateAIController.downloadPrivateAIModel(model) }) {
-                        HStack(spacing: 6) {
-                            if isDownloading {
-                                ProgressView()
-                                    .controlSize(.mini)
-                                    .fixedSize()
-                            }
-                            Text(
-                                isDownloading
-                                    ? Self.downloadButtonText(progress: downloadProgress)
-                                    : "Download \(self.privateAIBackendShortName) & Verify"
-                            )
-                        }
-                    }
-                    .fluidAction(.primary)
-                    .disabled(isBusy)
-                } else {
-                    HStack(spacing: 6) {
-                        Image(systemName: "info.circle")
-                            .font(.fluidSystem(.caption))
-                        Text("Install the selected model to enable verification")
-                            .font(.fluidSystem(.caption))
-                    }
-                    .foregroundStyle(.secondary)
-                }
-            } else if hasUpdate {
-                Button(action: { self.privateAIController.updatePrivateAIModel(model) }) {
-                    HStack(spacing: 6) {
-                        if isDownloading {
-                            ProgressView()
-                                .controlSize(.mini)
-                                .fixedSize()
-                        }
-                        Text(
-                            isDownloading
-                                ? Self.downloadButtonText(progress: downloadProgress)
-                                : "Update & Verify"
-                        )
-                    }
-                }
-                .fluidAction(.primary)
-                .disabled(isBusy)
-            } else if canVerify {
-                Button(action: { self.privateAIController.verifyPrivateAIConnection(model) }) {
-                    HStack(spacing: 6) {
-                        if isTesting {
-                            ProgressView()
-                                .controlSize(.mini)
-                                .fixedSize()
-                        }
-                        Text(isTesting ? "Loading..." : "Verify")
-                    }
-                }
-                .fluidAction(.primary)
-                .disabled(isBusy)
-            }
-        }
-    }
-
-    private func privateAIPrefixCacheRow(isBusy: Bool) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text("Faster first result")
-                .font(.fluidSystem(.caption))
-                .frame(width: 124, alignment: .leading)
-
-            Toggle("", isOn: self.privateAIPrefixCacheBinding)
-                .fluidSwitch()
-                .labelsHidden()
-                .disabled(isBusy)
-                .help("Keeps Fluid-1 ready so your first dictation finishes sooner.")
-                .accessibilityLabel("Faster first result")
-
-            Spacer(minLength: 0)
-        }
-    }
-
-    private func privateAIBackendRow(isBusy: Bool) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text("Backend")
-                .font(.fluidSystem(.caption))
-                .frame(width: 124, alignment: .leading)
-
-            self.privateAIBackendPicker(isBusy: isBusy)
-                .frame(width: 190)
-
-            Text(self.settings.privateAIBackendPreference.detail)
-                .font(.fluidSystem(.caption2))
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-
-            Spacer(minLength: 0)
-        }
-    }
-
     private func privateAIBackendPicker(isBusy: Bool) -> some View {
         FluidDropdownPicker("Backend", selectedTitle: self.privateAIBackendBinding.wrappedValue.displayName, selection: self.privateAIBackendBinding) {
             ForEach(self.privateAISelectableBackendPreferences) { preference in
@@ -728,76 +556,6 @@ extension AIEnhancementSettingsView {
 
     private var privateAISelectableBackendPreferences: [SettingsStore.PrivateAIBackendPreference] {
         CPUArchitecture.isIntel ? [.llama] : [.mlx, .llama]
-    }
-
-    private var privateAIBackendShortName: String {
-        switch self.settings.privateAIBackendPreference {
-        case .auto:
-            return SettingsStore.PrivateAIBackendPreference.systemDefault == .mlx ? "MLX" : "llama.cpp"
-        case .llama:
-            return "llama.cpp"
-        case .mlx:
-            return "MLX"
-        }
-    }
-
-    private func privateAIBoostRow(isBusy: Bool) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text("Faster results")
-                .font(.fluidSystem(.caption))
-                .frame(width: 124, alignment: .leading)
-
-            Toggle("", isOn: self.privateAIBoostBinding)
-                .fluidSwitch()
-                .labelsHidden()
-                .disabled(isBusy)
-                .help("Uses extra local acceleration so Fluid-1 finishes faster.")
-                .accessibilityLabel("Faster results")
-
-            Text("Finishes dictation up to 15% faster. Uses about 100 MB more memory.")
-                .font(.fluidSystem(.caption2))
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-
-            Spacer(minLength: 0)
-        }
-    }
-
-    private func privateAIModelStatusRow(
-        status: PrivateAIProviderModelStatus,
-        progress: PrivateAIModelDownloadProgress?,
-        isDownloading: Bool,
-        showsLoadingIndicator: Bool
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                if showsLoadingIndicator, !isDownloading {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .fixedSize()
-                }
-
-                Text(status.detail)
-                    .font(.fluidSystem(.caption))
-                    .lineLimit(2)
-            }
-
-            if isDownloading {
-                self.privateAIDownloadProgressBar(progress: progress)
-
-                Text(Self.downloadProgressText(progress))
-                    .font(.fluidSystem(.caption2))
-                    .lineLimit(1)
-            }
-        }
-        .foregroundStyle(status.color)
-    }
-
-    private func privateAIDownloadProgressBar(
-        progress: PrivateAIModelDownloadProgress?
-    ) -> some View {
-        FluidProgressBar(fraction: progress?.fractionCompleted)
-            .frame(maxWidth: 260)
     }
 
     private var privateAIPrefixCacheBinding: Binding<Bool> {
@@ -844,112 +602,11 @@ extension AIEnhancementSettingsView {
         }
     }
 
-    private var privateAIContextTokenLimitBinding: Binding<Int> {
-        Binding(
-            get: { self.settings.privateAIContextTokenLimit },
-            set: { self.privateAIController.setContextTokenLimit($0) }
-        )
-    }
-
-    private var privateAIModelBinding: Binding<String> {
-        Binding(
-            get: { self.privateAIController.privateAISelectedModelID },
-            set: { self.privateAIController.persistPrivateAIModelSelection($0) }
-        )
-    }
-
-    private func privateAIModelDisplayName(_ modelID: String) -> String {
-        ModelDisplayName.forID(modelID)
-    }
-
     private func isPrivateAIModelVerified(_ model: PrivateAIRegisteredModel) -> Bool {
         PrivateAIProviderPromptFormat.verifiedModelID(for: model.id, settings: self.viewModel.settings) != nil
     }
 
-    private func privateAIModelStatus(
-        for model: PrivateAIRegisteredModel
-    ) -> PrivateAIProviderModelStatus {
-        if self.privateAIController.privateAILoadState.isDownloading(model.id) {
-            return PrivateAIProviderModelStatus(
-                detail: "Downloading model.",
-                color: self.theme.palette.accent
-            )
-        }
-
-        if self.privateAIController.privateAILoadState.isLoading(model.id) {
-            return PrivateAIProviderModelStatus(
-                detail: "Loading...",
-                color: self.theme.palette.accent
-            )
-        }
-
-        if self.privateAIController.privateAILoadState.isLoaded(model.id) {
-            return PrivateAIProviderModelStatus(
-                detail: "For dictation only.",
-                color: Color.fluidGreen
-            )
-        }
-
-        if self.privateAIController.privateAILoadState.needsDownload(model.id) {
-            return PrivateAIProviderModelStatus(
-                detail: "Model files are missing. Download again to repair.",
-                color: self.theme.palette.secondaryText
-            )
-        }
-
-        if let message = self.privateAIController.privateAILoadState.failureMessage(for: model.id) {
-            return PrivateAIProviderModelStatus(
-                detail: message,
-                color: self.theme.look.text
-            )
-        }
-
-        if self.isPrivateAIModelVerified(model) {
-            return PrivateAIProviderModelStatus(
-                detail: "For dictation only.",
-                color: Color.fluidGreen
-            )
-        }
-
-        if PrivateAIIntegrationService.isModelInstalled(model) {
-            return PrivateAIProviderModelStatus(
-                detail: "Ready to verify.",
-                color: Color.fluidGreen
-            )
-        }
-
-        if PrivateAIIntegrationService.isLocalRuntimeConfigured {
-            return PrivateAIProviderModelStatus(
-                detail: "Local model configured.",
-                color: Color.fluidGreen
-            )
-        }
-
-        if model.canDownload {
-            let size = model.artifact.byteCount.map {
-                " (\(ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)))"
-            } ?? ""
-            return PrivateAIProviderModelStatus(
-                detail: "\(self.privateAIBackendShortName) model not downloaded\(size).",
-                color: self.theme.palette.accent
-            )
-        }
-
-        return PrivateAIProviderModelStatus(
-            detail: "Model unavailable.",
-            color: self.theme.look.secondaryText
-        )
-    }
-
-    private static func downloadButtonText(progress: PrivateAIModelDownloadProgress?) -> String {
-        PrivateAIModelDownloadProgressText.buttonTitle(for: progress)
-    }
-
-    private static func downloadProgressText(_ progress: PrivateAIModelDownloadProgress?) -> String {
-        PrivateAIModelDownloadProgressText.detailText(for: progress)
-    }
-
-    private func providerDetailsSection(for item: ProviderItem, managementLayout: Bool = false) -> AnyView {
+    private func providerDetailsSection(for item: ProviderItem, managementLayout: Bool = false) -> some View {
         let providerKey = self.viewModel.providerKey(for: item.id)
         let isCustom = !ModelRepository.shared.isBuiltIn(item.id)
         let baseURL = self.viewModel.openAIBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -980,7 +637,7 @@ extension AIEnhancementSettingsView {
             }
         )
 
-        return AnyView(VStack(alignment: .leading, spacing: managementLayout ? 20 : 10) {
+        return VStack(alignment: .leading, spacing: managementLayout ? 20 : 10) {
             Group {
                 if isCustom {
                     VStack(alignment: .leading, spacing: 8) {
@@ -1021,13 +678,8 @@ extension AIEnhancementSettingsView {
                         if let websiteInfo = ModelRepository.shared.providerWebsiteURL(for: item.id),
                            let url = URL(string: websiteInfo.url)
                         {
-                            if managementLayout {
-                                Button(websiteInfo.label, systemImage: "key") { NSWorkspace.shared.open(url) }
-                                    .fluidAction()
-                            } else {
-                                Button(websiteInfo.label, systemImage: "key") { NSWorkspace.shared.open(url) }
-                                    .fluidAction()
-                            }
+                            Button(websiteInfo.label, systemImage: "key") { NSWorkspace.shared.open(url) }
+                                .fluidAction()
                         }
                     }
                 }
@@ -1179,7 +831,7 @@ extension AIEnhancementSettingsView {
                     }
                 }
             }
-        })
+        }
     }
 
     private func providerErrorPreview(_ message: String, lineLimit: Int) -> some View {
@@ -1273,22 +925,8 @@ extension AIEnhancementSettingsView {
     private func verifiedProviderRow(_ item: ProviderItem) -> some View {
         let providerKey = self.viewModel.providerKey(for: item.id)
         let models = self.viewModel.availableModelsByProvider[providerKey] ?? []
-        let isPrivateAIProvider = item.id == PrivateAIProviderFeature.shared.providerID
         let primaryPromptSelection = self.viewModel.dictationPromptSelection(for: .primary)
-        let isDefaultProvider = isPrivateAIProvider
-            ? primaryPromptSelection == .privateAI
-            : primaryPromptSelection == .default && item.id == self.settings.selectedProviderID
-        let fluidModel = self.privateAIController.selectedPrivateAIModel
-        let fluidStatus = self.privateAIModelStatus(for: fluidModel)
-        let isFluidInstalled = !self.privateAIController.privateAILoadState.needsDownload(fluidModel.id) && PrivateAIIntegrationService.isModelInstalled(fluidModel)
-        let isFluidDownloading = self.privateAIController.privateAILoadState.isDownloading(fluidModel.id)
-        let fluidDownloadProgress = self.privateAIController.privateAILoadState.downloadProgress(for: fluidModel.id)
-        let isFluidLoading = self.privateAIController.privateAILoadState.isLoading(fluidModel.id)
-        let hasFluidLoadFailure = self.privateAIController.privateAILoadState.failureMessage(for: fluidModel.id) != nil
-        let hasFluidUpdate = self.privateAIController.privateAIModelUpdateStatusByID[fluidModel.id]?.state == .updateAvailable
-        let isFluidVerified = self.isPrivateAIModelVerified(fluidModel)
-        let isFluidTesting = self.viewModel.isTestingConnection && self.viewModel.selectedProviderID == PrivateAIProviderFeature.shared.providerID
-        let isFluidBusy = self.privateAIController.isBusy || isFluidDownloading || isFluidLoading || isFluidTesting
+        let isDefaultProvider = primaryPromptSelection == .default && item.id == self.settings.selectedProviderID
         let isRefreshing = self.viewModel.isFetchingModels && self.viewModel.selectedProviderID == item.id
         let baseURL = self.providerBaseURL(for: item).trimmingCharacters(in: .whitespacesAndNewlines)
         let isLocal = self.viewModel.isLocalEndpoint(baseURL)
@@ -1311,92 +949,48 @@ extension AIEnhancementSettingsView {
                 .truncationMode(.tail)
         }
         let defaultSwitch = ProviderDefaultSwitch(isCurrent: isDefaultProvider, isEnabled: true) {
-            self.makePrimaryDefaultProvider(item.id, isPrivateAI: isPrivateAIProvider)
+            self.makePrimaryDefaultProvider(item.id, isPrivateAI: false)
         }
         .fixedSize()
         // Fixed action grid: companion icon, optional reasoning, primary action.
         let controls = HStack(spacing: 8) {
-            if isPrivateAIProvider {
-                SearchableModelPicker(
-                    models: PrivateAIModelRegistry.modelIDs(),
-                    selectedModel: self.privateAIModelBinding,
-                    selectionEnabled: !isFluidBusy,
-                    displayName: self.privateAIModelDisplayName,
-                    controlWidth: 180,
-                    controlHeight: AISettingsLayout.providerRowControlHeight
-                )
+            SearchableModelPicker(
+                models: models,
+                selectedModel: self.modelBinding(for: item.id),
+                selectionEnabled: hasModels,
+                controlWidth: 180,
+                controlHeight: AISettingsLayout.providerRowControlHeight
+            )
 
-                self.companionIconButton(systemName: "folder", help: "Open downloaded model folder") {
-                    self.privateAIController.revealPrivateAIModelFolder()
-                }
-                .frame(width: iconColumnWidth, height: AISettingsLayout.providerRowControlHeight)
-
-                if hasFluidUpdate {
-                    self.companionIconButton(
-                        systemName: "arrow.down.circle",
-                        help: "Update and verify model"
-                    ) {
-                        self.privateAIController.updatePrivateAIModel(fluidModel)
-                    }
-                    .disabled(isFluidBusy)
-                    .frame(width: iconColumnWidth, height: AISettingsLayout.providerRowControlHeight)
-                } else {
-                    Color.clear
-                        .frame(width: iconColumnWidth, height: AISettingsLayout.providerRowControlHeight)
-                }
-
-                Button(action: {
-                    self.viewModel.configureProvider(item.id)
-                    if isEditing {
-                        self.viewModel.clearEditProviderDraft()
-                    } else {
-                        self.viewModel.startEditingProvider()
-                    }
-                }) {
-                    Text("Edit")
-                }
-                .fluidAction()
-                .frame(width: actionColumnWidth, height: AISettingsLayout.providerRowControlHeight)
-                .help("Edit provider")
-            } else {
-                SearchableModelPicker(
-                    models: models,
-                    selectedModel: self.modelBinding(for: item.id),
-                    selectionEnabled: hasModels,
-                    controlWidth: 180,
-                    controlHeight: AISettingsLayout.providerRowControlHeight
-                )
-
-                self.companionIconButton(
-                    isRefreshing: isRefreshing,
-                    disabled: isRefreshing || !canFetchModels,
-                    opacity: canFetchModels ? 1 : 0.45,
-                    help: "Refresh model list"
-                ) {
-                    self.viewModel.configureProvider(item.id)
-                    Task { await self.viewModel.fetchModelsForCurrentProvider() }
-                }
-                .frame(width: iconColumnWidth, height: AISettingsLayout.providerRowControlHeight)
-
-                self.reasoningButton(for: item.id)
-                    .frame(width: iconColumnWidth, height: AISettingsLayout.providerRowControlHeight)
-
-                Button(action: {
-                    self.viewModel.configureProvider(item.id)
-                    if isEditing {
-                        self.viewModel.clearEditProviderDraft()
-                        self.viewModel.setEditingAPIKey(false, for: item.id)
-                    } else {
-                        self.viewModel.startEditingProvider()
-                        self.viewModel.setEditingAPIKey(true, for: item.id)
-                    }
-                }) {
-                    Text("Edit")
-                }
-                .fluidAction()
-                .frame(width: actionColumnWidth, height: AISettingsLayout.providerRowControlHeight)
-                .help("Edit provider")
+            self.companionIconButton(
+                isRefreshing: isRefreshing,
+                disabled: isRefreshing || !canFetchModels,
+                opacity: canFetchModels ? 1 : 0.45,
+                help: "Refresh model list"
+            ) {
+                self.viewModel.configureProvider(item.id)
+                Task { await self.viewModel.fetchModelsForCurrentProvider() }
             }
+            .frame(width: iconColumnWidth, height: AISettingsLayout.providerRowControlHeight)
+
+            self.reasoningButton(for: item.id)
+                .frame(width: iconColumnWidth, height: AISettingsLayout.providerRowControlHeight)
+
+            Button(action: {
+                self.viewModel.configureProvider(item.id)
+                if isEditing {
+                    self.viewModel.clearEditProviderDraft()
+                    self.viewModel.setEditingAPIKey(false, for: item.id)
+                } else {
+                    self.viewModel.startEditingProvider()
+                    self.viewModel.setEditingAPIKey(true, for: item.id)
+                }
+            }) {
+                Text("Edit")
+            }
+            .fluidAction()
+            .frame(width: actionColumnWidth, height: AISettingsLayout.providerRowControlHeight)
+            .help("Edit provider")
         }
         .fixedSize(horizontal: true, vertical: false)
 
@@ -1418,28 +1012,7 @@ extension AIEnhancementSettingsView {
                 }
             }
 
-            if isPrivateAIProvider, isFluidDownloading || isFluidLoading || hasFluidLoadFailure || !isFluidInstalled {
-                self.privateAIModelStatusRow(
-                    status: fluidStatus,
-                    progress: fluidDownloadProgress,
-                    isDownloading: isFluidDownloading,
-                    showsLoadingIndicator: isFluidLoading || isFluidTesting
-                )
-                .padding(.top, 8)
-            }
-
-            if isPrivateAIProvider, isEditing {
-                FluidHairline()
-                    .background(self.theme.palette.separator.opacity(0.5))
-                    .padding(.vertical, 10)
-
-                self.privateAIEditProviderSection(
-                    model: fluidModel,
-                    isInstalled: isFluidInstalled,
-                    isBusy: isFluidBusy,
-                    isVerified: isFluidVerified
-                )
-            } else if !isPrivateAIProvider, isEditing {
+            if isEditing {
                 FluidHairline()
                     .background(self.theme.palette.separator.opacity(0.5))
                     .padding(.vertical, 10)
@@ -1447,8 +1020,7 @@ extension AIEnhancementSettingsView {
                 self.editProviderSection
             }
 
-            if !isPrivateAIProvider,
-               self.viewModel.showingReasoningConfig,
+            if self.viewModel.showingReasoningConfig,
                self.viewModel.selectedProviderID == item.id
             {
                 FluidHairline()
@@ -1657,10 +1229,6 @@ extension AIEnhancementSettingsView {
         .help("Configure reasoning parameters")
     }
 
-    var builtInProvidersList: [(id: String, name: String)] {
-        ModelRepository.shared.builtInProvidersList()
-    }
-
     private func privateAIManagementSettings(
         isBusy: Bool
     ) -> some View {
@@ -1704,143 +1272,12 @@ extension AIEnhancementSettingsView {
         }
     }
 
-    func privateAIEditProviderSection(
-        model: PrivateAIRegisteredModel,
-        isInstalled: Bool,
-        isBusy: Bool,
-        isVerified: Bool,
-        removalAllowed: Bool? = nil,
-        onDone: (() -> Void)? = nil
-    ) -> some View {
-        let canDelete = isInstalled && (removalAllowed ?? PrivateAIIntegrationService.canRemoveInstalledModel(model))
-
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                Image(systemName: "pencil.circle.fill")
-                    .font(.fluidSystem(size: 14))
-                    .foregroundStyle(self.theme.palette.accent)
-                Text(onDone == nil ? "Edit Provider" : "Advanced settings")
-                    .font(.fluidSystem(size: 14, weight: .semibold))
-                Spacer()
-            }
-
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 12) {
-                    self.privateAISettingLabel("Model", systemImage: "cube.box")
-
-                    SearchableModelPicker(
-                        models: PrivateAIModelRegistry.modelIDs(),
-                        selectedModel: self.privateAIModelBinding,
-                        selectionEnabled: !isBusy,
-                        displayName: self.privateAIModelDisplayName,
-                        controlWidth: 260,
-                        controlHeight: AISettingsLayout.providerRowControlHeight
-                    )
-
-                    Spacer(minLength: 0)
-                }
-
-                HStack(alignment: .center, spacing: 12) {
-                    self.privateAISettingLabel("Backend", systemImage: "cpu")
-
-                    self.privateAIBackendPicker(isBusy: isBusy)
-                        .frame(width: 210)
-
-                    Text(self.settings.privateAIBackendPreference.detail)
-                        .font(.fluidSystem(.caption2))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-
-                    Spacer(minLength: 0)
-                }
-
-                HStack(alignment: .center, spacing: 12) {
-                    self.privateAISettingLabel("Dictation window", systemImage: "memorychip")
-
-                    self.privateAIContextControl(isBusy: isBusy)
-
-                    HStack(alignment: .top, spacing: 5) {
-                        Image(systemName: "info.circle.fill")
-                            .font(.fluidSystem(size: 10, weight: .semibold))
-                            .padding(.top, 1)
-                        Text("\(self.privateAIContextCueText). Higher values help long transcripts but use more RAM.")
-                            .font(.fluidSystem(.caption2))
-                            .lineLimit(2)
-                    }
-                    .foregroundStyle(.secondary)
-
-                    Spacer(minLength: 0)
-                }
-
-                self.privateAIPrefixCacheRow(isBusy: isBusy)
-                if self.privateAIShowsBoostRow {
-                    self.privateAIBoostRow(isBusy: isBusy)
-                }
-            }
-
-            HStack(spacing: 8) {
-                if isVerified {
-                    Button {
-                        self.privateAIController.resetPrivateAIVerification(for: model)
-                        if onDone == nil { self.viewModel.clearEditProviderDraft() }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "arrow.counterclockwise")
-                            Text("Reset Verification")
-                        }
-                    }
-                    .fluidAction(.destructive)
-                    .disabled(isBusy)
-                }
-
-                if canDelete {
-                    Button(role: .destructive) {
-                        self.privateAIController.deletePrivateAIModel(model)
-                        if onDone == nil { self.viewModel.clearEditProviderDraft() }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "trash")
-                            Text("Delete Model")
-                        }
-                    }
-                    .fluidAction(.destructive)
-                    .disabled(isBusy)
-                }
-
-                Spacer(minLength: 0)
-
-                if onDone == nil {
-                    Button {
-                        self.viewModel.clearEditProviderDraft()
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "checkmark")
-                            Text("Done")
-                        }
-                    }
-                    .fluidAction()
-                }
-            }
-        }
-    }
-
-    private func privateAISettingLabel(_ title: String, systemImage: String) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: systemImage)
-                .font(.fluidSystem(size: 12, weight: .medium))
-                .foregroundStyle(self.theme.look.secondaryText)
-                .frame(width: 16)
-            Text(title)
-                .font(.fluidSystem(size: 12, weight: .medium))
-                .foregroundStyle(self.theme.look.secondaryText)
-        }
-        .frame(width: 110, alignment: .leading)
-    }
-
     private func privateAIContextControl(isBusy: Bool) -> some View {
         HStack(spacing: 0) {
             Button {
-                self.decreasePrivateAIContextTokenLimit()
+                self.privateAIController.setContextTokenLimit(
+                    self.settings.privateAIContextTokenLimit - SettingsStore.privateAIContextTokenLimitStep
+                )
             } label: {
                 Image(systemName: "minus")
             }
@@ -1857,7 +1294,9 @@ extension AIEnhancementSettingsView {
                 .frame(width: 48, height: AISettingsLayout.providerRowControlHeight, alignment: .leading)
 
             Button {
-                self.increasePrivateAIContextTokenLimit()
+                self.privateAIController.setContextTokenLimit(
+                    self.settings.privateAIContextTokenLimit + SettingsStore.privateAIContextTokenLimitStep
+                )
             } label: {
                 Image(systemName: "plus")
             }
@@ -1868,14 +1307,6 @@ extension AIEnhancementSettingsView {
         .fluidFieldChrome(isFocused: false, padding: 0)
         .fixedSize()
         .help("How much raw dictation Fluid-1 can clean at once. Higher values help long transcripts but use more RAM and can slow first response.")
-    }
-
-    private func decreasePrivateAIContextTokenLimit() {
-        self.privateAIContextTokenLimitBinding.wrappedValue = self.settings.privateAIContextTokenLimit - SettingsStore.privateAIContextTokenLimitStep
-    }
-
-    private func increasePrivateAIContextTokenLimit() {
-        self.privateAIContextTokenLimitBinding.wrappedValue = self.settings.privateAIContextTokenLimit + SettingsStore.privateAIContextTokenLimitStep
     }
 
     private var privateAIContextCueText: String {
@@ -2031,10 +1462,6 @@ extension AIEnhancementSettingsView {
         .transition(.opacity.combined(with: .scale(scale: 0.98)))
     }
 
-    func openReasoningConfig() {
-        self.viewModel.openReasoningConfig()
-    }
-
     var addModelSection: some View {
         HStack(spacing: 8) {
             FluidTextField("Enter model name", text: self.$viewModel.newModelName)
@@ -2178,7 +1605,7 @@ extension AIEnhancementSettingsView {
             }
 
             HStack(spacing: 8) {
-                Button(action: { self.saveReasoningConfig() }) {
+                Button(action: { self.viewModel.saveReasoningConfig() }) {
                     Text("Save")
                         .font(.fluidSystem(size: 12, weight: .semibold))
                 }
@@ -2192,13 +1619,5 @@ extension AIEnhancementSettingsView {
         .padding(self.theme.metrics.spacing.md)
         .fluidLit(self.theme.look.card, in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.md))
         .transition(.opacity.combined(with: .scale(scale: 0.98)))
-    }
-
-    func saveReasoningConfig() {
-        self.viewModel.saveReasoningConfig()
-    }
-
-    func saveNewProvider() {
-        self.viewModel.saveNewProvider()
     }
 }
