@@ -169,10 +169,13 @@ struct MeetingProcessingCanvas: View {
             let stepText = "Step \(presentation.activeStep.rawValue + 1) of \(MeetingProcessingStep.allCases.count)"
 
             HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.md) {
-                MeetingProcessingShimmerText(text: presentation.headline)
-                    .id(presentation.headline)
-                    .transition(.opacity)
-                    .animation(self.reduceMotion ? nil : .easeOut(duration: 0.2), value: presentation.headline)
+                FluidShimmerText(
+                    text: presentation.headline,
+                    font: self.theme.typography.sectionTitle
+                )
+                .id(presentation.headline)
+                .transition(.opacity)
+                .animation(self.reduceMotion ? nil : .easeOut(duration: 0.2), value: presentation.headline)
                 Spacer(minLength: self.theme.metrics.spacing.md)
                 Text(elapsedText)
                     .font(self.theme.typography.codeCaption)
@@ -274,63 +277,29 @@ private struct MeetingProcessingWaveform: View {
     }
 }
 
-private struct MeetingProcessingShimmerText: View {
-    let text: String
-    @Environment(\.theme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        if self.reduceMotion {
-            Text(self.text)
-                .font(self.theme.typography.sectionTitle)
-                .foregroundStyle(self.theme.palette.primaryText)
-        } else {
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
-                let cycle = 2.0
-                let phase = context.date.timeIntervalSinceReferenceDate
-                    .truncatingRemainder(dividingBy: cycle) / cycle
-                let center = CGFloat(-0.2 + phase * 1.4)
-                let leading = max(0, min(1, center - 0.22))
-                let middle = max(0, min(1, center))
-                let trailing = max(0, min(1, center + 0.22))
-                let base = self.theme.palette.primaryText.opacity(0.64)
-                let peak = self.theme.palette.primaryText
-
-                Text(self.text)
-                    .font(self.theme.typography.sectionTitle)
-                    .foregroundStyle(
-                        LinearGradient(
-                            stops: [
-                                .init(color: base, location: 0),
-                                .init(color: base, location: leading),
-                                .init(color: peak, location: middle),
-                                .init(color: base, location: trailing),
-                                .init(color: base, location: 1),
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-            }
-            .accessibilityLabel(Text(self.text))
-        }
-    }
-}
-
 private struct MeetingProcessingStepGlyph: View {
     let status: MeetingProcessingStepStatus
 
     @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
             switch self.status {
             case .completed:
                 Image(systemName: "checkmark")
-                    .font(.fluidSystem(size: 10.5, weight: .semibold))
+                    .font(self.theme.typography.badge)
                     .foregroundStyle(self.theme.palette.secondaryText)
             case .active:
-                MeetingProcessingSpinner(accent: self.theme.palette.accent)
+                if self.reduceMotion {
+                    Circle()
+                        .fill(self.theme.palette.accent)
+                        .frame(width: 6, height: 6)
+                } else {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .fixedSize()
+                }
             case .pending:
                 Circle()
                     .fill(self.theme.palette.tertiaryText.opacity(0.45))
@@ -338,39 +307,6 @@ private struct MeetingProcessingStepGlyph: View {
             }
         }
         .frame(width: 16, height: 16)
-        .accessibilityHidden(true)
-    }
-}
-
-private struct MeetingProcessingSpinner: View {
-    let accent: Color
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private let size: CGFloat = 13
-    private let lineWidth: CGFloat = 1.5
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: self.reduceMotion)) { context in
-            let angle = self.reduceMotion
-                ? 0
-                : (context.date.timeIntervalSinceReferenceDate * 270).truncatingRemainder(dividingBy: 360)
-
-            ZStack {
-                Circle()
-                    .stroke(self.accent.opacity(0.22), lineWidth: self.lineWidth)
-                if self.reduceMotion {
-                    Circle()
-                        .fill(self.accent)
-                        .frame(width: self.size * 0.4, height: self.size * 0.4)
-                } else {
-                    Circle()
-                        .trim(from: 0.0, to: 0.32)
-                        .stroke(self.accent, style: StrokeStyle(lineWidth: self.lineWidth, lineCap: .round))
-                        .rotationEffect(.degrees(angle))
-                }
-            }
-            .frame(width: self.size, height: self.size)
-        }
         .accessibilityHidden(true)
     }
 }

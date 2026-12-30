@@ -349,7 +349,11 @@ struct RewriteModeView: View {
             // Header with shimmer effect - tap to expand/collapse
             Button(action: { withAnimation(.easeInOut(duration: 0.2)) { self.isThinkingExpanded.toggle() } }) {
                 HStack(spacing: 8) {
-                    CommandShimmerText(text: "Thinking")
+                    FluidShimmerText(
+                        text: "Thinking",
+                        baseColor: self.theme.palette.secondaryText.opacity(0.45),
+                        duration: 1.15
+                    )
 
                     Spacer()
 
