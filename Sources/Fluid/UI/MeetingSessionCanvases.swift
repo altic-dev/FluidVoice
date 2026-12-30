@@ -18,6 +18,7 @@ struct MeetingRecordingCanvas: View {
     var notesTabSessionID: Binding<MeetingSessionID?> = .constant(nil)
 
     @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var liveSection: MeetingDocumentSection = .captions
 
     private var status: (title: String, symbol: String, spoken: String) {
@@ -30,15 +31,27 @@ struct MeetingRecordingCanvas: View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 HStack(spacing: self.theme.metrics.spacing.md) {
-                    Label(
-                        self.status.title,
-                        systemImage: self.status.symbol
-                    )
-                    .font(self.theme.typography.captionStrong)
-                    .foregroundStyle(self.isStopping || self.isPaused ? self.theme.look.text : self.theme.look.destructive)
+                    if self.isStopping, !self.reduceMotion {
+                        HStack(spacing: self.theme.metrics.spacing.sm) {
+                            ProgressView()
+                                .controlSize(.small)
+                                .fixedSize()
+                            Text(self.status.title)
+                        }
+                        .font(self.theme.typography.captionStrong)
+                        .foregroundStyle(self.theme.look.text)
+                    } else {
+                        Label(
+                            self.status.title,
+                            systemImage: self.status.symbol
+                        )
+                        .font(self.theme.typography.captionStrong)
+                        .foregroundStyle(self.isStopping || self.isPaused ? self.theme.look.text : self.theme.look.destructive)
+                    }
                     Spacer(minLength: 0)
-                    Text(Self.durationText(context.date.timeIntervalSince(self.session.startedAt)))
+                    Text(Self.durationText((self.isStopping ? (self.session.endedAt ?? context.date) : context.date).timeIntervalSince(self.session.startedAt)))
                         .font(self.theme.typography.codeCaption)
+                        .monospacedDigit()
                         .foregroundStyle(self.theme.palette.secondaryText)
                 }
                 .accessibilityElement(children: .combine)
@@ -254,118 +267,6 @@ private struct MeetingLiveTranscriptCard: View {
     private var scrollingBubbleList: some View {
         MeetingLiveBubbleScrollList(rows: self.rows, documentStyle: true)
             .frame(minHeight: 0, maxHeight: .infinity)
-    }
-}
-
-struct MeetingProcessingCanvas: View {
-    let session: MeetingSession
-    let stage: MeetingProcessingStage
-    let notes: MeetingNotesModel
-
-    @Environment(\.theme) private var theme
-
-    private let stages: [MeetingProcessingStage] = [
-        .saving,
-        .identifyingSpeakers,
-        .transcribing,
-        .finalizing,
-    ]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
-            HStack(spacing: self.theme.metrics.spacing.sm) {
-                ProgressView()
-                    .controlSize(.small)
-                    .fixedSize()
-                Text("Preparing your transcript")
-                    .font(self.theme.typography.captionStrong)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-            }
-
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                MeetingDocumentTitle(title: self.session.displayTitle)
-                Text("You can close this window. Processing continues on this Mac.")
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-            }
-
-            FluidHairline()
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xxl) {
-                ForEach(Array(self.stages.enumerated()), id: \.element) { index, stage in
-                    HStack(spacing: self.theme.metrics.spacing.md) {
-                        Image(systemName: self.icon(for: stage, index: index))
-                            .foregroundStyle(self.color(for: stage, index: index))
-                            .font(self.theme.typography.sectionTitle)
-                            .frame(width: 24)
-                        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-                            Text(Self.title(for: stage))
-                                .font(self.theme.typography.bodyStrong)
-                                .foregroundStyle(
-                                    self.stage != .completed && index > self.activeIndex
-                                        ? self.theme.palette.secondaryText : self.theme.palette.primaryText
-                                )
-                            if stage == self.stage {
-                                Text(Self.detail(for: stage))
-                                    .font(self.theme.typography.caption)
-                                    .foregroundStyle(self.theme.palette.secondaryText)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        Spacer()
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(Self.title(for: stage)), \(self.accessibilityStatus(for: stage, index: index))")
-                }
-            }
-            .padding(.vertical, self.theme.metrics.spacing.sm)
-
-            MeetingNotesSection(notes: self.notes)
-                .accessibilityIdentifier("meeting-processing-notes")
-        }
-    }
-
-    private var activeIndex: Int {
-        self.stages.firstIndex(of: self.stage) ?? 0
-    }
-
-    private func icon(for stage: MeetingProcessingStage, index: Int) -> String {
-        if self.stage == .completed || index < self.activeIndex { return "checkmark.circle.fill" }
-        if stage == self.stage { return "circle.dotted" }
-        return "circle"
-    }
-
-    private func color(for stage: MeetingProcessingStage, index: Int) -> Color {
-        if self.stage == .completed || index < self.activeIndex { return self.theme.palette.success }
-        if stage == self.stage { return self.theme.palette.accent }
-        return self.theme.palette.tertiaryText
-    }
-
-    private func accessibilityStatus(for stage: MeetingProcessingStage, index: Int) -> String {
-        if self.stage == .completed || index < self.activeIndex { return "complete" }
-        if stage == self.stage { return "in progress" }
-        return "waiting"
-    }
-
-    private static func title(for stage: MeetingProcessingStage) -> String {
-        switch stage {
-        case .pending: return "Waiting"
-        case .saving: return "Saving"
-        case .identifyingSpeakers: return "Identifying speakers"
-        case .transcribing: return "Transcribing"
-        case .finalizing: return "Finalizing"
-        case .completed: return "Complete"
-        }
-    }
-
-    private static func detail(for stage: MeetingProcessingStage) -> String {
-        switch stage {
-        case .pending: "Your recording is waiting to be processed."
-        case .saving: "Finishing and saving the captured audio."
-        case .identifyingSpeakers: "Finding the different voices in your meeting."
-        case .transcribing: "Turning your conversation into text."
-        case .finalizing: "Putting the transcript and speaker labels together."
-        case .completed: "Your transcript is ready."
-        }
     }
 }
 
@@ -800,11 +701,24 @@ struct MeetingResultCanvas: View {
         }
     }
 
+    @ViewBuilder
     private var documentStatus: some View {
-        Label(self.statusText, systemImage: self.statusIcon)
+        if self.session.state == .processing, !self.reduceMotion {
+            HStack(spacing: self.theme.metrics.spacing.sm) {
+                ProgressView()
+                    .controlSize(.small)
+                    .fixedSize()
+                Text(self.statusText)
+            }
             .font(self.theme.typography.caption)
             .foregroundStyle(self.statusColor)
             .fixedSize()
+        } else {
+            Label(self.statusText, systemImage: self.statusIcon)
+                .font(self.theme.typography.caption)
+                .foregroundStyle(self.statusColor)
+                .fixedSize()
+        }
     }
 
     /// Diarization stays dependable up to this many voices; beyond it, speakers merge or split.

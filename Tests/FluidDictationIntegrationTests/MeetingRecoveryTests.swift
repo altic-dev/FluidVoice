@@ -958,7 +958,12 @@ final class MeetingRecoveryTests: XCTestCase {
             .setup(isStarting: true, recentSession: nil),
             .recording(session: session, trackHealth: [:], liveTranscript: live),
             .stopping(session: session, trackHealth: [:], liveTranscript: live),
+            .processing(session: session, stage: .pending),
+            .processing(session: session, stage: .saving),
             .processing(session: session, stage: .identifyingSpeakers),
+            .processing(session: session, stage: .transcribing),
+            .processing(session: session, stage: .finalizing),
+            .processing(session: session, stage: .completed),
             .result(session),
             .failed(session: session, message: "Transcription could not finish. Try again."),
             .failed(session: nil, message: "Choose an available microphone."),
@@ -966,7 +971,7 @@ final class MeetingRecoveryTests: XCTestCase {
         var actionCount = 0
         let action = { actionCount += 1 }
         for scheme in [ColorScheme.dark, .light] {
-            for width in [CGFloat(520), 1000] {
+            for width in [CGFloat(375), 520, 1280, 2400] {
                 for state in states {
                     let canvas = MeetingTranscriptionCanvas(
                         setupDraft: .constant(MeetingTranscriptionSetupDraft()),
@@ -1014,6 +1019,75 @@ final class MeetingRecoveryTests: XCTestCase {
         }
         XCTAssertEqual(actionCount, 0, "Rendering must not start capture, persist settings, export or modify a transcript")
         XCTAssertEqual(MeetingUIPreferences(), preferences, "Rendering must not change saved meeting or audio-device preferences")
+    }
+
+    func testMeetingProcessingPresentationAlwaysHasOneActiveStep() {
+        let stages: [MeetingProcessingStage] = [
+            .pending,
+            .saving,
+            .identifyingSpeakers,
+            .transcribing,
+            .finalizing,
+            .completed,
+        ]
+        var previousStepRank = 0
+        for stage in stages {
+            let presentation = MeetingProcessingPresentation(stage: stage)
+            XCTAssertGreaterThanOrEqual(
+                presentation.activeStep.rawValue,
+                previousStepRank,
+                "Active step must never move backward during \(stage.rawValue)"
+            )
+            previousStepRank = presentation.activeStep.rawValue
+
+            let statuses = MeetingProcessingStep.allCases.map { presentation.status(for: $0) }
+            XCTAssertEqual(
+                statuses.filter { $0 == .active }.count,
+                1,
+                "Stage \(stage.rawValue) must always highlight exactly one active step"
+            )
+            for step in MeetingProcessingStep.allCases {
+                let expected: MeetingProcessingStepStatus = if step.rawValue < presentation.activeStep.rawValue {
+                    .completed
+                } else if step == presentation.activeStep {
+                    .active
+                } else {
+                    .pending
+                }
+                XCTAssertEqual(presentation.status(for: step), expected)
+            }
+        }
+    }
+
+    func testStopAndTranscribeEntersProcessingSavingBeforeBackendEmitsStage() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let capture = StubCaptureController()
+        let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        let processing = GatedProcessingController()
+        let coordinator = MeetingSessionCoordinator(
+            store: store,
+            capture: capture,
+            processing: processing,
+            audioArbiter: StubArbiter()
+        )
+        let started = try await coordinator.startRecording(configuration: self.makeConfiguration())
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        let stopTask = Task { try await coordinator.stopAndTranscribe() }
+        for _ in 0..<200 where !processing.didStart {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertTrue(processing.didStart)
+        XCTAssertEqual(
+            coordinator.state,
+            .processing(started.id, .saving),
+            "Stopping capture must immediately enter .processing(.saving) instead of lingering on .stopping"
+        )
+        processing.openGate()
+        let finished = try await stopTask.value
+        XCTAssertEqual(finished.state, .completed)
     }
 
     func testFluidMeetSetupReadinessStatesRenderWithoutSideEffects() throws {
