@@ -64,7 +64,7 @@ nonisolated enum MeetingBrowserCallAXReader {
             if status == .cannotComplete { return .unknown }
             guard status == .success, let children = childrenValue as? [AXUIElement] else { continue }
             let remaining = Self.maxElements - pending.count
-            guard remaining > 0 else { break }
+            guard remaining > 0 else { continue }
             for child in children.prefix(min(Self.maxChildren, remaining)) {
                 pending.append((child, depth + 1))
             }

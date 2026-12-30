@@ -53,7 +53,14 @@ struct PromptTextView: NSViewRepresentable {
         if textView.string != self.text {
             let selectedRanges = textView.selectedRanges
             textView.string = self.text
-            textView.selectedRanges = selectedRanges
+            let utf16Length = (self.text as NSString).length
+            let clampedRanges = selectedRanges.map { value -> NSValue in
+                let range = value.rangeValue
+                let location = min(range.location, utf16Length)
+                let length = min(range.length, utf16Length - location)
+                return NSValue(range: NSRange(location: location, length: length))
+            }
+            textView.selectedRanges = clampedRanges
         }
 
         if textView.isEditable != self.isEditable { textView.isEditable = self.isEditable }

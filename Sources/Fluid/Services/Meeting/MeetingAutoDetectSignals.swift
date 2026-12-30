@@ -820,8 +820,8 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
-        var value: CFString = "" as CFString
-        var size = UInt32(MemoryLayout<CFString>.size)
+        var value: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
         #if DEBUG
         AudioTopologyDiagnostics.record(
             .halQueryBegin,
@@ -848,8 +848,8 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
             status: status
         )
         #endif
-        guard status == noErr else { return nil }
-        return value as String
+        guard status == noErr, let bundleID = value?.takeRetainedValue() else { return nil }
+        return bundleID as String
     }
 
     private nonisolated static func isRunning(_ processID: AudioObjectID, selector: AudioObjectPropertySelector) -> Bool? {

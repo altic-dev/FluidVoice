@@ -43,10 +43,6 @@ struct ReleaseHighlightsPresenter: ViewModifier {
     let onExplore: (SidebarItem) -> Void
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var appServices: AppServices
-    @ObservedObject private var installations = SpeechModelInstallationSnapshot.shared
-    @AppStorage("CohereFastModeOffer1615Answered") private var answered = false
-    @State private var launchModel: SettingsStore.SpeechModel?
-    @State private var fastModeOffer: CohereFastModeOffer?
     @State private var owner = UUID()
     @State private var host = WindowReference()
     @State private var visible = false
@@ -77,7 +73,7 @@ struct ReleaseHighlightsPresenter: ViewModifier {
             .overlay(alignment: .topTrailing) {
                 ReviewInvitationBanner(
                     ready: self.visible && self.canExplore && self.scenePhase == .active &&
-                        self.session == nil && self.fastModeOffer == nil && !self.popupOpen && self.appServices.isUIReady
+                        self.session == nil && !self.popupOpen && self.appServices.isUIReady
                 )
             }
             .background(ReleaseHighlightsWindowReader { window in
@@ -100,29 +96,12 @@ struct ReleaseHighlightsPresenter: ViewModifier {
                     onClose: self.close
                 )
             }
-            .cohereFastModeConfirmation(self.$fastModeOffer, cancel: { self.answered = true }) { offer in
-                self.answered = true
-                self.speechSettings.activateFastMode(offer, fromLaunch: true)
-            }
             .onAppear {
-                let settings = SettingsStore.shared
-                if self.version == "1.6.15", !self.answered, !settings.shouldShowOnboarding, settings.selectedSpeechModel.isCohereV2Model {
-                    self.launchModel = settings.selectedSpeechModel
-                }
                 self.visible = true
                 self.presentIfNeeded()
             }
-            .onChange(of: self.canOfferFastMode) { _, ready in
-                if ready {
-                    self.presentIfNeeded()
-                } else if !self.canExplore || self.popupOpen || self.launchModel != SettingsStore.shared.selectedSpeechModel {
-                    self.fastModeOffer = nil
-                }
-            }
             .onDisappear {
                 self.visible = false
-                self.fastModeOffer = nil
-                self.launchModel = nil
                 self.pendingDestination = nil
                 self.session = nil
                 self.isPresented = false
@@ -150,19 +129,8 @@ struct ReleaseHighlightsPresenter: ViewModifier {
             }
     }
 
-    private var speechSettings: VoiceEngineSettingsViewModel {
-        VoiceEngineSettingsViewModel(settings: .shared, appServices: self.appServices)
-    }
-
-    private var canOfferFastMode: Bool {
-        guard let launchModel, !self.answered, !self.popupOpen, self.canExplore,
-              self.appServices.isUIReady, self.installations.canUseModelActions,
-              launchModel == SettingsStore.shared.selectedSpeechModel else { return false }
-        return !VoiceEngineSettingsViewModel.actionsBlocked(asr: self.appServices.asr, installations: self.installations, allowPreparation: true)
-    }
-
     private func presentIfNeeded(manual: Bool = false) {
-        guard self.visible, self.session == nil, self.fastModeOffer == nil, let window = self.host.window,
+        guard self.visible, self.session == nil, let window = self.host.window,
               window.isKeyWindow, window.attachedSheet == nil, NSApp.isActive else { return }
         guard let session = self.coordinator.request(
             owner: self.owner,
@@ -171,9 +139,6 @@ struct ReleaseHighlightsPresenter: ViewModifier {
             eligible: self.canExplore,
             manual: manual
         ) else {
-            if self.canOfferFastMode, let launchModel {
-                self.fastModeOffer = self.speechSettings.fastModeOffer(for: launchModel, onLaunch: true)
-            }
             return
         }
         self.session = session

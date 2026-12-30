@@ -571,7 +571,9 @@ private struct UnavailablePrivateAIProviderFeature: PrivateAIProviderFeatureProv
     }
 }
 
-private struct UnavailablePrivateAIIntegrationProvider: PrivateAIIntegrationProviding {
+struct UnavailablePrivateAIIntegrationProvider: PrivateAIIntegrationProviding {
+    static let shared = Self()
+
     var configuredModelID: String {
         PrivateAIModelRegistry.defaultModelID
     }

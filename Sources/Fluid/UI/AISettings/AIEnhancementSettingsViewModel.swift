@@ -1235,7 +1235,8 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
 
     func fetchModelsForCurrentProvider() async {
         guard !self.isFetchingModels, !self.isTestingConnection else { return }
-        self.refreshingProviderID = self.selectedProviderID
+        let requestedProviderID = self.selectedProviderID
+        self.refreshingProviderID = requestedProviderID
         self.isFetchingModels = true
         self.fetchModelsError = nil
         defer {
@@ -1244,23 +1245,24 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
         }
 
         let baseURL = self.openAIBaseURL
-        let key = self.providerKey(for: self.selectedProviderID)
-        let shouldPersistKey = self.hasProviderAPIKeyDraft(for: self.selectedProviderID)
-        if shouldPersistKey, !self.saveProviderAPIKeys(invalidating: self.selectedProviderID) {
+        let key = self.providerKey(for: requestedProviderID)
+        let shouldPersistKey = self.hasProviderAPIKeyDraft(for: requestedProviderID)
+        if shouldPersistKey, !self.saveProviderAPIKeys(invalidating: requestedProviderID) {
             self.fetchModelsError = "Could not save API key to Keychain. Grant access and try again."
             return
         }
-        let apiKey = self.providerAPIKey(for: self.selectedProviderID)
+        let apiKey = self.providerAPIKey(for: requestedProviderID)
 
         do {
             let models = try await ModelRepository.shared.fetchModels(
-                for: self.selectedProviderID,
+                for: requestedProviderID,
                 baseURL: baseURL,
                 apiKey: apiKey
             )
 
             // Update state on main thread
             await MainActor.run {
+                guard self.selectedProviderID == requestedProviderID else { return }
                 if models.isEmpty {
                     // Keep existing models if fetch returned empty
                     self.fetchModelsError = "No models returned from API"
@@ -1270,7 +1272,7 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
                     self.settings.availableModelsByProvider = self.availableModelsByProvider
                     self.fetchedModelsProviders.insert(key)
 
-                    if let providerIndex = self.savedProviders.firstIndex(where: { $0.id == self.selectedProviderID }) {
+                    if let providerIndex = self.savedProviders.firstIndex(where: { $0.id == requestedProviderID }) {
                         let updatedProvider = SettingsStore.SavedProvider(
                             id: self.savedProviders[providerIndex].id,
                             name: self.savedProviders[providerIndex].name,
@@ -1291,6 +1293,7 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
             }
         } catch {
             await MainActor.run {
+                guard self.selectedProviderID == requestedProviderID else { return }
                 self.fetchModelsError = error.localizedDescription
             }
         }

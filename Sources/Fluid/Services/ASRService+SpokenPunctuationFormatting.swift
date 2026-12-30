@@ -13,44 +13,12 @@ extension ASRService {
             text,
             prefix: settings.punctuationDictionaryPrefix,
             rules: settings.punctuationDictionaryRules,
-            actionRules: settings.spokenFormattingActionRules,
-            appName: appName,
-            bundleID: bundleID,
-            windowTitle: windowTitle
+            actionRules: settings.spokenFormattingActionRules
         )
     }
 }
 
 private enum SpokenPunctuationFormatter {
-    private struct FormattingContext {
-        let appName: String?
-        let bundleID: String?
-        let windowTitle: String?
-
-        var isAtSignPunctuationApp: Bool {
-            let haystack = [self.appName, self.bundleID, self.windowTitle]
-                .compactMap { $0?.lowercased() }
-                .joined(separator: " ")
-            return haystack.contains("codex") ||
-                haystack.contains("chatgpt") ||
-                haystack.contains("claude") ||
-                haystack.contains("cursor") ||
-                haystack.contains("windsurf") ||
-                haystack.contains("xcode") ||
-                haystack.contains("visual studio code") ||
-                haystack.contains("vscode") ||
-                haystack.contains("terminal") ||
-                haystack.contains("iterm") ||
-                haystack.contains("warp") ||
-                haystack.contains("ghostty") ||
-                haystack.contains("kitty") ||
-                haystack.contains("alacritty") ||
-                haystack.contains("slack") ||
-                haystack.contains("discord") ||
-                haystack.contains("teams")
-        }
-    }
-
     private enum Spacing {
         case rightAttached
         case leftAttached
@@ -68,10 +36,6 @@ private enum SpokenPunctuationFormatter {
         let words: [String]
         let symbol: String
         let spacing: Spacing
-        var requiresSymbolContext = false
-        var requiresDotContext = false
-        var requiresSlashPathContext = false
-        var requiresAtSignPunctuationApp = false
     }
 
     private enum Token {
@@ -127,16 +91,12 @@ private enum SpokenPunctuationFormatter {
         _ text: String,
         prefix: String,
         rules dictionaryRules: [SettingsStore.PunctuationDictionaryRule],
-        actionRules: [SettingsStore.SpokenFormattingActionRule],
-        appName: String? = nil,
-        bundleID: String? = nil,
-        windowTitle: String? = nil
+        actionRules: [SettingsStore.SpokenFormattingActionRule]
     ) -> String {
         guard !text.isEmpty,
               text.range(of: prefix, options: .caseInsensitive) != nil
         else { return text }
 
-        let context = FormattingContext(appName: appName, bundleID: bundleID, windowTitle: windowTitle)
         let prefixWords = self.words(in: prefix)
         let phraseRules = self.makeRules(from: dictionaryRules) + self.makeActionRules(from: actionRules)
         guard !prefixWords.isEmpty, !phraseRules.isEmpty else { return text }
@@ -154,8 +114,7 @@ private enum SpokenPunctuationFormatter {
                 in: tokens,
                 at: index,
                 prefixWords: prefixWords,
-                rulesByFirstWord: rulesByFirstWord,
-                context: context
+                rulesByFirstWord: rulesByFirstWord
             ) {
                 output.append(.punctuation(symbol: match.rule.symbol, spacing: match.rule.spacing))
                 index = match.endIndex
@@ -247,237 +206,10 @@ private enum SpokenPunctuationFormatter {
             .filter { !$0.isEmpty }
     }
 
-    private static func makeRules() -> [PhraseRule] {
-        self.rules(
-            symbol: ",",
-            spacing: .rightAttached,
-            phrases: ["comma"]
-        ) +
-            self.rules(
-                symbol: ".",
-                spacing: .rightAttached,
-                phrases: ["period", "full stop"]
-            ) +
-            self.rules(
-                symbol: ".",
-                spacing: .noSpaceAround,
-                phrases: ["dot"],
-                requiresDotContext: true
-            ) +
-            self.rules(
-                symbol: "?",
-                spacing: .rightAttached,
-                phrases: ["question mark", "questionmark"]
-            ) +
-            self.rules(
-                symbol: "!",
-                spacing: .rightAttached,
-                phrases: ["exclamation mark", "exclamation point", "bang"]
-            ) +
-            self.rules(
-                symbol: ":",
-                spacing: .rightAttached,
-                phrases: ["colon"]
-            ) +
-            self.rules(
-                symbol: ";",
-                spacing: .rightAttached,
-                phrases: ["semicolon", "semi colon"]
-            ) +
-            self.rules(
-                symbol: "...",
-                spacing: .rightAttached,
-                phrases: ["ellipsis", "dot dot dot", "three dots"]
-            ) +
-            self.rules(
-                symbol: "/",
-                spacing: .noSpaceAround,
-                phrases: ["slash", "forward slash", "forwardslash"],
-                requiresSlashPathContext: true
-            ) +
-            self.rules(
-                symbol: "\\",
-                spacing: .noSpaceAround,
-                phrases: ["backslash", "back slash"]
-            ) +
-            self.rules(
-                symbol: "-",
-                spacing: .noSpaceAround,
-                phrases: ["hyphen"]
-            ) +
-            self.rules(
-                symbol: "-",
-                spacing: .spaceAround,
-                phrases: ["dash", "minus sign"]
-            ) +
-            self.rules(
-                symbol: "—",
-                spacing: .spaceAround,
-                phrases: ["em dash", "long dash"]
-            ) +
-            self.rules(
-                symbol: "–",
-                spacing: .spaceAround,
-                phrases: ["en dash"]
-            ) +
-            self.rules(
-                symbol: "(",
-                spacing: .leftAttached,
-                phrases: ["open parenthesis", "open parentheses", "left parenthesis", "left parentheses", "open paren", "left paren"]
-            ) +
-            self.rules(
-                symbol: ")",
-                spacing: .rightAttached,
-                phrases: ["close parenthesis", "close parentheses", "right parenthesis", "right parentheses", "close paren", "right paren"]
-            ) +
-            self.rules(
-                symbol: "[",
-                spacing: .leftAttached,
-                phrases: ["open bracket", "left bracket", "open square bracket", "left square bracket"]
-            ) +
-            self.rules(
-                symbol: "]",
-                spacing: .rightAttached,
-                phrases: ["close bracket", "right bracket", "close square bracket", "right square bracket"]
-            ) +
-            self.rules(
-                symbol: "{",
-                spacing: .leftAttached,
-                phrases: ["open brace", "left brace", "open curly brace", "left curly brace", "open curly bracket", "left curly bracket"]
-            ) +
-            self.rules(
-                symbol: "}",
-                spacing: .rightAttached,
-                phrases: ["close brace", "right brace", "close curly brace", "right curly brace", "close curly bracket", "right curly bracket"]
-            ) +
-            self.rules(
-                symbol: "<",
-                spacing: .leftAttached,
-                phrases: ["open angle bracket", "left angle bracket", "less than sign"]
-            ) +
-            self.rules(
-                symbol: ">",
-                spacing: .rightAttached,
-                phrases: ["close angle bracket", "right angle bracket", "greater than sign"]
-            ) +
-            self.rules(
-                symbol: "\"",
-                spacing: .toggleDoubleQuote,
-                phrases: ["quote", "quotes", "quotation mark", "double quote"]
-            ) +
-            self.rules(
-                symbol: "\"",
-                spacing: .leftAttached,
-                phrases: ["open quote", "opening quote", "open double quote", "opening double quote"]
-            ) +
-            self.rules(
-                symbol: "\"",
-                spacing: .rightAttached,
-                phrases: ["close quote", "closing quote", "close double quote", "closing double quote"]
-            ) +
-            self.rules(
-                symbol: "'",
-                spacing: .toggleSingleQuote,
-                phrases: ["single quote"]
-            ) +
-            self.rules(
-                symbol: "'",
-                spacing: .noSpaceAround,
-                phrases: ["apostrophe"]
-            ) +
-            self.rules(
-                symbol: "@",
-                spacing: .noSpaceAround,
-                phrases: ["at the rate"]
-            ) +
-            self.rules(
-                symbol: "@",
-                spacing: .noSpaceAround,
-                phrases: ["at sign", "commercial at"],
-                requiresAtSignPunctuationApp: true
-            ) +
-            self.rules(
-                symbol: "&",
-                spacing: .spaceAround,
-                phrases: ["ampersand", "and sign"]
-            ) +
-            self.rules(
-                symbol: "+",
-                spacing: .spaceAround,
-                phrases: ["plus sign"]
-            ) +
-            self.rules(
-                symbol: "+",
-                spacing: .spaceAround,
-                phrases: ["plus"],
-                requiresSymbolContext: true
-            ) +
-            self.rules(
-                symbol: "=",
-                spacing: .spaceAround,
-                phrases: ["equals sign", "equal sign"]
-            ) +
-            self.rules(
-                symbol: "=",
-                spacing: .spaceAround,
-                phrases: ["equal", "equals"],
-                requiresSymbolContext: true
-            ) +
-            self.rules(
-                symbol: "%",
-                spacing: .rightAttached,
-                phrases: ["percent sign", "percentage sign", "percent"]
-            ) +
-            self.rules(
-                symbol: "$",
-                spacing: .leftAttached,
-                phrases: ["dollar sign", "dollar"]
-            ) +
-            self.rules(
-                symbol: "#",
-                spacing: .noSpaceAround,
-                phrases: ["hash", "hash sign", "hashtag", "pound sign", "number sign"]
-            ) +
-            self.rules(
-                symbol: "*",
-                spacing: .noSpaceAround,
-                phrases: ["asterisk", "star symbol"]
-            ) +
-            self.rules(
-                symbol: "_",
-                spacing: .noSpaceAround,
-                phrases: ["underscore"]
-            ) +
-            self.rules(
-                symbol: "|",
-                spacing: .noSpaceAround,
-                phrases: ["pipe", "vertical bar"]
-            ) +
-            self.rules(
-                symbol: "~",
-                spacing: .noSpaceAround,
-                phrases: ["tilde"]
-            ) +
-            self.rules(
-                symbol: "^",
-                spacing: .noSpaceAround,
-                phrases: ["caret"]
-            ) +
-            self.rules(
-                symbol: "`",
-                spacing: .noSpaceAround,
-                phrases: ["backtick", "back tick"]
-            )
-    }
-
     private static func rules(
         symbol: String,
         spacing: Spacing,
-        phrases: [String],
-        requiresSymbolContext: Bool = false,
-        requiresDotContext: Bool = false,
-        requiresSlashPathContext: Bool = false,
-        requiresAtSignPunctuationApp: Bool = false
+        phrases: [String]
     ) -> [PhraseRule] {
         phrases.compactMap { phrase in
             let words = phrase
@@ -488,11 +220,7 @@ private enum SpokenPunctuationFormatter {
             return PhraseRule(
                 words: words,
                 symbol: symbol,
-                spacing: spacing,
-                requiresSymbolContext: requiresSymbolContext,
-                requiresDotContext: requiresDotContext,
-                requiresSlashPathContext: requiresSlashPathContext,
-                requiresAtSignPunctuationApp: requiresAtSignPunctuationApp
+                spacing: spacing
             )
         }
     }
@@ -533,8 +261,7 @@ private enum SpokenPunctuationFormatter {
         in tokens: [Token],
         at index: Int,
         prefixWords: [String],
-        rulesByFirstWord: [String: [PhraseRule]],
-        context: FormattingContext
+        rulesByFirstWord: [String: [PhraseRule]]
     ) -> (rule: PhraseRule, endIndex: Int)? {
         guard let aliasIndex = self.indexAfterPrefix(prefixWords, in: tokens, at: index) else {
             return nil
@@ -542,8 +269,7 @@ private enum SpokenPunctuationFormatter {
         return self.matchRule(
             in: tokens,
             at: aliasIndex,
-            rulesByFirstWord: rulesByFirstWord,
-            context: context
+            rulesByFirstWord: rulesByFirstWord
         )
     }
 
@@ -583,8 +309,7 @@ private enum SpokenPunctuationFormatter {
     private static func matchRule(
         in tokens: [Token],
         at index: Int,
-        rulesByFirstWord: [String: [PhraseRule]],
-        context: FormattingContext
+        rulesByFirstWord: [String: [PhraseRule]]
     ) -> (rule: PhraseRule, endIndex: Int)? {
         guard let firstWord = tokens[index].normalizedWord,
               let candidates = rulesByFirstWord[firstWord]
@@ -611,192 +336,12 @@ private enum SpokenPunctuationFormatter {
                 }
                 cursor += 1
             }
-            if matched,
-               !rule.requiresSymbolContext ||
-               self.hasSymbolContext(
-                   in: tokens,
-                   startIndex: index,
-                   endIndex: cursor,
-                   rulesByFirstWord: rulesByFirstWord
-               ),
-               !rule.requiresDotContext ||
-               self.hasDotContext(in: tokens, startIndex: index, endIndex: cursor),
-               !rule.requiresSlashPathContext ||
-               self.hasSlashPathContext(in: tokens, startIndex: index, endIndex: cursor),
-               !rule.requiresAtSignPunctuationApp || context.isAtSignPunctuationApp
-            {
+            if matched {
                 return (rule, cursor)
             }
         }
 
         return nil
-    }
-
-    private static func hasSymbolContext(
-        in tokens: [Token],
-        startIndex: Int,
-        endIndex: Int,
-        rulesByFirstWord: [String: [PhraseRule]]
-    ) -> Bool {
-        let previous = self.significantToken(before: startIndex, in: tokens)
-        let next = self.significantToken(atOrAfter: endIndex, in: tokens)
-
-        if let previous, let next {
-            return self.isSymbolContextToken(previous, rulesByFirstWord: rulesByFirstWord) ||
-                self.isSymbolContextToken(next, rulesByFirstWord: rulesByFirstWord) ||
-                (self.isShortSymbolOperand(previous) && self.isShortSymbolOperand(next))
-        }
-
-        if let previous {
-            return self.isSymbolContextToken(previous, rulesByFirstWord: rulesByFirstWord)
-        }
-
-        if let next {
-            return self.isSymbolContextToken(next, rulesByFirstWord: rulesByFirstWord)
-        }
-
-        return false
-    }
-
-    private static func hasDotContext(in tokens: [Token], startIndex: Int, endIndex: Int) -> Bool {
-        let previousIndex = self.significantTokenIndex(before: startIndex, in: tokens)
-        let nextIndex = self.significantTokenIndex(atOrAfter: endIndex, in: tokens)
-        let previous = previousIndex.map { tokens[$0] }
-        let next = nextIndex.map { tokens[$0] }
-
-        if previous.map(self.isPathSymbolText) == true || next.map(self.isPathSymbolText) == true {
-            return true
-        }
-
-        let previousWord = previous?.normalizedWord
-        let nextWord = next?.normalizedWord
-        if let previousWord, let nextWord {
-            if self.dotSuffixWords.contains(nextWord) {
-                return !self.dotRejectedPreviousWords.contains(previousWord)
-            }
-            if self.dotPrefixWords.contains(previousWord) {
-                return true
-            }
-            return self.isShortSymbolOperand(tokens[previousIndex ?? startIndex]) &&
-                self.isShortSymbolOperand(tokens[nextIndex ?? endIndex])
-        }
-
-        if let previousWord {
-            return self.dotPrefixWords.contains(previousWord)
-        }
-
-        if let nextWord {
-            return self.dotSuffixWords.contains(nextWord)
-        }
-
-        return false
-    }
-
-    private static func hasSlashPathContext(in tokens: [Token], startIndex: Int, endIndex: Int) -> Bool {
-        if self.hasSlashPathContextToken(before: startIndex, in: tokens) ||
-            self.hasSlashPathContextToken(atOrAfter: endIndex, in: tokens)
-        {
-            return true
-        }
-
-        if let previousSlashIndex = self.significantTokenIndex(before: startIndex, in: tokens),
-           self.isSpokenSlashToken(tokens[previousSlashIndex])
-        {
-            return self.hasSlashPathContextToken(before: previousSlashIndex, in: tokens)
-        }
-
-        if let nextSlashIndex = self.significantTokenIndex(atOrAfter: endIndex, in: tokens),
-           self.isSpokenSlashToken(tokens[nextSlashIndex])
-        {
-            return self.hasSlashPathContextToken(atOrAfter: nextSlashIndex + 1, in: tokens)
-        }
-
-        return false
-    }
-
-    private static func hasSlashPathContextToken(before index: Int, in tokens: [Token]) -> Bool {
-        guard let tokenIndex = self.significantTokenIndex(before: index, in: tokens) else { return false }
-        return self.isSlashPathContextToken(tokens[tokenIndex])
-    }
-
-    private static func hasSlashPathContextToken(atOrAfter index: Int, in tokens: [Token]) -> Bool {
-        guard let tokenIndex = self.significantTokenIndex(atOrAfter: index, in: tokens) else { return false }
-        return self.isSlashPathContextToken(tokens[tokenIndex])
-    }
-
-    private static func significantToken(before index: Int, in tokens: [Token]) -> Token? {
-        guard let tokenIndex = self.significantTokenIndex(before: index, in: tokens) else { return nil }
-        return tokens[tokenIndex]
-    }
-
-    private static func significantTokenIndex(before index: Int, in tokens: [Token]) -> Int? {
-        guard index > 0 else { return nil }
-        var cursor = index - 1
-        while cursor >= 0 {
-            if !tokens[cursor].isHorizontalWhitespaceText {
-                return cursor
-            }
-            if cursor == 0 { break }
-            cursor -= 1
-        }
-        return nil
-    }
-
-    private static func significantToken(atOrAfter index: Int, in tokens: [Token]) -> Token? {
-        guard let tokenIndex = self.significantTokenIndex(atOrAfter: index, in: tokens) else { return nil }
-        return tokens[tokenIndex]
-    }
-
-    private static func significantTokenIndex(atOrAfter index: Int, in tokens: [Token]) -> Int? {
-        var cursor = index
-        while cursor < tokens.count {
-            if !tokens[cursor].isHorizontalWhitespaceText {
-                return cursor
-            }
-            cursor += 1
-        }
-        return nil
-    }
-
-    private static func isSymbolContextToken(
-        _ token: Token,
-        rulesByFirstWord: [String: [PhraseRule]]
-    ) -> Bool {
-        switch token {
-        case let .word(_, normalized):
-            return rulesByFirstWord[normalized]?.contains { $0.symbol != "," && $0.symbol != "." } == true
-        case let .text(text):
-            return text.contains { self.symbolCommaCleanupCharacters.contains($0) }
-        }
-    }
-
-    private static func isShortSymbolOperand(_ token: Token) -> Bool {
-        switch token {
-        case let .word(_, normalized):
-            return normalized.count <= 2 || normalized.allSatisfy(\.isASCIIDigit)
-        case let .text(text):
-            return text.contains { self.symbolCommaCleanupCharacters.contains($0) }
-        }
-    }
-
-    private static func isSlashPathContextToken(_ token: Token) -> Bool {
-        switch token {
-        case let .word(_, normalized):
-            return self.slashPathContextWords.contains(normalized) ||
-                self.dotSuffixWords.contains(normalized) ||
-                normalized.allSatisfy(\.isASCIIDigit)
-        case .text:
-            return self.isPathSymbolText(token)
-        }
-    }
-
-    private static func isPathSymbolText(_ token: Token) -> Bool {
-        guard case let .text(text) = token else { return false }
-        return text.contains { self.pathContextCharacters.contains($0) }
-    }
-
-    private static func isSpokenSlashToken(_ token: Token) -> Bool {
-        token.normalizedWord == "slash" || token.normalizedWord == "forwardslash"
     }
 
     private static func removingGeneratedCommaNoise(from parts: [OutputPart]) -> [OutputPart] {
@@ -1033,37 +578,6 @@ private enum SpokenPunctuationFormatter {
         }
         return false
     }
-
-    private static let symbolCommaCleanupCharacters = Set<Character>(
-        ["+", "=", "%", "-", "—", "–", "/", "\\", "@", "#", "$", "&", "*", "_", "|", "~", "^", "<", ">"]
-    )
-
-    private static let pathContextCharacters = Set<Character>(
-        [".", "/", "\\", ":", "@", "_", "~"]
-    )
-
-    private static let dotSuffixWords: Set<String> = [
-        "ai", "app", "c", "ca", "co", "com", "cpp", "css", "dev", "edu", "go",
-        "gov", "h", "hpp", "html", "in", "io", "js", "json", "md", "me", "mm",
-        "net", "org", "plist", "py", "rb", "rs", "sh", "swift", "ts", "txt",
-        "uk", "us", "xml", "yaml", "yml", "zip",
-    ]
-
-    private static let dotPrefixWords: Set<String> = [
-        "api", "app", "cdn", "docs", "file", "ftp", "http", "https", "localhost",
-        "server", "staging", "v1", "v2", "v3", "web", "www",
-    ]
-
-    private static let dotRejectedPreviousWords: Set<String> = [
-        "a", "an", "my", "our", "that", "the", "their", "this", "your",
-    ]
-
-    private static let slashPathContextWords: Set<String> = [
-        "api", "applications", "bin", "desktop", "documents", "downloads", "etc",
-        "file", "files", "folder", "home", "http", "https", "lib", "library",
-        "local", "path", "private", "src", "source", "sources", "tmp", "url",
-        "user", "users", "usr", "var", "volumes", "www",
-    ]
 
     private static let punctuationPairCommaCleanupCharacters = Set<Character>(
         ["+", "=", "%", "-", "—", "–", "/", "\\", "@", "#", "$", "&", "*", "_", "|", "~", "^", "<", ">", "(", ")", "[", "]", "{", "}", "\"", "'", "`", ".", "?", "!", ":", ";"]

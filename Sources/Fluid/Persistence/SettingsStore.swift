@@ -54,7 +54,6 @@ final class SettingsStore: ObservableObject {
         self.migrateExplicitDictationPromptsIfNeeded()
         self.migrateDictationPromptProfilesIfNeeded()
         self.migrateLegacyDictationAIPreferenceIfNeeded()
-        self.migrateSecondaryPromptShortcutIfNeeded()
         Self.migrateModifierOnlyCancelShortcutIfNeeded(defaults: self.defaults)
         self.retireLegacySecondaryPromptShortcutIfNeeded()
         self.normalizePromptSelectionsIfNeeded()
@@ -114,13 +113,6 @@ final class SettingsStore: ObservableObject {
         return max(1, max(wordBasedEstimate, denseSegmentEstimate))
     }
 
-    static func privateAIMaxOutputTokens(forInputText inputText: String, contextTokenLimit: Int) -> Int {
-        self.privateAIDictationTokenBudget(
-            forInputText: inputText,
-            contextTokenLimit: contextTokenLimit
-        ).maxOutputTokens
-    }
-
     enum PrivateAIBackendPreference: String, Codable, CaseIterable, Identifiable {
         case auto
         case llama
@@ -168,10 +160,6 @@ final class SettingsStore: ObservableObject {
 
         var id: String {
             self.rawValue
-        }
-
-        static var visiblePromptModes: [PromptMode] {
-            [.dictate, .edit]
         }
 
         var normalized: PromptMode {
@@ -660,27 +648,13 @@ final class SettingsStore: ObservableObject {
         }
     }
 
-    /// Legacy alias retained for compatibility.
-    var selectedWritePromptID: String? {
-        get { self.selectedEditPromptID }
-        set { self.selectedEditPromptID = newValue }
-    }
-
-    /// Legacy alias retained for compatibility.
-    var selectedRewritePromptID: String? {
-        get { self.selectedEditPromptID }
-        set { self.selectedEditPromptID = newValue }
-    }
-
     func selectedPromptID(for mode: PromptMode) -> String? {
         switch mode.normalized {
         case .dictate:
             if self.selectedDictationPromptID == PrivateAIProviderPromptFormat.promptSelectionID,
                !PrivateAIProviderPromptFormat.isAvailable(settings: self) { return nil }
             return self.selectedDictationPromptID
-        case .edit:
-            return self.selectedEditPromptID
-        case .write, .rewrite:
+        case .edit, .write, .rewrite:
             return self.selectedEditPromptID
         }
     }
@@ -1037,25 +1011,11 @@ final class SettingsStore: ObservableObject {
         }
     }
 
-    /// Legacy alias retained for compatibility.
-    var defaultWritePromptOverride: String? {
-        get { self.defaultEditPromptOverride }
-        set { self.defaultEditPromptOverride = newValue }
-    }
-
-    /// Legacy alias retained for compatibility.
-    var defaultRewritePromptOverride: String? {
-        get { self.defaultEditPromptOverride }
-        set { self.defaultEditPromptOverride = newValue }
-    }
-
     func defaultPromptOverride(for mode: PromptMode) -> String? {
         switch mode.normalized {
         case .dictate:
             return self.defaultDictationPromptOverride
-        case .edit:
-            return self.defaultEditPromptOverride
-        case .write, .rewrite:
+        case .edit, .write, .rewrite:
             return self.defaultEditPromptOverride
         }
     }
@@ -1064,9 +1024,7 @@ final class SettingsStore: ObservableObject {
         switch mode.normalized {
         case .dictate:
             self.defaultDictationPromptOverride = value
-        case .edit:
-            self.defaultEditPromptOverride = value
-        case .write, .rewrite:
+        case .edit, .write, .rewrite:
             self.defaultEditPromptOverride = value
         }
     }
@@ -1113,23 +1071,11 @@ final class SettingsStore: ObservableObject {
         """
     }
 
-    /// Legacy wrappers retained for compatibility.
-    static func baseWritePromptText() -> String {
-        self.baseEditPromptText()
-    }
-
-    /// Legacy wrappers retained for compatibility.
-    static func baseRewritePromptText() -> String {
-        self.baseEditPromptText()
-    }
-
     static func basePromptText(for mode: PromptMode) -> String {
         switch mode.normalized {
         case .dictate:
             return self.baseDictationPromptText()
-        case .edit:
-            return self.baseEditPromptText()
-        case .write, .rewrite:
+        case .edit, .write, .rewrite:
             return self.baseEditPromptText()
         }
     }
@@ -1162,23 +1108,11 @@ final class SettingsStore: ObservableObject {
         """
     }
 
-    /// Legacy wrappers retained for compatibility.
-    static func defaultWritePromptBodyText() -> String {
-        self.defaultEditPromptBodyText()
-    }
-
-    /// Legacy wrappers retained for compatibility.
-    static func defaultRewritePromptBodyText() -> String {
-        self.defaultEditPromptBodyText()
-    }
-
     static func defaultPromptBodyText(for mode: PromptMode) -> String {
         switch mode.normalized {
         case .dictate:
             return self.defaultDictationPromptBodyText()
-        case .edit:
-            return self.defaultEditPromptBodyText()
-        case .write, .rewrite:
+        case .edit, .write, .rewrite:
             return self.defaultEditPromptBodyText()
         }
     }
@@ -1202,11 +1136,6 @@ final class SettingsStore: ObservableObject {
         guard !trimmedBody.isEmpty else { return base }
 
         return "\(base)\n\n\(trimmedBody)"
-    }
-
-    /// Remove the hidden base prompt prefix if it was persisted previously.
-    static func stripBaseDictationPrompt(from text: String) -> String {
-        self.stripBasePrompt(for: .dictate, from: text)
     }
 
     /// Remove a hidden base prompt prefix for a given mode if it was persisted previously.
@@ -1374,14 +1303,6 @@ final class SettingsStore: ObservableObject {
         self.promptResolution(for: mode, appBundleID: appBundleID).systemPrompt
     }
 
-    func effectivePromptSource(for mode: PromptMode, appBundleID: String? = nil) -> PromptResolutionSource {
-        self.promptResolution(for: mode, appBundleID: appBundleID).source
-    }
-
-    /// Literal placeholder that gets substituted with the raw transcription
-    /// when composing the user message for a dictation enhancement call.
-    static let transcriptPlaceholder = "${transcript}"
-
     /// Compatibility renderer for explicitly authored `${transcript}` templates.
     /// Normal dictation requests use DictationPromptRequest to keep instructions separate.
     static func renderDictationUserMessage(promptText: String, transcript: String) -> String {
@@ -1506,14 +1427,6 @@ final class SettingsStore: ObservableObject {
         }
     }
 
-    var enableAIProcessing: Bool {
-        get { self.defaults.bool(forKey: Keys.enableAIProcessing) }
-        set {
-            objectWillChange.send()
-            self.defaults.set(newValue, forKey: Keys.enableAIProcessing)
-        }
-    }
-
     /// Show the main window when macOS launches FluidVoice at login (default: ON, matching
     /// current behavior). When off, login launches boot silently in the menu bar. Manual
     /// launches always show the window. Default-true semantics so existing installs keep
@@ -1556,22 +1469,6 @@ final class SettingsStore: ObservableObject {
         guard enabled != self.shares(report) else { return }
         self.objectWillChange.send()
         AnalyticsService.shared.setEnabled(enabled, for: report)
-    }
-
-    var privateAIInterestCaptured: Bool {
-        get { self.defaults.bool(forKey: Keys.privateAIInterestCaptured) }
-        set {
-            objectWillChange.send()
-            self.defaults.set(newValue, forKey: Keys.privateAIInterestCaptured)
-        }
-    }
-
-    var availableModels: [String] {
-        get { (self.defaults.array(forKey: Keys.availableAIModels) as? [String]) ?? [] }
-        set {
-            objectWillChange.send()
-            self.defaults.set(newValue, forKey: Keys.availableAIModels)
-        }
     }
 
     var availableModelsByProvider: [String: [String]] {
@@ -1836,41 +1733,6 @@ final class SettingsStore: ObservableObject {
                 self.defaults.set(encoded, forKey: Keys.savedProviders)
             }
         }
-    }
-
-    /// Check if the current AI provider is fully configured (API key/baseURL + selected model)
-    var isAIConfigured: Bool {
-        let providerID = self.selectedProviderID
-
-        // Get base URL to check for local endpoints
-        var baseURL = ""
-        if let saved = self.savedProviders.first(where: { $0.id == providerID }) {
-            baseURL = saved.baseURL
-        } else {
-            baseURL = ModelRepository.shared.defaultBaseURL(for: providerID)
-        }
-
-        let isLocal = ModelRepository.shared.isLocalEndpoint(baseURL)
-
-        // Check for API key and selected model
-        let key = self.canonicalProviderKey(for: providerID)
-        let hasApiKey = !(self.providerAPIKeys[key]?.isEmpty ?? true)
-
-        let selectedModel = self.selectedModelByProvider[key]
-        let hasSelectedModel = !(selectedModel?.isEmpty ?? true)
-        let hasDefaultModel = !ModelRepository.shared.defaultModels(for: providerID).isEmpty
-        let hasModel = hasSelectedModel || hasDefaultModel
-
-        return (isLocal || hasApiKey) && hasModel
-    }
-
-    /// The base URL for the currently selected AI provider
-    var activeBaseURL: String {
-        let providerID = self.selectedProviderID
-        if let saved = self.savedProviders.first(where: { $0.id == providerID }) {
-            return saved.baseURL
-        }
-        return ModelRepository.shared.defaultBaseURL(for: providerID)
     }
 
     var hotkeyShortcut: HotkeyShortcut {
@@ -2600,7 +2462,6 @@ final class SettingsStore: ObservableObject {
         }
     }
 
-    /// Internal-only top notch presentation mode. No public settings UI yet.
     var notchPresentationMode: NotchPresentationMode {
         get {
             guard let raw = self.defaults.string(forKey: Keys.notchPresentationMode),
@@ -3047,10 +2908,6 @@ final class SettingsStore: ObservableObject {
         return Date().timeIntervalSince(lastCheck) >= hourInSeconds
     }
 
-    func updateLastCheckDate() {
-        self.lastUpdateCheckDate = Date()
-    }
-
     // MARK: - Update Prompt Snooze
 
     /// Date until which update prompts are snoozed (user clicked "Later")
@@ -3063,30 +2920,6 @@ final class SettingsStore: ObservableObject {
     var snoozedUpdateVersion: String? {
         get { self.defaults.string(forKey: Keys.snoozedUpdateVersion) }
         set { self.defaults.set(newValue, forKey: Keys.snoozedUpdateVersion) }
-    }
-
-    /// Check if we should show the update prompt for a given version
-    /// Returns false if user snoozed this version within the last 24 hours
-    func shouldShowUpdatePrompt(forVersion version: String) -> Bool {
-        // If a different (newer) version is available, always show
-        if let snoozedVersion = snoozedUpdateVersion, snoozedVersion != version {
-            return true
-        }
-
-        // Check if snooze period has expired
-        guard let snoozedUntil = updatePromptSnoozedUntil else {
-            return true // Never snoozed, show prompt
-        }
-
-        return Date().timeIntervalSinceReferenceDate >= snoozedUntil.timeIntervalSinceReferenceDate
-    }
-
-    /// Snooze update prompts for 24 hours for the given version
-    func snoozeUpdatePrompt(forVersion version: String) {
-        let snoozeUntil = Date().addingTimeInterval(24 * 60 * 60) // 24 hours
-        self.updatePromptSnoozedUntil = snoozeUntil
-        self.snoozedUpdateVersion = version
-        DebugLogger.shared.info("Update prompt snoozed for version \(version) until \(snoozeUntil)", source: "SettingsStore")
     }
 
     /// Clear the snooze (e.g., when update is installed)
@@ -3199,10 +3032,6 @@ final class SettingsStore: ObservableObject {
         self.defaults.bool(forKey: Keys.manualOnboardingResetRequested) ? .manualRestart : .firstRun
     }
 
-    var shouldPromptAccessibilityOnLaunch: Bool {
-        !self.shouldShowOnboarding
-    }
-
     func bootstrapOnboardingState(isTrueFirstOpen: Bool) {
         guard self.defaults.object(forKey: Keys.onboardingCompleted) == nil else { return }
 
@@ -3211,21 +3040,12 @@ final class SettingsStore: ObservableObject {
         let hasLegacyUsageSignals = self.hasLegacyUsageSignals()
         let shouldShowForThisInstall = isTrueFirstOpen && !hasLegacyUsageSignals
 
-        if shouldShowForThisInstall {
-            self.defaults.set(false, forKey: Keys.onboardingCompleted)
-            self.defaults.set(0, forKey: Keys.onboardingCurrentStep)
-            self.defaults.set(false, forKey: Keys.onboardingAISkipped)
-            self.defaults.set(false, forKey: Keys.onboardingPlaygroundValidated)
-            self.defaults.set(false, forKey: Keys.onboardingPlaygroundSkipped)
-            self.defaults.set("en", forKey: Keys.onboardingSelectedLanguageID)
-        } else {
-            self.defaults.set(true, forKey: Keys.onboardingCompleted)
-            self.defaults.set(0, forKey: Keys.onboardingCurrentStep)
-            self.defaults.set(false, forKey: Keys.onboardingAISkipped)
-            self.defaults.set(false, forKey: Keys.onboardingPlaygroundValidated)
-            self.defaults.set(false, forKey: Keys.onboardingPlaygroundSkipped)
-            self.defaults.set("en", forKey: Keys.onboardingSelectedLanguageID)
-        }
+        self.defaults.set(!shouldShowForThisInstall, forKey: Keys.onboardingCompleted)
+        self.defaults.set(0, forKey: Keys.onboardingCurrentStep)
+        self.defaults.set(false, forKey: Keys.onboardingAISkipped)
+        self.defaults.set(false, forKey: Keys.onboardingPlaygroundValidated)
+        self.defaults.set(false, forKey: Keys.onboardingPlaygroundSkipped)
+        self.defaults.set("en", forKey: Keys.onboardingSelectedLanguageID)
     }
 
     func resetOnboardingProgress() {
@@ -3574,19 +3394,20 @@ final class SettingsStore: ObservableObject {
 
         // Apply smart defaults for known model patterns
         let modelLower = model.lowercased()
+        let bareModel = modelLower.split(separator: "/").last.map(String.init) ?? modelLower
 
         // OpenAI gpt-5.x models
-        if modelLower.hasPrefix("gpt-5") || modelLower.contains("gpt-5.") {
+        if bareModel.hasPrefix("gpt-5") || bareModel.contains("gpt-5.") {
             return .openAIGPT5
         }
 
         // OpenAI o-series reasoning models
-        if modelLower.hasPrefix("o1") || modelLower.hasPrefix("o3") || modelLower.hasPrefix("o4") {
+        if bareModel.hasPrefix("o1") || bareModel.hasPrefix("o3") || bareModel.hasPrefix("o4") {
             return .openAIO1
         }
 
         // Groq gpt-oss models
-        if modelLower.contains("gpt-oss") || modelLower.hasPrefix("openai/") {
+        if bareModel.contains("gpt-oss") {
             return .groqGPTOSS
         }
 
@@ -4395,14 +4216,6 @@ final class SettingsStore: ObservableObject {
         self.defaults.set(shouldStartOff, forKey: Keys.dictationPromptOff)
     }
 
-    private func migrateSecondaryPromptShortcutIfNeeded() {
-        guard self.defaults.bool(forKey: Keys.secondaryPromptShortcutRemoved) == false else { return }
-        self.defaults.set(false, forKey: Keys.promptModeShortcutEnabled)
-        self.defaults.set(true, forKey: Keys.secondaryDictationPromptOff)
-        self.defaults.removeObject(forKey: Keys.promptModeSelectedPromptID)
-        self.defaults.set(true, forKey: Keys.secondaryPromptShortcutRemoved)
-    }
-
     private func retireLegacySecondaryPromptShortcutIfNeeded() {
         guard self.defaults.bool(forKey: Keys.legacySecondaryPromptShortcutRetired) == false else { return }
 
@@ -4636,72 +4449,6 @@ final class SettingsStore: ObservableObject {
             return trimmed
         }
         return "custom:\(trimmed)"
-    }
-
-    private func verifiedProviderIDsForCurrentConfiguration() -> [String] {
-        var providerIDs = ModelRepository.builtInProviderIDs + self.savedProviders.map(\.id)
-        if PrivateFeatures.privateAIProvider {
-            providerIDs.append(PrivateAIProviderFeature.shared.providerID)
-        }
-
-        var seenProviderKeys = Set<String>()
-        return providerIDs.filter { providerID in
-            let key = self.canonicalProviderKey(for: providerID)
-            guard !key.isEmpty, seenProviderKeys.insert(key).inserted else { return false }
-            return self.isVerifiedProviderForCurrentConfiguration(providerID)
-        }
-    }
-
-    private func isVerifiedProviderForCurrentConfiguration(_ providerID: String) -> Bool {
-        let trimmed = providerID.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-
-        if PrivateFeatures.privateAIProvider,
-           trimmed == PrivateAIProviderFeature.shared.providerID
-        {
-            return PrivateAIProviderPromptFormat.verifiedModelID(settings: self) != nil
-        }
-
-        let key = self.canonicalProviderKey(for: trimmed)
-        guard let stored = self.verifiedProviderFingerprints[key] else { return false }
-
-        let baseURL = self.providerBaseURLForVerification(for: trimmed)
-        let apiKey = (self.getAPIKey(for: trimmed) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard ModelRepository.shared.isLocalEndpoint(baseURL) || !apiKey.isEmpty else { return false }
-
-        return self.providerFingerprint(baseURL: baseURL, apiKey: apiKey) == stored
-    }
-
-    private func providerBaseURLForVerification(for providerID: String) -> String {
-        let savedProviderID = providerID.hasPrefix("custom:") ?
-            String(providerID.dropFirst("custom:".count)) : providerID
-        if let saved = self.savedProviders.first(where: { $0.id == savedProviderID }) {
-            return saved.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        if ModelRepository.shared.isBuiltIn(providerID) {
-            return ModelRepository.shared.defaultBaseURL(for: providerID).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        return ""
-    }
-
-    private func providerFingerprint(baseURL: String, apiKey: String) -> String? {
-        let trimmedBaseURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedAPIKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedBaseURL.isEmpty else { return nil }
-
-        let input = "\(trimmedBaseURL)|\(trimmedAPIKey)"
-        let digest = SHA256.hash(data: Data(input.utf8))
-        return digest.map { String(format: "%02x", $0) }.joined()
-    }
-
-    private func syncLinkedProviderSelections(to providerID: String) {
-        let trimmed = providerID.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        if self.commandModeLinkedToGlobal {
-            let linkedProviderID = self.isPrivateAIProviderID(trimmed) ? "" : trimmed
-            self.commandModeSelectedProviderID = linkedProviderID
-            self.commandModeSelectedModel = self.modelSelection(for: linkedProviderID)
-        }
     }
 
     private func isPrivateAIProviderID(_ providerID: String) -> Bool {
@@ -5726,19 +5473,6 @@ final class SettingsStore: ObservableObject {
             "ggml-large-v3.bin",
         ]
 
-        /// The short model name for whisper.cpp internal usage
-        var whisperModelName: String? {
-            switch self {
-            case .whisperTiny: return "tiny"
-            case .whisperBase: return "base"
-            case .whisperSmall: return "small"
-            case .whisperMedium: return "medium"
-            case .whisperLargeTurbo: return "large-v3-turbo"
-            case .whisperLarge: return "large-v3"
-            default: return nil
-            }
-        }
-
         // MARK: - Architecture Filtering
 
         /// Requires macOS 26 (Tahoe) or later
@@ -6019,17 +5753,6 @@ final class SettingsStore: ObservableObject {
             }
         }
 
-        /// Optimization level for Apple Silicon (for display)
-        var appleSiliconOptimized: Bool {
-            switch self {
-            case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro, .parakeetRealtime, .qwen3Asr, .cohereTranscribeSixBit,
-                 .cohereV2, .cohereV2Nano, .indic, .nemotronOffline, .nemotronStreaming, .nemotronStreaming320, .appleSpeechAnalyzer:
-                return true
-            default:
-                return false
-            }
-        }
-
         /// Whether this model supports real-time streaming/chunk processing.
         /// Large Whisper models are too slow for streaming, so they only do final transcription on stop.
         var supportsStreaming: Bool {
@@ -6265,67 +5988,6 @@ final class SettingsStore: ObservableObject {
             }
         }
     }
-
-    // MARK: - Transcription Provider (ASR)
-
-    /// Available transcription providers
-    enum TranscriptionProviderOption: String, CaseIterable, Identifiable {
-        case auto
-        case fluidAudio
-        case whisper
-
-        var id: String {
-            rawValue
-        }
-
-        var displayName: String {
-            switch self {
-            case .auto: return "Automatic (Recommended)"
-            case .fluidAudio: return "FluidAudio (Apple Silicon)"
-            case .whisper: return "Whisper (Intel/Universal)"
-            }
-        }
-
-        var description: String {
-            switch self {
-            case .auto: return "Uses FluidAudio on Apple Silicon, Whisper on Intel"
-            case .fluidAudio: return "Fast CoreML-based transcription optimized for M-series chips"
-            case .whisper: return "whisper.cpp - CPU-based, works on any Mac"
-            }
-        }
-    }
-
-    /// Selected transcription provider - defaults to "auto" which picks based on architecture
-    var selectedTranscriptionProvider: TranscriptionProviderOption {
-        get {
-            guard let rawValue = defaults.string(forKey: Keys.selectedTranscriptionProvider),
-                  let option = TranscriptionProviderOption(rawValue: rawValue)
-            else {
-                return .auto
-            }
-            return option
-        }
-        set {
-            objectWillChange.send()
-            self.defaults.set(newValue.rawValue, forKey: Keys.selectedTranscriptionProvider)
-        }
-    }
-
-    /// Selected Whisper model size - defaults to "base"
-    var whisperModelSize: WhisperModelSize {
-        get {
-            guard let rawValue = defaults.string(forKey: Keys.whisperModelSize),
-                  let size = WhisperModelSize(rawValue: rawValue)
-            else {
-                return .base
-            }
-            return size
-        }
-        set {
-            objectWillChange.send()
-            self.defaults.set(newValue.rawValue, forKey: Keys.whisperModelSize)
-        }
-    }
 }
 
 // swiftlint:enable type_body_length
@@ -6339,13 +6001,10 @@ private extension SettingsStore {
         static let fileTranscriptionExpectedSpeakerCount = "FileTranscriptionExpectedSpeakerCount"
         static let dictationPromptOff = "DictationPromptOff"
         static let enableDebugLogs = "EnableDebugLogs"
-        static let availableAIModels = "AvailableAIModels"
         static let availableModelsByProvider = "AvailableModelsByProvider"
         static let selectedAIModel = "SelectedAIModel"
         static let selectedModelByProvider = "SelectedModelByProvider"
         static let selectedProviderID = "SelectedProviderID"
-        static let privateAIPrefixKVCacheEnabled = "PrivateAIProviderPrefixKVCacheEnabled"
-        static let privateAIBoostEnabled = "PrivateAIProviderBoostEnabled"
         static let privateAIIdleUnloadMinutes = "PrivateAIProviderIdleUnloadMinutes"
         static let privateAIIdleUnloadTestSeconds = "PrivateAIProviderIdleUnloadTestSeconds"
         static let privateAIBackendPreference = SettingsStore.privateAIBackendPreferenceDefaultsKey
@@ -6356,7 +6015,6 @@ private extension SettingsStore {
         static let savedProviders = "SavedProviders"
         static let verifiedProviderFingerprints = "VerifiedProviderFingerprints"
         static let verifiedPrivateAIModelFingerprints = "VerifiedPrivateAIModelFingerprints"
-        static let privateAIInterestCaptured = "PrivateAIProviderInterestCaptured"
         static let hotkeyShortcutKey = "HotkeyShortcutKey"
         static let primaryDictationShortcutsKey = "PrimaryDictationShortcuts"
         static let preferredInputDeviceUID = "PreferredInputDeviceUID"
@@ -6381,7 +6039,6 @@ private extension SettingsStore {
         static let showMicrophoneChangeAlerts = "ShowMicrophoneChangeAlerts"
         static let showPasteCheckAlerts = "ShowPasteCheckAlerts"
         static let visualizerNoiseThreshold = "VisualizerNoiseThreshold"
-        static let launchAtStartup = "LaunchAtStartup"
         static let showInDock = "ShowInDock"
         static let accentColorOption = "AccentColorOption"
         static let customAccentColorHex = "CustomAccentColorHex"
@@ -6432,7 +6089,6 @@ private extension SettingsStore {
         static let cancelRecordingHotkeyShortcut = "CancelRecordingHotkeyShortcut"
         static let pasteLastTranscriptionHotkeyShortcut = "PasteLastTranscriptionHotkeyShortcut"
         static let pasteLastTranscriptionShortcutEnabled = "PasteLastTranscriptionShortcutEnabled"
-        static let commandModeLinkedToGlobal = "CommandModeLinkedToGlobal"
         static let commandModeShortcutEnabled = "CommandModeShortcutEnabled"
 
         // Prompt Mode Keys (Transcribe with Prompt)
@@ -6440,7 +6096,6 @@ private extension SettingsStore {
         static let promptModeShortcutEnabled = "PromptModeShortcutEnabled"
         static let promptModeSelectedPromptID = "PromptModeSelectedPromptID"
         static let secondaryDictationPromptOff = "SecondaryDictationPromptOff"
-        static let secondaryPromptShortcutRemoved = "SecondaryPromptShortcutRemoved"
         static let legacySecondaryPromptShortcutRetired = "LegacySecondaryPromptShortcutRetired"
         static let dictationPromptConfigurations = "DictationPromptConfigurations"
 
@@ -6723,39 +6378,6 @@ extension SettingsStore {
             self.clearUpdateSnooze()
             Task { @MainActor in
                 SimpleUpdater.shared.updateChannelDidChange()
-            }
-        }
-    }
-
-    /// Available Whisper model sizes
-    enum WhisperModelSize: String, CaseIterable, Identifiable {
-        case tiny = "ggml-tiny.bin"
-        case base = "ggml-base.bin"
-        case small = "ggml-small.bin"
-        case medium = "ggml-medium.bin"
-        case large = "ggml-large-v3.bin"
-
-        var id: String {
-            rawValue
-        }
-
-        var displayName: String {
-            switch self {
-            case .tiny: return "Tiny (~75 MB)"
-            case .base: return "Base (~142 MB)"
-            case .small: return "Small (~466 MB)"
-            case .medium: return "Medium (~1.5 GB)"
-            case .large: return "Large (~2.9 GB)"
-            }
-        }
-
-        var description: String {
-            switch self {
-            case .tiny: return "Fastest, lower accuracy"
-            case .base: return "Good balance of speed and accuracy"
-            case .small: return "Better accuracy, slower"
-            case .medium: return "High accuracy, requires more memory"
-            case .large: return "Best accuracy, large download"
             }
         }
     }

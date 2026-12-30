@@ -1648,7 +1648,9 @@ extension DictationE2ETests {
     }
 
     func testWhisperProvider_legacyBinCacheDoesNotCountAsDownloadedOrDeletedByReadinessCheck() throws {
-        let modelDirectory = Self.modelDirectoryForRun()
+        let modelDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fluidvoice-whisper-cache-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: modelDirectory) }
         try FileManager.default.createDirectory(at: modelDirectory, withIntermediateDirectories: true)
 
         let legacyURL = modelDirectory.appendingPathComponent("ggml-tiny.bin")
@@ -1661,7 +1663,9 @@ extension DictationE2ETests {
     }
 
     func testWhisperProvider_readinessCheckDoesNotCreateMissingDirectory() {
-        let modelDirectory = Self.modelDirectoryForRun()
+        let modelDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fluidvoice-whisper-cache-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: modelDirectory) }
         let provider = WhisperProvider(modelDirectory: modelDirectory, modelOverride: .whisperTiny)
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: modelDirectory.path))
@@ -1670,7 +1674,9 @@ extension DictationE2ETests {
     }
 
     func testWhisperProvider_ggufCacheReadinessDoesNotDeleteLegacyUntilExplicitClear() async throws {
-        let modelDirectory = Self.modelDirectoryForRun()
+        let modelDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fluidvoice-whisper-cache-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: modelDirectory) }
         try FileManager.default.createDirectory(at: modelDirectory, withIntermediateDirectories: true)
 
         let model = SettingsStore.SpeechModel.whisperTiny

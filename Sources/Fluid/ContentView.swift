@@ -198,7 +198,6 @@ struct ContentView: View {
     @StateObject private var meetingHistorySnapshot = MeetingHistorySnapshot()
     @State private var requestedMeetingRoute: MeetingRoute?
     @State private var meetingSummaryToResume: MeetingSessionID?
-    @StateObject private var mouseTracker = MousePositionTracker()
     @StateObject private var popupPresence = FluidPopupPresence()
     @StateObject private var commandModeService = CommandModeService()
     @StateObject private var rewriteModeService = RewriteModeService()
@@ -349,8 +348,6 @@ struct ContentView: View {
     @State private var selectedModelByProvider: [String: String] = [:]
     @State private var availableModels: [String] = [] // derived from currentProvider
     @State private var selectedModel: String = "" // derived from currentProvider
-    @State private var showingAddModel: Bool = false
-    @State private var newModelName: String = ""
 
     // Model Reasoning Configuration
     @State private var showingReasoningConfig: Bool = false
@@ -456,16 +453,13 @@ struct ContentView: View {
                         self.settingsPopup
                             .environmentObject(self.appServices)
                             .environmentObject(self.menuBarManager)
-                            .environmentObject(self.mouseTracker)
                             .environment(\.fluidPopupPresence, self.popupPresence)
                     }
                 }
             }
         )
 
-        let tracked = layout.withMouseTracking(self.mouseTracker)
-        let env = tracked
-            .environmentObject(self.mouseTracker)
+        let env = layout
             .environment(\.fluidPopupPresence, self.popupPresence)
         let nav = env.onChange(of: self.menuBarManager.requestedNavigationDestination) { _, destination in
             self.handleMenuBarNavigation(destination)
@@ -774,11 +768,6 @@ struct ContentView: View {
         self.scheduleDelayedAudioInitialization()
         self.startAccessibilityPolling()
         self.initializeHotkeyManagerIfNeeded()
-
-        Task {
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
-            await self.preloadASRModel()
-        }
 
         self.loadProviderState()
         self.installShortcutCaptureMonitor()
@@ -1924,7 +1913,6 @@ struct ContentView: View {
                 .appTheme(self.theme)
                 .environmentObject(self.appServices)
                 .environmentObject(self.menuBarManager)
-                .environmentObject(self.mouseTracker)
                 .environment(\.fluidPopupPresence, self.popupPresence)
                 .environment(\.fluidPageToolbarVisible, !self.settingsNavigation.isPresented)
                 .environment(\.fluidPageToolbarStore, self.pageToolbarStore)
@@ -2234,12 +2222,6 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Model Management Functions
-
-    private func saveModels() {
-        SettingsStore.shared.availableModels = self.availableModels
-    }
-
     // MARK: - Provider Management Functions
 
     private func providerKey(for providerID: String) -> String {
@@ -2543,117 +2525,6 @@ struct ContentView: View {
         )
         return target
     }
-
-    // MARK: - Commented out app-specific prompts - using general processing only
-
-    /*
-     private func getContextualPrompt(for appInfo: (name: String, bundleId: String, windowTitle: String)) -> String {
-         let appName = appInfo.name
-         let bundleId = appInfo.bundleId.lowercased()
-         let windowTitle = appInfo.windowTitle.lowercased()
-
-         // Code editors and IDEs
-         if bundleId.contains("xcode") || bundleId.contains("vscode") || bundleId.contains("sublime") ||
-            bundleId.contains("atom") || bundleId.contains("jetbrains") || bundleId.contains("cursor") ||
-            bundleId.contains("vim") || bundleId.contains("emacs") || appName.lowercased().contains("code")
-         {
-             return "Clean up this transcribed text for code editor \(appName). Make the smallest necessary mechanical edits; do not add or invent content or answer questions. Remove fillers and false starts. Correct programming terms and obvious transcription errors. Preserve meaning and tone."
-         }
-
-         // Email applications
-         else if bundleId.contains("mail") || bundleId.contains("outlook") || bundleId.contains("thunderbird") ||
-                 bundleId.contains("airmail") || bundleId.contains("spark")
-         {
-             return "Clean up this transcribed text for email app \(appName). Make minimal edits only; do not add or invent content or answer questions. Remove fillers and false starts. Fix grammar, punctuation, and capitalization while preserving meaning and tone."
-         }
-
-         // Messaging and chat applications
-         else if bundleId.contains("messages") || bundleId.contains("slack") || bundleId.contains("discord") ||
-                 bundleId.contains("telegram") || bundleId.contains("whatsapp") || bundleId.contains("signal") ||
-                 bundleId.contains("teams") || bundleId.contains("zoom")
-         {
-             return "Clean up this transcribed text for messaging app \(appName). Make minimal edits only; do not add or invent content or answer questions. Remove fillers and false starts. Fix basic grammar and clarity while keeping the casual tone."
-         }
-
-         // Document editors and word processors
-         else if bundleId.contains("pages") || bundleId.contains("word") || bundleId.contains("docs") ||
-                 bundleId.contains("writer") || bundleId.contains("notion") || bundleId.contains("bear") ||
-                 bundleId.contains("ulysses") || bundleId.contains("scrivener")
-         {
-             return "Clean up this transcribed text for document editor \(appName). Make minimal edits only; do not add or invent content or answer questions. Remove fillers and false starts. Fix grammar, punctuation, and structure while preserving meaning."
-         }
-
-         // Note-taking applications
-         else if bundleId.contains("notes") || bundleId.contains("obsidian") || bundleId.contains("roam") ||
-                 bundleId.contains("logseq") || bundleId.contains("evernote") || bundleId.contains("onenote")
-         {
-             return "Clean up this transcribed text for note-taking app \(appName). Make minimal edits only; do not add or invent content or answer questions. Remove fillers and false starts. Fix grammar and organize into clear, readable notes without adding information."
-         }
-
-         // Browsers (various web apps). Include: Safari, Chrome, Firefox, Edge, Arc, Brave, Dia, Comet
-         else if bundleId.contains("safari") || bundleId.contains("chrome") || bundleId.contains("firefox") ||
-                 bundleId.contains("edge") || bundleId.contains("arc") || bundleId.contains("brave") ||
-                 bundleId.contains("dia") || bundleId.contains("comet") ||
-                 appName.lowercased().contains("safari") || appName.lowercased().contains("chrome") ||
-                 appName.lowercased().contains("arc") || appName.lowercased().contains("brave") ||
-                 appName.lowercased().contains("dia") || appName.lowercased().contains("comet")
-         {
-             // Infer common web apps from window title for better context
-             if let inferred = inferWebContext(from: windowTitle, appName: appName) {
-                 return inferred
-             }
-             return "Clean up this transcribed text for web browser \(appName). Make minimal edits only; do not add or invent content or answer questions. Remove fillers and false starts. Fix grammar and basic formatting while preserving meaning."
-         }
-
-         // Terminal and command line tools
-         else if bundleId.contains("terminal") || bundleId.contains("iterm") || bundleId.contains("console") ||
-                 appName.lowercased().contains("terminal")
-         {
-             return "Clean up this transcribed text for terminal \(appName). Make minimal edits only; do not add or invent content or answer questions. Remove fillers and false starts. Fix command syntax, file paths, and technical terms without adding options or commands."
-         }
-
-         // Social media and creative apps
-         else if bundleId.contains("twitter") || bundleId.contains("facebook") || bundleId.contains("instagram") ||
-                 bundleId.contains("tiktok") || bundleId.contains("linkedin")
-         {
-             return "Clean up this transcribed text for social media app \(appName). Make minimal edits only; do not add or invent content or answer questions. Remove fillers and false starts. Fix basic grammar while keeping the natural, engaging tone."
-         }
-
-         // Default fallback
-         else
-         {
-             return "Clean up this transcribed text for \(appName). Make minimal edits only; do not add or invent content or answer questions. Remove fillers and false starts. Fix grammar, punctuation, and formatting while preserving meaning and tone."
-         }
-     }
-     */
-
-    /*
-     /// Infer web-app specific prompt from a browser window title
-     private func inferWebContext(from windowTitle: String, appName: String) -> String? {
-         let title = windowTitle
-         // Email (Gmail, Outlook Web)
-         if title.contains("gmail") || title.contains("inbox") || title.contains("outlook") {
-             return "Clean up this transcribed text for email app \(appName) (web). Make minimal edits only; do not add or invent content or answer questions. Remove fillers and false starts. Fix grammar, punctuation, and capitalization while preserving meaning."
-         }
-         // Messaging (Slack, Discord, Teams, Telegram, WhatsApp)
-         if title.contains("slack") || title.contains("discord") || title.contains("teams") || title.contains("telegram") || title.contains("whatsapp") {
-             return "Clean up this transcribed text for messaging app \(appName) (web). Make minimal edits only; do not add or invent content or answer questions. Remove fillers and false starts. Fix basic grammar and clarity while keeping the casual tone."
-         }
-         // Documents (Google Docs/Sheets, Notion, Confluence)
-         if title.contains("google docs") || title.contains("docs") || title.contains("notion") || title.contains("confluence") || title.contains("google sheets") || title.contains("sheet") {
-             return "Clean up this transcribed text for a document editor in \(appName). Make minimal edits only; do not add or invent content or answer questions. Remove fillers and false starts. Improve grammar, structure, and readability without adding information."
-         }
-         // Code (GitHub, Stack Overflow, online IDEs)
-         if title.contains("github") || title.contains("stack overflow") || title.contains("stackexchange") || title.contains("replit") || title.contains("codesandbox") {
-             return "Clean up this transcribed text for code-related context in \(appName). Make minimal edits only; do not add or invent content or answer questions. Remove fillers and false starts. Correct programming terms and obvious errors without adding explanations."
-         }
-         // Project/issue tracking (Jira, Linear, Asana)
-         if title.contains("jira") || title.contains("linear") || title.contains("asana") || title.contains("clickup") {
-             return "Clean up this transcribed text for project management context in \(appName). Make minimal edits only; do not add or invent content or answer questions. Remove fillers and false starts. Keep the text concise and clear without adding commentary."
-         }
-         return nil
-     }
-     */
 
     // NOTE: Thinking token filtering is now handled by LLMClient.stripThinkingTags()
 
@@ -5098,85 +4969,6 @@ struct ContentView: View {
         )
         self.appBench("focus_restore_settle_done delayMs=0")
         return result.isReady
-    }
-
-    // MARK: - ASR Model Management
-
-    /// Manual download trigger - downloads models when user clicks button
-    private func downloadModels() async {
-        DebugLogger.shared.debug("User initiated model download", source: "ContentView")
-
-        do {
-            try await self.asr.ensureAsrReady()
-            DebugLogger.shared.info("Model download completed successfully", source: "ContentView")
-        } catch {
-            DebugLogger.shared.error("Failed to download models: \(error)", source: "ContentView")
-        }
-    }
-
-    /// Delete models from disk
-    private func deleteModels() async {
-        DebugLogger.shared.debug("User initiated model deletion", source: "ContentView")
-
-        do {
-            try await self.asr.clearModelCache()
-            DebugLogger.shared.info("Models deleted successfully", source: "ContentView")
-        } catch {
-            DebugLogger.shared.error("Failed to delete models: \(error)", source: "ContentView")
-        }
-    }
-
-    // MARK: - ASR Model Preloading
-
-    private func preloadASRModel() async {
-        // DEPRECATED: No longer auto-loads on startup - models downloaded manually
-        DebugLogger.shared.debug("Skipping auto-preload - models downloaded manually via UI", source: "ContentView")
-    }
-
-    // MARK: - Model Management
-
-    private func addNewModel() {
-        guard !self.newModelName.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines).isEmpty else { return }
-
-        let modelName = self.newModelName.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
-        let key = self.providerKey(for: self.selectedProviderID)
-
-        // Get current list or start fresh if empty
-        var list = self.availableModelsByProvider[key] ?? self.availableModels
-        if list.isEmpty {
-            list = []
-        }
-
-        // Add the new model if not already in list
-        if !list.contains(modelName) {
-            list.append(modelName)
-        }
-
-        // Update state
-        self.availableModelsByProvider[key] = list
-        SettingsStore.shared.availableModelsByProvider = self.availableModelsByProvider
-
-        // Update saved provider if exists
-        if let providerIndex = savedProviders.firstIndex(where: { $0.id == selectedProviderID }) {
-            let updatedProvider = SettingsStore.SavedProvider(
-                id: self.savedProviders[providerIndex].id,
-                name: self.savedProviders[providerIndex].name,
-                baseURL: self.savedProviders[providerIndex].baseURL,
-                models: list
-            )
-            self.savedProviders[providerIndex] = updatedProvider
-            self.saveSavedProviders()
-        }
-
-        // Update UI state
-        self.availableModels = list
-        self.selectedModel = modelName
-        self.selectedModelByProvider[key] = modelName
-        SettingsStore.shared.selectedModelByProvider = self.selectedModelByProvider
-
-        // Close the add model UI
-        self.showingAddModel = false
-        self.newModelName = ""
     }
 
     private func beginCommandRecording() async {

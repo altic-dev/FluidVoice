@@ -78,8 +78,13 @@ actor PronunciationDictionaryStore {
         var profiles: [PronunciationDictionaryProfile]
     }
 
+    private enum StoreLoadError: Error {
+        case unsupportedVersion(Int)
+    }
+
     private let fileURL: URL
     private var document: Document?
+    private var loadFailureError: Error?
     private var revisions: [UUID: UUID] = [:]
     private var replacementGeneration = UUID()
 
@@ -492,22 +497,26 @@ actor PronunciationDictionaryStore {
 
     private func loadIfNeeded() {
         guard self.document == nil else { return }
-        guard let data = try? Data(contentsOf: self.fileURL),
-              let decoded = try? JSONDecoder().decode(
-                  Document.self,
-                  from: data
-              ),
-              decoded.version == 1
-        else {
-            self.document = Document(
-                version: 1,
-                profiles: []
-            )
+        guard FileManager.default.fileExists(atPath: self.fileURL.path) else {
+            self.loadFailureError = nil
+            self.document = Document(version: 1, profiles: [])
             return
         }
-        self.document = decoded
-        self.removeOrphanedAudio()
-        self.removeOrphanedInspections()
+        do {
+            let data = try Data(contentsOf: self.fileURL)
+            let decoded = try JSONDecoder().decode(Document.self, from: data)
+            guard decoded.version == 1 else {
+                self.loadFailureError = StoreLoadError.unsupportedVersion(decoded.version)
+                return
+            }
+            self.loadFailureError = nil
+            self.document = decoded
+            self.removeOrphanedAudio()
+            self.removeOrphanedInspections()
+        } catch {
+            // Keep document nil so subsequent writes refuse to clobber existing data on disk.
+            self.loadFailureError = error
+        }
     }
 
     /// A crash before the profile commit leaves an inactive clip; discard it after loading valid metadata.
@@ -543,6 +552,9 @@ actor PronunciationDictionaryStore {
     }
 
     private func persist(_ updated: Document) throws {
+        if let loadFailureError = self.loadFailureError {
+            throw loadFailureError
+        }
         try FileManager.default.createDirectory(
             at: self.fileURL.deletingLastPathComponent(),
             withIntermediateDirectories: true

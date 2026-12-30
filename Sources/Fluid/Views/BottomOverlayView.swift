@@ -139,7 +139,6 @@ final class BottomOverlayWindowController {
         self.pendingResizeWorkItem?.cancel()
         self.pendingResizeWorkItem = nil
         BottomOverlayPromptMenuController.shared.hide()
-        BottomOverlayModeMenuController.shared.hide()
         BottomOverlayActionsMenuController.shared.hide()
         self.ensureMouseDownMonitors()
 
@@ -507,8 +506,6 @@ final class BottomOverlayWindowController {
         trace.mark("cancelWorkAndMonitors")
         BottomOverlayPromptMenuController.shared.hide()
         trace.mark("promptMenu")
-        BottomOverlayModeMenuController.shared.hide()
-        trace.mark("modeMenu")
         BottomOverlayActionsMenuController.shared.hide()
         trace.mark("actionsMenu")
         if NotchContentState.shared.isProcessing {
@@ -761,11 +758,9 @@ final class BottomOverlayWindowController {
         }
     }
 
-    @MainActor
     private func dismissMenusForClick(screenPoint: NSPoint) {
         guard self.window?.isVisible == true else { return }
         BottomOverlayPromptMenuController.shared.dismissIfNeeded(for: screenPoint)
-        BottomOverlayModeMenuController.shared.dismissIfNeeded(for: screenPoint)
         BottomOverlayActionsMenuController.shared.dismissIfNeeded(for: screenPoint)
     }
 
@@ -833,11 +828,6 @@ final class BottomOverlayPromptMenuController: ObservableObject {
     private weak var parentWindow: NSWindow?
     private var menuMaxWidth: CGFloat = 220
     private var menuGap: CGFloat = 6
-
-    private var isHoveringSelector = false
-    private var isHoveringMenu = false
-    private var pendingShowWorkItem: DispatchWorkItem?
-    private var pendingHideWorkItem: DispatchWorkItem?
     private var pendingPositionWorkItem: DispatchWorkItem?
 
     private init() {}
@@ -862,14 +852,6 @@ final class BottomOverlayPromptMenuController: ObservableObject {
         }
     }
 
-    func selectorHoverChanged(_ hovering: Bool) {
-        // Hover-open disabled: menu is click/tap driven.
-    }
-
-    func menuHoverChanged(_ hovering: Bool) {
-        // Hover-open disabled: menu is click/tap driven.
-    }
-
     func toggleFromTap() {
         if self.menuWindow?.isVisible == true {
             self.hide()
@@ -880,15 +862,8 @@ final class BottomOverlayPromptMenuController: ObservableObject {
 
     func hide() {
         let wasVisible = self.isMenuVisible
-        self.pendingShowWorkItem?.cancel()
-        self.pendingShowWorkItem = nil
-        self.pendingHideWorkItem?.cancel()
-        self.pendingHideWorkItem = nil
         self.pendingPositionWorkItem?.cancel()
         self.pendingPositionWorkItem = nil
-
-        self.isHoveringSelector = false
-        self.isHoveringMenu = false
 
         if let menuWindow = self.menuWindow, let parent = menuWindow.parent {
             parent.removeChildWindow(menuWindow)
@@ -907,43 +882,6 @@ final class BottomOverlayPromptMenuController: ObservableObject {
         if !insideMenu, !insideSelector {
             self.hide()
         }
-    }
-
-    private func updateVisibility() {
-        let shouldShow = self.isHoveringSelector || self.isHoveringMenu
-
-        if shouldShow {
-            self.pendingHideWorkItem?.cancel()
-            self.pendingHideWorkItem = nil
-
-            if self.menuWindow?.isVisible == true {
-                self.scheduleMenuPositionUpdate()
-                return
-            }
-
-            self.pendingShowWorkItem?.cancel()
-            let showTask = DispatchWorkItem { [weak self] in
-                self?.showMenuIfPossible()
-            }
-            self.pendingShowWorkItem = showTask
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: showTask)
-            return
-        }
-
-        self.pendingShowWorkItem?.cancel()
-        self.pendingShowWorkItem = nil
-
-        self.pendingHideWorkItem?.cancel()
-        let hideTask = DispatchWorkItem { [weak self] in
-            self?.hideIfNotHovered()
-        }
-        self.pendingHideWorkItem = hideTask
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16, execute: hideTask)
-    }
-
-    private func hideIfNotHovered() {
-        guard !self.isHoveringSelector, !self.isHoveringMenu else { return }
-        self.hide()
     }
 
     private func scheduleMenuPositionUpdate() {
@@ -997,9 +935,6 @@ final class BottomOverlayPromptMenuController: ObservableObject {
         let contentView = BottomOverlayPromptMenuView(
             promptMode: self.resolvedPromptMode(),
             maxWidth: self.menuMaxWidth,
-            onHoverChanged: { [weak self] hovering in
-                self?.menuHoverChanged(hovering)
-            },
             onDismissRequested: { [weak self] in
                 self?.hide()
             }
@@ -1022,9 +957,6 @@ final class BottomOverlayPromptMenuController: ObservableObject {
         let rootView = BottomOverlayPromptMenuView(
             promptMode: self.resolvedPromptMode(),
             maxWidth: self.menuMaxWidth,
-            onHoverChanged: { [weak self] hovering in
-                self?.menuHoverChanged(hovering)
-            },
             onDismissRequested: { [weak self] in
                 self?.hide()
             }
@@ -1106,273 +1038,6 @@ final class BottomOverlayPromptMenuController: ObservableObject {
 }
 
 @MainActor
-final class BottomOverlayModeMenuController {
-    static let shared = BottomOverlayModeMenuController()
-
-    private var menuWindow: NSPanel?
-    private var hostingView: NSHostingView<BottomOverlayModeMenuView>?
-    private var selectorFrameInScreen: CGRect = .zero
-    private weak var parentWindow: NSWindow?
-    private var menuMaxWidth: CGFloat = 220
-    private var menuGap: CGFloat = 6
-
-    private var isHoveringSelector = false
-    private var isHoveringMenu = false
-    private var pendingShowWorkItem: DispatchWorkItem?
-    private var pendingHideWorkItem: DispatchWorkItem?
-    private var pendingPositionWorkItem: DispatchWorkItem?
-
-    private init() {}
-
-    func updateAnchor(selectorFrameInScreen: CGRect, parentWindow: NSWindow?, maxWidth: CGFloat, menuGap: CGFloat) {
-        guard selectorFrameInScreen.width > 0, selectorFrameInScreen.height > 0 else { return }
-
-        let resolvedMaxWidth = max(maxWidth, 120)
-        let widthChanged = abs(self.menuMaxWidth - resolvedMaxWidth) > 0.5
-
-        self.selectorFrameInScreen = selectorFrameInScreen
-        self.parentWindow = parentWindow
-        self.menuMaxWidth = resolvedMaxWidth
-        self.menuGap = max(menuGap, 0)
-
-        if self.menuWindow?.isVisible == true {
-            if widthChanged {
-                self.updateMenuContent()
-            }
-            self.attachToParentWindowIfNeeded()
-            self.scheduleMenuPositionUpdate()
-        }
-    }
-
-    func selectorHoverChanged(_ hovering: Bool) {
-        // Hover-open disabled: menu is click/tap driven.
-    }
-
-    func menuHoverChanged(_ hovering: Bool) {
-        // Hover-open disabled: menu is click/tap driven.
-    }
-
-    func toggleFromTap() {
-        if self.menuWindow?.isVisible == true {
-            self.hide()
-            return
-        }
-        self.showMenuIfPossible()
-    }
-
-    func hide() {
-        self.pendingShowWorkItem?.cancel()
-        self.pendingShowWorkItem = nil
-        self.pendingHideWorkItem?.cancel()
-        self.pendingHideWorkItem = nil
-        self.pendingPositionWorkItem?.cancel()
-        self.pendingPositionWorkItem = nil
-
-        self.isHoveringSelector = false
-        self.isHoveringMenu = false
-
-        if let menuWindow = self.menuWindow, let parent = menuWindow.parent {
-            parent.removeChildWindow(menuWindow)
-        }
-        self.menuWindow?.orderOut(nil)
-    }
-
-    func dismissIfNeeded(for screenPoint: NSPoint) {
-        guard self.menuWindow?.isVisible == true else { return }
-        let insideMenu = self.menuWindow?.frame.contains(screenPoint) ?? false
-        let insideSelector = self.selectorFrameInScreen.contains(screenPoint)
-        if !insideMenu, !insideSelector {
-            self.hide()
-        }
-    }
-
-    private func updateVisibility() {
-        let shouldShow = self.isHoveringSelector || self.isHoveringMenu
-
-        if shouldShow {
-            self.pendingHideWorkItem?.cancel()
-            self.pendingHideWorkItem = nil
-
-            if self.menuWindow?.isVisible == true {
-                self.scheduleMenuPositionUpdate()
-                return
-            }
-
-            self.pendingShowWorkItem?.cancel()
-            let showTask = DispatchWorkItem { [weak self] in
-                self?.showMenuIfPossible()
-            }
-            self.pendingShowWorkItem = showTask
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: showTask)
-            return
-        }
-
-        self.pendingShowWorkItem?.cancel()
-        self.pendingShowWorkItem = nil
-
-        self.pendingHideWorkItem?.cancel()
-        let hideTask = DispatchWorkItem { [weak self] in
-            self?.hideIfNotHovered()
-        }
-        self.pendingHideWorkItem = hideTask
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16, execute: hideTask)
-    }
-
-    private func hideIfNotHovered() {
-        guard !self.isHoveringSelector, !self.isHoveringMenu else { return }
-        self.pendingPositionWorkItem?.cancel()
-        self.pendingPositionWorkItem = nil
-        if let menuWindow = self.menuWindow, let parent = menuWindow.parent {
-            parent.removeChildWindow(menuWindow)
-        }
-        self.menuWindow?.orderOut(nil)
-    }
-
-    private func scheduleMenuPositionUpdate() {
-        guard self.pendingPositionWorkItem == nil else { return }
-
-        let task = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.pendingPositionWorkItem = nil
-            self.updateMenuSizeAndPosition()
-        }
-
-        self.pendingPositionWorkItem = task
-        DispatchQueue.main.async(execute: task)
-    }
-
-    private func showMenuIfPossible() {
-        guard NotchContentState.shared.isBottomOverlayPresented,
-              let parentWindow = self.parentWindow, parentWindow.isVisible, parentWindow.alphaValue > 0,
-              self.selectorFrameInScreen.width > 0, self.selectorFrameInScreen.height > 0
-        else { return }
-
-        self.createWindowIfNeeded()
-        self.updateMenuContent()
-        self.attachToParentWindowIfNeeded()
-        self.updateMenuSizeAndPosition()
-        self.menuWindow?.orderFrontRegardless()
-    }
-
-    private func createWindowIfNeeded() {
-        guard self.menuWindow == nil else { return }
-
-        let panel = NSPanel(
-            contentRect: .zero,
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-
-        panel.isFloatingPanel = true
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.isMovableByWindowBackground = false
-        panel.hidesOnDeactivate = false
-        panel.animationBehavior = .none
-
-        let contentView = BottomOverlayModeMenuView(
-            maxWidth: self.menuMaxWidth,
-            onHoverChanged: { [weak self] hovering in
-                self?.menuHoverChanged(hovering)
-            },
-            onDismissRequested: { [weak self] in
-                self?.hide()
-            }
-        )
-
-        let hostingView = NSHostingView(rootView: contentView)
-        let fittingSize = hostingView.fittingSize
-        hostingView.frame = NSRect(origin: .zero, size: fittingSize)
-        hostingView.wantsLayer = true
-        hostingView.layer?.backgroundColor = .clear
-
-        panel.setContentSize(fittingSize)
-        panel.contentView = hostingView
-
-        self.hostingView = hostingView
-        self.menuWindow = panel
-    }
-
-    private func updateMenuContent() {
-        let rootView = BottomOverlayModeMenuView(
-            maxWidth: self.menuMaxWidth,
-            onHoverChanged: { [weak self] hovering in
-                self?.menuHoverChanged(hovering)
-            },
-            onDismissRequested: { [weak self] in
-                self?.hide()
-            }
-        )
-        self.hostingView?.rootView = rootView
-    }
-
-    private func attachToParentWindowIfNeeded() {
-        guard let menuWindow = self.menuWindow else { return }
-
-        if let currentParent = menuWindow.parent, currentParent !== self.parentWindow {
-            currentParent.removeChildWindow(menuWindow)
-        }
-
-        if let parentWindow = self.parentWindow, menuWindow.parent !== parentWindow {
-            parentWindow.addChildWindow(menuWindow, ordered: .above)
-        }
-    }
-
-    private func updateMenuSizeAndPosition() {
-        guard let menuWindow = self.menuWindow, let hostingView = self.hostingView else { return }
-        guard self.selectorFrameInScreen.width > 0, self.selectorFrameInScreen.height > 0 else { return }
-
-        let fittingSize = hostingView.fittingSize
-        guard fittingSize.width > 0, fittingSize.height > 0 else { return }
-
-        let preferredX = self.selectorFrameInScreen.midX - (fittingSize.width / 2)
-        let preferredY = self.selectorFrameInScreen.maxY + self.menuGap
-
-        let screen = self.parentWindow?.screen
-            ?? NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: self.selectorFrameInScreen.midX, y: self.selectorFrameInScreen.midY)) })
-            ?? NSScreen.main
-
-        var targetX = preferredX
-        var targetY = preferredY
-
-        if let screen {
-            let visible = screen.visibleFrame
-            let horizontalInset: CGFloat = 8
-            let verticalInset: CGFloat = 8
-
-            if fittingSize.width < visible.width - (horizontalInset * 2) {
-                targetX = max(visible.minX + horizontalInset, min(preferredX, visible.maxX - fittingSize.width - horizontalInset))
-            } else {
-                targetX = visible.minX + horizontalInset
-            }
-
-            if fittingSize.height < visible.height - (verticalInset * 2) {
-                targetY = max(visible.minY + verticalInset, min(preferredY, visible.maxY - fittingSize.height - verticalInset))
-            } else {
-                targetY = visible.minY + verticalInset
-            }
-        }
-
-        let targetFrame = NSRect(x: targetX, y: targetY, width: fittingSize.width, height: fittingSize.height)
-        let currentFrame = menuWindow.frame
-        let frameTolerance: CGFloat = 0.5
-        let isSameFrame =
-            abs(currentFrame.origin.x - targetFrame.origin.x) <= frameTolerance &&
-            abs(currentFrame.origin.y - targetFrame.origin.y) <= frameTolerance &&
-            abs(currentFrame.size.width - targetFrame.size.width) <= frameTolerance &&
-            abs(currentFrame.size.height - targetFrame.size.height) <= frameTolerance
-
-        if !isSameFrame {
-            menuWindow.setFrame(targetFrame, display: false)
-        }
-    }
-}
-
-@MainActor
 final class BottomOverlayActionsMenuController {
     static let shared = BottomOverlayActionsMenuController()
 
@@ -1382,11 +1047,6 @@ final class BottomOverlayActionsMenuController {
     private weak var parentWindow: NSWindow?
     private var menuMaxWidth: CGFloat = 220
     private var menuGap: CGFloat = 6
-
-    private var isHoveringSelector = false
-    private var isHoveringMenu = false
-    private var pendingShowWorkItem: DispatchWorkItem?
-    private var pendingHideWorkItem: DispatchWorkItem?
     private var pendingPositionWorkItem: DispatchWorkItem?
 
     private init() {}
@@ -1411,14 +1071,6 @@ final class BottomOverlayActionsMenuController {
         }
     }
 
-    func selectorHoverChanged(_ hovering: Bool) {
-        // Hover-open disabled: menu is click/tap driven.
-    }
-
-    func menuHoverChanged(_ hovering: Bool) {
-        // Hover-open disabled: menu is click/tap driven.
-    }
-
     func toggleFromTap() {
         if self.menuWindow?.isVisible == true {
             self.hide()
@@ -1428,15 +1080,8 @@ final class BottomOverlayActionsMenuController {
     }
 
     func hide() {
-        self.pendingShowWorkItem?.cancel()
-        self.pendingShowWorkItem = nil
-        self.pendingHideWorkItem?.cancel()
-        self.pendingHideWorkItem = nil
         self.pendingPositionWorkItem?.cancel()
         self.pendingPositionWorkItem = nil
-
-        self.isHoveringSelector = false
-        self.isHoveringMenu = false
 
         if let menuWindow = self.menuWindow, let parent = menuWindow.parent {
             parent.removeChildWindow(menuWindow)
@@ -1451,48 +1096,6 @@ final class BottomOverlayActionsMenuController {
         if !insideMenu, !insideSelector {
             self.hide()
         }
-    }
-
-    private func updateVisibility() {
-        let shouldShow = self.isHoveringSelector || self.isHoveringMenu
-
-        if shouldShow {
-            self.pendingHideWorkItem?.cancel()
-            self.pendingHideWorkItem = nil
-
-            if self.menuWindow?.isVisible == true {
-                self.scheduleMenuPositionUpdate()
-                return
-            }
-
-            self.pendingShowWorkItem?.cancel()
-            let showTask = DispatchWorkItem { [weak self] in
-                self?.showMenuIfPossible()
-            }
-            self.pendingShowWorkItem = showTask
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: showTask)
-            return
-        }
-
-        self.pendingShowWorkItem?.cancel()
-        self.pendingShowWorkItem = nil
-
-        self.pendingHideWorkItem?.cancel()
-        let hideTask = DispatchWorkItem { [weak self] in
-            self?.hideIfNotHovered()
-        }
-        self.pendingHideWorkItem = hideTask
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16, execute: hideTask)
-    }
-
-    private func hideIfNotHovered() {
-        guard !self.isHoveringSelector, !self.isHoveringMenu else { return }
-        self.pendingPositionWorkItem?.cancel()
-        self.pendingPositionWorkItem = nil
-        if let menuWindow = self.menuWindow, let parent = menuWindow.parent {
-            parent.removeChildWindow(menuWindow)
-        }
-        self.menuWindow?.orderOut(nil)
     }
 
     private func scheduleMenuPositionUpdate() {
@@ -1543,9 +1146,6 @@ final class BottomOverlayActionsMenuController {
 
         let contentView = BottomOverlayActionsMenuView(
             maxWidth: self.menuMaxWidth,
-            onHoverChanged: { [weak self] hovering in
-                self?.menuHoverChanged(hovering)
-            },
             onDismissRequested: { [weak self] in
                 self?.hide()
             }
@@ -1567,9 +1167,6 @@ final class BottomOverlayActionsMenuController {
     private func updateMenuContent() {
         let rootView = BottomOverlayActionsMenuView(
             maxWidth: self.menuMaxWidth,
-            onHoverChanged: { [weak self] hovering in
-                self?.menuHoverChanged(hovering)
-            },
             onDismissRequested: { [weak self] in
                 self?.hide()
             }
@@ -1639,92 +1236,12 @@ final class BottomOverlayActionsMenuController {
     }
 }
 
-private struct BottomOverlayModeMenuView: View {
-    @ObservedObject private var contentState = NotchContentState.shared
-    @ObservedObject private var settings = SettingsStore.shared
-
-    let maxWidth: CGFloat
-    let onHoverChanged: (Bool) -> Void
-    let onDismissRequested: () -> Void
-
-    @State private var hoveredRowID: String?
-
-    private var normalizedOverlayMode: OverlayMode {
-        switch self.contentState.mode {
-        case .dictation:
-            return .dictation
-        case .edit, .write, .rewrite:
-            return .edit
-        case .command:
-            return .command
-        }
-    }
-
-    private func rowBackground(isSelected: Bool, rowID: String) -> some View {
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(FluidInteractionVisuals.fill(AppTheme.dark.palette, isSelected: isSelected, isHovered: self.hoveredRowID == rowID))
-    }
-
-    @ViewBuilder
-    private func modeRow(_ title: String, mode: OverlayMode, rowID: String) -> some View {
-        let isSelected = self.normalizedOverlayMode == mode
-        let shortcut = OverlayShortcutResolver.shortcutDisplay(for: mode, settings: self.settings)
-
-        Button(action: {
-            guard !self.contentState.isProcessing else { return }
-            self.contentState.onOverlayModeSwitchRequested?(mode)
-            self.onDismissRequested()
-        }) {
-            HStack(alignment: .center, spacing: 8) {
-                Text(title)
-                    .font(.fluidSystem(size: 15, weight: .semibold))
-                Spacer()
-                if !shortcut.isEmpty {
-                    FluidKeycap(text: shortcut)
-                }
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .font(.fluidSystem(size: 10, weight: .semibold))
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(self.rowBackground(isSelected: isSelected, rowID: rowID))
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            self.hoveredRowID = hovering ? rowID : nil
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            self.modeRow("Dictate", mode: .dictation, rowID: "dictate")
-            self.modeRow("Edit", mode: .edit, rowID: "edit")
-
-            FluidHairline()
-                .padding(.vertical, 4)
-
-            self.modeRow("Command", mode: .command, rowID: "command")
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .bottomOverlaySurface(self.settings.bottomOverlayAppearance, cornerRadius: 8)
-        .frame(maxWidth: self.maxWidth)
-        .preferredColorScheme(.dark)
-        .onHover { hovering in
-            self.onHoverChanged(hovering)
-        }
-    }
-}
-
 private struct BottomOverlayPromptMenuView: View {
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var contentState = NotchContentState.shared
 
     let promptMode: SettingsStore.PromptMode
     let maxWidth: CGFloat
-    let onHoverChanged: (Bool) -> Void
     let onDismissRequested: () -> Void
     @State private var hoveredRowID: String?
 
@@ -1739,10 +1256,6 @@ private struct BottomOverlayPromptMenuView: View {
 
     private var rowVerticalPadding: CGFloat {
         self.isCompact ? 3 : 6
-    }
-
-    private var rowCornerRadius: CGFloat {
-        self.isCompact ? 5 : 7
     }
 
     private var checkmarkSize: CGFloat {
@@ -2000,9 +1513,6 @@ private struct BottomOverlayPromptMenuView: View {
         .bottomOverlaySurface(self.settings.bottomOverlayAppearance, cornerRadius: self.isCompact ? 9 : 8)
         .frame(width: self.settings.overlaySize == .pill ? 96 : min(self.maxWidth, 250), alignment: .leading)
         .preferredColorScheme(.dark)
-        .onHover { hovering in
-            self.onHoverChanged(hovering)
-        }
     }
 
     private func restoreTypingTargetApp() {
@@ -2020,7 +1530,6 @@ private struct BottomOverlayActionsMenuView: View {
     @ObservedObject private var settings = SettingsStore.shared
 
     let maxWidth: CGFloat
-    let onHoverChanged: (Bool) -> Void
     let onDismissRequested: () -> Void
 
     @State private var hoveredRowID: String?
@@ -2193,9 +1702,6 @@ private struct BottomOverlayActionsMenuView: View {
         .bottomOverlaySurface(self.settings.bottomOverlayAppearance, cornerRadius: 8)
         .frame(maxWidth: self.maxWidth)
         .preferredColorScheme(.dark)
-        .onHover { hovering in
-            self.onHoverChanged(hovering)
-        }
     }
 }
 
@@ -2360,7 +1866,6 @@ struct BottomOverlayView: View {
     @ObservedObject private var promptMenu = BottomOverlayPromptMenuController.shared
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHoveringModeChip = false
     @State private var isCompactExpanded = false
     @State private var compactHoverWorkItem: DispatchWorkItem?
     @State private var isHoveringCompactOverlay = false
@@ -2373,8 +1878,6 @@ struct BottomOverlayView: View {
     @State private var actionsSelectorWindow: NSWindow?
     @State private var dynamicPreviewMeasuredHeight: CGFloat = 0
     @State private var frozenDynamicPreviewHeight: CGFloat?
-    @State private var processingStatusVisible = false
-    @State private var processingStatusCycleID = 0
     @State private var lastResolvedAppIcon: NSImage?
     @State private var borderAnimationStartedAt: Date?
 
@@ -2556,14 +2059,6 @@ struct BottomOverlayView: View {
         return self.contentState.targetAppIcon ?? self.activeAppMonitor.activeAppIcon ?? self.lastResolvedAppIcon
     }
 
-    private var processingLabel: String {
-        switch self.contentState.mode {
-        case .dictation: return "Refining..."
-        case .edit, .rewrite, .write: return "Thinking..."
-        case .command: return "Working..."
-        }
-    }
-
     private var sendIndicatorState: SpokenSendIndicatorState {
         self.contentState.sendIndicatorState(spokenSendEnabled: self.settings.spokenSendEnabled)
     }
@@ -2586,14 +2081,6 @@ struct BottomOverlayView: View {
         "Thinking...",
         "Working...",
     ]
-
-    /// ContentView writes transient status strings into transcriptionText while processing
-    /// (e.g. "Transcribing...", "Refining..."). Prefer that when present.
-    private var processingStatusText: String {
-        let t = self.contentState.transcriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard Self.transientOverlayStatusTexts.contains(t) else { return self.processingLabel }
-        return t
-    }
 
     private var hasTranscription: Bool {
         !self.transcriptionPreviewText.isEmpty
@@ -2696,10 +2183,6 @@ struct BottomOverlayView: View {
         return max(self.layout.modeFontSize - 3, 9)
     }
 
-    private var promptSelectorLabelFontSize: CGFloat {
-        max(self.promptSelectorFontSize - 1, 8)
-    }
-
     private var promptSelectorVerticalPadding: CGFloat {
         4
     }
@@ -2784,10 +2267,6 @@ struct BottomOverlayView: View {
         self.effectiveDynamicPreviewLockedHeight ?? self.dynamicPreviewBaseMinHeight
     }
 
-    private var shouldShowProcessingStatus: Bool {
-        self.shouldReservePreviewArea && self.contentState.isProcessing && self.processingStatusVisible
-    }
-
     private var shouldShowAIProcessingFailure: Bool {
         self.shouldReservePreviewArea && self.contentState.isAIProcessingFailureVisible && !self.contentState.isProcessing
     }
@@ -2823,21 +2302,6 @@ struct BottomOverlayView: View {
 
     private var shouldShowProcessingPreview: Bool {
         !self.processingPreviewText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var overlayAnimatedOffsetY: CGFloat {
-        if self.contentState.isBottomOverlayDismissing {
-            return self.contentState.bottomOverlayDismissOffsetY
-        }
-        return 0
-    }
-
-    private var overlayAnimatedScale: CGFloat {
-        self.contentState.isBottomOverlayDismissing ? 0.985 : 1.0
-    }
-
-    private var overlayAnimatedOpacity: Double {
-        1.0
     }
 
     private func chipBackground(isHovered: Bool, disabled: Bool) -> some View {
@@ -2951,21 +2415,8 @@ struct BottomOverlayView: View {
         )
     }
 
-    private func closeModeMenu() {
-        BottomOverlayModeMenuController.shared.hide()
-    }
-
     private func closeActionsMenu() {
         BottomOverlayActionsMenuController.shared.hide()
-    }
-
-    private func handleActionsSelectorHover(_ hovering: Bool) {
-        let actionsDisabled = self.contentState.isProcessing
-        guard !actionsDisabled else {
-            self.closeActionsMenu()
-            return
-        }
-        BottomOverlayActionsMenuController.shared.selectorHoverChanged(hovering)
     }
 
     private func handleActionsSelectorFrameChange(_ frameInScreen: CGRect, window: NSWindow?) {
@@ -3020,7 +2471,6 @@ struct BottomOverlayView: View {
     private var promptSelectorView: some View {
         Button {
             guard self.isPromptSelectableMode, !self.contentState.isProcessing else { return }
-            self.closeModeMenu()
             self.closeActionsMenu()
             BottomOverlayPromptMenuController.shared.updateAnchor(
                 selectorFrameInScreen: self.promptSelectorFrameInScreen,
@@ -3091,13 +2541,14 @@ struct BottomOverlayView: View {
             .contentShape(Rectangle())
             .onHover { hovering in
                 self.isHoveringActionsChip = hovering && !actionsDisabled
-                self.handleActionsSelectorHover(hovering)
+                if actionsDisabled {
+                    self.closeActionsMenu()
+                }
             }
             .onTapGesture {
                 guard self.layout.showsTopControls, !actionsDisabled else { return }
                 self.isHoveringActionsChip = false
                 self.closePromptMenu()
-                self.closeModeMenu()
                 BottomOverlayActionsMenuController.shared.updateAnchor(
                     selectorFrameInScreen: self.actionsSelectorFrameInScreen,
                     parentWindow: self.actionsSelectorWindow,
@@ -3129,7 +2580,6 @@ struct BottomOverlayView: View {
         }
         .onTapGesture {
             self.closePromptMenu()
-            self.closeModeMenu()
             self.closeActionsMenu()
             self.contentState.onOpenPreferencesRequested?()
         }
@@ -3315,16 +2765,6 @@ struct BottomOverlayView: View {
                                 self.aiProcessingFailureView
                             } else if self.shouldShowProcessingPreview {
                                 self.scrollingCaption
-                            } else if self.shouldShowProcessingStatus {
-                                // Temporarily hidden; the waveform sweep carries processing state.
-                                // ShimmerText(
-                                //     text: self.processingStatusText,
-                                //     color: self.modeColor,
-                                //     font: .fluidSystem(size: self.layout.transFontSize, weight: .medium)
-                                // )
-                                // .id(self.processingStatusCycleID)
-                                // .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                                Color.clear
                             } else if self.contentState.isProcessing {
                                 Color.clear
                             } else if self.hasTranscription {
@@ -3359,15 +2799,6 @@ struct BottomOverlayView: View {
                                 if !previewText.isEmpty {
                                     self.dynamicCaption
                                 }
-                            } else if self.shouldShowProcessingStatus {
-                                // Temporarily hidden; the waveform sweep carries processing state.
-                                // ShimmerText(
-                                //     text: self.processingStatusText,
-                                //     color: self.modeColor,
-                                //     font: .fluidSystem(size: self.layout.transFontSize, weight: .medium)
-                                // )
-                                // .id(self.processingStatusCycleID)
-                                Color.clear
                             } else if self.contentState.isProcessing {
                                 Color.clear
                             } else {
@@ -3537,7 +2968,6 @@ struct BottomOverlayView: View {
         .onChange(of: self.settings.overlaySize) { _, _ in
             self.collapseCompactImmediately()
             self.closePromptMenu()
-            self.closeModeMenu()
             self.closeActionsMenu()
         }
         .onReceive(NotificationCenter.default.publisher(for: BottomOverlayPromptMenuController.didHideNotification)) { _ in
@@ -3553,9 +2983,7 @@ struct BottomOverlayView: View {
             if !self.isPromptSelectableMode || self.contentState.isProcessing {
                 self.closePromptMenu()
             }
-            self.closeModeMenu()
             self.closeActionsMenu()
-            self.isHoveringModeChip = false
             self.isHoveringActionsChip = false
             self.isHoveringSettingsChip = false
             if !self.isPromptSelectableMode { self.collapseCompactImmediately() }
@@ -3569,14 +2997,10 @@ struct BottomOverlayView: View {
             }
         }
         .onChange(of: self.contentState.isProcessing) { _, processing in
-            self.processingStatusVisible = processing
             if processing {
-                self.processingStatusCycleID &+= 1
                 self.closePromptMenu()
-                self.closeModeMenu()
                 self.closeActionsMenu()
             }
-            self.isHoveringModeChip = false
             self.isHoveringActionsChip = false
             self.isHoveringSettingsChip = false
             if !self.layout.usesFixedCanvas {
@@ -3588,10 +3012,6 @@ struct BottomOverlayView: View {
             BottomOverlayWindowController.shared.refreshSizeForContent()
         }
         .onChange(of: self.contentState.isTextDeliveryFailureVisible) { _, _ in
-            guard !self.layout.usesFixedCanvas else { return }
-            BottomOverlayWindowController.shared.refreshSizeForContent()
-        }
-        .onChange(of: self.processingStatusVisible) { _, _ in
             guard !self.layout.usesFixedCanvas else { return }
             BottomOverlayWindowController.shared.refreshSizeForContent()
         }
@@ -3629,9 +3049,7 @@ struct BottomOverlayView: View {
         .onDisappear {
             self.collapseCompactImmediately()
             self.closePromptMenu()
-            self.closeModeMenu()
             self.closeActionsMenu()
-            self.isHoveringModeChip = false
             self.isHoveringActionsChip = false
             self.isHoveringSettingsChip = false
         }
@@ -3641,13 +3059,6 @@ struct BottomOverlayView: View {
                 transaction.disablesAnimations = true
             }
         }
-        // TODO: Add tap-to-expand for command mode history (future enhancement)
-        // .contentShape(Rectangle())
-        // .onTapGesture {
-        //     if contentState.mode == .command && !contentState.commandConversationHistory.isEmpty {
-        //         NotchOverlayManager.shared.onNotchClicked?()
-        //     }
-        // }
     }
 }
 

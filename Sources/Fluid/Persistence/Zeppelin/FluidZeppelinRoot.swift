@@ -60,7 +60,9 @@ actor FluidZeppelinRoot {
     /// Closes cached handles. This is reusable; app termination uses `shutdown`.
     /// SearchIndex seals large active indexes before closure to avoid WAL replay.
     func closeAll() async {
-        for (name, open) in self.namespaces {
+        let pending = self.namespaces
+        self.namespaces.removeAll()
+        for (name, open) in pending {
             do {
                 try await open.value.close()
             } catch {
@@ -70,7 +72,6 @@ actor FluidZeppelinRoot {
                 )
             }
         }
-        self.namespaces.removeAll()
     }
 
     /// App termination permanently rejects new opens before draining old ones.
