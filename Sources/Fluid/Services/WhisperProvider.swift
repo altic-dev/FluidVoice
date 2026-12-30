@@ -477,7 +477,7 @@ final class WhisperProvider: TranscriptionProvider {
         do {
             return try await run(samples)
         } catch let error as TranscribeError {
-            guard case let .outputTruncated(_, partial) = error else { throw error }
+            guard case .outputTruncated = error else { throw error }
             if maxSplitDepth > 0, samples.count >= Self.minimumTruncationSplitSamples {
                 try Task.checkCancellation()
                 let midpoint = samples.count / 2
@@ -511,14 +511,10 @@ final class WhisperProvider: TranscriptionProvider {
                 return ASRTranscriptionResult(text: text, confidence: 1.0)
             }
 
-            let partialText = partial?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !partialText.isEmpty {
-                DebugLogger.shared.warning(
-                    "Transcription output truncated; keeping partial text",
-                    source: "WhisperProvider"
-                )
-                return ASRTranscriptionResult(text: partialText, confidence: 1.0)
-            }
+            DebugLogger.shared.warning(
+                "Transcription output truncated; unrecovered window remains incomplete",
+                source: "WhisperProvider"
+            )
             throw error
         }
     }

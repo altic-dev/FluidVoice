@@ -110,6 +110,7 @@ final class FileTranscriptionAudioTests: XCTestCase {
         let savedValues = keys.map { defaults.object(forKey: $0) }
         let settings = SettingsStore.shared
         settings.selectedSpeechModel = .qwen3Asr17B
+        let activeModel = settings.selectedSpeechModel
         settings.fileTranscriptionSpeakerLabelsEnabled = false
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("LocalAPIFileChunk-\(UUID().uuidString)", isDirectory: true)
@@ -130,7 +131,7 @@ final class FileTranscriptionAudioTests: XCTestCase {
         let provider = RecordingProvider()
         provider.maxFileChunkSeconds = 30
         let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
-        asr.modelProvidersForTesting[.qwen3Asr17B] = provider
+        asr.modelProvidersForTesting[activeModel] = provider
         asr.isAsrReady = true
         do {
             _ = try await asr.transcribeFileForAPI(fileURL)
@@ -251,6 +252,7 @@ final class FileTranscriptionAudioTests: XCTestCase {
         let savedValues = keys.map { defaults.object(forKey: $0) }
         let settings = SettingsStore.shared
         settings.selectedSpeechModel = model
+        let activeModel = settings.selectedSpeechModel
         settings.fileTranscriptionSpeakerLabelsEnabled = false
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("FileTranscriptionAudio-\(UUID().uuidString)", isDirectory: true)
@@ -271,7 +273,7 @@ final class FileTranscriptionAudioTests: XCTestCase {
         let provider = RecordingProvider()
         provider.maxFileChunkSeconds = maxFileChunkSeconds
         let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
-        asr.modelProvidersForTesting[model] = provider
+        asr.modelProvidersForTesting[activeModel] = provider
         asr.isAsrReady = true
         let service = FileTranscriptionService(asrService: asr)
         do {

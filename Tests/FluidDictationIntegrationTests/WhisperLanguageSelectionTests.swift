@@ -217,13 +217,13 @@ final class WhisperLanguageSelectionTests: XCTestCase {
         }
     }
 
-    func testShortTruncatedOutputWithoutPartialTextStillFails() async {
+    func testShortTruncatedOutputStillFails() async {
         let samples = Array(repeating: Float(0.1), count: 20_000)
         do {
             _ = try await WhisperProvider.transcribeRecoveringTruncation(samples: samples) { _ in
                 throw TranscribeError.outputTruncated(message: "output truncated", partial: nil)
             }
-            XCTFail("A short truncated window with no partial text should still fail")
+            XCTFail("Unrecovered truncation should stay an error")
         } catch let error as TranscribeError {
             guard case .outputTruncated = error else {
                 return XCTFail("Unexpected error: \(error)")

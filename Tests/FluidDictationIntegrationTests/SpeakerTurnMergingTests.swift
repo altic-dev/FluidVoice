@@ -146,21 +146,14 @@ final class SpeakerTurnMergingTests: XCTestCase {
         }
     }
 
-    func testQwenTurnCapPreventsMergingBeyondThirtySeconds() {
-        var turns: [Turn] = []
-        var t = 0.0
-        while t < 90 {
-            turns.append(self.turn("Speaker 1", t, t + 10))
-            t += 10.5
-        }
-        let merged = SpeakerDiarizationService.mergeAdjacentTurns(
-            turns,
-            maxTurnSeconds: WhisperProvider.maxFileChunkSeconds(for: .qwen3Asr17B)
-        )
-        XCTAssertGreaterThan(merged.count, 1)
-        for segment in merged {
-            XCTAssertLessThanOrEqual(segment.durationSeconds, 30)
-        }
+    func testOverlappingTurnsWhoseUnionExceedsThirtySecondsStillMerge() {
+        let merged = SpeakerDiarizationService.mergeAdjacentTurns([
+            self.turn("Speaker 1", 0, 20),
+            self.turn("Speaker 1", 15, 35),
+        ])
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged[0].startSeconds, 0)
+        XCTAssertEqual(merged[0].endSeconds, 35)
     }
 }
 

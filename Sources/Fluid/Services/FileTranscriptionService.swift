@@ -555,10 +555,7 @@ final class FileTranscriptionService: ObservableObject {
 
         let turns: [SpeakerDiarizationService.SpeakerTurn]
         do {
-            turns = try await diarizer.diarize(
-                fileURL: fileURL,
-                maxTurnSeconds: provider.maxFileChunkSeconds
-            )
+            turns = try await diarizer.diarize(fileURL: fileURL)
         } catch {
             DebugLogger.shared.warning(
                 "Diarization failed: \(error.localizedDescription)",
