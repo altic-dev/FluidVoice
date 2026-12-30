@@ -291,6 +291,7 @@ struct MeetingTranscriptionView: View {
     /// Held without observing: only the editor and Copy button re-render as notes change, not this page.
     @State private var notes: MeetingNotesModel
     @State private var notesTabSessionID: MeetingSessionID?
+    @State private var isRecordingPillHidden = MeetingRecordingPillController.shared.pillVisibility.isDismissed
 
     init(
         coordinator: MeetingSessionCoordinator,
@@ -415,6 +416,13 @@ struct MeetingTranscriptionView: View {
         .onReceive(NotificationCenter.default.publisher(for: .meetingRecordingSourceChoiceDidChange)) { _ in
             self.pendingSourceChoiceRefresh = true
             self.applyPendingSourceChoiceRefresh()
+        }
+        .onReceive(
+            MeetingRecordingPillController.shared.$pillVisibility
+                .map(\.isDismissed)
+                .removeDuplicates()
+        ) { isDismissed in
+            self.isRecordingPillHidden = isDismissed
         }
         .onChange(of: self.canRefreshSetupAfterBackupRestore) { _, canRefresh in
             if canRefresh {
@@ -582,6 +590,8 @@ struct MeetingTranscriptionView: View {
             onCloseSelection: self.closeCanvasAction,
             onOpenIntegrations: self.openMeetingIntegrations,
             isPaused: self.coordinator.isPaused,
+            isPillHidden: self.isRecordingPillHidden,
+            onShowPill: { MeetingRecordingPillController.shared.restorePill() },
             calendarChoices: self.coordinator.calendarChoices,
             onChooseCalendarEvent: self.chooseCalendarEvent,
             onDeclineCalendarEvent: self.declineCalendarEvent,
@@ -1764,6 +1774,8 @@ struct MeetingTranscriptionCanvas: View {
     let onCloseSelection: (() -> Void)?
     var onOpenIntegrations: (() -> Void)? = nil
     var isPaused = false
+    var isPillHidden = false
+    var onShowPill: (() -> Void)? = nil
     var calendarChoices: [MeetingCalendarEvent] = []
     var onChooseCalendarEvent: (MeetingSessionID, MeetingCalendarEvent) -> Void = { _, _ in }
     var onDeclineCalendarEvent: (MeetingSessionID) -> Void = { _ in }
@@ -1817,8 +1829,10 @@ struct MeetingTranscriptionCanvas: View {
                     liveTranscript: liveTranscript,
                     isStopping: isStopping,
                     isPaused: self.isPaused,
+                    isPillHidden: self.isPillHidden,
                     notes: self.notes,
                     onStop: self.onStop,
+                    onShowPill: self.onShowPill,
                     onRename: isStopping ? nil : { self.onRenameSession(session.id, $0) },
                     calendarChoices: isStopping ? [] : self.calendarChoices,
                     onChooseCalendarEvent: { self.onChooseCalendarEvent(session.id, $0) },

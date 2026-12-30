@@ -138,6 +138,137 @@ final class MeetingOverlayGeometryTests: XCTestCase {
         XCTAssertEqual(layout.visibleSurfaceFrame.origin, self.screen.origin)
     }
 
+    func testPillMinimizeTrajectoryExitsThroughBottomCenterWithBaseDuration() {
+        let screenFrame = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let anchor = MeetingOverlayGeometry.initialPillAnchor(
+            screenFrame: screenFrame,
+            screenVisible: screenFrame,
+            bottomOffset: 40
+        )
+        let layout = MeetingOverlayGeometry.layout(
+            anchor: anchor,
+            visibleSize: self.pill,
+            padding: 24,
+            screenVisible: screenFrame
+        )
+
+        let trajectory = MeetingOverlayGeometry.pillMinimizeTrajectory(
+            visibleSurfaceFrame: layout.visibleSurfaceFrame,
+            screenFrame: screenFrame
+        )
+
+        XCTAssertEqual(trajectory.startCenter.x, screenFrame.midX, accuracy: 0.01)
+        XCTAssertEqual(trajectory.endCenter.x, screenFrame.midX, accuracy: 0.01)
+        XCTAssertEqual(trajectory.endCenter.y, screenFrame.minY - MeetingPillMinimizeTrajectory.exitDepth, accuracy: 0.01)
+        XCTAssertEqual(trajectory.hideDuration, MeetingPillMinimizeTrajectory.baseHideDuration, accuracy: 0.001)
+        XCTAssertEqual(
+            trajectory.restoreDuration,
+            trajectory.hideDuration + MeetingPillMinimizeTrajectory.restoreDurationDelta,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(trajectory.flightPanelFrame.minY, screenFrame.minY, accuracy: 0.01)
+        XCTAssertTrue(trajectory.flightPanelFrame.contains(layout.visibleSurfaceFrame))
+
+        let samples = trajectory.points(atArcLengthFractions: [0, 0.25, 0.5, 0.75, 1])
+        for sample in samples {
+            XCTAssertEqual(sample.x, screenFrame.midX, accuracy: 0.01)
+        }
+        for pair in zip(samples, samples.dropFirst()) {
+            XCTAssertGreaterThan(pair.0.y, pair.1.y)
+        }
+    }
+
+    func testPillMinimizeTrajectoryCurvesSmoothlyFromDraggedCornerAndAdaptsDuration() {
+        let screenFrame = CGRect(x: 0, y: 0, width: 2560, height: 1440)
+        let anchor = MeetingOverlayVisibleAnchor(centerX: 220, bottomY: 1260)
+        let layout = MeetingOverlayGeometry.layout(
+            anchor: anchor,
+            visibleSize: self.pill,
+            padding: 24,
+            screenVisible: screenFrame
+        )
+
+        let trajectory = MeetingOverlayGeometry.pillMinimizeTrajectory(
+            visibleSurfaceFrame: layout.visibleSurfaceFrame,
+            screenFrame: screenFrame
+        )
+
+        XCTAssertEqual(trajectory.endCenter.x, screenFrame.midX, accuracy: 0.01)
+        XCTAssertEqual(trajectory.endCenter.y, screenFrame.minY - MeetingPillMinimizeTrajectory.exitDepth, accuracy: 0.01)
+        XCTAssertEqual(trajectory.control2.x, screenFrame.midX, accuracy: 0.01)
+        XCTAssertGreaterThan(trajectory.hideDuration, MeetingPillMinimizeTrajectory.baseHideDuration)
+        XCTAssertLessThanOrEqual(trajectory.hideDuration, MeetingPillMinimizeTrajectory.maxHideDuration)
+        XCTAssertEqual(
+            trajectory.restoreDuration,
+            trajectory.hideDuration + MeetingPillMinimizeTrajectory.restoreDurationDelta,
+            accuracy: 0.001
+        )
+
+        let samples = trajectory.points(atArcLengthFractions: [0, 0.25, 0.5, 0.75, 1])
+        XCTAssertGreaterThan(samples[2].x, trajectory.startCenter.x)
+        XCTAssertLessThan(samples[2].x, trajectory.endCenter.x)
+        for pair in zip(samples, samples.dropFirst()) {
+            XCTAssertGreaterThan(pair.0.y, pair.1.y)
+        }
+
+        let reversed = trajectory.reversed
+        XCTAssertEqual(reversed.startCenter, trajectory.endCenter)
+        XCTAssertEqual(reversed.endCenter, trajectory.startCenter)
+        let forwardMid = trajectory.point(atArcLengthFraction: 0.5)
+        let reverseMid = reversed.point(atArcLengthFraction: 0.5)
+        XCTAssertEqual(forwardMid.x, reverseMid.x, accuracy: 0.5)
+        XCTAssertEqual(forwardMid.y, reverseMid.y, accuracy: 0.5)
+    }
+
+    func testPillMinimizeTrajectoryClipsFlightPanelAtStackedMonitorBottomEdge() {
+        let upperScreen = CGRect(x: 0, y: 1080, width: 1920, height: 1080)
+        let anchor = MeetingOverlayVisibleAnchor(centerX: 180, bottomY: 1120)
+        let layout = MeetingOverlayGeometry.layout(
+            anchor: anchor,
+            visibleSize: self.pill,
+            padding: 24,
+            screenVisible: upperScreen
+        )
+
+        let trajectory = MeetingOverlayGeometry.pillMinimizeTrajectory(
+            visibleSurfaceFrame: layout.visibleSurfaceFrame,
+            screenFrame: upperScreen
+        )
+
+        XCTAssertEqual(trajectory.flightPanelFrame.minY, upperScreen.minY, accuracy: 0.01)
+        XCTAssertEqual(trajectory.endCenter.y, upperScreen.minY - MeetingPillMinimizeTrajectory.exitDepth, accuracy: 0.01)
+        XCTAssertGreaterThanOrEqual(trajectory.control2.y, upperScreen.minY + 12)
+        XCTAssertTrue(trajectory.flightPanelFrame.contains(layout.visibleSurfaceFrame))
+    }
+
+    func testMidFlightRestoreTrajectoryReturnsSmoothlyToRestingPill() {
+        let screenFrame = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let anchor = MeetingOverlayVisibleAnchor(centerX: 1120, bottomY: 720)
+        let layout = MeetingOverlayGeometry.layout(
+            anchor: anchor,
+            visibleSize: self.pill,
+            padding: 24,
+            screenVisible: screenFrame
+        )
+        let midFlightPoint = CGPoint(x: 920, y: 310)
+
+        let restore = MeetingOverlayGeometry.pillRestoreTrajectory(
+            from: midFlightPoint,
+            to: layout.visibleSurfaceFrame,
+            screenFrame: screenFrame
+        )
+
+        XCTAssertEqual(restore.startCenter, midFlightPoint)
+        XCTAssertEqual(restore.endCenter.x, layout.visibleSurfaceFrame.midX, accuracy: 0.01)
+        XCTAssertEqual(restore.endCenter.y, layout.visibleSurfaceFrame.midY, accuracy: 0.01)
+        XCTAssertEqual(restore.flightPanelFrame.minY, screenFrame.minY, accuracy: 0.01)
+        XCTAssertGreaterThanOrEqual(restore.restoreDuration, MeetingPillMinimizeTrajectory.minMidFlightRestoreDuration)
+        XCTAssertLessThanOrEqual(
+            restore.restoreDuration,
+            MeetingPillMinimizeTrajectory.maxHideDuration + MeetingPillMinimizeTrajectory.restoreDurationDelta
+        )
+    }
+
     func testCanonicalPresentationVisibleSizes() {
         XCTAssertGreaterThan(self.captions.width, self.pill.width)
         XCTAssertGreaterThan(self.captions.height, self.pill.height)
@@ -496,6 +627,29 @@ final class MeetingOverlayPresentationReducerTests: XCTestCase {
         XCTAssertFalse(reducer.isPillDismissed)
     }
 
+    func testRestoringDismissedPillBringsBackPillAndIgnoresOtherStates() {
+        var reducer = MeetingOverlayPresentationReducer(preference: .pill)
+        reducer.apply(.pillRestored)
+        XCTAssertNil(reducer.presentation)
+        XCTAssertFalse(reducer.isPillDismissed)
+
+        reducer.apply(.recordingStarted(sessionID: UUID()))
+        reducer.apply(.toggleRequested)
+        XCTAssertEqual(reducer.presentation, .captions)
+        reducer.apply(.pillRestored)
+        XCTAssertEqual(reducer.presentation, .captions)
+        XCTAssertFalse(reducer.isPillDismissed)
+
+        reducer.apply(.toggleRequested)
+        XCTAssertEqual(reducer.presentation, .pill)
+        reducer.apply(.pillDismissed)
+        XCTAssertTrue(reducer.isPillDismissed)
+
+        reducer.apply(.pillRestored)
+        XCTAssertEqual(reducer.presentation, .pill)
+        XCTAssertFalse(reducer.isPillDismissed)
+    }
+
     func testPreferenceRoundTripAndCaseIterable() throws {
         XCTAssertEqual(MeetingOverlayPreference.allCases, [.pill, .captions])
         for preference in MeetingOverlayPreference.allCases {
@@ -516,6 +670,7 @@ final class MeetingMenuBarStartTests: XCTestCase {
         let hadCoordinator = services.isMeetingSessionCoordinatorMaterialized
         let windows = NSApp.windows.count
         MeetingRecordingPillController.shared.expand()
+        MeetingRecordingPillController.shared.restorePill()
         MeetingStillRecordingNudgeController.shared.present(sessionID: UUID())
         MeetingDetectionPromptController.shared.present(.init(
             episodeID: UUID(), bundleIdentifier: "us.zoom.xos", pid: 42, tier: .nativeTier1
