@@ -92,8 +92,12 @@ final class MeetingSummaryInputTests: XCTestCase {
         let urlSession = URLSession(configuration: configuration)
         defer { urlSession.invalidateAndCancel() }
         let activity = MeetingSummaryActivityCoordinator()
+        let hook = RecordingMeetingHook()
         let generation = MeetingSummaryGeneration(
-            store: store, remoteService: MeetingSummaryRemoteService(session: urlSession), activity: activity
+            store: store,
+            remoteService: MeetingSummaryRemoteService(session: urlSession),
+            activity: activity,
+            hooks: [hook]
         )
         let route = MeetingSummaryRoute(
             providerID: "fixture",
@@ -137,6 +141,7 @@ final class MeetingSummaryInputTests: XCTestCase {
         XCTAssertNil(activity.selectionLock)
         XCTAssertNil(generation.error)
         XCTAssertEqual(generation.savedRevision, 1)
+        XCTAssertEqual(hook.summarized, [.actions], "A cancelled summary is never reported as saved")
         await reopened.refresh(session: meeting, kind: .executive)
         XCTAssertTrue(reopened.output.isEmpty)
     }

@@ -77,6 +77,7 @@
 		FEA4AB111222333444555502 /* MeetingSpeakerVoiceMatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEA4AB111222333444555501 /* MeetingSpeakerVoiceMatcherTests.swift */; };
 		CA1E0DA00000000000000002 /* MeetingCalendarEventMatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1E0DA00000000000000001 /* MeetingCalendarEventMatcherTests.swift */; };
 		CA1E0DA00000000000000102 /* MeetingCalendarSpeakerNamerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1E0DA00000000000000101 /* MeetingCalendarSpeakerNamerTests.swift */; };
+		0B51D1A00000000000000102 /* MeetingExporterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B51D1A00000000000000101 /* MeetingExporterTests.swift */; };
 		D9B100000000000000000002 /* VoiceModelDeletionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9B100000000000000000001 /* VoiceModelDeletionTests.swift */; };
 		C2B100000000000000000002 /* MeetingTranscriptAssemblerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2B100000000000000000001 /* MeetingTranscriptAssemblerTests.swift */; };
 		C2B200000000000000000002 /* MeetingCanonicalPipelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2B200000000000000000001 /* MeetingCanonicalPipelineTests.swift */; };
@@ -240,6 +241,7 @@
 		FEA4AB111222333444555501 /* MeetingSpeakerVoiceMatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingSpeakerVoiceMatcherTests.swift; sourceTree = "<group>"; };
 		CA1E0DA00000000000000001 /* MeetingCalendarEventMatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingCalendarEventMatcherTests.swift; sourceTree = "<group>"; };
 		CA1E0DA00000000000000101 /* MeetingCalendarSpeakerNamerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingCalendarSpeakerNamerTests.swift; sourceTree = "<group>"; };
+		0B51D1A00000000000000101 /* MeetingExporterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingExporterTests.swift; sourceTree = "<group>"; };
 		D9B100000000000000000001 /* VoiceModelDeletionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceModelDeletionTests.swift; sourceTree = "<group>"; };
 		C2B100000000000000000001 /* MeetingTranscriptAssemblerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingTranscriptAssemblerTests.swift; sourceTree = "<group>"; };
 		C2B200000000000000000001 /* MeetingCanonicalPipelineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingCanonicalPipelineTests.swift; sourceTree = "<group>"; };
@@ -476,6 +478,7 @@
 				FEA4AB111222333444555501 /* MeetingSpeakerVoiceMatcherTests.swift */,
 				CA1E0DA00000000000000001 /* MeetingCalendarEventMatcherTests.swift */,
 				CA1E0DA00000000000000101 /* MeetingCalendarSpeakerNamerTests.swift */,
+				0B51D1A00000000000000101 /* MeetingExporterTests.swift */,
 				FEA4AB111222333444555503 /* MeetingModelResidencyTests.swift */,
 				AB492EFF712C42EE91601003 /* MeetingSummaryDownloadTests.swift */,
 				AB492EFF712C42EE91601001 /* MeetingSummaryInputTests.swift */,
@@ -812,6 +815,7 @@
 				FEA4AB111222333444555502 /* MeetingSpeakerVoiceMatcherTests.swift in Sources */,
 				CA1E0DA00000000000000002 /* MeetingCalendarEventMatcherTests.swift in Sources */,
 				CA1E0DA00000000000000102 /* MeetingCalendarSpeakerNamerTests.swift in Sources */,
+				0B51D1A00000000000000102 /* MeetingExporterTests.swift in Sources */,
 				FEA4AB111222333444555504 /* MeetingModelResidencyTests.swift in Sources */,
 				AB492EFF712C42EE91601004 /* MeetingSummaryDownloadTests.swift in Sources */,
 				AB492EFF712C42EE91601002 /* MeetingSummaryInputTests.swift in Sources */,

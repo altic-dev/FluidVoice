@@ -142,6 +142,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         if Self.restartPrepared { return .terminateNow }
         Task { @MainActor in
             await AppServices.shared.meetingNotes?.flushAndWait()
+            await MeetingExporter.shared.finishPending()
             await TranscriptionHistoryStore.shared.finishPendingWrites()
             if let error = TranscriptionHistoryStore.shared.persistenceError {
                 let alert = NSAlert()

@@ -4050,8 +4050,9 @@ final class MeetingRecoveryTests: XCTestCase {
         let (session, speakerA, speakerB, segmentID) = self.makeCorrectionSession(state: .completed)
         try await store.create(session)
 
+        let hook = RecordingMeetingHook()
         let coordinator = MeetingSessionCoordinator(
-            store: store, capture: StubCaptureController(), processing: StubProcessingController(), audioArbiter: StubArbiter()
+            store: store, capture: StubCaptureController(), processing: StubProcessingController(), audioArbiter: StubArbiter(), hooks: [hook]
         )
 
         _ = try await coordinator.renameSpeaker(sessionID: session.id, speakerID: speakerA, to: "Renamed A")
@@ -4066,6 +4067,10 @@ final class MeetingRecoveryTests: XCTestCase {
         reloaded = try await store.load(id: session.id)
         XCTAssertEqual(reloaded?.speakers.first(where: { $0.id == speakerB })?.mergedIntoSpeakerID, speakerA)
         XCTAssertEqual(reloaded?.transcriptSegments.first(where: { $0.id == segmentID })?.speakerID, speakerA)
+
+        _ = try await coordinator.undoTranscriptCorrection(sessionID: session.id)
+        _ = try await coordinator.renameSession(sessionID: session.id, to: "Renamed meeting")
+        XCTAssertEqual(hook.edited, Array(repeating: session.id, count: 5), "Every saved change reaches exports")
 
         // A history-scoped correction never adopts the session into a coordinator slot.
         XCTAssertNil(coordinator.activeSession)
@@ -6098,7 +6103,14 @@ final class MeetingRecoveryTests: XCTestCase {
         let capture = StubCaptureController()
         let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
         capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
-        let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: StubProcessingController(), audioArbiter: StubArbiter())
+        let hook = RecordingMeetingHook()
+        let coordinator = MeetingSessionCoordinator(
+            store: store,
+            capture: capture,
+            processing: StubProcessingController(),
+            audioArbiter: StubArbiter(),
+            hooks: [hook]
+        )
         let started = try await coordinator.startRecording(configuration: self.makeConfiguration())
         let updated = try await coordinator.updateNotes(sessionID: started.id, to: "## Agenda\n- budget\n\n")
         XCTAssertEqual(updated.notes, "## Agenda\n- budget")
@@ -6109,6 +6121,10 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(completed.notes, "## Agenda\n- budget")
         let reloaded = try await store.load(id: started.id)
         XCTAssertEqual(reloaded?.notes, "## Agenda\n- budget")
+        XCTAssertEqual(hook.finished, [started.id])
+        XCTAssertEqual(hook.edited, [], "Notes typed while recording belong to the finished meeting")
+        _ = try await coordinator.updateNotes(sessionID: started.id, to: "Follow up")
+        XCTAssertEqual(hook.edited, [started.id])
     }
 
     func testNotesTypedWhileStartingOrStoppingAreNotOverwrittenBySnapshots() async throws {

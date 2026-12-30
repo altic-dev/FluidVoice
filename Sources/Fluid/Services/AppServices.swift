@@ -124,7 +124,8 @@ final class AppServices: ObservableObject {
         return arbiter
     }
 
-    private(set) lazy var meetingSummaryGeneration = MeetingSummaryGeneration()
+    private let meetingHooks: [any MeetingLifecycleHook] = [MeetingExporter.shared]
+    private(set) lazy var meetingSummaryGeneration = MeetingSummaryGeneration(hooks: self.meetingHooks)
 
     /// Set by the open meeting view so quit can save notes typed in the last second.
     weak var meetingNotes: MeetingNotesModel?
@@ -157,7 +158,8 @@ final class AppServices: ObservableObject {
                 self?.meetingAutomaticTarget.map {
                     MeetingApplicationIdentity(bundleIdentifier: $0.bundleIdentifier, processID: $0.pid, displayName: $0.bundleIdentifier)
                 }
-            }
+            },
+            hooks: self.meetingHooks
         )
         self._meetingSessionCoordinator = coordinator
         self.setupMeetingCoordinatorForwarding()
@@ -397,13 +399,7 @@ final class AppServices: ObservableObject {
     /// Read-only meeting check that does not initialize the meeting stack.
     var hasActiveMeetingSessionActivity: Bool {
         guard let coordinator = self._meetingSessionCoordinator else { return false }
-        if coordinator.hasPendingStart { return true }
-        switch coordinator.state {
-        case .preparing, .recording, .recordingDegraded, .stopping, .processing:
-            return true
-        case .idle, .completed, .interrupted, .failed:
-            return false
-        }
+        return coordinator.hasPendingStart || coordinator.state.isInProgress
     }
 
     var hasActiveFileTranscriptionActivity: Bool {

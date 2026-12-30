@@ -387,6 +387,8 @@ struct MeetingRecordingSettings: View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
             MeetingCalendarSettings()
 
+            MeetingExportSettings()
+
             MeetingAgentIntegrations()
 
             Label("A meeting an agent reads is sent to that agent.", systemImage: "lock.fill")

@@ -220,6 +220,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     private let calendarRetryDelays: [TimeInterval]
     private let titleGenerator: MeetingTitleGenerator
     private let titleTimeout: Duration
+    private let hooks: [any MeetingLifecycleHook]
     /// One naming run per meeting. A newer transcript replaces the run for the older one.
     private var titleTasks: [MeetingSessionID: (id: UUID, task: Task<MeetingTitleGeneration.Outcome?, Never>)] = [:]
     private var savedMeetingNaming: Task<Void, Never>?
@@ -239,7 +240,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         detectedCallApplication: @escaping @MainActor () -> MeetingApplicationIdentity? = { nil },
         calendarRetryDelays: [TimeInterval] = [20, 60, 180],
         titleGenerator: @escaping MeetingTitleGenerator = AppleIntelligenceMeetingTitler.generate,
-        titleTimeout: Duration = MeetingTitleGeneration.timeout
+        titleTimeout: Duration = MeetingTitleGeneration.timeout,
+        hooks: [any MeetingLifecycleHook] = []
     ) {
         self.store = store
         self.persistence = MeetingSessionPersistenceQueue(store: store)
@@ -256,6 +258,28 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.calendarRetryDelays = calendarRetryDelays
         self.titleGenerator = titleGenerator
         self.titleTimeout = titleTimeout
+        self.hooks = hooks
+    }
+
+    /// The only place that changes `state`. Returns false, changing nothing, when the action is not
+    /// possible now, such as a late capture event for a recording that is already stopping.
+    @discardableResult
+    private func send(_ action: MeetingAction) -> Bool {
+        guard let next = self.state.next(on: action) else {
+            DebugLogger.shared.log("Meeting action \(action) ignored in state \(self.state)", level: .warning, source: "MeetingSessionCoordinator")
+            return false
+        }
+        switch action {
+        case let .edit(id):
+            // Changes to a meeting still in progress reach hooks when it finishes.
+            guard !(self.state.isInProgress && self.state.sessionID == id) else { break }
+            for hook in self.hooks {
+                hook.meetingEdited(id)
+            }
+        default:
+            self.state = next
+        }
+        return true
     }
 
     var currentSession: MeetingSession? {
@@ -316,18 +340,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// True when no capture/stop/interruption/termination/retry activity is in flight and the
     /// session isn't mid-transition — safe for the UI to offer delete/retry/record-again actions.
     var isQuiescent: Bool {
-        guard !self.hasBlockingActivityTask,
-              !self.isRecording,
-              !self.isProcessing,
-              !self.isDeleting,
-              !self.isMutatingSession
-        else { return false }
-        switch self.state {
-        case .preparing, .stopping:
-            return false
-        default:
-            return true
-        }
+        !self.hasBlockingActivityTask && !self.state.isInProgress && !self.isDeleting && !self.isMutatingSession
     }
 
     var elapsedTime: TimeInterval {
@@ -484,14 +497,14 @@ final class MeetingSessionCoordinator: ObservableObject {
         if passiveOffer != nil {
             self.activeSession = nil
             self.trackHealth = [:]
-            self.state = .idle
+            self.send(.reset)
         }
         let timebase = Self.makeTimebase()
         var session = MeetingSession(configuration: configuration, timebase: timebase)
         session.retention.retainAudioUntil = SettingsStore.shared.meetingAudioRetentionPolicy
             .retainUntil(startedAt: session.startedAt)
         self.activeSession = session
-        self.state = .preparing(session.id)
+        self.send(.prepare(session.id))
         self.startupTrackHealth.removeAll()
         self.startupWriterFailures.removeAll()
         defer { self.startupTrackHealth.removeAll() }
@@ -574,7 +587,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             self.carryLiveNotes(into: &session)
             self.activeSession = session
             self.trackHealth = Dictionary(uniqueKeysWithValues: session.audioTracks.map { ($0.kind, $0.health) })
-            self.state = startedDegraded ? .recordingDegraded(session.id) : .recording(session.id)
+            self.send(.startRecording(session.id, degraded: startedDegraded))
             try await self.store.save(session)
             guard self.startReservation == reservation,
                   self.operationGeneration == generation, !Task.isCancelled
@@ -659,7 +672,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             self.captureGeneration = nil
             self.degradeReason = nil
             self.operationGeneration = nil
-            self.state = .failed(session.id, failure)
+            self.send(.fail(session.id, failure))
             await self.releaseActivityLease()
             if let passiveOffer,
                self.startReservation == reservation,
@@ -669,9 +682,11 @@ final class MeetingSessionCoordinator: ObservableObject {
             {
                 self.activeSession = passiveOffer
                 self.trackHealth = Dictionary(uniqueKeysWithValues: passiveOffer.audioTracks.map { ($0.kind, $0.health) })
-                self.state = passiveOffer.state == .interrupted
-                    ? .interrupted(passiveOffer.id)
-                    : .failed(passiveOffer.id, passiveOffer.failures.last ?? failure)
+                if passiveOffer.state == .interrupted {
+                    self.send(.interrupt(passiveOffer.id))
+                } else {
+                    self.send(.fail(passiveOffer.id, passiveOffer.failures.last ?? failure))
+                }
             }
             throw error
         }
@@ -807,7 +822,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             guard self.terminationTask == nil else { throw MeetingCoordinatorError.activityInProgress }
             self.activeSession = nil
             self.trackHealth = [:]
-            self.state = .idle
+            self.send(.reset)
         }
 
         let retainedLanguage = Self.retainedCompletedLanguage(for: session) ?? session.languageCode
@@ -850,13 +865,15 @@ final class MeetingSessionCoordinator: ObservableObject {
         if session.state == .completed {
             self.activeSession = nil
             self.latestCompletedSession = session
-            self.state = .completed(session.id)
+            self.send(.restoreResult(session.id))
+            // Notes typed while retranscribing were held back for a finish that did not come.
+            self.send(.edit(session.id))
         } else if session.state == .interrupted {
             self.activeSession = session
-            self.state = .interrupted(session.id)
+            self.send(.interrupt(session.id))
         } else if let failure {
             self.activeSession = session
-            self.state = .failed(session.id, failure)
+            self.send(.fail(session.id, failure))
         }
     }
 
@@ -873,7 +890,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         let generation = UUID()
         self.operationGeneration = generation
         session.state = .processing
-        self.state = .processing(session.id, .pending)
+        self.send(.process(session.id, .pending))
         // Close out zombie attempts left behind by a previous crash before starting a fresh one.
         let closedAt = Date()
         for index in session.processingAttempts.indices where session.processingAttempts[index].completedAt == nil {
@@ -916,12 +933,12 @@ final class MeetingSessionCoordinator: ObservableObject {
         if self.activeSession?.id == id {
             self.activeSession = nil
             self.trackHealth = [:]
-            self.state = .idle
+            self.send(.reset)
         }
         if self.latestCompletedSession?.id == id {
             self.latestCompletedSession = nil
             if self.state == .completed(id) {
-                self.state = .idle
+                self.send(.reset)
             }
         }
     }
@@ -1010,6 +1027,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.correctionUndoStacks[sessionID] = stack
 
         self.refreshSlots(with: target)
+        self.send(.edit(sessionID))
         return target
     }
 
@@ -1188,6 +1206,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.correctionUndoStacks[sessionID] = stack
 
         self.refreshSlots(with: target)
+        self.send(.edit(sessionID))
         return target
     }
 
@@ -1244,6 +1263,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         try await self.store.save(target)
 
         self.refreshSlots(with: target)
+        self.send(.edit(sessionID))
         return target
     }
 
@@ -1278,13 +1298,8 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     private func waitForNoMeetingInProgress() async {
-        for await state in self.$state.values {
-            switch state {
-            case .preparing, .recording, .recordingDegraded, .stopping, .processing:
-                continue
-            case .idle, .completed, .interrupted, .failed:
-                return
-            }
+        for await state in self.$state.values where !state.isInProgress {
+            return
         }
     }
 
@@ -1621,7 +1636,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
         self.activeSession = nil
         self.trackHealth = [:]
-        self.state = .idle
+        self.send(.reset)
     }
 
     func ensureRestored() async {
@@ -1700,7 +1715,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
         }
         guard !viable.isEmpty else {
-            if let completed = self.latestCompletedSession { self.state = .completed(completed.id) }
+            if let completed = self.latestCompletedSession { self.send(.restoreResult(completed.id)) }
             return
         }
 
@@ -1726,13 +1741,13 @@ final class MeetingSessionCoordinator: ObservableObject {
                 // Preserve today's behavior: a failed-but-recoverable session is re-offered as-is.
                 self.activeSession = session
                 self.trackHealth = Dictionary(uniqueKeysWithValues: session.audioTracks.map { ($0.kind, $0.health) })
-                self.state = .failed(session.id, failure)
+                self.send(.fail(session.id, failure))
             } else {
                 let updated = Self.markRecoverableInterrupted(session)
                 try? await self.store.save(updated)
                 self.activeSession = updated
                 self.trackHealth = Dictionary(uniqueKeysWithValues: updated.audioTracks.map { ($0.kind, $0.health) })
-                self.state = .interrupted(updated.id)
+                self.send(.interrupt(updated.id))
             }
         }
     }
@@ -1777,7 +1792,7 @@ final class MeetingSessionCoordinator: ObservableObject {
 
         let wasCapturing = [.preparing, .recording, .recordingDegraded, .stopping].contains(session.state)
         if wasCapturing {
-            self.state = .stopping(session.id)
+            self.send(.stop(session.id))
             do {
                 let stopResult = try await self.capture.stop(sessionID: session.id)
                 Self.apply(stopResult, to: &session)
@@ -1822,7 +1837,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             // Deleted mid-shutdown: don't resurrect it as an interrupted offer.
             self.activeSession = nil
             self.trackHealth = [:]
-            self.state = .idle
+            self.send(.reset)
             await self.releaseActivityLease()
             return
         } catch {
@@ -1831,10 +1846,10 @@ final class MeetingSessionCoordinator: ObservableObject {
         if session.state == .completed {
             self.activeSession = nil
             self.latestCompletedSession = session
-            self.state = .completed(session.id)
+            self.send(.restoreResult(session.id))
         } else {
             self.activeSession = session
-            self.state = .interrupted(session.id)
+            self.send(.interrupt(session.id))
         }
         await self.releaseActivityLease()
     }
@@ -1854,7 +1869,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
         #endif
         guard var session = self.activeSession else { throw MeetingCoordinatorError.noActiveMeeting }
-        self.state = .stopping(session.id)
+        self.send(.stop(session.id))
         session.state = .stopping
         session.updatedAt = Date()
         self.activeSession = session
@@ -2053,14 +2068,17 @@ final class MeetingSessionCoordinator: ObservableObject {
             self.removeCheckpoint(sessionDirectory: sessionDirectory)
             self.activeSession = nil
             self.latestCompletedSession = session
-            self.state = .completed(session.id)
+            self.send(.finish(session.id))
             self.operationGeneration = nil
             await self.releaseActivityLease()
             diagnosticOutcome = "completed"
             diagnosticStage = .completed
             // afterTranscription policy deletes here; sweep failures are logged, never affect this result.
             Task { @MainActor [weak self] in await self?.sweepExpiredAudio() }
-            self.generateTitleIfNeeded(for: session)
+            let naming = self.generateTitleIfNeeded(for: session)
+            for hook in self.hooks {
+                hook.meetingFinished(session.id) { _ = await naming?.value }
+            }
             #if DEBUG
             diagnosticsProcessingSucceeded = true
             #endif
@@ -2116,7 +2134,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
         session.updatedAt = Date()
         self.activeSession = session
-        self.state = .processing(session.id, stage)
+        self.send(.process(session.id, stage))
         self.enqueuePersistence(session)
     }
 
@@ -2167,8 +2185,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             session.audioTracks[index].health = health
             self.trackHealth[kind] = health
             if health.status == .degraded {
-                session.state = .recordingDegraded
-                self.state = .recordingDegraded(session.id)
+                if self.send(.degrade(session.id)) { session.state = .recordingDegraded }
                 if watchdogTripped {
                     self.degradeReason = self.degradeReason ?? .silence
                 } else if !self.startupWriterFailures.contains(trackID) {
@@ -2179,16 +2196,14 @@ final class MeetingSessionCoordinator: ObservableObject {
                       self.startupWriterFailures.isEmpty,
                       !session.audioTracks.contains(where: { $0.health.status == .degraded })
             {
-                session.state = .recording
-                self.state = .recording(session.id)
+                if self.send(.recover(session.id)) { session.state = .recording }
                 self.degradeReason = nil
             } else if kind == .applicationAudio, session.state == .recordingDegraded,
                       self.degradeReason == .silence,
                       (health.silentForSeconds ?? 0) < Self.silenceWatchdogThresholdSeconds,
                       !session.audioTracks.contains(where: { $0.id != trackID && $0.health.status == .degraded })
             {
-                session.state = .recording
-                self.state = .recording(session.id)
+                if self.send(.recover(session.id)) { session.state = .recording }
                 self.degradeReason = nil
             }
         case let .chunkFinalized(trackID, chunk, format):
@@ -2223,8 +2238,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                self.degradeReason == nil || self.degradeReason == .sourceLoss || self.degradeReason == .silence,
                !session.audioTracks.contains(where: { $0.health.status == .degraded })
             {
-                session.state = .recording
-                self.state = .recording(session.id)
+                if self.send(.recover(session.id)) { session.state = .recording }
                 self.degradeReason = nil
             }
         case let .interrupted(kind, trackID, detail):
@@ -2257,7 +2271,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             ))
             if kind == .captureStoppedUnexpectedly {
                 session.state = .interrupted
-                self.state = .interrupted(session.id)
+                self.send(.interrupt(session.id))
                 session.updatedAt = Date()
                 self.activeSession = session
                 self.captureGeneration = nil
@@ -2272,8 +2286,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 if !self.startupWriterFailures.isEmpty {
                     self.degradeReason = .startupWriterFailure
                 } else if !session.audioTracks.contains(where: { $0.health.status == .degraded }) {
-                    session.state = .recording
-                    self.state = .recording(session.id)
+                    if self.send(.recover(session.id)) { session.state = .recording }
                     self.degradeReason = nil
                 } else if self.silenceWatchdogActive,
                           !session.audioTracks.contains(where: { $0.kind != .applicationAudio && $0.health.status == .degraded })
@@ -2283,8 +2296,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             } else if kind != .sourceRecovered, kind != .voiceProcessingDeclined,
                       session.state == .recording || session.state == .recordingDegraded
             {
-                session.state = .recordingDegraded
-                self.state = .recordingDegraded(session.id)
+                if self.send(.degrade(session.id)) { session.state = .recordingDegraded }
                 if kind == .sourceLost, self.degradeReason != .sticky {
                     self.degradeReason = .sourceLoss
                 } else {
@@ -2337,7 +2349,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         try? await self.store.save(session)
         self.activeSession = session
         self.trackHealth = Dictionary(uniqueKeysWithValues: session.audioTracks.map { ($0.kind, $0.health) })
-        self.state = .interrupted(session.id)
+        self.send(.interrupt(session.id))
         await self.releaseActivityLease()
         self.interruptionTask = nil
     }
@@ -2377,7 +2389,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         try? await self.saveCarryingLiveNotes(&session)
         self.activeSession = session
         self.trackHealth = Dictionary(uniqueKeysWithValues: session.audioTracks.map { ($0.kind, $0.health) })
-        self.state = .interrupted(session.id)
+        self.send(.interrupt(session.id))
         await self.releaseActivityLease()
     }
 
@@ -2601,6 +2613,7 @@ extension MeetingSessionCoordinator {
         target.updatedAt = Date()
         try await self.store.save(target)
         self.refreshSlots(with: target)
+        self.send(.edit(sessionID))
         return target
     }
 
