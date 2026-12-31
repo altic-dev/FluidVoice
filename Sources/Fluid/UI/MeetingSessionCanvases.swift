@@ -885,7 +885,7 @@ struct MeetingResultCanvas: View {
                     // Collapses to zero width while hidden, so "Speakers" keeps its place; the row's height never changes.
                     HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
                         Text(self.session.title)
-                            .font(.system(.headline, design: .serif))
+                            .font(.fluidSystem(.headline, design: .serif))
                             .foregroundStyle(self.theme.palette.primaryText)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -942,7 +942,7 @@ struct MeetingResultCanvas: View {
     private var scrolledTranscriptBar: some View {
         HStack(spacing: self.theme.metrics.spacing.sm) {
             Text(self.session.title)
-                .font(.system(.headline, design: .serif))
+                .font(.fluidSystem(.headline, design: .serif))
                 .foregroundStyle(self.theme.palette.primaryText)
                 .lineLimit(1)
                 .truncationMode(.tail)
