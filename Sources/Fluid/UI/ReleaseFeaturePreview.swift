@@ -64,7 +64,7 @@ struct ReleaseFeaturePreview: View {
     private func row(_ name: String, detail: String, symbol: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: symbol)
-                .font(.system(size: 11))
+                .font(.fluidSystem(size: 11))
                 .foregroundStyle(self.theme.look.tileGlyph)
                 .frame(width: 23, height: 23)
                 .background(self.theme.look.quietFill, in: RoundedRectangle(cornerRadius: 6))

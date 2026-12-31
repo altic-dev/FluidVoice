@@ -23,7 +23,7 @@ struct MeetingRollingCaptionView: NSViewRepresentable {
 
 struct MeetingRollingCaptionLayout {
     static let contentSize = CGSize(width: MeetingOverlayPresentation.captionsContentWidth, height: MeetingOverlayPresentation.captionsContentHeight)
-    static let font = NSFont.monospacedSystemFont(ofSize: 14, weight: .regular)
+    static let font = NSFont.fluidMonospacedSystemFont(ofSize: 14, weight: .regular)
     static let lineSpacing: CGFloat = 4
     static let maximumInputCharacters = 4096
 

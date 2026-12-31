@@ -134,7 +134,7 @@ struct FileTranscriptionHomeList: View {
         .overlay(alignment: .trailing) {
             Menu { self.actions(for: entry) } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.fluidSystem(size: 16, weight: .medium))
                     .frame(width: 32, height: 32)
                     .contentShape(Rectangle())
             }

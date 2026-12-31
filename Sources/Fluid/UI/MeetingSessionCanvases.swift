@@ -58,7 +58,7 @@ struct MeetingRecordingCanvas: View {
                             self.session.displayTitle,
                             id: String(describing: self.session.id),
                             enabled: !self.isStopping && self.onRename != nil,
-                            editorFont: .system(.largeTitle, design: .serif).weight(.medium),
+                            editorFont: MeetingDocumentTitle.font,
                             singleClickEnabled: true,
                             submitUnchanged: true,
                             onRename: { self.onRename?($0) }
@@ -823,7 +823,7 @@ struct MeetingResultCanvas: View {
                         self.session.displayTitle,
                         id: String(describing: self.session.id),
                         enabled: self.isQuiescent,
-                        editorFont: .system(.largeTitle, design: .serif).weight(.medium),
+                        editorFont: MeetingDocumentTitle.font,
                         singleClickEnabled: true,
                         menuAction: self.autoGenerateTitleAction,
                         onRename: self.onRenameSession
@@ -885,7 +885,7 @@ struct MeetingResultCanvas: View {
                     // Collapses to zero width while hidden, so "Speakers" keeps its place; the row's height never changes.
                     HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
                         Text(self.session.title)
-                            .font(.fluidSystem(.headline, design: .serif))
+                            .font(MeetingDocumentTitle.compactFont)
                             .foregroundStyle(self.theme.palette.primaryText)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -942,7 +942,7 @@ struct MeetingResultCanvas: View {
     private var scrolledTranscriptBar: some View {
         HStack(spacing: self.theme.metrics.spacing.sm) {
             Text(self.session.title)
-                .font(.fluidSystem(.headline, design: .serif))
+                .font(MeetingDocumentTitle.compactFont)
                 .foregroundStyle(self.theme.palette.primaryText)
                 .lineLimit(1)
                 .truncationMode(.tail)

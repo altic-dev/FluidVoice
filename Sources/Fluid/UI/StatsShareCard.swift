@@ -173,7 +173,7 @@ struct StatsShareCard: View {
                     .fluidMonospacedDigit()
                 if stat == .streak, let flameSize = self.streakFlameSize {
                     Image(systemName: "flame.fill")
-                        .font(.system(size: flameSize, weight: .semibold))
+                        .font(.fluidSystem(size: flameSize, weight: .semibold))
                 }
             }
             Text(stat.label)

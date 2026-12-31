@@ -198,7 +198,7 @@ struct CommandModeView: View {
                         Text("New session")
                     } icon: {
                         Image(systemName: "square.and.pencil")
-                            .font(.system(size: 17, weight: .regular))
+                            .font(.fluidSystem(size: 17, weight: .regular))
                             .symbolRenderingMode(.monochrome)
                     }
                 }

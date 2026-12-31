@@ -71,12 +71,15 @@ enum MeetingDocumentSection: Hashable {
 
 /// Meeting titles use the system's editorial face; controls retain the app's native type.
 struct MeetingDocumentTitle: View {
+    static let font: Font = .fluidSystem(.largeTitle, design: .serif).weight(.medium)
+    static let compactFont: Font = .fluidSystem(.headline, design: .serif)
+
     let title: String
     @Environment(\.theme) private var theme
 
     var body: some View {
         Text(self.title)
-            .font(.fluidSystem(.largeTitle, design: .serif).weight(.medium))
+            .font(Self.font)
             .foregroundStyle(self.theme.palette.primaryText)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
