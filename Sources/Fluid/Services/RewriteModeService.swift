@@ -8,7 +8,6 @@ final class RewriteModeService: ObservableObject {
     @Published var originalText: String = ""
     @Published var selectedContextText: String = ""
     @Published var rewrittenText: String = ""
-    @Published var streamingThinkingText: String = "" // Real-time thinking tokens for UI
     @Published var isProcessing = false
     @Published var conversationHistory: [Message] = []
     /// Why the last request produced nothing, for the overlay to show.
@@ -27,8 +26,6 @@ final class RewriteModeService: ObservableObject {
     }
 
     private let textSelectionService = TextSelectionService.shared
-    private let typingService = TypingService()
-    private var thinkingBuffer: [String] = [] // Buffer thinking tokens
     private var forcePromptTraceToConsole: Bool {
         ProcessInfo.processInfo.environment["FLUID_PROMPT_TRACE"] == "1"
     }
@@ -166,39 +163,12 @@ final class RewriteModeService: ObservableObject {
         }
     }
 
-    @MainActor
-    func acceptRewrite(_ text: String) async {
-        guard let summaryActivity = MeetingSummaryActivityCoordinator.shared.beginProcessing() else {
-            MeetingSummaryActivityCoordinator.presentBusyError()
-            return
-        }
-        defer { MeetingSummaryActivityCoordinator.shared.endProcessing(summaryActivity) }
-
-        // The panel may clear its state before this queued action starts.
-        guard !text.isEmpty else { return }
-        NSApp.hide(nil)
-        // Hiding alone races the paste: the focused element can still be our
-        // panel when the editability check runs. Put focus back on the field
-        // the rewrite was recorded from, and fall back to a short settle.
-        var targetPID: pid_t?
-        if let context = NotchContentState.shared.recordingTargetContext {
-            let preparation = await TypingService.prepareTargetForDelivery(context)
-            targetPID = context.pid
-            self.appendDiagnosticLog("acceptRewrite focus=\(preparation.rawValue) pid=\(context.pid)")
-        } else {
-            try? await Task.sleep(nanoseconds: 80_000_000)
-        }
-        _ = await self.typingService.typeTextInstantly(text, preferredTargetPID: targetPID)
-    }
-
     func clearState() {
         self.originalText = ""
         self.selectedContextText = ""
         self.rewrittenText = ""
-        self.streamingThinkingText = ""
         self.conversationHistory = []
         self.isWriteMode = false
-        self.thinkingBuffer = []
         self.promptAppBundleID = nil
         self.lastErrorMessage = nil
         self.stopReadingWindow()
@@ -389,10 +359,6 @@ final class RewriteModeService: ObservableObject {
             apiMessages.append(["role": msg.role == .user ? "user" : "assistant", "content": msg.content])
         }
 
-        // Edit Text mode does not need token-by-token UI updates.
-        // Keep this non-streaming to reduce CPU/battery churn on smaller devices.
-        let enableStreaming = false
-
         // Reasoning models (o1, o3, gpt-5) don't support temperature parameter at all
         let isReasoningModel = settings.isReasoningModel(model)
         let isTemperatureUnsupported = settings.isTemperatureUnsupported(model, baseURL: baseURL)
@@ -409,51 +375,22 @@ final class RewriteModeService: ObservableObject {
             DebugLogger.shared.debug("Added reasoning param: \(rConfig.parameterName)=\(rConfig.parameterValue)", source: "RewriteModeService")
         }
 
-        // Build LLMClient configuration
-        var config = LLMClient.Config(
+        // Edit Mode delivers the final rewrite in one pass, so keep it non-streaming.
+        let config = LLMClient.Config(
             messages: apiMessages,
             model: model,
             baseURL: baseURL,
             apiKey: apiKey,
-            streaming: enableStreaming,
+            streaming: false,
             tools: [],
             temperature: isTemperatureUnsupported ? nil : 0.7,
             maxTokens: isReasoningModel ? 32_000 : nil, // Reasoning models like o1 need a large budget for extended thought chains
             extraParameters: extraParams
         )
 
-        // Add real-time streaming callbacks for UI updates
-        if enableStreaming {
-            // Thinking tokens callback
-            config.onThinkingChunk = { [weak self] chunk in
-                Task { @MainActor in
-                    self?.thinkingBuffer.append(chunk)
-                    self?.streamingThinkingText = self?.thinkingBuffer.joined() ?? ""
-                }
-            }
-
-            // Content callback
-            config.onContentChunk = { [weak self] chunk in
-                Task { @MainActor in
-                    self?.rewrittenText += chunk
-                }
-            }
-        }
-
-        DebugLogger.shared.info("Using LLMClient for Edit mode (streaming=\(enableStreaming))", source: "RewriteModeService")
-
-        // Clear streaming buffers before starting
-        if enableStreaming {
-            self.rewrittenText = ""
-            self.streamingThinkingText = ""
-            self.thinkingBuffer = []
-        }
+        DebugLogger.shared.info("Using LLMClient for Edit mode (streaming=false)", source: "RewriteModeService")
 
         let response = try await LLMClient.shared.call(config)
-
-        // Clear thinking display after response complete
-        self.streamingThinkingText = ""
-        self.thinkingBuffer = []
 
         // Log thinking if present (for debugging)
         if let thinking = response.thinking {
@@ -468,9 +405,6 @@ final class RewriteModeService: ObservableObject {
             self.logPromptTrace("Model answer (A)", value: response.content)
         }
 
-        // For non-streaming, we return the content directly
-        // For streaming, rewrittenText is already updated via callback,
-        // but we return the final content for consistency
         return response.content
     }
 
