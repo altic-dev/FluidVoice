@@ -32,7 +32,13 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         var attentionStatus: String?
     }
 
+    private struct AppliedMenuBarIconState: Equatable {
+        var activity: MeetingMenuActivity
+        var attentionStatus: String?
+    }
+
     private var statusItem: NSStatusItem?
+    private var appliedMenuBarIconState: AppliedMenuBarIconState?
     private var menu: NSMenu?
     private var isSetup: Bool = false
     private var hostedWindow: NSWindow?
@@ -47,6 +53,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
     private(set) var meetingStartRequested = false
     private(set) var meetingStartError: String?
     private var stopMeetingRecordingMenuItem: NSMenuItem?
+    private var showMeetingPillMenuItem: NSMenuItem?
     private var meetingStatusMenuItem: NSMenuItem?
     private var openMeetingTranscriptionMenuItem: NSMenuItem?
     private var meetingMenuSeparator: NSMenuItem?
@@ -100,7 +107,18 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         super.init()
         NotificationCenter.default.publisher(for: .fluidMeetEnabledChanged)
             .sink { [weak self] _ in
-                MainActor.assumeIsolated { self?.updateMeetingMenuItemsText() }
+                MainActor.assumeIsolated {
+                    self?.updateMenuBarIcon()
+                    self?.updateMeetingMenuItemsText()
+                }
+            }
+            .store(in: &self.cancellables)
+        MeetingRecordingPillController.shared.$pillVisibility
+            .map(\.isDismissed)
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                self?.updateMeetingMenuItemsText()
             }
             .store(in: &self.cancellables)
         NotificationCenter.default.publisher(for: .openMicrophoneSettingsRequested)
@@ -886,40 +904,49 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
     }
 
     private func updateMenuBarIcon() {
-        guard let statusItem = statusItem, statusItem.button?.image == nil else { return }
+        guard let statusItem else { return }
 
-        // The template icon is identical in every state. Assigning a fresh
-        // NSImage on each recording change forced a status item redraw plus a
-        // WindowServer fence (about 200 ms measured) on every start and stop.
-        if let image = NSImage(named: "MenuBarIcon") {
-            switch self.meetingMenuPresentation.activity {
-            case .recording, .stopping:
-                statusItem.button?.image = self.menuBarActivityImage(baseImage: image, activity: .recording)
-                statusItem.button?.setAccessibilityLabel(
-                    self.meetingMenuPresentation.activity == .stopping
-                        ? "FluidVoice, stopping meeting recording"
-                        : "FluidVoice, meeting recording"
-                )
-            case .preparing, .processing:
-                statusItem.button?.image = self.menuBarActivityImage(baseImage: image, activity: .processing)
-                statusItem.button?.setAccessibilityLabel(
-                    self.meetingMenuPresentation.activity == .preparing
-                        ? "FluidVoice, starting meeting recording"
-                        : "FluidVoice, transcribing meeting"
-                )
-            case .interrupted, .failed:
-                statusItem.button?.image = self.menuBarActivityImage(baseImage: image, activity: .interrupted)
-                let status = self.meetingMenuPresentation.attentionStatus ?? "Meeting needs attention"
-                statusItem.button?.setAccessibilityLabel("FluidVoice, \(status.lowercased())")
-            case .inactive:
-                image.isTemplate = true
-                statusItem.button?.image = image
-                statusItem.button?.setAccessibilityLabel("FluidVoice")
-            case .completed:
-                image.isTemplate = true
-                statusItem.button?.image = image
-                statusItem.button?.setAccessibilityLabel("FluidVoice, meeting transcription complete")
-            }
+        let activity: MeetingMenuActivity = SettingsStore.shared.fluidMeetEnabled
+            ? self.meetingMenuPresentation.activity
+            : .inactive
+        let attentionStatus = (activity == .interrupted || activity == .failed)
+            ? self.meetingMenuPresentation.attentionStatus
+            : nil
+        let nextState = AppliedMenuBarIconState(activity: activity, attentionStatus: attentionStatus)
+
+        // Skip redundant redraws (e.g. dictation start/stop when meeting state is unchanged)
+        // to avoid an unnecessary ~200 ms WindowServer fence.
+        guard self.appliedMenuBarIconState != nextState || statusItem.button?.image == nil else { return }
+        guard let image = NSImage(named: "MenuBarIcon") else { return }
+
+        self.appliedMenuBarIconState = nextState
+        switch activity {
+        case .recording, .stopping:
+            statusItem.button?.image = self.menuBarActivityImage(baseImage: image, activity: .recording)
+            statusItem.button?.setAccessibilityLabel(
+                activity == .stopping
+                    ? "FluidVoice, stopping meeting recording"
+                    : "FluidVoice, meeting recording"
+            )
+        case .preparing, .processing:
+            statusItem.button?.image = self.menuBarActivityImage(baseImage: image, activity: .processing)
+            statusItem.button?.setAccessibilityLabel(
+                activity == .preparing
+                    ? "FluidVoice, starting meeting recording"
+                    : "FluidVoice, transcribing meeting"
+            )
+        case .interrupted, .failed:
+            statusItem.button?.image = self.menuBarActivityImage(baseImage: image, activity: .interrupted)
+            let status = attentionStatus ?? "Meeting needs attention"
+            statusItem.button?.setAccessibilityLabel("FluidVoice, \(status.lowercased())")
+        case .inactive:
+            image.isTemplate = true
+            statusItem.button?.image = image
+            statusItem.button?.setAccessibilityLabel("FluidVoice")
+        case .completed:
+            image.isTemplate = true
+            statusItem.button?.image = image
+            statusItem.button?.setAccessibilityLabel("FluidVoice, meeting transcription complete")
         }
     }
 
@@ -990,6 +1017,15 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         stopMeetingItem.target = self
         menu.addItem(stopMeetingItem)
         self.stopMeetingRecordingMenuItem = stopMeetingItem
+
+        let showMeetingPillItem = NSMenuItem(
+            title: "Show Recording Pill",
+            action: #selector(showMeetingRecordingPill),
+            keyEquivalent: ""
+        )
+        showMeetingPillItem.target = self
+        menu.addItem(showMeetingPillItem)
+        self.showMeetingPillMenuItem = showMeetingPillItem
 
         let meetingStatusItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         meetingStatusItem.isEnabled = false
@@ -1132,6 +1168,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
             for item in [
                 self.startMeetingRecordingMenuItem,
                 self.stopMeetingRecordingMenuItem,
+                self.showMeetingPillMenuItem,
                 self.meetingStatusMenuItem,
                 self.openMeetingTranscriptionMenuItem,
                 self.meetingMenuSeparator,
@@ -1144,6 +1181,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         let hasMeetingStatus = activity != .inactive || self.meetingStartError != nil
         let isRecording = activity == .recording
         let isStopping = activity == .stopping || self.meetingStopRequested
+        let canShowMeetingPill = isRecording && !isStopping && MeetingRecordingPillController.shared.pillVisibility.isDismissed
 
         self.startMeetingRecordingMenuItem?.isHidden = !self.canStartMeetingRecording && !self.meetingStartRequested
         self.startMeetingRecordingMenuItem?.isEnabled = self.canStartMeetingRecording &&
@@ -1157,6 +1195,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         self.stopMeetingRecordingMenuItem?.title = isStopping
             ? "Stopping Meeting Recording…"
             : "Stop Meeting Recording"
+        self.showMeetingPillMenuItem?.isHidden = !canShowMeetingPill
         self.meetingStatusMenuItem?.isHidden = !hasMeetingStatus || activity == .completed
         self.openMeetingTranscriptionMenuItem?.isHidden = !hasMeetingStatus
         self.meetingMenuSeparator?.isHidden = false
@@ -1549,6 +1588,16 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         self.meetingStopRequested = true
         self.updateMeetingMenuItemsText()
         self.stopMeetingRecordingHandler?()
+    }
+
+    @objc private func showMeetingRecordingPill() {
+        guard self.meetingMenuPresentation.activity == .recording,
+              !self.meetingStopRequested
+        else {
+            return
+        }
+        MeetingRecordingPillController.shared.restorePill()
+        self.updateMeetingMenuItemsText()
     }
 
     func openEditModeSettings() {
