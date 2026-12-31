@@ -519,6 +519,7 @@ struct MeetingResultCanvas: View {
     @State private var assignSpeakersFocus: SessionSpeakerID?
     @State private var documentSection: MeetingDocumentSection = .transcript
     @State private var isTitleScrolledOff = false
+    @State private var isTabsScrolledOff = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Naming is reached by clicking a speaker's name, so the sheet opens on the one clicked.
@@ -594,14 +595,13 @@ struct MeetingResultCanvas: View {
                         case .notes:
                             MeetingNotesCopyButton(notes: self.notes)
                         case .transcript, .captions:
-                            FluidCopyButton(help: "Copy transcript", quiet: true) {
-                                self.onCopyTranscript(self.session, self.showsProbableEchoes)
-                            }
-                            .disabled(visibleSegments.isEmpty)
+                            self.copyTranscriptButton
+                                .disabled(visibleSegments.isEmpty)
                         case .summary:
                             EmptyView()
                         }
                     }
+                    .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).maxY < 0 } action: { self.isTabsScrolledOff = $0 }
                 }
 
                 switch self.documentSection {
@@ -690,17 +690,22 @@ struct MeetingResultCanvas: View {
                             }
                         } header: {
                             if !visibleSegments.isEmpty, !activeSpeakers.isEmpty {
-                                self.speakerStrip(activeSpeakers, showsCompactTitle: self.isTitleScrolledOff)
-                                    .padding(.vertical, self.theme.metrics.spacing.sm)
-                                    .background(self.theme.palette.windowBackground)
-                                    .overlay(alignment: .bottom) {
-                                        Rectangle()
-                                            .fill(self.theme.palette.separator)
-                                            .frame(height: 1)
-                                            .opacity(self.isTitleScrolledOff ? 1 : 0)
-                                            .accessibilityHidden(true)
-                                    }
-                                    .animation(self.reduceMotion ? nil : .easeOut(duration: 0.15), value: self.isTitleScrolledOff)
+                                self.speakerStrip(
+                                    activeSpeakers,
+                                    showsCompactTitle: self.isTitleScrolledOff,
+                                    showsCopy: self.isTabsScrolledOff
+                                )
+                                .padding(.vertical, self.theme.metrics.spacing.sm)
+                                .background(self.theme.palette.windowBackground)
+                                .overlay(alignment: .bottom) {
+                                    Rectangle()
+                                        .fill(self.theme.palette.separator)
+                                        .frame(height: 1)
+                                        .opacity(self.isTitleScrolledOff ? 1 : 0)
+                                        .accessibilityHidden(true)
+                                }
+                                .animation(self.reduceMotion ? nil : .easeOut(duration: 0.15), value: self.isTitleScrolledOff)
+                                .animation(self.reduceMotion ? nil : .easeOut(duration: 0.15), value: self.isTabsScrolledOff)
                             }
                         }
                     }
@@ -708,6 +713,17 @@ struct MeetingResultCanvas: View {
                 }
             }
             .fluidPageContent()
+        }
+        .overlay(alignment: .top) {
+            Group {
+                if self.documentSection == .transcript || self.documentSection == .captions,
+                   !visibleSegments.isEmpty, activeSpeakers.isEmpty, self.isTabsScrolledOff
+                {
+                    self.scrolledTranscriptBar
+                        .transition(.opacity)
+                }
+            }
+            .animation(self.reduceMotion ? nil : .easeOut(duration: 0.15), value: self.isTabsScrolledOff)
         }
         .id(self.session.id)
         .onAppear { self.refreshUndoRegistration() }
@@ -779,6 +795,7 @@ struct MeetingResultCanvas: View {
             self.isShowingAssignSpeakers = false
             self.pendingNameUnknownSegmentID = nil
             self.isTitleScrolledOff = false
+            self.isTabsScrolledOff = false
         }
         .fluidPopup(isPresented: self.$isShowingAssignSpeakers, size: .fitted, dismissesOnOutsideClick: false) {
             MeetingAssignSpeakersSheet(
@@ -857,7 +874,11 @@ struct MeetingResultCanvas: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func speakerStrip(_ speakers: [MeetingSessionSpeaker], showsCompactTitle: Bool) -> some View {
+    private func speakerStrip(
+        _ speakers: [MeetingSessionSpeaker],
+        showsCompactTitle: Bool,
+        showsCopy: Bool
+    ) -> some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             HStack(spacing: self.theme.metrics.spacing.sm) {
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
@@ -883,11 +904,22 @@ struct MeetingResultCanvas: View {
                         .foregroundStyle(self.theme.palette.tertiaryText)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Edit speakers", systemImage: "pencil") {
-                    self.presentAssignSpeakers(focusing: nil)
+                HStack(spacing: 0) {
+                    Button("Edit speakers", systemImage: "pencil") {
+                        self.presentAssignSpeakers(focusing: nil)
+                    }
+                    .fluidAction()
+                    .disabled(!self.isQuiescent)
+                    // Collapses to zero width while the tab bar is visible so Copy isn't duplicated at the top.
+                    self.copyTranscriptButton
+                        .padding(.leading, self.theme.metrics.spacing.sm)
+                        .frame(maxWidth: showsCopy ? nil : 0, alignment: .trailing)
+                        .clipped()
+                        .opacity(showsCopy ? 1 : 0)
+                        .allowsHitTesting(showsCopy)
+                        .disabled(!showsCopy)
+                        .accessibilityHidden(!showsCopy)
                 }
-                .fluidAction()
-                .disabled(!self.isQuiescent)
             }
             FluidScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: self.theme.metrics.spacing.lg) {
@@ -904,6 +936,35 @@ struct MeetingResultCanvas: View {
                 }
                 .padding(.vertical, self.theme.metrics.spacing.xs)
             }
+        }
+    }
+
+    private var scrolledTranscriptBar: some View {
+        HStack(spacing: self.theme.metrics.spacing.sm) {
+            Text(self.session.title)
+                .font(.system(.headline, design: .serif))
+                .foregroundStyle(self.theme.palette.primaryText)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            self.copyTranscriptButton
+        }
+        .padding(.horizontal, FluidPageLayout.inset)
+        .padding(.vertical, self.theme.metrics.spacing.sm)
+        .frame(maxWidth: FluidPageLayout.Width.expanding.maximum, alignment: .leading)
+        .frame(maxWidth: .infinity)
+        .background(self.theme.palette.windowBackground)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(self.theme.palette.separator)
+                .frame(height: 1)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var copyTranscriptButton: some View {
+        FluidCopyButton(help: "Copy transcript", quiet: true) {
+            self.onCopyTranscript(self.session, self.showsProbableEchoes)
         }
     }
 
