@@ -1309,7 +1309,7 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
                self.activePrimaryShortcutPress?.keyboardKeyCode == keyCode
             { self.activePrimaryShortcutPress = nil }
             // The application owns cancellation output; fallback managers only discard capture.
-            if self.matchesCancelShortcut(keyCode: keyCode, modifiers: eventModifiers) {
+            if !isAutorepeat, self.matchesCancelShortcut(keyCode: keyCode, modifiers: eventModifiers) {
                 let result = self.cancelCallback?() ?? .unhandled
                 // Closing a suggestion must preserve the held shortcut and capture.
                 if result == .dismissedOverlay {
@@ -2764,7 +2764,7 @@ extension GlobalHotkeyManager {
         }
     }
 
-    private var activeHeldRecordingModifiers: NSEvent.ModifierFlags {
+    private func activeHeldRecordingModifiers(excludingKeyCode cancelKeyCode: UInt16) -> NSEvent.ModifierFlags {
         let promptAssignmentShortcut = self.activePromptAssignmentPress?.shortcut
         let promptModeShortcut = self.promptModeShortcut
         let commandModeShortcut = self.commandModeShortcut
@@ -2772,23 +2772,38 @@ extension GlobalHotkeyManager {
 
         return self.state.withLock {
             var modifiers: NSEvent.ModifierFlags = []
-            if let shortcut = self.state.activeModifierOnlyShortcut, let expected = shortcut.expectedModifierFlags {
-                modifiers.formUnion(expected)
+            if let shortcut = self.state.activeModifierOnlyShortcut {
+                modifiers.formUnion(shortcut.heldTriggerModifierFlags)
             }
-            if let shortcut = self.state.activePrimaryShortcutPress?.shortcut {
-                modifiers.formUnion(shortcut.relevantModifierFlags)
+            if let shortcut = self.state.activePrimaryShortcutPress?.shortcut,
+               shortcut.isMouseShortcut || shortcut.isModifierOnlyShortcut || shortcut.keyCode != cancelKeyCode
+            {
+                modifiers.formUnion(shortcut.heldTriggerModifierFlags)
             }
-            if self.state.isPromptAssignmentKeyPressed, let shortcut = promptAssignmentShortcut {
-                modifiers.formUnion(shortcut.relevantModifierFlags)
+            if self.state.isPromptAssignmentKeyPressed,
+               let shortcut = promptAssignmentShortcut,
+               shortcut.isMouseShortcut || shortcut.isModifierOnlyShortcut || shortcut.keyCode != cancelKeyCode
+            {
+                modifiers.formUnion(shortcut.heldTriggerModifierFlags)
             }
-            if self.state.isPromptModeKeyPressed, !promptModeShortcut.isModifierOnlyShortcut {
-                modifiers.formUnion(promptModeShortcut.relevantModifierFlags)
+            if self.state.isPromptModeKeyPressed,
+               !promptModeShortcut.isModifierOnlyShortcut,
+               promptModeShortcut.isMouseShortcut || promptModeShortcut.keyCode != cancelKeyCode
+            {
+                modifiers.formUnion(promptModeShortcut.heldTriggerModifierFlags)
             }
-            if self.state.isCommandModeKeyPressed, let shortcut = commandModeShortcut, !shortcut.isModifierOnlyShortcut {
-                modifiers.formUnion(shortcut.relevantModifierFlags)
+            if self.state.isCommandModeKeyPressed,
+               let shortcut = commandModeShortcut,
+               !shortcut.isModifierOnlyShortcut,
+               shortcut.isMouseShortcut || shortcut.keyCode != cancelKeyCode
+            {
+                modifiers.formUnion(shortcut.heldTriggerModifierFlags)
             }
-            if self.state.isRewriteKeyPressed, !rewriteModeShortcut.isModifierOnlyShortcut {
-                modifiers.formUnion(rewriteModeShortcut.relevantModifierFlags)
+            if self.state.isRewriteKeyPressed,
+               !rewriteModeShortcut.isModifierOnlyShortcut,
+               rewriteModeShortcut.isMouseShortcut || rewriteModeShortcut.keyCode != cancelKeyCode
+            {
+                modifiers.formUnion(rewriteModeShortcut.heldTriggerModifierFlags)
             }
             return modifiers
         }
@@ -2802,7 +2817,7 @@ extension GlobalHotkeyManager {
         return shortcut.matches(
             keyCode: keyCode,
             modifiers: modifiers,
-            ignoringHeldModifiers: self.activeHeldRecordingModifiers
+            ignoringHeldModifiers: self.activeHeldRecordingModifiers(excludingKeyCode: shortcut.keyCode)
         )
     }
 
