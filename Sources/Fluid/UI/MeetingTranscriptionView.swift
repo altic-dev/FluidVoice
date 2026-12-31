@@ -1832,7 +1832,7 @@ struct MeetingTranscriptionCanvas: View {
                     notesTabSessionID: self.notesTabSessionID
                 )
             case let .processing(session, stage):
-                MeetingProcessingCanvas(session: session, stage: stage, notes: self.notes)
+                MeetingProcessingCanvas(session: session, stage: stage)
             case let .result(session):
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
                     if let errorMessage, !errorMessage.isEmpty {

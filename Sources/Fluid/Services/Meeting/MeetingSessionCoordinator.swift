@@ -1905,6 +1905,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         session.updatedAt = Date()
         self.carryLiveNotes(into: &session)
         self.activeSession = session
+        self.send(.process(session.id, .saving))
         self.trackHealth = Dictionary(uniqueKeysWithValues: session.audioTracks.map { ($0.kind, $0.health) })
         try? await self.store.save(session)
         let processed = try await self.process(

@@ -19,7 +19,6 @@ enum SidebarItem: Hashable, CaseIterable {
     case changelog
     case feedback
     case commandMode
-    case rewriteMode
 
     static let prewarmedPages: [SidebarItem] = [
         .fileTranscription, .meetingTranscription,
@@ -43,7 +42,6 @@ enum SidebarItem: Hashable, CaseIterable {
         case .changelog: "Change logs"
         case .feedback: "Feedback"
         case .commandMode: "Command Mode"
-        case .rewriteMode: "Edit Mode"
         }
     }
 }
