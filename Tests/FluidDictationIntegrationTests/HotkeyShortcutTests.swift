@@ -3379,6 +3379,102 @@ final class HotkeyShortcutTests: XCTestCase {
     }
 
     @MainActor
+    func testTogglePendingPressDoesNotBlockMeetingShortcutWhenDictationIsIdle() async throws {
+        let defaults = UserDefaults.standard
+        let oldCancel = defaults.object(forKey: "CancelRecordingHotkeyShortcut")
+        let oldMeeting = defaults.object(forKey: "MeetingRecordingHotkeyShortcut")
+        let oldFluidMeetEnabled = defaults.object(forKey: "FluidMeetEnabled")
+        defer {
+            defaults.set(oldCancel, forKey: "CancelRecordingHotkeyShortcut")
+            defaults.set(oldMeeting, forKey: "MeetingRecordingHotkeyShortcut")
+            defaults.set(oldFluidMeetEnabled, forKey: "FluidMeetEnabled")
+        }
+
+        let settings = SettingsStore.shared
+        settings.cancelRecordingHotkeyShortcut = HotkeyShortcut(keyCode: 53, modifierFlags: [])
+        settings.fluidMeetEnabled = true
+        settings.meetingRecordingHotkeyShortcut = HotkeyShortcut(keyCode: 53, modifierFlags: .command)
+
+        let asr = ASRService()
+        defer { asr.isRunning = false }
+        var starts = 0
+        var cancels = 0
+        var meetingTriggers = 0
+        let manager = self.makePrimaryReleaseTestManager(
+            asr: asr,
+            onStart: {
+                starts += 1
+                asr.isRunning = true
+            },
+            onStop: { asr.isRunning = false }
+        )
+        manager.updatePrimaryShortcuts([HotkeyShortcut(keyCode: 2, modifierFlags: .command)])
+        manager.setHotkeyMode(.toggle)
+        manager.setCancelCallback {
+            guard asr.isRunning else { return .unhandled }
+            cancels += 1
+            asr.isRunning = false
+            return .cancelled
+        }
+        manager.setMeetingRecordingCallback {
+            meetingTriggers += 1
+        }
+
+        // In Toggle mode, pressing Command+D records a pending press without starting dictation yet.
+        let triggerDown = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 2, modifiers: .maskCommand)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: triggerDown))
+        XCTAssertFalse(asr.isRunning)
+
+        // Pressing Command+Escape while D is held and dictation is idle must invoke the meeting shortcut.
+        let meetingDown = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: .maskCommand)
+        meetingDown.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: meetingDown))
+        XCTAssertEqual(meetingTriggers, 1, "Meeting shortcut must fire in Toggle mode when dictation has not started")
+        XCTAssertEqual(cancels, 0)
+
+        let meetingRepeat = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: .maskCommand)
+        meetingRepeat.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: meetingRepeat))
+        XCTAssertEqual(meetingTriggers, 1)
+        XCTAssertEqual(cancels, 0)
+
+        let meetingUp = try self.primaryReleaseTestEvent(type: .keyUp, keyCode: 53, modifiers: .maskCommand)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyUp, event: meetingUp))
+
+        // Releasing D after the meeting shortcut ran must not accidentally start dictation.
+        let triggerUp = try self.primaryReleaseTestEvent(type: .keyUp, keyCode: 2, modifiers: [])
+        _ = manager.handleKeyEvent(type: .keyUp, event: triggerUp)
+        for _ in 0..<10 {
+            await Task.yield()
+        }
+        XCTAssertEqual(starts, 0, "Releasing D after Command+Escape triggered meeting shortcut must not start dictation")
+        XCTAssertFalse(asr.isRunning)
+
+        // When dictation IS active in Toggle mode, pressing Command+Escape while holding Command+D must cancel dictation.
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: triggerDown))
+        XCTAssertNil(manager.handleKeyEvent(type: .keyUp, event: triggerUp))
+        for _ in 0..<10 {
+            await Task.yield()
+        }
+        XCTAssertEqual(starts, 1)
+        XCTAssertTrue(asr.isRunning)
+
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: triggerDown))
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: meetingDown))
+        XCTAssertEqual(cancels, 1, "Cancel must still take precedence over meeting shortcut when dictation is active in Toggle mode")
+        XCTAssertEqual(meetingTriggers, 1, "Meeting shortcut must not fire when cancel handles active dictation")
+        XCTAssertFalse(asr.isRunning)
+
+        XCTAssertNil(manager.handleKeyEvent(type: .keyUp, event: meetingUp))
+        _ = manager.handleKeyEvent(type: .keyUp, event: triggerUp)
+        for _ in 0..<10 {
+            await Task.yield()
+        }
+        XCTAssertEqual(starts, 1)
+        XCTAssertFalse(asr.isRunning)
+    }
+
+    @MainActor
     func testLockedSessionBlocksPrimaryRecordingStarts() async throws {
         for activationMode in [HotkeyActivationMode.toggle, .hold, .automatic] {
             var starts = 0

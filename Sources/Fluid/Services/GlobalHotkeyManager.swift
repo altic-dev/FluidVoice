@@ -2824,12 +2824,19 @@ extension GlobalHotkeyManager {
             Task { @MainActor in await self.asrService.stopWithoutTranscription() }
             handled = true
         }
+        let hasPendingRecordingAction = self.pendingRecordingActionCounts.values.contains(where: { $0 > 0 })
+        if !handled, !hasPendingRecordingAction, self.matchesMeetingRecordingShortcut(keyCode: keyCode, modifiers: modifiers) {
+            if self.hotkeyMode == .toggle {
+                self.activePrimaryShortcutPress = nil
+            }
+            return false
+        }
         let hasPendingPress = self.state.withLock {
             self.state.activePrimaryShortcutPress != nil || self.state.activeModifierOnlyType != nil
                 || self.state.isPromptModeKeyPressed || self.state.isCommandModeKeyPressed
                 || self.state.isRewriteKeyPressed || self.state.isPromptAssignmentKeyPressed
         }
-        if handled || hasPendingPress || self.pendingRecordingActionCounts.values.contains(where: { $0 > 0 }) {
+        if handled || hasPendingPress || hasPendingRecordingAction {
             self.resetModifierOnlyShortcutTracking(reason: .cancel)
             self.activeConsumedCancelKeyCode = keyCode
             return true
@@ -2984,15 +2991,23 @@ extension GlobalHotkeyManager {
         self.meetingRecordingCallback = callback
     }
 
+    private func matchesMeetingRecordingShortcut(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard SettingsStore.shared.fluidMeetEnabled,
+              let shortcut = SettingsStore.shared.meetingRecordingHotkeyShortcut,
+              shortcut.matches(keyCode: keyCode, modifiers: modifiers),
+              !self.isSessionLockedProvider()
+        else { return false }
+        return true
+    }
+
     private func handleMeetingRecordingShortcut(type: CGEventType, keyCode: UInt16, modifiers: NSEvent.ModifierFlags, isAutorepeat: Bool) -> Bool {
         if type == .keyUp, self.meetingShortcutPressedKey == keyCode {
             self.meetingShortcutPressedKey = nil
             return true
         }
-        guard type == .keyDown, SettingsStore.shared.fluidMeetEnabled,
-              let shortcut = SettingsStore.shared.meetingRecordingHotkeyShortcut,
-              shortcut.matches(keyCode: keyCode, modifiers: modifiers),
-              !self.isSessionLockedProvider() else { return false }
+        guard type == .keyDown, self.matchesMeetingRecordingShortcut(keyCode: keyCode, modifiers: modifiers) else {
+            return false
+        }
         self.markOtherInputDuringModifierOnly()
         if !isAutorepeat {
             self.meetingShortcutPressedKey = keyCode
