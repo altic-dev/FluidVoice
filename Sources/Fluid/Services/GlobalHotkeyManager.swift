@@ -1300,10 +1300,6 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
         let eventModifiers = Self.modifierFlags(from: event.flags)
         let isAutorepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
 
-        if self.handleMeetingRecordingShortcut(type: type, keyCode: keyCode, modifiers: eventModifiers, isAutorepeat: isAutorepeat) {
-            return nil
-        }
-
         switch type {
         case .keyDown:
             // A fresh down proves the previous same-key release was missed. Do not let its
@@ -1313,6 +1309,9 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
                self.activePrimaryShortcutPress?.keyboardKeyCode == keyCode
             { self.activePrimaryShortcutPress = nil }
             if self.handleCancelKeyDown(keyCode: keyCode, modifiers: eventModifiers, isAutorepeat: isAutorepeat) {
+                return nil
+            }
+            if self.handleMeetingRecordingShortcut(type: type, keyCode: keyCode, modifiers: eventModifiers, isAutorepeat: isAutorepeat) {
                 return nil
             }
 
@@ -1500,6 +1499,9 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
 
         case .keyUp:
             if self.handleCancelKeyUp(keyCode: keyCode) { return nil }
+            if self.handleMeetingRecordingShortcut(type: type, keyCode: keyCode, modifiers: eventModifiers, isAutorepeat: isAutorepeat) {
+                return nil
+            }
 
             // Prompt mode key up (press and hold mode)
             if self.handlePromptModeKeyUp(keyCode: keyCode) { return nil }
@@ -2805,7 +2807,9 @@ extension GlobalHotkeyManager {
         if isAutorepeat {
             return self.activeConsumedCancelKeyCode == keyCode
         }
-        self.activeConsumedCancelKeyCode = nil
+        if self.activeConsumedCancelKeyCode == keyCode {
+            self.activeConsumedCancelKeyCode = nil
+        }
         // The application owns cancellation output; fallback managers only discard capture.
         guard self.matchesCancelShortcut(keyCode: keyCode, modifiers: modifiers) else { return false }
         let result = self.cancelCallback?() ?? .unhandled
