@@ -1337,6 +1337,33 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(MeetingUIPreferences(), preferences, "Recording presentation must not change saved settings or audio routing")
     }
 
+    func testFluidMeetDocumentTabsReserveTrailingHeightWithoutBaselineShift() {
+        let theme = AppTheme.adaptive(accent: FluidBrandColors.blue, colorScheme: .dark)
+        func measureHeight<V: View>(_ view: V, width: CGFloat) -> CGFloat {
+            let host = NSHostingView(
+                rootView: view
+                    .frame(width: width)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .appTheme(theme)
+            )
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.height
+        }
+
+        for width in [CGFloat(520), 220] {
+            let withoutTrailing = MeetingDocumentTabs(selection: .constant(.summary))
+            let withTrailing = MeetingDocumentTabs(selection: .constant(.notes)) {
+                FluidCopyButton(help: "Copy notes", quiet: true) { true }
+            }
+            XCTAssertEqual(
+                measureHeight(withTrailing, width: width),
+                measureHeight(withoutTrailing, width: width),
+                accuracy: 0.5,
+                "Trailing action must not shift tab bar height at width \(Int(width))"
+            )
+        }
+    }
+
     // MARK: - Fixtures
 
     @MainActor

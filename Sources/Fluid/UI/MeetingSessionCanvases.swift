@@ -27,80 +27,87 @@ struct MeetingRecordingCanvas: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                HStack(spacing: self.theme.metrics.spacing.md) {
-                    Label(
-                        self.status.title,
-                        systemImage: self.status.symbol
-                    )
-                    .font(self.theme.typography.captionStrong)
-                    .foregroundStyle(self.isStopping || self.isPaused ? self.theme.look.text : self.theme.look.destructive)
-                    Spacer(minLength: 0)
-                    Text(Self.durationText(context.date.timeIntervalSince(self.session.startedAt)))
-                        .font(self.theme.typography.codeCaption)
-                        .foregroundStyle(self.theme.palette.secondaryText)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(
-                    "\(self.status.spoken), " +
-                        "\(Self.durationText(context.date.timeIntervalSince(self.session.startedAt))) elapsed"
-                )
-            }
-
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                MeetingDocumentTitle(title: self.session.displayTitle)
-                    .lineLimit(2)
-                    .editableTitle(
-                        self.session.displayTitle,
-                        id: String(describing: self.session.id),
-                        enabled: !self.isStopping && self.onRename != nil,
-                        editorFont: .system(.largeTitle, design: .serif).weight(.medium),
-                        singleClickEnabled: true,
-                        submitUnchanged: true,
-                        onRename: { self.onRename?($0) }
-                    )
-                    .accessibilityIdentifier("meeting-recording-title")
-                Text(self.sourceSummary)
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .lineLimit(1)
-                    .help(self.sourceSummary)
-                if let event = self.session.calendarLink?.event {
-                    MeetingInviteeLine(event: event)
-                }
-                if !self.isStopping {
-                    MeetingCalendarChip(
-                        link: self.session.calendarLink,
-                        choices: self.calendarChoices,
-                        onChoose: self.onChooseCalendarEvent,
-                        onDecline: self.onDeclineCalendarEvent
-                    )
-                }
-            }
-
-            if let errorMessage, !errorMessage.isEmpty {
-                FluidWarningLabel(errorMessage)
-                    .accessibilityIdentifier("meeting-recording-action-error")
-            }
-
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    HStack(spacing: self.theme.metrics.spacing.md) {
+                        Label(
+                            self.status.title,
+                            systemImage: self.status.symbol
+                        )
+                        .font(self.theme.typography.captionStrong)
+                        .foregroundStyle(self.isStopping || self.isPaused ? self.theme.look.text : self.theme.look.destructive)
+                        Spacer(minLength: 0)
+                        Text(Self.durationText(context.date.timeIntervalSince(self.session.startedAt)))
+                            .font(self.theme.typography.codeCaption)
+                            .foregroundStyle(self.theme.palette.secondaryText)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(
+                        "\(self.status.spoken), " +
+                            "\(Self.durationText(context.date.timeIntervalSince(self.session.startedAt))) elapsed"
+                    )
+                }
+
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                    MeetingDocumentTitle(title: self.session.displayTitle)
+                        .lineLimit(2)
+                        .editableTitle(
+                            self.session.displayTitle,
+                            id: String(describing: self.session.id),
+                            enabled: !self.isStopping && self.onRename != nil,
+                            editorFont: .system(.largeTitle, design: .serif).weight(.medium),
+                            singleClickEnabled: true,
+                            submitUnchanged: true,
+                            onRename: { self.onRename?($0) }
+                        )
+                        .accessibilityIdentifier("meeting-recording-title")
+                    Text(self.sourceSummary)
+                        .font(self.theme.typography.caption)
+                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .lineLimit(1)
+                        .help(self.sourceSummary)
+                    if let event = self.session.calendarLink?.event {
+                        MeetingInviteeLine(event: event)
+                    }
+                    if !self.isStopping {
+                        MeetingCalendarChip(
+                            link: self.session.calendarLink,
+                            choices: self.calendarChoices,
+                            onChoose: self.onChooseCalendarEvent,
+                            onDecline: self.onDeclineCalendarEvent
+                        )
+                    }
+                }
+
+                if let errorMessage, !errorMessage.isEmpty {
+                    FluidWarningLabel(errorMessage)
+                        .accessibilityIdentifier("meeting-recording-action-error")
+                }
+
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: self.theme.metrics.spacing.xl) { self.sourceHealth }
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) { self.sourceHealth }
                 }
-                FluidHairline()
+
+                if let warning = self.session.microphoneEchoWarning {
+                    MeetingAudioTranscriptNotice(
+                        text: "Some audio may have an echo.",
+                        detail: warning,
+                        isSubtle: true
+                    )
+                }
             }
 
-            if let warning = self.session.microphoneEchoWarning {
-                MeetingAudioTranscriptNotice(
-                    text: "Some audio may have an echo.",
-                    detail: warning,
-                    isSubtle: true
-                )
-            }
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-                MeetingDocumentTabs(selection: self.$liveSection, sections: [.captions, .notes])
+            VStack(
+                alignment: .leading,
+                spacing: self.liveSection == .notes ? self.theme.metrics.spacing.sm : self.theme.metrics.spacing.lg
+            ) {
+                MeetingDocumentTabs(selection: self.$liveSection, sections: [.captions, .notes]) {
+                    if self.liveSection == .notes {
+                        MeetingNotesCopyButton(notes: self.notes)
+                    }
+                }
                 if self.liveSection == .notes {
                     MeetingNotesPane(notes: self.notes, minHeight: 72, fillsHeight: true)
                         .accessibilityIdentifier("meeting-recording-notes")
@@ -112,19 +119,21 @@ struct MeetingRecordingCanvas: View {
             .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
             .clipped()
 
-            FluidHairline()
-            FluidGlassControlGroup {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: self.theme.metrics.spacing.lg) {
-                        self.recordingFooter
-                        Spacer(minLength: 0)
-                        self.stopButton
-                    }
-                    VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
-                        self.recordingFooter
-                        HStack {
+            VStack(spacing: self.theme.metrics.spacing.md) {
+                FluidHairline()
+                FluidGlassControlGroup {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: self.theme.metrics.spacing.lg) {
+                            self.recordingFooter
                             Spacer(minLength: 0)
                             self.stopButton
+                        }
+                        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
+                            self.recordingFooter
+                            HStack {
+                                Spacer(minLength: 0)
+                                self.stopButton
+                            }
                         }
                     }
                 }
@@ -406,13 +415,15 @@ private struct MeetingNotesSection: View {
     }
 }
 
-/// Observes the notes so typing re-renders only this button, not the whole result canvas.
+/// Observes the notes so typing re-renders only this button, not the whole canvas.
 private struct MeetingNotesCopyButton: View {
     @ObservedObject var notes: MeetingNotesModel
 
     var body: some View {
-        FluidCopyButton(help: "Copy notes", title: "Copy") { ClipboardService.copyToClipboard(self.notes.text) }
-            .disabled(MeetingSession.normalizedNotes(self.notes.text) == nil)
+        FluidCopyButton(help: "Copy notes", quiet: true) {
+            ClipboardService.copyToClipboard(self.notes.text)
+        }
+        .disabled(MeetingSession.normalizedNotes(self.notes.text) == nil)
     }
 }
 
@@ -559,11 +570,26 @@ struct MeetingResultCanvas: View {
         let rows = self.rows(for: visibleSegments)
         // One scroller preserves a readable document at short window heights.
         FluidScrollView {
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xxl) {
-                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
+            VStack(
+                alignment: .leading,
+                spacing: self.documentSection == .notes ? self.theme.metrics.spacing.sm : self.theme.metrics.spacing.xxl
+            ) {
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
                     self.documentHeader(hasText: !visibleSegments.isEmpty)
                         .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).maxY < 0 } action: { self.isTitleScrolledOff = $0 }
-                    MeetingDocumentTabs(selection: self.$documentSection)
+                    MeetingDocumentTabs(selection: self.$documentSection) {
+                        switch self.documentSection {
+                        case .notes:
+                            MeetingNotesCopyButton(notes: self.notes)
+                        case .transcript, .captions:
+                            FluidCopyButton(help: "Copy transcript", quiet: true) {
+                                self.onCopyTranscript(self.session, self.showsProbableEchoes)
+                            }
+                            .disabled(visibleSegments.isEmpty)
+                        case .summary:
+                            EmptyView()
+                        }
+                    }
                 }
 
                 switch self.documentSection {
@@ -571,12 +597,8 @@ struct MeetingResultCanvas: View {
                     MeetingSummaryView(session: self.session, isQuiescent: self.isQuiescent)
                         .id(self.session.id)
                 case .notes:
-                    VStack(alignment: .trailing, spacing: self.theme.metrics.spacing.md) {
-                        MeetingNotesCopyButton(notes: self.notes)
-                        MeetingNotesPane(notes: self.notes, minHeight: 320)
-                            .accessibilityIdentifier("meeting-result-notes")
-                    }
-                    .padding(.top, self.theme.metrics.spacing.sm)
+                    MeetingNotesPane(notes: self.notes, minHeight: 320)
+                        .accessibilityIdentifier("meeting-result-notes")
                 case .transcript, .captions:
                     if let warning = self.session.microphoneEchoWarning {
                         MeetingAudioTranscriptNotice(
@@ -655,25 +677,18 @@ struct MeetingResultCanvas: View {
                                 }
                             }
                         } header: {
-                            if !visibleSegments.isEmpty {
-                                Group {
-                                    if activeSpeakers.isEmpty {
-                                        self.copyTranscriptButton
-                                            .frame(maxWidth: .infinity, alignment: .trailing)
-                                    } else {
-                                        self.speakerStrip(activeSpeakers, showsCompactTitle: self.isTitleScrolledOff)
+                            if !visibleSegments.isEmpty, !activeSpeakers.isEmpty {
+                                self.speakerStrip(activeSpeakers, showsCompactTitle: self.isTitleScrolledOff)
+                                    .padding(.vertical, self.theme.metrics.spacing.sm)
+                                    .background(self.theme.palette.windowBackground)
+                                    .overlay(alignment: .bottom) {
+                                        Rectangle()
+                                            .fill(self.theme.palette.separator)
+                                            .frame(height: 1)
+                                            .opacity(self.isTitleScrolledOff ? 1 : 0)
+                                            .accessibilityHidden(true)
                                     }
-                                }
-                                .padding(.vertical, self.theme.metrics.spacing.sm)
-                                .background(self.theme.palette.windowBackground)
-                                .overlay(alignment: .bottom) {
-                                    Rectangle()
-                                        .fill(self.theme.palette.separator)
-                                        .frame(height: 1)
-                                        .opacity(self.isTitleScrolledOff ? 1 : 0)
-                                        .accessibilityHidden(true)
-                                }
-                                .animation(self.reduceMotion ? nil : .easeOut(duration: 0.15), value: self.isTitleScrolledOff)
+                                    .animation(self.reduceMotion ? nil : .easeOut(duration: 0.15), value: self.isTitleScrolledOff)
                             }
                         }
                     }
@@ -861,7 +876,6 @@ struct MeetingResultCanvas: View {
                 }
                 .fluidAction()
                 .disabled(!self.isQuiescent)
-                self.copyTranscriptButton
             }
             FluidScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: self.theme.metrics.spacing.lg) {
@@ -878,12 +892,6 @@ struct MeetingResultCanvas: View {
                 }
                 .padding(.vertical, self.theme.metrics.spacing.xs)
             }
-        }
-    }
-
-    private var copyTranscriptButton: some View {
-        FluidCopyButton(help: "Copy transcript", title: "Copy") {
-            self.onCopyTranscript(self.session, self.showsProbableEchoes)
         }
     }
 

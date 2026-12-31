@@ -103,18 +103,39 @@ enum MeetingTimeText {
 }
 
 /// Document navigation, deliberately quieter than the primary recording action.
-struct MeetingDocumentTabs: View {
+struct MeetingDocumentTabs<Trailing: View>: View {
     @Binding var selection: MeetingDocumentSection
     var sections: [MeetingDocumentSection] = [.transcript, .notes, .summary]
+    private let trailing: Trailing
     @Environment(\.theme) private var theme
 
+    init(
+        selection: Binding<MeetingDocumentSection>,
+        sections: [MeetingDocumentSection] = [.transcript, .notes, .summary],
+        @ViewBuilder trailing: () -> Trailing
+    ) {
+        self._selection = selection
+        self.sections = sections
+        self.trailing = trailing()
+    }
+
     var body: some View {
-        HStack(spacing: self.theme.metrics.spacing.sm) {
-            ForEach(self.sections, id: \.self) { section in
-                self.tab(section)
+        // Reserve the trailing control's height so switching tabs never shifts the baseline.
+        let minHeight = FluidActionSize.regular.height + self.theme.metrics.spacing.xs
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .bottom, spacing: self.theme.metrics.spacing.sm) {
+                self.tabsRow(spacing: self.theme.metrics.spacing.sm)
+                Spacer(minLength: 0)
+                self.trailingContent
             }
-            Spacer(minLength: 0)
+            HStack(alignment: .bottom, spacing: self.theme.metrics.spacing.xs) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    self.tabsRow(spacing: self.theme.metrics.spacing.xs)
+                }
+                self.trailingContent
+            }
         }
+        .frame(minHeight: minHeight, alignment: .bottom)
         .overlay(alignment: .bottom) {
             // Divider inherits its axis from the surrounding layout, including the toolbar's HStack.
             Rectangle()
@@ -127,15 +148,39 @@ struct MeetingDocumentTabs: View {
         .accessibilityLabel("Meeting document views")
     }
 
+    private var trailingContent: some View {
+        self.trailing
+            .padding(.bottom, self.theme.metrics.spacing.xs)
+    }
+
+    private func tabsRow(spacing: CGFloat) -> some View {
+        HStack(spacing: spacing) {
+            ForEach(self.sections, id: \.self) { section in
+                self.tab(section)
+            }
+        }
+    }
+
     private func tab(_ section: MeetingDocumentSection) -> some View {
         Button { self.selection = section } label: {
             HStack(spacing: self.theme.metrics.spacing.sm) {
                 Image(systemName: section.icon)
                 Text(section.title)
             }
+            .lineLimit(1)
         }
         .buttonStyle(FluidTabButtonStyle(isSelected: self.selection == section))
+        .fixedSize()
         .accessibilityLabel(section.title)
         .accessibilityAddTraits(self.selection == section ? .isSelected : [])
+    }
+}
+
+extension MeetingDocumentTabs where Trailing == EmptyView {
+    init(
+        selection: Binding<MeetingDocumentSection>,
+        sections: [MeetingDocumentSection] = [.transcript, .notes, .summary]
+    ) {
+        self.init(selection: selection, sections: sections) { EmptyView() }
     }
 }
