@@ -2983,6 +2983,116 @@ final class HotkeyShortcutTests: XCTestCase {
     }
 
     @MainActor
+    func testLegacyFlagOnlyModifierShortcutCancelsOnEitherSideWhilePhysicalSingleKeyCodeStaysSidePinned() async throws {
+        let rightOptionFlags = NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.option.rawValue | UInt(NX_DEVICERALTKEYMASK))
+        let leftOptionFlags = NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.option.rawValue | UInt(NX_DEVICELALTKEYMASK))
+
+        // Legacy flag-only binding activates on either side, so its held trigger flags must stay side-agnostic.
+        let legacyOption = HotkeyShortcut(keyCode: 58, modifierFlags: .option)
+        XCTAssertEqual(legacyOption.heldTriggerModifierFlags, .option)
+        XCTAssertEqual(legacyOption.heldTriggerModifierFlags.rawValue & UInt(NX_DEVICELALTKEYMASK | NX_DEVICERALTKEYMASK), 0)
+
+        // Single-keyCode physical modifier-only binding (no modifierFlags, no modifierKeyCodes) pins to Right Option.
+        let physicalRightOption = HotkeyShortcut(keyCode: 61, modifierFlags: [])
+        XCTAssertEqual(physicalRightOption.heldTriggerModifierFlags, rightOptionFlags)
+        XCTAssertNotEqual(physicalRightOption.heldTriggerModifierFlags, leftOptionFlags)
+
+        let settings = SettingsStore.shared
+        let previous = settings.cancelRecordingHotkeyShortcut
+        defer { settings.cancelRecordingHotkeyShortcut = previous }
+        settings.cancelRecordingHotkeyShortcut = HotkeyShortcut(keyCode: 53, modifierFlags: [])
+
+        let cgLeftOption = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | UInt64(NX_DEVICELALTKEYMASK))
+        let cgRightOption = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | UInt64(NX_DEVICERALTKEYMASK))
+        let cgBothOptions = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | UInt64(NX_DEVICERALTKEYMASK) | UInt64(NX_DEVICELALTKEYMASK))
+
+        // End-to-end: legacy flag-only Option started on Right Option or Left Option cancels cleanly on Escape.
+        for (keyCode, eventFlags, label) in [
+            (UInt16(61), cgRightOption, "Right Option"),
+            (UInt16(58), cgLeftOption, "Left Option"),
+        ] {
+            let asr = ASRService()
+            defer { asr.isRunning = false }
+            var cancels = 0
+            let manager = self.makePrimaryReleaseTestManager(
+                asr: asr,
+                onStart: { asr.isRunning = true },
+                onStop: { asr.isRunning = false }
+            )
+            manager.setHotkeyMode(.hold)
+            manager.updatePrimaryShortcuts([legacyOption])
+            manager.setCancelCallback {
+                cancels += 1
+                asr.isRunning = false
+                return .cancelled
+            }
+
+            let down = try self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: keyCode, modifiers: eventFlags)
+            _ = manager.handleKeyEvent(type: .flagsChanged, event: down)
+            for _ in 0..<20 {
+                await Task.yield()
+            }
+            XCTAssertTrue(asr.isRunning, "Legacy flag-only Option should start recording on \(label)")
+
+            let escape = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: eventFlags)
+            XCTAssertNil(
+                manager.handleKeyEvent(type: .keyDown, event: escape),
+                "Escape should cancel legacy flag-only Option recording started with \(label)"
+            )
+            XCTAssertEqual(cancels, 1, "Expected 1 cancel for \(label)")
+            XCTAssertFalse(asr.isRunning)
+        }
+
+        // End-to-end: single-keyCode physical Right Option (modifierFlags: [], modifierKeyCodes: [])
+        // starts only on Right Option and keeps side-pinned Escape matching.
+        let asr = ASRService()
+        defer { asr.isRunning = false }
+        var cancels = 0
+        let manager = self.makePrimaryReleaseTestManager(
+            asr: asr,
+            onStart: { asr.isRunning = true },
+            onStop: { asr.isRunning = false }
+        )
+        manager.setHotkeyMode(.hold)
+        manager.updatePrimaryShortcuts([physicalRightOption])
+        manager.setCancelCallback {
+            cancels += 1
+            asr.isRunning = false
+            return .cancelled
+        }
+
+        // Left Option must NOT start a physical Right Option binding.
+        let leftDown = try self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 58, modifiers: cgLeftOption)
+        _ = manager.handleKeyEvent(type: .flagsChanged, event: leftDown)
+        for _ in 0..<20 {
+            await Task.yield()
+        }
+        XCTAssertFalse(asr.isRunning, "Left Option must not start physical Right Option binding")
+        _ = try manager.handleKeyEvent(type: .flagsChanged, event: self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 58, modifiers: []))
+
+        // Right Option starts recording.
+        let rightDown = try self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 61, modifiers: cgRightOption)
+        _ = manager.handleKeyEvent(type: .flagsChanged, event: rightDown)
+        for _ in 0..<20 {
+            await Task.yield()
+        }
+        XCTAssertTrue(asr.isRunning)
+
+        // Adding Left Option + Escape must NOT cancel default Escape while physical Right Option is held.
+        let bothEscape = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: cgBothOptions)
+        let bothResult = manager.handleKeyEvent(type: .keyDown, event: bothEscape)
+        withExtendedLifetime(bothEscape) { XCTAssertNotNil(bothResult) }
+        XCTAssertEqual(cancels, 0)
+        XCTAssertTrue(asr.isRunning)
+
+        // Right Option + Escape cancels cleanly.
+        let rightEscape = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: cgRightOption)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: rightEscape))
+        XCTAssertEqual(cancels, 1)
+        XCTAssertFalse(asr.isRunning)
+    }
+
+    @MainActor
     func testLockedSessionBlocksPrimaryRecordingStarts() async throws {
         for activationMode in [HotkeyActivationMode.toggle, .hold, .automatic] {
             var starts = 0

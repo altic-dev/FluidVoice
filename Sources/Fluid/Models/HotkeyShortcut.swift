@@ -344,8 +344,7 @@ extension HotkeyShortcut {
         if self.isModifierOnlyShortcut {
             var flags = self.expectedModifierFlags ?? []
             flags.formUnion(NSEvent.ModifierFlags(rawValue: self.modifierSideBits))
-            let keyCodes = self.normalizedModifierKeyCodes.isEmpty ? [self.keyCode] : self.normalizedModifierKeyCodes
-            for keyCode in keyCodes {
+            for keyCode in self.normalizedModifierKeyCodes {
                 if let side = Self.modifierSides.first(where: { $0.keyCode == keyCode }) {
                     flags.formUnion(NSEvent.ModifierFlags(rawValue: side.mask))
                 }
