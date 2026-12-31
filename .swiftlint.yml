@@ -93,4 +93,16 @@ custom_rules:
       - identifier
     message: "Use `.fluidMonospacedDigit()` instead of `.monospacedDigit()` so bundled fonts keep narrow punctuation."
     severity: error
+  use_fluid_hairline:
+    name: "Use FluidHairline"
+    excluded: 'Sources/Fluid/Theme/Components/FluidLookControls\.swift$'
+    regex: '(\bRectangle\(\)\s*\.(?:fill|foregroundStyle|foregroundColor)\((?:[^;{}()]|\([^;{}()]*\))*(?:separator|divider)(?:[^;{}()]|\([^;{}()]*\))*\)(?:\s*\.(?:opacity|allowsHitTesting|accessibilityHidden)\([^)]*\))*\s*\.frame\([^)]*(?:width|height)\s*:\s*(?:0?\.\d+|1(?:\.0)?)\b|\bRectangle\(\)\s*\.frame\([^)]*(?:width|height)\s*:\s*(?:0?\.\d+|1(?:\.0)?)\b[^)]*\)(?:\s*\.(?:opacity|allowsHitTesting|accessibilityHidden)\([^)]*\))*\s*\.(?:fill|foregroundStyle|foregroundColor)\((?:[^;{}()]|\([^;{}()]*\))*(?:separator|divider)(?:[^;{}()]|\([^;{}()]*\))*\)|(?:\btheme\.(?:palette\.separator|look\.divider)|Color\(nsColor:\s*\.separatorColor\))(?:\s*\.(?:opacity|allowsHitTesting|accessibilityHidden)\([^)]*\))*\s*\.frame\([^)]*(?:width|height)\s*:\s*(?:0?\.\d+|1(?:\.0)?)\b)'
+    match_kinds:
+      - identifier
+      - keyword
+      - typeidentifier
+      - argument
+      - number
+    message: "Use `FluidHairline()` (or `FluidHairline(axis: .vertical)`) instead of a custom separator/divider hairline."
+    severity: error
 

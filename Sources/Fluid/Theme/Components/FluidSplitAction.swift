@@ -22,9 +22,8 @@ struct FluidSplitAction<Options: View>: View {
             .buttonStyle(FluidSplitActionSegmentStyle())
             .accessibilityIdentifier("meeting-prompt-primary-action")
 
-            Rectangle()
-                .fill(self.theme.palette.separator.opacity(0.55))
-                .frame(width: 1, height: 22)
+            FluidHairline(axis: .vertical)
+                .frame(height: 22)
                 .allowsHitTesting(false)
 
             Menu {

@@ -140,12 +140,8 @@ struct MeetingDocumentTabs<Trailing: View>: View {
         }
         .frame(minHeight: minHeight, alignment: .bottom)
         .overlay(alignment: .bottom) {
-            // Divider inherits its axis from the surrounding layout, including the toolbar's HStack.
-            Rectangle()
-                .fill(self.theme.palette.separator)
-                .frame(height: 1)
+            FluidHairline()
                 .allowsHitTesting(false)
-                .accessibilityHidden(true)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Meeting document views")

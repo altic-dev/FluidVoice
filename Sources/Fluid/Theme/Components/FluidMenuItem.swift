@@ -50,13 +50,8 @@ struct FluidMenuItem: View {
 
 /// The line between groups of actions in a `FluidMenu`.
 struct FluidMenuDivider: View {
-    @Environment(\.theme) private var theme
-
     var body: some View {
-        Rectangle()
-            .fill(self.theme.look.divider)
-            .frame(height: 1)
+        FluidHairline()
             .padding(.vertical, 4)
-            .accessibilityHidden(true)
     }
 }

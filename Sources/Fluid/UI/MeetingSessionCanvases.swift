@@ -698,11 +698,8 @@ struct MeetingResultCanvas: View {
                                 .padding(.vertical, self.theme.metrics.spacing.sm)
                                 .background(self.theme.palette.windowBackground)
                                 .overlay(alignment: .bottom) {
-                                    Rectangle()
-                                        .fill(self.theme.palette.separator)
-                                        .frame(height: 1)
+                                    FluidHairline()
                                         .opacity(self.isTitleScrolledOff ? 1 : 0)
-                                        .accessibilityHidden(true)
                                 }
                                 .animation(self.reduceMotion ? nil : .easeOut(duration: 0.15), value: self.isTitleScrolledOff)
                                 .animation(self.reduceMotion ? nil : .easeOut(duration: 0.15), value: self.isTabsScrolledOff)
@@ -955,10 +952,7 @@ struct MeetingResultCanvas: View {
         .frame(maxWidth: .infinity)
         .background(self.theme.palette.windowBackground)
         .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(self.theme.palette.separator)
-                .frame(height: 1)
-                .accessibilityHidden(true)
+            FluidHairline()
         }
     }
 
