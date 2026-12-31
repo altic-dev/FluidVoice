@@ -7,8 +7,10 @@ struct MeetingRecordingCanvas: View {
     let liveTranscript: MeetingLiveTranscriptSnapshot
     let isStopping: Bool
     var isPaused = false
+    var isPillHidden = false
     let notes: MeetingNotesModel
     let onStop: () -> Void
+    var onShowPill: (() -> Void)? = nil
     var onRename: ((String) -> Void)? = nil
     var calendarChoices: [MeetingCalendarEvent] = []
     var onChooseCalendarEvent: (MeetingCalendarEvent) -> Void = { _ in }
@@ -118,13 +120,13 @@ struct MeetingRecordingCanvas: View {
                     HStack(spacing: self.theme.metrics.spacing.lg) {
                         self.recordingFooter
                         Spacer(minLength: 0)
-                        self.stopButton
+                        self.footerActions
                     }
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
                         self.recordingFooter
                         HStack {
                             Spacer(minLength: 0)
-                            self.stopButton
+                            self.footerActions
                         }
                     }
                 }
@@ -147,6 +149,16 @@ struct MeetingRecordingCanvas: View {
         .font(self.theme.typography.caption)
         .foregroundStyle(self.theme.palette.secondaryText)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var footerActions: some View {
+        HStack(spacing: self.theme.metrics.spacing.sm) {
+            if self.isPillHidden, !self.isStopping, let onShowPill = self.onShowPill {
+                Button("Show pill", action: onShowPill)
+                    .fluidAction()
+            }
+            self.stopButton
+        }
     }
 
     private var stopButton: some View {
