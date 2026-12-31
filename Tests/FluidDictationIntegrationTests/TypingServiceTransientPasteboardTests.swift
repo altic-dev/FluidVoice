@@ -631,3 +631,163 @@ final class PasteboardOwnershipRegressionTests: XCTestCase {
         XCTAssertEqual(pasteboard.string(forType: .string), "original")
     }
 }
+
+@MainActor
+final class DirectPasteClipboardFallbackTests: XCTestCase {
+    func testMultilineDirectPasteFallsBackToClipboardForChromiumBrowsers() {
+        let samples = [
+            "Paragraph one\nParagraph two",
+            "Paragraph one\n\nParagraph two",
+            "Line one\r\nLine two",
+            "Line one\rLine two",
+        ]
+        let chromiumBundleIDs = [
+            "com.google.Chrome",
+            "com.google.Chrome.canary",
+            "com.google.Chrome.app.example123",
+            "org.chromium.Chromium",
+            "com.microsoft.edgemac",
+            "com.brave.Browser",
+            "com.vivaldi.Vivaldi",
+            "company.thebrowser.Browser",
+            "company.thebrowser.dia",
+            "ai.perplexity.comet",
+            "net.imput.helium",
+        ]
+
+        for bundleID in chromiumBundleIDs {
+            for text in samples {
+                XCTAssertTrue(
+                    TypingService.shouldUseClipboardForDirectPaste(
+                        text: text,
+                        bundleIdentifier: bundleID,
+                        bundleURL: nil
+                    ),
+                    "Expected clipboard fallback for multiline Direct Paste in \(bundleID)"
+                )
+            }
+        }
+    }
+
+    func testSingleLineDirectPasteStaysDirectForElectronAndChromiumApps() throws {
+        let electronApp = try self.makeFakeAppBundle(
+            name: "T3Code.app",
+            frameworkName: "Electron Framework.framework"
+        )
+        defer { try? FileManager.default.removeItem(at: electronApp.deletingLastPathComponent()) }
+
+        XCTAssertFalse(
+            TypingService.shouldUseClipboardForDirectPaste(
+                text: "Single line dictation without breaks.",
+                bundleIdentifier: "com.t3tools.t3code",
+                bundleURL: electronApp
+            )
+        )
+        XCTAssertFalse(
+            TypingService.shouldUseClipboardForDirectPaste(
+                text: "Single line dictation without breaks.",
+                bundleIdentifier: "com.google.Chrome",
+                bundleURL: nil
+            )
+        )
+    }
+
+    func testMultilineDirectPasteStaysDirectForNativeNonChromiumApps() throws {
+        let nativeApp = try self.makeFakeAppBundle(name: "NativeEditor.app", frameworkName: nil)
+        defer { try? FileManager.default.removeItem(at: nativeApp.deletingLastPathComponent()) }
+
+        for bundleID in ["com.apple.TextEdit", "com.apple.Safari", "com.apple.dt.Xcode", "com.apple.Notes"] {
+            XCTAssertFalse(
+                TypingService.shouldUseClipboardForDirectPaste(
+                    text: "Paragraph one\n\nParagraph two",
+                    bundleIdentifier: bundleID,
+                    bundleURL: nativeApp
+                ),
+                "Expected Direct Paste to stay direct for native app \(bundleID)"
+            )
+        }
+    }
+
+    func testGhosttyStillForcesClipboardForSingleLineAndMultiline() {
+        XCTAssertTrue(
+            TypingService.shouldUseClipboardForDirectPaste(
+                text: "single line",
+                bundleIdentifier: "com.mitchellh.ghostty",
+                bundleURL: nil
+            )
+        )
+        XCTAssertTrue(
+            TypingService.shouldUseClipboardForDirectPaste(
+                text: "line one\n\nline two",
+                bundleIdentifier: "com.mitchellh.ghostty",
+                bundleURL: nil
+            )
+        )
+    }
+
+    func testFrameworkBundleDetectionCatchesUnknownElectronAndChromiumApps() throws {
+        let electronApp = try self.makeFakeAppBundle(
+            name: "T3Code.app",
+            frameworkName: "Electron Framework.framework"
+        )
+        let chromeFrameworkApp = try self.makeFakeAppBundle(
+            name: "CustomChrome.app",
+            frameworkName: "Google Chrome Framework.framework"
+        )
+        let cefApp = try self.makeFakeAppBundle(
+            name: "CustomCEF.app",
+            frameworkName: "Chromium Embedded Framework.framework"
+        )
+        let nativeApp = try self.makeFakeAppBundle(
+            name: "NativeApp.app",
+            frameworkName: nil
+        )
+        defer {
+            for appURL in [electronApp, chromeFrameworkApp, cefApp, nativeApp] {
+                try? FileManager.default.removeItem(at: appURL.deletingLastPathComponent())
+            }
+        }
+
+        XCTAssertTrue(
+            TypingService.shouldUseClipboardForDirectPaste(
+                text: "Paragraph one\n\nParagraph two",
+                bundleIdentifier: "com.t3tools.t3code",
+                bundleURL: electronApp
+            )
+        )
+        XCTAssertTrue(
+            TypingService.shouldUseClipboardForDirectPaste(
+                text: "Paragraph one\r\nParagraph two",
+                bundleIdentifier: "com.example.customchrome",
+                bundleURL: chromeFrameworkApp
+            )
+        )
+        XCTAssertTrue(
+            TypingService.shouldUseClipboardForDirectPaste(
+                text: "Paragraph one\nParagraph two",
+                bundleIdentifier: "com.example.customcef",
+                bundleURL: cefApp
+            )
+        )
+        XCTAssertFalse(
+            TypingService.shouldUseClipboardForDirectPaste(
+                text: "Paragraph one\n\nParagraph two",
+                bundleIdentifier: "com.example.native",
+                bundleURL: nativeApp
+            )
+        )
+    }
+
+    private func makeFakeAppBundle(name: String, frameworkName: String?) throws -> URL {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fluidvoice-app-bundle-\(UUID().uuidString)", isDirectory: true)
+        let appURL = root.appendingPathComponent(name, isDirectory: true)
+        let frameworksURL = appURL.appendingPathComponent("Contents/Frameworks", isDirectory: true)
+        try FileManager.default.createDirectory(at: frameworksURL, withIntermediateDirectories: true)
+        if let frameworkName {
+            let frameworkURL = frameworksURL.appendingPathComponent(frameworkName, isDirectory: true)
+            try FileManager.default.createDirectory(at: frameworkURL, withIntermediateDirectories: true)
+        }
+        return appURL
+    }
+}
