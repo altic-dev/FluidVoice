@@ -1086,6 +1086,8 @@ final class MeetingRecoveryTests: XCTestCase {
         let tabWidth: CGFloat = 420
         for scheme in [ColorScheme.dark, .light] {
             let base = AppTheme.adaptive(accent: FluidBrandColors.blue, colorScheme: scheme)
+            var probeLook = base.look
+            probeLook.divider = Color(red: 1, green: 0, blue: 1)
             // Distinct probe colors isolate geometry from text rasterization and native materials.
             let probeTheme = AppTheme(
                 palette: AppTheme.Palette(
@@ -1106,7 +1108,8 @@ final class MeetingRecoveryTests: XCTestCase {
                 ),
                 typography: base.typography,
                 metrics: base.metrics,
-                materials: base.materials
+                materials: base.materials,
+                look: probeLook
             )
             for section in [MeetingDocumentSection.transcript, .summary] {
                 for horizontal in [true, false] {
