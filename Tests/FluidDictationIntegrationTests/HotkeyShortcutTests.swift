@@ -3093,6 +3093,133 @@ final class HotkeyShortcutTests: XCTestCase {
     }
 
     @MainActor
+    func testCancelShortcutConsumesAutorepeatsWithoutReinvokingCancelAndRestoresIdlePassthrough() async throws {
+        let settings = SettingsStore.shared
+        let previous = settings.cancelRecordingHotkeyShortcut
+        defer { settings.cancelRecordingHotkeyShortcut = previous }
+        settings.cancelRecordingHotkeyShortcut = HotkeyShortcut(keyCode: 53, modifierFlags: [])
+
+        let asr = ASRService()
+        defer { asr.isRunning = false }
+        var cancels = 0
+        let manager = self.makePrimaryReleaseTestManager(
+            asr: asr,
+            onStart: { asr.isRunning = true },
+            onStop: { asr.isRunning = false }
+        )
+        manager.setHotkeyMode(.toggle)
+        manager.setCancelCallback {
+            guard asr.isRunning else { return .unhandled }
+            cancels += 1
+            asr.isRunning = false
+            return .cancelled
+        }
+
+        asr.isRunning = true
+
+        // Initial Escape keyDown cancels recording and is consumed.
+        let cancelDown = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [])
+        cancelDown.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: cancelDown))
+        XCTAssertEqual(cancels, 1)
+        XCTAssertFalse(asr.isRunning)
+
+        // Holding Escape emits autorepeats that must stay consumed without invoking cancel again.
+        let cancelRepeat = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [])
+        cancelRepeat.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        for _ in 0..<3 {
+            XCTAssertNil(
+                manager.handleKeyEvent(type: .keyDown, event: cancelRepeat),
+                "Autorepeat after a consumed cancel press must stay consumed"
+            )
+        }
+        XCTAssertEqual(cancels, 1, "Cancel autorepeats must not invoke cancelCallback again")
+
+        // Releasing Escape clears the consumed cancel key state.
+        let cancelUp = try self.primaryReleaseTestEvent(type: .keyUp, keyCode: 53, modifiers: [])
+        XCTAssertNil(manager.handleKeyEvent(type: .keyUp, event: cancelUp))
+
+        // While idle (.unhandled), a fresh Escape press and its autorepeats must pass through to the focused app.
+        let idleDown = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [])
+        idleDown.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        let idleDownResult = manager.handleKeyEvent(type: .keyDown, event: idleDown)
+        withExtendedLifetime(idleDown) { XCTAssertNotNil(idleDownResult) }
+
+        let idleRepeat = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [])
+        idleRepeat.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        let idleRepeatResult = manager.handleKeyEvent(type: .keyDown, event: idleRepeat)
+        withExtendedLifetime(idleRepeat) { XCTAssertNotNil(idleRepeatResult) }
+
+        let idleUp = try self.primaryReleaseTestEvent(type: .keyUp, keyCode: 53, modifiers: [])
+        let idleUpResult = manager.handleKeyEvent(type: .keyUp, event: idleUp)
+        withExtendedLifetime(idleUp) { XCTAssertNotNil(idleUpResult) }
+        XCTAssertEqual(cancels, 1)
+    }
+
+    @MainActor
+    func testDismissedOverlayConsumesAutorepeatsUntilReleaseThenNextPressCancels() async throws {
+        let settings = SettingsStore.shared
+        let previous = settings.cancelRecordingHotkeyShortcut
+        defer { settings.cancelRecordingHotkeyShortcut = previous }
+        settings.cancelRecordingHotkeyShortcut = HotkeyShortcut(keyCode: 53, modifierFlags: [])
+
+        let asr = ASRService()
+        defer { asr.isRunning = false }
+        var overlayOpen = true
+        var callbackCount = 0
+        let manager = self.makePrimaryReleaseTestManager(
+            asr: asr,
+            onStart: { asr.isRunning = true },
+            onStop: { asr.isRunning = false }
+        )
+        manager.setHotkeyMode(.toggle)
+        manager.setCancelCallback {
+            callbackCount += 1
+            if overlayOpen {
+                overlayOpen = false
+                return .dismissedOverlay
+            }
+            guard asr.isRunning else { return .unhandled }
+            asr.isRunning = false
+            return .cancelled
+        }
+
+        asr.isRunning = true
+
+        // First Escape dismisses the overlay while keeping recording active.
+        let firstDown = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [])
+        firstDown.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: firstDown))
+        XCTAssertEqual(callbackCount, 1)
+        XCTAssertTrue(asr.isRunning)
+
+        // Holding Escape must swallow autorepeats without re-invoking cancelCallback.
+        let repeatDown = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [])
+        repeatDown.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        for _ in 0..<3 {
+            XCTAssertNil(
+                manager.handleKeyEvent(type: .keyDown, event: repeatDown),
+                "Autorepeat after overlay dismissal must stay consumed"
+            )
+        }
+        XCTAssertEqual(callbackCount, 1)
+        XCTAssertTrue(asr.isRunning)
+
+        // Release Escape, then press Escape again to cancel the recording.
+        let firstUp = try self.primaryReleaseTestEvent(type: .keyUp, keyCode: 53, modifiers: [])
+        XCTAssertNil(manager.handleKeyEvent(type: .keyUp, event: firstUp))
+
+        let secondDown = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [])
+        secondDown.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: secondDown))
+        XCTAssertEqual(callbackCount, 2)
+        XCTAssertFalse(asr.isRunning)
+
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: repeatDown))
+        XCTAssertEqual(callbackCount, 2)
+    }
+
+    @MainActor
     func testLockedSessionBlocksPrimaryRecordingStarts() async throws {
         for activationMode in [HotkeyActivationMode.toggle, .hold, .automatic] {
             var starts = 0

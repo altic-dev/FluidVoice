@@ -252,6 +252,7 @@ private final nonisolated class HotkeyState: @unchecked Sendable {
     var automaticPressWasTargetActive: [HotkeyHoldModeType: Bool] = [:]
     var automaticPressStartedTypes: Set<HotkeyHoldModeType> = []
     var activePrimaryShortcutPress: ActivePrimaryShortcutPress?
+    var activeConsumedCancelKeyCode: UInt16?
     var consumedPasteMouseButton: Int?
 
     func withLock<T>(_ block: () -> T) -> T {
@@ -1167,6 +1168,9 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
     private nonisolated func clearPrimaryShortcutPressState(mouseOnly: Bool = false) {
         let task = self.state.withLock { () -> Task<Void, Never>? in
             self.state.consumedPasteMouseButton = nil
+            if !mouseOnly {
+                self.state.activeConsumedCancelKeyCode = nil
+            }
             if mouseOnly {
                 guard case .mouse? = self.state.activePrimaryShortcutPress else { return nil }
             } else {
@@ -1308,28 +1312,8 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
                !isAutorepeat,
                self.activePrimaryShortcutPress?.keyboardKeyCode == keyCode
             { self.activePrimaryShortcutPress = nil }
-            // The application owns cancellation output; fallback managers only discard capture.
-            if !isAutorepeat, self.matchesCancelShortcut(keyCode: keyCode, modifiers: eventModifiers) {
-                let result = self.cancelCallback?() ?? .unhandled
-                // Closing a suggestion must preserve the held shortcut and capture.
-                if result == .dismissedOverlay {
-                    self.markOtherInputDuringModifierOnly()
-                    return nil
-                }
-                var handled = result == .cancelled
-                if !handled, self.asrService.isRunningOrStarting {
-                    Task { @MainActor in await self.asrService.stopWithoutTranscription() }
-                    handled = true
-                }
-                let hasPendingPress = self.state.withLock {
-                    self.state.activePrimaryShortcutPress != nil || self.state.activeModifierOnlyType != nil
-                        || self.state.isPromptModeKeyPressed || self.state.isCommandModeKeyPressed
-                        || self.state.isRewriteKeyPressed || self.state.isPromptAssignmentKeyPressed
-                }
-                if handled || hasPendingPress || self.pendingRecordingActionCounts.values.contains(where: { $0 > 0 }) {
-                    self.resetModifierOnlyShortcutTracking(reason: .cancel)
-                    return nil
-                }
+            if self.handleCancelKeyDown(keyCode: keyCode, modifiers: eventModifiers, isAutorepeat: isAutorepeat) {
+                return nil
             }
 
             self.markOtherInputDuringModifierOnly()
@@ -1515,6 +1499,8 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
             }
 
         case .keyUp:
+            if self.handleCancelKeyUp(keyCode: keyCode) { return nil }
+
             // Prompt mode key up (press and hold mode)
             if self.handlePromptModeKeyUp(keyCode: keyCode) { return nil }
 
@@ -1998,6 +1984,7 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
         self.activePromptAssignmentPress = nil
         self.activeModifierOnlyShortcut = nil
         self.activePrimaryShortcutPress = nil
+        self.activeConsumedCancelKeyCode = nil
 
         if shouldStopActiveHold {
             switch reason {
@@ -2807,6 +2794,49 @@ extension GlobalHotkeyManager {
             }
             return modifiers
         }
+    }
+
+    private nonisolated var activeConsumedCancelKeyCode: UInt16? {
+        get { self.state.withLock { self.state.activeConsumedCancelKeyCode } }
+        set { self.state.withLock { self.state.activeConsumedCancelKeyCode = newValue } }
+    }
+
+    private func handleCancelKeyDown(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, isAutorepeat: Bool) -> Bool {
+        if isAutorepeat {
+            return self.activeConsumedCancelKeyCode == keyCode
+        }
+        self.activeConsumedCancelKeyCode = nil
+        // The application owns cancellation output; fallback managers only discard capture.
+        guard self.matchesCancelShortcut(keyCode: keyCode, modifiers: modifiers) else { return false }
+        let result = self.cancelCallback?() ?? .unhandled
+        // Closing a suggestion must preserve the held shortcut and capture.
+        if result == .dismissedOverlay {
+            self.activeConsumedCancelKeyCode = keyCode
+            self.markOtherInputDuringModifierOnly()
+            return true
+        }
+        var handled = result == .cancelled
+        if !handled, self.asrService.isRunningOrStarting {
+            Task { @MainActor in await self.asrService.stopWithoutTranscription() }
+            handled = true
+        }
+        let hasPendingPress = self.state.withLock {
+            self.state.activePrimaryShortcutPress != nil || self.state.activeModifierOnlyType != nil
+                || self.state.isPromptModeKeyPressed || self.state.isCommandModeKeyPressed
+                || self.state.isRewriteKeyPressed || self.state.isPromptAssignmentKeyPressed
+        }
+        if handled || hasPendingPress || self.pendingRecordingActionCounts.values.contains(where: { $0 > 0 }) {
+            self.resetModifierOnlyShortcutTracking(reason: .cancel)
+            self.activeConsumedCancelKeyCode = keyCode
+            return true
+        }
+        return false
+    }
+
+    private func handleCancelKeyUp(keyCode: UInt16) -> Bool {
+        guard self.activeConsumedCancelKeyCode == keyCode else { return false }
+        self.activeConsumedCancelKeyCode = nil
+        return true
     }
 
     private func matchesCancelShortcut(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
