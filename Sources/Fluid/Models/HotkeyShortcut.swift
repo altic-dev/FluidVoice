@@ -360,6 +360,20 @@ extension HotkeyShortcut {
         return keyCode == self.keyCode && modifiers.intersection(Self.relevantModifierMask) == self.relevantModifierFlags && self.matchesModifierSides(modifiers)
     }
 
+    func matches(
+        keyCode: UInt16,
+        modifiers: NSEvent.ModifierFlags,
+        ignoringHeldModifiers heldModifiers: NSEvent.ModifierFlags
+    ) -> Bool {
+        guard !self.isMouseShortcut, keyCode == self.keyCode else { return false }
+        let activeModifiers = modifiers.intersection(Self.relevantModifierMask)
+        let allowedHeldModifiers = heldModifiers.intersection(Self.relevantModifierMask)
+        guard self.relevantModifierFlags.isSubset(of: activeModifiers),
+              self.matchesModifierSides(modifiers)
+        else { return false }
+        return activeModifiers.subtracting(self.relevantModifierFlags).isSubset(of: allowedHeldModifiers)
+    }
+
     func matchesMouse(button: Int, modifiers: NSEvent.ModifierFlags) -> Bool {
         guard self.isMouseShortcut, let mouseButton else { return false }
         guard !self.isUnmodifiedLeftOrRightClick else { return false }
