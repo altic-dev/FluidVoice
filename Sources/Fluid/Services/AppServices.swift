@@ -205,6 +205,7 @@ final class AppServices: ObservableObject {
             audioProcessActivity: CoreAudioProcessActivityProvider(),
             windowSnapshotProvider: CGWindowSnapshotProvider(),
             browserTabReader: AXBrowserTabReader(),
+            nativeCallReader: AXNativeCallControlsReader(),
             activityGate: LiveDetectionActivityGate(),
             clock: SystemClock(),
             isNativeDetectionEnabled: { SettingsStore.shared.fluidMeetEnabled && SettingsStore.shared.meetingAutoDetectEnabled },
