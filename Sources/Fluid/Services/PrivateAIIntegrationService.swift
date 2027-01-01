@@ -143,6 +143,7 @@ actor PrivateAIIntegrationService {
     // times per frame, so serve a briefly cached answer instead of hitting disk.
     private nonisolated static let installedModelCacheLock = NSLock()
     private nonisolated(unsafe) static var installedModelCache: [String: (installed: Bool, checkedAt: TimeInterval)] = [:]
+    private nonisolated(unsafe) static var installedModelCacheGeneration: UInt64 = 0
     private nonisolated static let installedModelCacheLifetime: TimeInterval = 2
 
     nonisolated static func isModelInstalled(_ model: PrivateAIRegisteredModel, useCache: Bool = true) -> Bool {
@@ -158,6 +159,7 @@ actor PrivateAIIntegrationService {
         let now = ProcessInfo.processInfo.systemUptime
         self.installedModelCacheLock.lock()
         let cached = self.installedModelCache[key]
+        let generation = self.installedModelCacheGeneration
         self.installedModelCacheLock.unlock()
         if let cached, now - cached.checkedAt < self.installedModelCacheLifetime {
             return cached.installed
@@ -165,7 +167,9 @@ actor PrivateAIIntegrationService {
 
         let answer = check()
         self.installedModelCacheLock.lock()
-        self.installedModelCache[key] = (answer, now)
+        if self.installedModelCacheGeneration == generation {
+            self.installedModelCache[key] = (answer, now)
+        }
         self.installedModelCacheLock.unlock()
         return answer
     }
@@ -174,6 +178,7 @@ actor PrivateAIIntegrationService {
 
     nonisolated static func invalidateInstalledModelCache() {
         self.installedModelCacheLock.lock()
+        self.installedModelCacheGeneration &+= 1
         self.installedModelCache.removeAll()
         self.installedModelCacheLock.unlock()
         NotificationCenter.default.post(name: self.installedModelsDidChangeNotification, object: nil)

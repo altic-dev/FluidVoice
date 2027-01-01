@@ -120,7 +120,7 @@ struct ModelsScreen: View {
             self.memoryBytes = hardware.memoryBytes
             self.recommendedCleanupModelID = recommendation.model.rawValue
         }
-        .task(id: "\(self.cleanup.privateAISelectedModelID)|\(self.cleanup.isBusy)") {
+        .task(id: "\(self.cleanup.privateAISelectedModelID)|\(self.cleanup.isBusy)|\(self.cleanup.modelFilesRevision)") {
             guard !self.cleanup.isBusy else { return }
             let selected = self.cleanup.selectedPrivateAIModel
             let files = await PrivateAISettingsController.readModelFiles([selected])

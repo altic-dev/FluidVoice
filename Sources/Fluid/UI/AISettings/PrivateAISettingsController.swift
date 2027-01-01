@@ -146,6 +146,7 @@ final class PrivateAISettingsController: ObservableObject {
         var canonicalModelID: @MainActor (String) -> String?
         var configuredModelID: @MainActor () -> String
         var runtimeDidChangeNotification: Notification.Name
+        var installedModelsDidChangeNotification: Notification.Name = PrivateAIIntegrationService.installedModelsDidChangeNotification
         var notificationCenter: NotificationCenter
         var isModelInstalled: @Sendable (PrivateAIRegisteredModel) -> Bool
         var canRemoveInstalledModel: @Sendable (PrivateAIRegisteredModel) -> Bool
@@ -171,6 +172,7 @@ final class PrivateAISettingsController: ObservableObject {
                 canonicalModelID: { PrivateAIModelRegistry.canonicalModelID(for: $0) },
                 configuredModelID: { PrivateAIIntegrationService.configuredModelID },
                 runtimeDidChangeNotification: PrivateAIIntegrationService.runtimeDidChangeNotification,
+                installedModelsDidChangeNotification: PrivateAIIntegrationService.installedModelsDidChangeNotification,
                 notificationCenter: .default,
                 isModelInstalled: { PrivateAIIntegrationService.isModelInstalled($0) },
                 canRemoveInstalledModel: { PrivateAIIntegrationService.canRemoveInstalledModel($0) },
@@ -209,7 +211,9 @@ final class PrivateAISettingsController: ObservableObject {
     }
 
     @Published var privateAILoadState: PrivateAIModelLoadState = .idle
+    @Published private(set) var modelFilesRevision: UInt64 = 0
     private var runtimeObserver: NSObjectProtocol?
+    private var installedModelsObserver: NSObjectProtocol?
     @Published var privateAIModelUpdateStatusByID: [String: PrivateAIModelUpdateStatus] = [:]
 
     init(viewModel: any PrivateAISettingsHost, dependencies: Dependencies = .live) {
@@ -222,10 +226,16 @@ final class PrivateAISettingsController: ObservableObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshPrivateAILoadState() }
         }
+        self.installedModelsObserver = dependencies.notificationCenter.addObserver(
+            forName: dependencies.installedModelsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.modelFilesRevision &+= 1 }
+        }
     }
 
     deinit {
         if let runtimeObserver { self.notificationCenter.removeObserver(runtimeObserver) }
+        if let installedModelsObserver { self.notificationCenter.removeObserver(installedModelsObserver) }
     }
 
     /// Carousel arrows/dots call this; no defaults, provider, or runtime writes.
@@ -275,7 +285,7 @@ final class PrivateAISettingsController: ObservableObject {
         await Task.detached(priority: .utility) {
             Dictionary(uniqueKeysWithValues: models.map { model in
                 (model.id, PrivateAIModelFiles(
-                    installed: PrivateAIIntegrationService.isModelInstalled(model),
+                    installed: PrivateAIIntegrationService.isModelInstalled(model, useCache: false),
                     removable: PrivateAIIntegrationService.canRemoveInstalledModel(model)
                 ))
             })
@@ -301,6 +311,12 @@ final class PrivateAISettingsController: ObservableObject {
     private func beginOperation(for modelID: String) -> UUID? {
         guard !self.isBusy, modelID == self.privateAISelectedModelID else { return nil }
         return self.session.begin()
+    }
+
+    private func finishOperation(_ operation: UUID) {
+        guard self.session.operationID == operation else { return }
+        self.session.finish(operation)
+        self.modelFilesRevision &+= 1
     }
 
     func refreshPrivateAIProviderModels() {
@@ -339,7 +355,7 @@ final class PrivateAISettingsController: ObservableObject {
     func downloadPrivateAIModel(_ model: PrivateAIRegisteredModel, onReady: (() -> Void)? = nil) {
         guard let operation = self.beginOperation(for: model.id) else { return }
         guard model.canDownload else {
-            self.session.finish(operation)
+            self.finishOperation(operation)
             self.privateAILoadState = .failed(modelID: model.id, message: "Download URL is not configured yet.")
             return
         }
@@ -350,7 +366,7 @@ final class PrivateAISettingsController: ObservableObject {
         )
         Task { @MainActor in
             defer {
-                self.session.finish(operation)
+                self.finishOperation(operation)
                 self.refreshPrivateAIModelUpdateStatus(model)
             }
             do {
@@ -407,7 +423,7 @@ final class PrivateAISettingsController: ObservableObject {
         )
         Task { @MainActor in
             defer {
-                self.session.finish(operation)
+                self.finishOperation(operation)
                 self.refreshPrivateAIModelUpdateStatus(model)
                 self.viewModel.refreshProviderItems()
             }
@@ -466,7 +482,7 @@ final class PrivateAISettingsController: ObservableObject {
         guard let operation = self.beginOperation(for: model.id) else { return }
         self.privateAILoadState = .loading(modelID: model.id)
         Task { @MainActor in
-            defer { self.session.finish(operation) }
+            defer { self.finishOperation(operation) }
             let start = ContinuousClock.now
             let verified = await self.viewModel.verifyPrivateAIProvider(model: model)
             let latencyMilliseconds = Self.elapsedMilliseconds(since: start)
@@ -527,7 +543,7 @@ final class PrivateAISettingsController: ObservableObject {
     func loadPrivateAIModel(_ model: PrivateAIRegisteredModel) {
         guard let operation = self.beginOperation(for: model.id) else { return }
         guard self.dependencies.isModelInstalled(model) else {
-            self.session.finish(operation)
+            self.finishOperation(operation)
             self.recordFailure(modelID: model.id, message: PrivateAIModelLoadState.missingModelMessage)
             return
         }
@@ -535,7 +551,7 @@ final class PrivateAISettingsController: ObservableObject {
         self.privateAILoadState = .loading(modelID: model.id)
         Task { @MainActor in
             defer {
-                self.session.finish(operation)
+                self.finishOperation(operation)
                 self.refreshPrivateAIModelUpdateStatus(model)
             }
             do {
@@ -562,7 +578,7 @@ final class PrivateAISettingsController: ObservableObject {
         self.viewModel.resetVerification(for: self.dependencies.providerID())
         self.privateAILoadState = .idle
         Task { @MainActor in
-            defer { self.session.finish(operation) }
+            defer { self.finishOperation(operation) }
             await self.dependencies.unloadCachedRuntime("Fluid Intelligence verification reset")
             if self.dependencies.isModelInstalled(model) {
                 self.privateAILoadState = .idle
@@ -577,7 +593,7 @@ final class PrivateAISettingsController: ObservableObject {
         self.privateAILoadState = .loading(modelID: model.id)
         let canRemoveInstalledModel = self.dependencies.canRemoveInstalledModel
         Task { @MainActor in
-            defer { self.session.finish(operation) }
+            defer { self.finishOperation(operation) }
             guard await Task.detached(priority: .utility, operation: {
                 canRemoveInstalledModel(model)
             }).value else {
@@ -618,7 +634,7 @@ final class PrivateAISettingsController: ObservableObject {
         self.privateAILoadState = .loading(modelID: model.id)
         Task { @MainActor in
             defer {
-                self.session.finish(operation)
+                self.finishOperation(operation)
                 self.refreshPrivateAIModelUpdateStatus(model)
             }
             do {
@@ -728,14 +744,14 @@ final class PrivateAISettingsController: ObservableObject {
         self.viewModel.resetVerification(for: self.dependencies.providerID())
 
         Task { @MainActor in
-            defer { self.session.finish(operation) }
+            defer { self.finishOperation(operation) }
             await self.dependencies.unloadCachedRuntime(
                 "Fluid Intelligence backend changed to \(preference.displayName)"
             )
             guard self.privateAISelectedModelID == modelID else { return }
             let model = self.selectedPrivateAIModel
             if self.dependencies.isModelInstalled(model) {
-                self.session.finish(operation)
+                self.finishOperation(operation)
                 self.verifyPrivateAIConnection(model)
             } else {
                 self.privateAILoadState = .idle
@@ -750,7 +766,7 @@ final class PrivateAISettingsController: ObservableObject {
         self.viewModel.privateAIPrefixKVCacheEnabled = enabled
         self.privateAILoadState = .idle
         Task { @MainActor in
-            defer { self.session.finish(operation) }
+            defer { self.finishOperation(operation) }
             await self.dependencies.unloadCachedRuntime(
                 enabled ? "prefix cache enabled" : "prefix cache disabled"
             )
@@ -764,7 +780,7 @@ final class PrivateAISettingsController: ObservableObject {
         self.viewModel.privateAIBoostEnabled = enabled
         self.privateAILoadState = .idle
         Task { @MainActor in
-            defer { self.session.finish(operation) }
+            defer { self.finishOperation(operation) }
             await self.dependencies.unloadCachedRuntime(
                 enabled ? "Fluid-1 Boost enabled" : "Fluid-1 Boost disabled"
             )
@@ -779,7 +795,7 @@ final class PrivateAISettingsController: ObservableObject {
         self.viewModel.privateAIContextTokenLimit = clamped
         self.privateAILoadState = .idle
         Task { @MainActor in
-            defer { self.session.finish(operation) }
+            defer { self.finishOperation(operation) }
             await self.dependencies.unloadCachedRuntime(
                 "Fluid Intelligence context changed"
             )

@@ -20,6 +20,7 @@ struct FluidIntelligenceLiveSection<Management: View>: View {
         let selectedID: String
         let backendID: String
         let busy: Bool
+        let revision: UInt64
     }
 
     private var models: [PrivateAIRegisteredModel] {
@@ -27,7 +28,12 @@ struct FluidIntelligenceLiveSection<Management: View>: View {
     }
 
     private var readIdentity: ReadIdentity {
-        ReadIdentity(selectedID: self.controller.privateAISelectedModelID, backendID: self.backendID, busy: self.controller.isBusy)
+        ReadIdentity(
+            selectedID: self.controller.privateAISelectedModelID,
+            backendID: self.backendID,
+            busy: self.controller.isBusy,
+            revision: self.controller.modelFilesRevision
+        )
     }
 
     var body: some View {

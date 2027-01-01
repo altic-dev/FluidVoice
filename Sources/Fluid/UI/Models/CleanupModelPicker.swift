@@ -82,9 +82,10 @@ struct CleanupModelPicker<Back: View>: View {
         ModelPickerColumns(first: "Speed", second: "Quality", scale: 5)
     }
 
-    private struct ReadIdentity: Equatable {
+    struct ReadIdentity: Equatable {
         let selectedID: String
         let busy: Bool
+        let revision: UInt64
     }
 
     private var selectedModel: PrivateAIRegisteredModel? {
@@ -139,7 +140,11 @@ struct CleanupModelPicker<Back: View>: View {
                 self.footer(model)
             }
         }
-        .task(id: ReadIdentity(selectedID: self.controller.privateAISelectedModelID, busy: self.controller.isBusy)) {
+        .task(id: ReadIdentity(
+            selectedID: self.controller.privateAISelectedModelID,
+            busy: self.controller.isBusy,
+            revision: self.controller.modelFilesRevision
+        )) {
             guard !self.controller.isBusy else { return }
             let files = await PrivateAISettingsController.readModelFiles(self.content.listed)
             guard !Task.isCancelled else { return }
