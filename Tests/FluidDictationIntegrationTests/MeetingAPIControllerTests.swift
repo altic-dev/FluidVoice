@@ -699,6 +699,35 @@ final class LocalAPIServerTests: XCTestCase {
         XCTFail("Local API still accepts connections after stop()")
     }
 
+    func testDeliversCompleteBodyWhenResponseExceedsSocketBuffers() async throws {
+        let text = String(repeating: "word ", count: 800_000)
+        let meeting = self.makeMeeting(text: text)
+        try await MeetingSessionStore.shared.create(meeting)
+
+        let port = try Self.availablePort()
+        let server = LocalAPIServer()
+        server.start(configuration: .init(enabled: true, port: port))
+        defer { server.stop() }
+
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/v1/meetings/transcript?id=\(meeting.id.uuidString)"))
+        let result: Result<(Data, HTTPURLResponse), Error>
+        do {
+            result = try await .success(self.waitUntilReady(session: session, request: URLRequest(url: url, timeoutInterval: 10)))
+        } catch {
+            result = .failure(error)
+        }
+        try await MeetingSessionStore.shared.delete(id: meeting.id)
+
+        let (body, response) = try result.get()
+        XCTAssertEqual(response.statusCode, 200)
+        XCTAssertEqual(response.value(forHTTPHeaderField: "Content-Length"), String(body.count))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        let segments = try XCTUnwrap(json["segments"] as? [[String: Any]])
+        XCTAssertEqual((segments.first?["text"] as? String)?.count, text.count)
+    }
+
     func testRecoversWhenAnOccupiedPortIsReleased() async throws {
         let blocker = try Self.bindLoopbackSocket()
         defer { blocker.release() }
@@ -742,6 +771,47 @@ final class LocalAPIServerTests: XCTestCase {
         } catch let error as URLError where error.code == .cannotConnectToHost {
             // The port stayed closed through the next scheduled attempts.
         }
+    }
+
+    private func makeMeeting(text: String) -> MeetingSession {
+        let startedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        var meeting = MeetingSession(
+            configuration: MeetingCaptureConfiguration(
+                mode: .inRoom,
+                title: "Long meeting",
+                microphone: MeetingMicrophoneIdentity(captureDeviceID: "mic", displayName: "Mic")
+            ),
+            startedAt: startedAt,
+            timebase: MeetingTimebaseMetadata(
+                startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil
+            )
+        )
+        meeting.state = .completed
+        meeting.endedAt = startedAt.addingTimeInterval(60)
+        let trackID = UUID()
+        meeting.audioTracks = [MeetingAudioTrack(
+            id: trackID,
+            kind: .microphone,
+            sourceIdentifier: "mic",
+            sourceDisplayName: "Mic",
+            format: nil,
+            timebase: meeting.timebase,
+            health: .waiting,
+            chunks: []
+        )]
+        meeting.transcriptSegments = [MeetingTranscriptSegment(
+            id: UUID(),
+            start: MeetingMediaTime(value: 0, timescale: 1000),
+            end: MeetingMediaTime(value: 1000, timescale: 1000),
+            sourceTrackID: trackID,
+            speakerID: nil,
+            text: text,
+            revision: 1,
+            status: .final,
+            overlap: .none,
+            completeness: .complete
+        )]
+        return meeting
     }
 
     private func sendRawRequest(_ request: String, port: UInt16) async throws -> String {
