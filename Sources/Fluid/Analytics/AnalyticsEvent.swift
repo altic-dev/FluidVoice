@@ -160,7 +160,6 @@ enum AnalyticsOnboardingStep: String {
     case voiceModel = "voice_model"
     case permissions
     case playground
-    case aiEnhancement = "ai_enhancement"
 }
 
 enum AnalyticsOnboardingOrigin: String {

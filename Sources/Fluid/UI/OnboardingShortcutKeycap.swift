@@ -8,9 +8,6 @@ struct OnboardingShortcutKeycaps: View {
 
     @Environment(\.theme) private var theme
 
-    /// The onboarding backdrop stays dark when the main window uses the light theme.
-    private let look = AppTheme.Look.dark
-
     var body: some View {
         let spacing = self.theme.metrics.spacing
         let groups = self.shortcuts.map { ShortcutKeycaps.caps(for: $0, preservingModifierSides: true) }
@@ -18,7 +15,7 @@ struct OnboardingShortcutKeycaps: View {
         if groups.isEmpty {
             Text("No shortcut set")
                 .font(self.theme.typography.bodySmallStrong)
-                .foregroundStyle(self.look.secondaryText)
+                .foregroundStyle(self.theme.look.secondaryText)
         } else {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: spacing.md) { self.shortcutGroups(groups) }
@@ -26,7 +23,6 @@ struct OnboardingShortcutKeycaps: View {
                     .id(self.shortcuts)
             }
             .offset(y: self.isPressed ? spacing.xs : 0)
-            .environment(\.theme, .dark)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Dictation shortcut")
             .accessibilityValue(self.shortcuts.joined(separator: " or "))
@@ -39,7 +35,7 @@ struct OnboardingShortcutKeycaps: View {
                 if index > 0 {
                     Text("or")
                         .font(self.theme.typography.captionStrong)
-                        .foregroundStyle(self.look.secondaryText)
+                        .foregroundStyle(self.theme.look.secondaryText)
                 }
                 ForEach(groups[index].indices, id: \.self) { key in
                     FluidKeycap(text: groups[index][key], isActive: self.isListening)

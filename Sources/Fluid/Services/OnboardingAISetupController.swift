@@ -23,15 +23,16 @@ final class OnboardingAISetupController: ObservableObject {
 
     struct Dependencies {
         var recommend: () async throws -> Model
+        /// Every model this Mac can run, recommended first.
+        var choices: () async -> [Model] = { [] }
         var prepare: (Model, @escaping @Sendable (Progress) async -> Void) async throws -> Void
         var load: (Model) async throws -> Void
         var readPendingDownload: () -> Bool = { false }
         var writePendingDownload: (Bool) -> Void = { _ in }
     }
 
-    /// Retained by the onboarding flow across Back/Continue; Replay is the only reset.
-    @Published var introductionFinished = false
     @Published private(set) var model: Model?
+    @Published private(set) var choices: [Model] = []
     @Published private(set) var phase: Phase = .checking
     @Published private(set) var progress: Progress?
     @Published private(set) var errorMessage: String?
@@ -41,6 +42,8 @@ final class OnboardingAISetupController: ObservableObject {
     @Published private(set) var activationRequested = false
     private var isPrefetching = false
     private var pendingActivation: ((Model) throws -> Void)?
+    /// Unlike `pendingActivation`, survives a failed download so the retry still turns the model on.
+    private var recommendedActivation: ((Model) throws -> Void)?
     private var prefetchAfterRefresh = false
     private var retryTask: Task<Void, Never>?
     private var retryDelay: UInt64 = 30
@@ -73,16 +76,44 @@ final class OnboardingAISetupController: ObservableObject {
         !self.activationRequested && (self.phase == .offered || (self.isPrefetching && self.phase != .cancelling))
     }
 
-    var showsPreparationProgress: Bool {
-        self.activationRequested && self.isBusy
-    }
-
     var isBusy: Bool {
         [.downloading, .loading, .cancelling].contains(self.phase)
     }
 
     init(dependencies: Dependencies) {
         self.dependencies = dependencies
+    }
+
+    var statusText: String {
+        switch self.phase {
+        case .downloading:
+            guard let fraction = self.progress?.fraction, fraction.isFinite else { return "Downloading…" }
+            return "Downloading \(min(max(fraction, 0), 1).formatted(.percent.precision(.fractionLength(0))))"
+        case .cancelling:
+            return "Cancelling…"
+        case .checking, .offered, .loading, .ready, .unavailable:
+            return "Getting ready…"
+        }
+    }
+
+    func loadChoices() async {
+        self.choices = await self.dependencies.choices()
+    }
+
+    /// Drops the current model so the next setup looks it up again. Running downloads must be cancelled first.
+    func forgetModel() {
+        guard !self.isBusy else { return }
+        self.task?.cancel()
+        self.task = nil
+        self.operationID = UUID()
+        self.model = nil
+        self.phase = .checking
+        self.errorMessage = nil
+        self.isPrefetching = false
+        self.prefetchAfterRefresh = false
+        self.activationRequested = false
+        self.pendingActivation = nil
+        self.recommendedActivation = nil
     }
 
     func refresh() {
@@ -132,6 +163,7 @@ final class OnboardingAISetupController: ObservableObject {
         if let model, model.installed {
             self.finishPendingDownload()
             self.phase = .offered
+            self.runPendingActivation()
             return
         }
 
@@ -147,12 +179,7 @@ final class OnboardingAISetupController: ObservableObject {
                     self.task = nil
                     self.isPrefetching = false
                     self.schedulePendingRetry()
-                    let activation = self.pendingActivation
-                    self.pendingActivation = nil
-                    self.activationRequested = false
-                    if self.phase == .offered, self.errorMessage == nil, let activation {
-                        self.enable(onReady: activation)
-                    }
+                    self.runPendingActivation()
                 }
             }
             do {
@@ -193,6 +220,31 @@ final class OnboardingAISetupController: ObservableObject {
                 }
             }
         }
+    }
+
+    private func runPendingActivation() {
+        let activation = self.pendingActivation ?? self.recommendedActivation
+        self.pendingActivation = nil
+        self.activationRequested = false
+        if self.phase == .offered, self.errorMessage == nil, let activation {
+            self.enable(onReady: activation)
+        }
+    }
+
+    /// Finds, downloads and enables the recommended model without waiting for an offer to be shown first.
+    func enableRecommended(onReady: @escaping (Model) throws -> Void) {
+        if self.phase == .ready, let model {
+            do { try onReady(model) } catch { self.errorMessage = error.localizedDescription }
+            return
+        }
+        self.recommendedActivation = onReady
+        guard !self.activationRequested else { return }
+        if self.task == nil, self.phase == .offered {
+            self.enable(onReady: onReady)
+            return
+        }
+        self.activationRequested = true
+        self.prefetch()
     }
 
     func enable(onReady: @escaping (Model) throws -> Void) {
@@ -258,25 +310,11 @@ final class OnboardingAISetupController: ObservableObject {
         }
     }
 
-    /// Navigation withdraws activation, but the retained task finishes saving the model.
-    func leavePage() {
-        self.pendingActivation = nil
-        self.activationRequested = false
-    }
-
-    func setUpLater() {
-        self.leavePage()
-        if self.task == nil {
-            self.prefetch()
-        } else if self.phase == .checking, !self.isPrefetching {
-            self.prefetchAfterRefresh = true
-        }
-    }
-
     func cancel() {
         self.finishPendingDownload()
         self.prefetchAfterRefresh = false
         self.pendingActivation = nil
+        self.recommendedActivation = nil
         self.activationRequested = false
         guard self.task != nil else { return }
         self.task?.cancel()

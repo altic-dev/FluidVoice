@@ -147,10 +147,17 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
     }
 
     func downloadSize(for model: SettingsStore.SpeechModel) -> String {
+        guard let bytes = self.downloadBytes(for: model) else { return model.downloadSize }
+        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    /// Nil for built-in models, which have nothing to download.
+    func downloadBytes(for model: SettingsStore.SpeechModel) -> Int64? {
         if self.usesFastMode(for: model), let metal = model.cohereV2Descriptor?.metal {
-            return ByteCountFormatter.string(fromByteCount: metal.expectedDownloadBytes, countStyle: .file)
+            return metal.expectedDownloadBytes
         }
-        return self.latestDescriptors[model.id]?.downloadSize ?? model.downloadSize
+        let bytes = self.latestDescriptors[model.id]?.expectedDownloadBytes ?? model.expectedDownloadBytes
+        return bytes > 0 ? bytes : nil
     }
 
     func isUpdateAvailable(modelID: String) -> Bool {

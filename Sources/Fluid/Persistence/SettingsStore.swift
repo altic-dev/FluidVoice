@@ -3120,20 +3120,39 @@ final class SettingsStore: ObservableObject {
     var onboardingCurrentStep: Int {
         get {
             let raw = self.defaults.integer(forKey: Keys.onboardingCurrentStep)
-            return max(0, min(5, raw))
+            return max(0, min(OnboardingStep.playground.rawValue, raw))
         }
         set {
             objectWillChange.send()
-            let clamped = max(0, min(5, newValue))
+            let clamped = max(0, min(OnboardingStep.playground.rawValue, newValue))
             self.defaults.set(clamped, forKey: Keys.onboardingCurrentStep)
         }
     }
 
-    var onboardingAISkipped: Bool {
-        get { self.defaults.bool(forKey: Keys.onboardingAISkipped) }
+    /// Nil until someone picks one on the model step.
+    var onboardingSetupChoice: OnboardingSetupChoice? {
+        get { self.defaults.string(forKey: Keys.onboardingSetupChoice).flatMap(OnboardingSetupChoice.init) }
         set {
             objectWillChange.send()
-            self.defaults.set(newValue, forKey: Keys.onboardingAISkipped)
+            self.defaults.set(newValue?.rawValue, forKey: Keys.onboardingSetupChoice)
+        }
+    }
+
+    /// Cleanup was turned on during onboarding, and its model isn't ready yet.
+    var isOnboardingCleanupPending: Bool {
+        get { self.defaults.bool(forKey: Keys.onboardingCleanupPending) }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue, forKey: Keys.onboardingCleanupPending)
+        }
+    }
+
+    /// The cleanup model picked in Advanced. Nil uses the recommended one.
+    var onboardingCleanupModelID: String? {
+        get { self.defaults.string(forKey: Keys.onboardingCleanupModelID) }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue, forKey: Keys.onboardingCleanupModelID)
         }
     }
 
@@ -3214,14 +3233,12 @@ final class SettingsStore: ObservableObject {
         if shouldShowForThisInstall {
             self.defaults.set(false, forKey: Keys.onboardingCompleted)
             self.defaults.set(0, forKey: Keys.onboardingCurrentStep)
-            self.defaults.set(false, forKey: Keys.onboardingAISkipped)
             self.defaults.set(false, forKey: Keys.onboardingPlaygroundValidated)
             self.defaults.set(false, forKey: Keys.onboardingPlaygroundSkipped)
             self.defaults.set("en", forKey: Keys.onboardingSelectedLanguageID)
         } else {
             self.defaults.set(true, forKey: Keys.onboardingCompleted)
             self.defaults.set(0, forKey: Keys.onboardingCurrentStep)
-            self.defaults.set(false, forKey: Keys.onboardingAISkipped)
             self.defaults.set(false, forKey: Keys.onboardingPlaygroundValidated)
             self.defaults.set(false, forKey: Keys.onboardingPlaygroundSkipped)
             self.defaults.set("en", forKey: Keys.onboardingSelectedLanguageID)
@@ -3234,10 +3251,12 @@ final class SettingsStore: ObservableObject {
         self.defaults.set(true, forKey: Keys.manualOnboardingResetRequested)
         self.defaults.set(Date(), forKey: Keys.manualOnboardingResetRequestedAt)
         self.defaults.set(0, forKey: Keys.onboardingCurrentStep)
-        self.defaults.set(false, forKey: Keys.onboardingAISkipped)
         self.defaults.set(false, forKey: Keys.onboardingPlaygroundValidated)
         self.defaults.set(false, forKey: Keys.onboardingPlaygroundSkipped)
         self.defaults.set("en", forKey: Keys.onboardingSelectedLanguageID)
+        self.defaults.removeObject(forKey: Keys.onboardingSetupChoice)
+        self.defaults.set(false, forKey: Keys.onboardingCleanupPending)
+        self.defaults.removeObject(forKey: Keys.onboardingCleanupModelID)
         self.defaults.set(false, forKey: Keys.playgroundUsed)
     }
 
@@ -3261,7 +3280,6 @@ final class SettingsStore: ObservableObject {
         self.defaults.set(false, forKey: Keys.manualOnboardingResetRequested)
         self.defaults.removeObject(forKey: Keys.manualOnboardingResetRequestedAt)
         self.defaults.set(0, forKey: Keys.onboardingCurrentStep)
-        self.defaults.set(false, forKey: Keys.onboardingAISkipped)
         self.defaults.set(false, forKey: Keys.onboardingPlaygroundValidated)
         self.defaults.set(false, forKey: Keys.onboardingPlaygroundSkipped)
     }
@@ -6418,7 +6436,9 @@ private extension SettingsStore {
         static let manualOnboardingResetRequested = "ManualOnboardingResetRequested"
         static let manualOnboardingResetRequestedAt = "ManualOnboardingResetRequestedAt"
         static let onboardingCurrentStep = "OnboardingCurrentStep"
-        static let onboardingAISkipped = "OnboardingAISkipped"
+        static let onboardingCleanupPending = "OnboardingCleanupPending"
+        static let onboardingCleanupModelID = "OnboardingCleanupModelID"
+        static let onboardingSetupChoice = "OnboardingSetupChoice"
         static let onboardingPlaygroundValidated = "OnboardingPlaygroundValidated"
         static let onboardingPlaygroundSkipped = "OnboardingPlaygroundSkipped"
         static let onboardingSelectedLanguageID = "OnboardingSelectedLanguageID"
