@@ -13,8 +13,8 @@ nonisolated enum DictationQuantityFormatter {
             + "(?![ \\t]+cents?\\b)(?:[ \\t]+and[ \\t]+(" + number + ")[ \\t]+(cents?|pence|penny))?+" + ending
     )
     private static let minorMoney = regex(boundary + "(" + number + ")[ \\t]+(euro cents?|US cents?|pence|penny)" + ending)
-    private static let parameters = regex(boundary + "(" + number + ")[ \\t]*(b|m)?[ \\t]+parameters?" + ending)
-    private static let tokens = regex(boundary + "(" + number + ")[ \\t]+tokens?(?:[ \\t]+per[ \\t]+second|[ \\t]*/[ \\t]*(?:second|sec|s))" + ending)
+    private static let parameters = regex(boundary + "(" + number + ")[ \\t]*(b|m)?[ \\t]+(parameters?)" + ending)
+    private static let tokens = regex(boundary + "(" + number + ")[ \\t]+(tokens?)(?:[ \\t]+per[ \\t]+second|[ \\t]*/[ \\t]*(?:second|sec|s))" + ending)
     private static let precedingNumber = regex("\\b(?:" + DictationNumberParser.tokenPattern.replacingOccurrences(of: "|and", with: "") + "|trillion|quadrillion|quintillion|minus|negative|plus)[ \\t-]+$")
 
     static func format(_ text: String) -> String {
@@ -66,11 +66,11 @@ nonisolated enum DictationQuantityFormatter {
             } else {
                 suffix = ""
             }
-            return DictationNumberParser.string(value) + suffix + (value == 1 && suffix.isEmpty ? " parameter" : " parameters")
+            return DictationNumberParser.string(value) + suffix + (self.isSingular(3, match, source) || (value == 1 && suffix.isEmpty) ? " parameter" : " parameters")
         }
         return self.replace(result, using: self.tokens) { match, source in
             guard let value = self.value(1, match, source) else { return nil }
-            return DictationNumberParser.string(value) + (value == 1 ? " token per second" : " tokens per second")
+            return DictationNumberParser.string(value) + (self.isSingular(2, match, source) || value == 1 ? " token per second" : " tokens per second")
         }
     }
 
@@ -95,6 +95,11 @@ nonisolated enum DictationQuantityFormatter {
     private static func capture(_ index: Int, _ match: NSTextCheckingResult, _ source: NSString) -> String {
         let range = match.range(at: index)
         return range.location == NSNotFound ? "" : source.substring(with: range)
+    }
+
+    /// A unit said in the singular describes the next noun, as in "a 7B parameter model".
+    private static func isSingular(_ index: Int, _ match: NSTextCheckingResult, _ source: NSString) -> Bool {
+        !self.capture(index, match, source).lowercased().hasSuffix("s")
     }
 
     private static func value(_ index: Int, _ match: NSTextCheckingResult, _ source: NSString) -> Decimal? {

@@ -97,6 +97,21 @@
       "category": "quantity"
     },
     {
+      "input": "a seven billion parameter model",
+      "expected": "a 7B parameter model",
+      "category": "quantity"
+    },
+    {
+      "input": "a 7b parameter model",
+      "expected": "a 7B parameter model",
+      "category": "quantity"
+    },
+    {
+      "input": "a fifty token per second limit",
+      "expected": "a 50 token per second limit",
+      "category": "quantity"
+    },
+    {
       "input": "one parameter",
       "expected": "1 parameter",
       "category": "quantity"
