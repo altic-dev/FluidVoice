@@ -1164,10 +1164,6 @@ struct ContentView: View {
                 }
                 // Note: We don't clear command history here - user may want to return to it
 
-            case .rewriteMode:
-                // Clear rewrite state when leaving
-                self.rewriteModeService.clearState()
-
             default:
                 break
             }
@@ -1178,9 +1174,6 @@ struct ContentView: View {
             switch new {
             case .commandMode:
                 self.menuBarManager.setOverlayMode(.command)
-
-            case .rewriteMode:
-                self.menuBarManager.setOverlayMode(.edit)
 
             default:
                 // For all other views, set to dictation mode
@@ -1964,8 +1957,6 @@ struct ContentView: View {
             return AnyView(ChangelogView())
         case .commandMode:
             return AnyView(self.commandModeView)
-        case .rewriteMode:
-            return AnyView(self.rewriteModeView)
         case .history:
             return AnyView(TranscriptionHistoryView())
         }
@@ -2138,12 +2129,6 @@ struct ContentView: View {
                 self.navigateToApp(.welcome)
             }
         )
-    }
-
-    private var rewriteModeView: some View {
-        RewriteModeView(service: self.rewriteModeService, onClose: {
-            self.navigateToApp(.welcome)
-        })
     }
 
     // MARK: - File and Meeting Transcription
@@ -5500,10 +5485,6 @@ struct ContentView: View {
 
         if handled || NotchOverlayManager.shared.isBottomOverlayVisible || NotchOverlayManager.shared.isOverlayVisible {
             self.menuBarManager.beginProcessingCompletionAndHideOverlay()
-            handled = true
-        }
-        if self.selectedSidebarItem == .rewriteMode {
-            self.navigateToApp(.welcome)
             handled = true
         }
         if handled {
