@@ -108,8 +108,13 @@ private final nonisolated class CloseAfterResponse: ChannelOutboundHandler, Remo
 
     func write(context: ChannelHandlerContext, data: NIOAny, promise: EventLoopPromise<Void>?) {
         if case .end = self.unwrapOutboundIn(data) {
-            context.writeAndFlush(data, promise: promise)
-            context.close(promise: nil)
+            // Close only after the write completes. Closing right away drops the bytes still
+            // waiting for the socket, which truncates large responses.
+            let written = context.writeAndFlush(data)
+            written.cascade(to: promise)
+            written.assumeIsolated().whenComplete { _ in
+                context.close(promise: nil)
+            }
         } else {
             context.write(data, promise: promise)
         }
