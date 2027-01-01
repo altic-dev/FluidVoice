@@ -1021,9 +1021,12 @@ final nonisolated class LLMClient: @unchecked Sendable {
 
         let finalThinking = [thinking, reasoningContent].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
 
+        // A blank reply must stay empty so callers use their empty-response fallback.
+        let isBlank = rawContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
         return Response(
             thinking: finalThinking.isEmpty ? nil : finalThinking,
-            content: cleanedContent.isEmpty ? rawContent : cleanedContent,
+            content: cleanedContent.isEmpty && !isBlank ? rawContent : cleanedContent,
             toolCalls: parsedToolCalls
         )
     }
