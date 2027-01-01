@@ -187,8 +187,8 @@ struct ReviewCassette: View {
                         .shadow(color: .black.opacity(0.3), radius: 10, y: 6)
                         .rotationEffect(.degrees(hover ? -4 : -10))
                         .offset(y: hover ? -4 : 0)
-                    Image(systemName: "sparkles").font(.system(size: 21)).offset(x: -108, y: -49)
-                    Image(systemName: "sparkle").font(.system(size: 15)).offset(x: 113, y: 39)
+                    Image(systemName: "sparkles").font(.fluidSystem(size: 21)).offset(x: -108, y: -49)
+                    Image(systemName: "sparkle").font(.fluidSystem(size: 15)).offset(x: 113, y: 39)
                 }
                 .foregroundStyle(self.ink)
                 .scaleEffect(scale * (hover ? 1.04 : 1))
@@ -414,7 +414,7 @@ struct YearReviewArt: View {
         let wink = self.motion.ramp(3.5, 3.63) - self.motion.ramp(3.74, 3.9)
         return ZStack {
             HStack(alignment: .bottom, spacing: 5) {
-                Image(systemName: "chevron.right").font(.system(size: 30, weight: .bold))
+                Image(systemName: "chevron.right").font(.fluidSystem(size: 30, weight: .bold))
                 Capsule().frame(width: 23, height: 5)
                     .opacity(cos(self.motion.time * 10) > 0 ? 1 : 0)
             }
@@ -470,7 +470,7 @@ struct YearReviewArt: View {
         let pop = self.motion.spring(delay, damping: 0.6)
         return ZStack {
             Image(systemName: "checkmark")
-                .font(.system(size: 28, weight: .bold))
+                .font(.fluidSystem(size: 28, weight: .bold))
                 .foregroundStyle(self.look.primaryAction.label)
                 .frame(width: 65, height: 65)
                 .background(self.look.primaryAction.body.top, in: Circle())
@@ -483,7 +483,7 @@ struct YearReviewArt: View {
 
     private func sparkles(delay: Double) -> some View {
         Image(systemName: "sparkles")
-            .font(.system(size: 22, weight: .medium))
+            .font(.fluidSystem(size: 22, weight: .medium))
             .scaleEffect(self.motion.spring(delay, damping: 0.48))
     }
 

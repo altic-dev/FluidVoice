@@ -373,7 +373,7 @@ private struct ReviewStage: View {
                     Button { self.navigate(1) } label: {
                         HStack(spacing: 10) {
                             Text("Next")
-                            Image(systemName: "chevron.right").font(.caption.bold())
+                            Image(systemName: "chevron.right").font(.fluidSystem(.caption).bold())
                         }.frame(minWidth: 78)
                     }
                     .fluidAction(self.clock.finished ? .primary : .secondary, size: .large)

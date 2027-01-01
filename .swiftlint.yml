@@ -74,4 +74,35 @@ custom_rules:
   enforce_mark_spacing:
     regex: '\/\/ MARK:(?! - )'
     message: "Format section markers as `// MARK: - Section`."
+  use_fluid_typography:
+    name: "Use FluidTypography"
+    excluded: 'Sources/Fluid/Theme/FluidTypography\.swift$'
+    regex: '(\bFont\.(system|custom)\(|\.system\(\s*(size:|\.(largeTitle|title|title2|title3|headline|subheadline|body|callout|footnote|caption|caption2)\b)|(\.font\(\s*\.|\bFont\.)(largeTitle|title|title2|title3|headline|subheadline|body|callout|footnote|caption|caption2)\b|(?:\.font\(\s*|[a-zA-Z0-9_]*[fF]ont\s*:\s*)\.custom\(|\bNSFont\.(systemFont|boldSystemFont|monospacedSystemFont|monospacedDigitSystemFont|preferredFont|userFont|userFixedPitchFont|labelFont|titleBarFont|menuFont|messageFont|controlContentFont)\(|\.(systemFont|boldSystemFont|monospacedSystemFont|monospacedDigitSystemFont)\(ofSize:|\bNSFont\s*\(\s*name:)'
+    match_kinds:
+      - identifier
+      - keyword
+      - typeidentifier
+      - argument
+    message: "Use `.fluidText(...)`, `theme.typography.*`, `.fluidSystem(...)`, or `NSFont.fluidSystemFont(...)` instead of raw system/custom fonts."
+    severity: error
+  use_fluid_monospaced_digit:
+    name: "Use fluidMonospacedDigit"
+    excluded: 'Sources/Fluid/Theme/FluidTypography\.swift$'
+    regex: '\.monospacedDigit\('
+    match_kinds:
+      - identifier
+    message: "Use `.fluidMonospacedDigit()` instead of `.monospacedDigit()` so bundled fonts keep narrow punctuation."
+    severity: error
+  use_fluid_hairline:
+    name: "Use FluidHairline"
+    excluded: 'Sources/Fluid/Theme/Components/FluidLookControls\.swift$'
+    regex: '(\bRectangle\(\)\s*\.(?:fill|foregroundStyle|foregroundColor)\((?:[^;{}()]|\([^;{}()]*\))*(?:separator|divider)(?:[^;{}()]|\([^;{}()]*\))*\)(?:\s*\.(?:opacity|allowsHitTesting|accessibilityHidden)\([^)]*\))*\s*\.frame\([^)]*(?:width|height)\s*:\s*(?:0?\.\d+|1(?:\.0)?)\b|\bRectangle\(\)\s*\.frame\([^)]*(?:width|height)\s*:\s*(?:0?\.\d+|1(?:\.0)?)\b[^)]*\)(?:\s*\.(?:opacity|allowsHitTesting|accessibilityHidden)\([^)]*\))*\s*\.(?:fill|foregroundStyle|foregroundColor)\((?:[^;{}()]|\([^;{}()]*\))*(?:separator|divider)(?:[^;{}()]|\([^;{}()]*\))*\)|(?:\btheme\.(?:palette\.separator|look\.divider)|Color\(nsColor:\s*\.separatorColor\))(?:\s*\.(?:opacity|allowsHitTesting|accessibilityHidden)\([^)]*\))*\s*\.frame\([^)]*(?:width|height)\s*:\s*(?:0?\.\d+|1(?:\.0)?)\b)'
+    match_kinds:
+      - identifier
+      - keyword
+      - typeidentifier
+      - argument
+      - number
+    message: "Use `FluidHairline()` (or `FluidHairline(axis: .vertical)`) instead of a custom separator/divider hairline."
+    severity: error
 

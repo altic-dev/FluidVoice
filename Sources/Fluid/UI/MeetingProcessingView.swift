@@ -179,7 +179,7 @@ struct MeetingProcessingCanvas: View {
                 Spacer(minLength: self.theme.metrics.spacing.md)
                 Text(elapsedText)
                     .font(self.theme.typography.codeCaption)
-                    .monospacedDigit()
+                    .fluidMonospacedDigit()
                     .foregroundStyle(self.theme.palette.tertiaryText)
                     .fixedSize()
             }

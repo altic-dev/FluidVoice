@@ -252,7 +252,7 @@ private struct DictionaryHomeRow: View {
                     self.heardSide
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "arrow.right")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.fluidSystem(size: 12, weight: .semibold))
                         .foregroundStyle(self.theme.palette.secondaryText)
                     HStack(spacing: self.theme.metrics.spacing.sm) {
                         Text(self.entry.replacement)

@@ -1160,6 +1160,8 @@ final class MeetingRecoveryTests: XCTestCase {
         let tabWidth: CGFloat = 420
         for scheme in [ColorScheme.dark, .light] {
             let base = AppTheme.adaptive(accent: FluidBrandColors.blue, colorScheme: scheme)
+            var probeLook = base.look
+            probeLook.divider = Color(red: 1, green: 0, blue: 1)
             // Distinct probe colors isolate geometry from text rasterization and native materials.
             let probeTheme = AppTheme(
                 palette: AppTheme.Palette(
@@ -1180,7 +1182,8 @@ final class MeetingRecoveryTests: XCTestCase {
                 ),
                 typography: base.typography,
                 metrics: base.metrics,
-                materials: base.materials
+                materials: base.materials,
+                look: probeLook
             )
             for section in [MeetingDocumentSection.transcript, .summary] {
                 for horizontal in [true, false] {
@@ -1409,6 +1412,33 @@ final class MeetingRecoveryTests: XCTestCase {
         }
         XCTAssertEqual(actions.count, 0, "Rendering recording controls must not start or stop real audio capture")
         XCTAssertEqual(MeetingUIPreferences(), preferences, "Recording presentation must not change saved settings or audio routing")
+    }
+
+    func testFluidMeetDocumentTabsReserveTrailingHeightWithoutBaselineShift() {
+        let theme = AppTheme.adaptive(accent: FluidBrandColors.blue, colorScheme: .dark)
+        func measureHeight<V: View>(_ view: V, width: CGFloat) -> CGFloat {
+            let host = NSHostingView(
+                rootView: view
+                    .frame(width: width)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .appTheme(theme)
+            )
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.height
+        }
+
+        for width in [CGFloat(520), 220] {
+            let withoutTrailing = MeetingDocumentTabs(selection: .constant(.summary))
+            let withTrailing = MeetingDocumentTabs(selection: .constant(.notes)) {
+                FluidCopyButton(help: "Copy notes", quiet: true) { true }
+            }
+            XCTAssertEqual(
+                measureHeight(withTrailing, width: width),
+                measureHeight(withoutTrailing, width: width),
+                accuracy: 0.5,
+                "Trailing action must not shift tab bar height at width \(Int(width))"
+            )
+        }
     }
 
     // MARK: - Fixtures

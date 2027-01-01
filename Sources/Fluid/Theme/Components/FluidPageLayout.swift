@@ -213,7 +213,7 @@ private struct FluidToolbarLabelStyle: LabelStyle {
 
 extension View {
     func fluidToolbarIcon() -> some View {
-        self.font(.system(size: 17, weight: .medium))
+        self.font(.fluidSystem(size: 17, weight: .medium))
             .imageScale(.medium)
             .frame(width: 22, height: 22)
     }

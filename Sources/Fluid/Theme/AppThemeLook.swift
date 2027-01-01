@@ -82,7 +82,7 @@ extension AppTheme {
         /// Edges of flat groups such as metric tiles.
         let edge: Color
         /// Lines between rows and sections.
-        let divider: Color
+        var divider: Color
         let text: Color
         let secondaryText: Color
         /// Small labels, column headers and notes.

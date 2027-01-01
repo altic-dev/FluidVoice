@@ -293,7 +293,7 @@ final class NativeButtonStylesHitTargetTests: XCTestCase {
     }
 
     func testEveryRegularActionIsAsTallAsTheIconButton() {
-        let icon = self.makeHarness(Button {} label: { Image(systemName: "xmark").font(.system(size: 8)) }.fluidAction(size: .icon))
+        let icon = self.makeHarness(Button {} label: { Image(systemName: "xmark").font(.fluidSystem(size: 8)) }.fluidAction(size: .icon))
         defer { icon.tearDown() }
         XCTAssertEqual(icon.targetSize, CGSize(width: 32, height: 32), "A small symbol still gets the full circle")
 
