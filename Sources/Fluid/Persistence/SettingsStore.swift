@@ -3147,6 +3147,15 @@ final class SettingsStore: ObservableObject {
         }
     }
 
+    /// The voice model picked during onboarding isn't ready yet, so its setup continues at the next launch.
+    var isOnboardingVoiceModelPending: Bool {
+        get { self.defaults.bool(forKey: Keys.onboardingVoiceModelPending) }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue, forKey: Keys.onboardingVoiceModelPending)
+        }
+    }
+
     /// The cleanup model picked in Advanced. Nil uses the recommended one.
     var onboardingCleanupModelID: String? {
         get { self.defaults.string(forKey: Keys.onboardingCleanupModelID) }
@@ -3256,6 +3265,7 @@ final class SettingsStore: ObservableObject {
         self.defaults.set("en", forKey: Keys.onboardingSelectedLanguageID)
         self.defaults.removeObject(forKey: Keys.onboardingSetupChoice)
         self.defaults.set(false, forKey: Keys.onboardingCleanupPending)
+        self.defaults.set(false, forKey: Keys.onboardingVoiceModelPending)
         self.defaults.removeObject(forKey: Keys.onboardingCleanupModelID)
         self.defaults.set(false, forKey: Keys.playgroundUsed)
     }
@@ -6437,6 +6447,7 @@ private extension SettingsStore {
         static let manualOnboardingResetRequestedAt = "ManualOnboardingResetRequestedAt"
         static let onboardingCurrentStep = "OnboardingCurrentStep"
         static let onboardingCleanupPending = "OnboardingCleanupPending"
+        static let onboardingVoiceModelPending = "OnboardingVoiceModelPending"
         static let onboardingCleanupModelID = "OnboardingCleanupModelID"
         static let onboardingSetupChoice = "OnboardingSetupChoice"
         static let onboardingPlaygroundValidated = "OnboardingPlaygroundValidated"

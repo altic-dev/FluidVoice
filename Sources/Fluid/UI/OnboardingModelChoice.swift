@@ -3,7 +3,24 @@ import Foundation
 /// The cleanup model picked in onboarding's Advanced view.
 enum OnboardingCleanupChoice: Equatable {
     case off
+    case existing
     case model(id: String)
+}
+
+/// Cleanup set up before onboarding was replayed, such as another AI provider.
+struct OnboardingExistingCleanup: Equatable {
+    let name: String
+    let promptSelection: SettingsStore.DictationPromptSelection
+
+    /// Nil when cleanup is off or uses one of the models onboarding already lists.
+    @MainActor
+    static func current(in settings: SettingsStore) -> OnboardingExistingCleanup? {
+        let selection = settings.dictationPromptSelection
+        guard selection != .privateAI, DictationAIPostProcessingGate.isOnboardingChoiceConfigured() else { return nil }
+        let providerID = DictationProviderRoute.resolve(settings: settings, dictationSlot: .primary).providerID
+        let name = settings.savedProviders.first { $0.id == providerID }?.name ?? ModelRepository.shared.displayName(for: providerID)
+        return OnboardingExistingCleanup(name: name, promptSelection: selection)
+    }
 }
 
 /// Where the picked model stands in onboarding's Advanced view.

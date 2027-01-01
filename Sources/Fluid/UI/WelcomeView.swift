@@ -95,6 +95,7 @@ struct OnboardingFlowView: View {
     /// Advanced's picks. They take effect when its main button is clicked.
     @State private var pickedVoiceRouteID: String?
     @State private var pickedCleanup: OnboardingCleanupChoice?
+    @State private var existingCleanup: OnboardingExistingCleanup?
     @State private var languageSearchText = ""
     @FocusState private var isLanguageSearchFocused: Bool
     @State private var hasPlayedLandingWelcomeSound = false
@@ -200,7 +201,7 @@ struct OnboardingFlowView: View {
     }
 
     private var isAccessibilityReady: Bool {
-        self.accessibilityEnabled
+        self.typingAccess == .allowed
     }
 
     private var isPermissionsReady: Bool {
@@ -266,13 +267,7 @@ struct OnboardingFlowView: View {
                 }
                 self.isOnboardingFlowVisible = true
                 self.syncOnboardingSelectionFromSettings()
-                // FluidVoice was quit while setup was still working.
-                let resumesVoiceModel = self.step == .playground && self.settings.onboardingSetupChoice != nil && !self.asr.isAsrReady
-                if resumesVoiceModel { self.runModelSetup() }
-                // Recommended turns cleanup on once the voice model is ready.
-                if self.settings.isOnboardingCleanupPending, !resumesVoiceModel || self.isShowingAdvancedModels {
-                    self.aiSetup.enableRecommendedForDictation()
-                }
+                self.modelSetup.resume()
                 self.playLandingWelcomeSoundIfNeeded()
                 self.refreshOnboardingMicrophoneAuthorization(checkModels: true)
                 let origin = self.settings.analyticsOnboardingOrigin
@@ -500,7 +495,6 @@ struct OnboardingFlowView: View {
         .fluidSelectableRow(isSelected: isSelected, cornerRadius: FluidSettingsLayout.cornerRadius)
         .fluidLit(self.theme.look.card, in: shape)
         .overlay(shape.strokeBorder(self.theme.look.text.opacity(isSelected ? 0.6 : 0)).allowsHitTesting(false))
-        .focusable(false)
     }
 
     private var allLanguagesPicker: some View {
@@ -545,7 +539,6 @@ struct OnboardingFlowView: View {
             Text(title).frame(minWidth: 96)
         }
         .fluidAction(role, size: .large)
-        .focusable(false)
         .disabled(!isEnabled)
     }
 
@@ -571,6 +564,7 @@ struct OnboardingFlowView: View {
             self.pickedVoiceRouteID = nil
             self.pickedCleanup = nil
             self.settings.onboardingSetupChoice = nil
+            self.modelSetup.cancel()
             self.isLanguageSearchFocused = false
             if language.isPopular {
                 self.isShowingAllLanguages = false
@@ -644,6 +638,7 @@ struct OnboardingFlowView: View {
                 Button {
                     if self.isShowingAdvancedModels {
                         self.settings.onboardingSetupChoice = nil
+                        self.modelSetup.cancel()
                         self.settings.isOnboardingCleanupPending = false
                         self.settings.onboardingCleanupModelID = nil
                         self.aiSetup.forgetModel()
@@ -667,7 +662,6 @@ struct OnboardingFlowView: View {
                     .frame(height: 44)
                 }
                 .fluidSelectableRow(isSelected: false, cornerRadius: FluidSettingsLayout.cornerRadius)
-                .focusable(false)
                 .disabled(self.isModelPreparationInProgress || self.aiSetup.isBusy)
             }
             // One height for both views, so the title stays put when switching.
@@ -775,10 +769,25 @@ struct OnboardingFlowView: View {
             return .checking
         case .off:
             return .notNeeded
+        case .existing:
+            return self.isExistingCleanupInUse ? .settingUp(.ready) : .available(label: "Ready")
         case let .model(id):
             if id == self.selectedCleanupID, let cleanupState { return .settingUp(cleanupState) }
             guard let model = self.pickedCleanupModel else { return .checking }
             return model.installed ? .available(label: "Downloaded") : .needsDownload(bytes: model.byteCount)
+        }
+    }
+
+    private var isExistingCleanupInUse: Bool {
+        !self.settings.isOnboardingCleanupPending && self.settings.dictationPromptSelection == self.existingCleanup?.promptSelection
+    }
+
+    private var pickedCleanupName: String? {
+        switch self.pickedCleanup {
+        case nil: nil
+        case .off: "None"
+        case .existing: self.existingCleanup?.name
+        case .model: self.pickedCleanupModel?.name
         }
     }
 
@@ -798,6 +807,7 @@ struct OnboardingFlowView: View {
         .task(id: self.aiSetup.model) {
             await self.aiSetup.loadChoices()
             guard !Task.isCancelled, self.pickedCleanup == nil else { return }
+            if self.existingCleanup == nil { self.existingCleanup = .current(in: self.settings) }
             self.pickedCleanup = self.suggestedCleanup
         }
     }
@@ -805,7 +815,7 @@ struct OnboardingFlowView: View {
     /// Keeps cleanup that's already set up. Otherwise suggests the recommended model.
     private var suggestedCleanup: OnboardingCleanupChoice? {
         if let selectedCleanupID { return .model(id: selectedCleanupID) }
-        if DictationAIPostProcessingGate.isOnboardingChoiceConfigured() { return .off }
+        if self.existingCleanup != nil, self.isExistingCleanupInUse { return .existing }
         return self.aiSetup.choices.first.map { .model(id: $0.id) }
     }
 
@@ -819,7 +829,7 @@ struct OnboardingFlowView: View {
             pickedName: self.pickedVoiceRoute?.model.humanReadableName,
             status: status,
             isLocked: status.isWorking || self.asr.isRunning,
-            onRetry: self.runModelSetup,
+            onRetry: self.modelSetup.setUpSelectedModel,
             onCancel: {
                 self.modelSetup.cancel()
                 self.cancelOnboardingModelPreparation()
@@ -855,7 +865,7 @@ struct OnboardingFlowView: View {
             title: "Text cleanup",
             purpose: "Fixes mistakes and formats your text",
             systemImage: "text.badge.checkmark",
-            pickedName: self.pickedCleanup == .off ? "None" : self.pickedCleanupModel?.name,
+            pickedName: self.pickedCleanupName,
             status: status,
             isLocked: status.isWorking || self.pickedCleanup == nil,
             onRetry: self.aiSetup.enableRecommendedForDictation,
@@ -867,6 +877,14 @@ struct OnboardingFlowView: View {
                 isSelected: self.pickedCleanup == .off,
                 onSelect: { self.pickedCleanup = .off }
             )
+            if let existingCleanup {
+                OnboardingModelRow(
+                    title: existingCleanup.name,
+                    detail: "Your current provider",
+                    isSelected: self.pickedCleanup == .existing,
+                    onSelect: { self.pickedCleanup = .existing }
+                )
+            }
             ForEach(self.aiSetup.choices, id: \.id) { model in
                 OnboardingModelRow(
                     title: model.name,
@@ -885,7 +903,7 @@ struct OnboardingFlowView: View {
         }
         guard let route = self.pickedVoiceRoute, !self.isVoiceModelSetupRunning, !self.isOnboardingRouteReady(route) else { return }
         self.selectOnboardingRoute(route)
-        self.runModelSetup()
+        self.modelSetup.setUpSelectedModel()
     }
 
     private func useRecommendedSetup() {
@@ -895,29 +913,19 @@ struct OnboardingFlowView: View {
         self.settings.onboardingCleanupModelID = nil
         self.aiSetup.forgetModel()
         self.selectOnboardingRoute(route)
-        self.runModelSetup()
-    }
-
-    private func runModelSetup() {
-        let asr = self.asr
-        let cleanup = self.aiSetup
-        let settings = self.settings
-        self.modelSetup.start(
-            prepareVoiceModel: { try await asr.ensureAsrReady(source: .onboarding) },
-            enableCleanup: {
-                if settings.isOnboardingCleanupPending { cleanup.enableRecommendedForDictation() }
-            }
-        )
+        self.modelSetup.setUpSelectedModel()
     }
 
     private func applyCleanup(_ choice: OnboardingCleanupChoice) {
         switch choice {
         case .off:
-            guard self.selectedCleanupID != nil else { return }
+            guard self.settings.isOnboardingCleanupPending || self.settings.dictationPromptSelection != .off else { return }
             self.cancelCleanupSetup()
-            if self.settings.dictationPromptSelection == .privateAI {
-                self.settings.setDictationPromptSelection(.off)
-            }
+            self.settings.setDictationPromptSelection(.off)
+        case .existing:
+            guard let existingCleanup, !self.isExistingCleanupInUse else { return }
+            self.cancelCleanupSetup()
+            self.settings.setDictationPromptSelection(existingCleanup.promptSelection)
         case let .model(id):
             guard id != self.selectedCleanupID else { return }
             self.settings.onboardingCleanupModelID = id
@@ -981,7 +989,6 @@ struct OnboardingFlowView: View {
             title: "Try dictating",
             continueTitle: "Finish setup",
             skip: {
-                AnalyticsService.shared.skipOnboardingTryout(origin: self.settings.analyticsOnboardingOrigin)
                 self.settings.onboardingPlaygroundSkipped = true
                 self.finishFlow(outcome: .skipped)
             }
@@ -996,7 +1003,7 @@ struct OnboardingFlowView: View {
                 isRunning: self.asr.isRunning,
                 isRecordingShortcut: self.isRecordingPrimaryShortcut,
                 shortcutRecordingMessage: self.isRecordingPrimaryShortcut ? self.shortcutRecordingMessage : nil,
-                onRetryVoiceModel: self.runModelSetup,
+                onRetryVoiceModel: self.modelSetup.setUpSelectedModel,
                 onRetryCleanup: self.aiSetup.enableRecommendedForDictation,
                 onToggleShortcut: self.togglePrimaryShortcutRecording
             )
@@ -1014,7 +1021,13 @@ struct OnboardingFlowView: View {
     private func finishFlow(outcome: AnalyticsOnboardingOutcome) {
         let origin = self.settings.analyticsOnboardingOrigin
         self.finishOnboardingAtGettingStarted()
-        self.completeCurrentStep(outcome: outcome, origin: origin, completesFlow: self.settings.onboardingCompleted)
+        let completesFlow = self.settings.onboardingCompleted
+        switch outcome {
+        case .skipped:
+            AnalyticsService.shared.skipOnboardingTryout(origin: origin, completesFlow: completesFlow)
+        case .continued, .completed:
+            self.completeCurrentStep(outcome: outcome, origin: origin, completesFlow: completesFlow)
+        }
     }
 
     private var microphoneActionButtonTitle: String {

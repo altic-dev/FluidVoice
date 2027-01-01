@@ -21,7 +21,7 @@ enum OnboardingStep: Int, CaseIterable {
 /// so someone can finish onboarding while it works.
 @MainActor
 final class OnboardingModelSetup: ObservableObject {
-    static let live = OnboardingModelSetup()
+    static let live = OnboardingModelSetup(setPending: { SettingsStore.shared.isOnboardingVoiceModelPending = $0 })
 
     enum VoiceModel: Equatable {
         case notStarted
@@ -32,16 +32,23 @@ final class OnboardingModelSetup: ObservableObject {
 
     @Published private(set) var voiceModel: VoiceModel = .notStarted
     private var task: Task<Void, Never>?
+    private let setPending: (Bool) -> Void
+
+    init(setPending: @escaping (Bool) -> Void) {
+        self.setPending = setPending
+    }
 
     func start(prepareVoiceModel: @escaping () async throws -> Void, enableCleanup: @escaping () -> Void) {
         guard self.task == nil else { return }
         self.voiceModel = .preparing
+        self.setPending(true)
         self.task = Task {
             defer { self.task = nil }
             do {
                 try await prepareVoiceModel()
                 try Task.checkCancellation()
                 self.voiceModel = .ready
+                self.setPending(false)
                 enableCleanup()
             } catch is CancellationError {
                 self.voiceModel = .notStarted
@@ -51,7 +58,32 @@ final class OnboardingModelSetup: ObservableObject {
         }
     }
 
+    /// Quitting also cancels the task, but only this stops setup from continuing at the next launch.
     func cancel() {
+        self.setPending(false)
         self.task?.cancel()
+    }
+}
+
+extension OnboardingModelSetup {
+    func setUpSelectedModel() {
+        let asr = AppServices.shared.asr
+        self.start(
+            prepareVoiceModel: { try await asr.ensureAsrReady(source: .onboarding) },
+            enableCleanup: {
+                if SettingsStore.shared.isOnboardingCleanupPending { OnboardingAISetupController.live.enableRecommendedForDictation() }
+            }
+        )
+    }
+
+    /// Continues whatever was still being set up when FluidVoice quit.
+    func resume() {
+        let settings = SettingsStore.shared
+        let resumesVoiceModel = settings.isOnboardingVoiceModelPending
+        if resumesVoiceModel { self.setUpSelectedModel() }
+        // Recommended turns cleanup on once the voice model is ready.
+        if settings.isOnboardingCleanupPending, !resumesVoiceModel || settings.onboardingSetupChoice == .custom {
+            OnboardingAISetupController.live.enableRecommendedForDictation()
+        }
     }
 }

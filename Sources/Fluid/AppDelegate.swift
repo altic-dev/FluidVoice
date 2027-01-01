@@ -105,8 +105,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
                 SettingsStore.shared.addDefaultWebsites()
             }
         }
-        if SettingsStore.shared.onboardingCompleted, SettingsStore.shared.isOnboardingCleanupPending {
-            OnboardingAISetupController.live.enableRecommendedForDictation()
+        let settings = SettingsStore.shared
+        if settings.onboardingCompleted, settings.isOnboardingVoiceModelPending || settings.isOnboardingCleanupPending {
+            Task {
+                await AudioStartupGate.shared.waitUntilOpen()
+                OnboardingModelSetup.live.resume()
+            }
         } else {
             OnboardingAISetupController.live.resumePendingDownload()
         }

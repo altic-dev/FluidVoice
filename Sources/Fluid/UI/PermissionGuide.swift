@@ -143,7 +143,9 @@ final class PermissionGuideController {
         panel.hasShadow = true
         panel.hidesOnDeactivate = false
         panel.contentView = NSHostingView(
-            rootView: PermissionGuideView(method: guide.method, onClose: { [weak self] in self?.returnToApp() })
+            rootView: AdaptiveAppTheme(accent: SettingsStore.shared.accentColor) {
+                PermissionGuideView(method: guide.method, onClose: { [weak self] in self?.returnToApp() })
+            }
         )
         return panel
     }
@@ -170,11 +172,7 @@ struct PermissionGuideView: View {
     let method: PermissionGuide.Method
     let onClose: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
-
-    private var theme: AppTheme {
-        AppTheme.adaptive(accent: SettingsStore.shared.accentColor, colorScheme: self.colorScheme)
-    }
+    @Environment(\.theme) private var theme
 
     var body: some View {
         let look = self.theme.look
@@ -197,7 +195,6 @@ struct PermissionGuideView: View {
         .padding(16)
         .frame(width: self.width)
         .background(shape.fill(look.sheet).overlay(shape.strokeBorder(look.edge)))
-        .appTheme(self.theme)
     }
 
     private var title: String {

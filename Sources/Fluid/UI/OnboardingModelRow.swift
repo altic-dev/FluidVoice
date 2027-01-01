@@ -49,7 +49,6 @@ struct OnboardingModelRow: View {
             .frame(height: 56)
         }
         .fluidSelectableRow(isSelected: self.isSelected)
-        .focusable(false)
         .accessibilityAddTraits(self.isSelected ? .isSelected : [])
     }
 
@@ -150,12 +149,10 @@ struct OnboardingModelColumn<Rows: View>: View {
             case .settingUp(.preparing):
                 Button("Cancel", action: self.onCancel)
                     .fluidAction()
-                    .focusable(false)
                     .accessibilityLabel("Cancel \(self.title.lowercased()) download")
             case .settingUp(.failed):
                 Button("Try again", action: self.onRetry)
                     .fluidAction()
-                    .focusable(false)
             case .checking, .notNeeded, .needsDownload, .available, .cancelling, .settingUp(.ready):
                 EmptyView()
             }

@@ -5854,7 +5854,7 @@ extension ContentView {
     }
 
     private var onboardingAccessibilityReady: Bool {
-        self.accessibilityEnabled
+        TypingAccess.current == .allowed
     }
 
     private var onboardingPlaygroundReady: Bool {
@@ -5944,14 +5944,15 @@ extension ContentView {
         UserDefaults.standard.set(false, forKey: self.hasAutoRestartedForAccessibilityKey)
         self.startAccessibilityPolling()
 
-        // Fixing limited access means removing the app and adding it again, so only the second grant counts.
-        var wasUntrusted = access == .needed
+        // Opened again with access already allowed, the guide waits for it to be removed and added back.
+        var wasMissing = access != .allowed
         PermissionGuideController.shared.present(
             pane.guide(for: access, appName: Bundle.main.fluidAppDisplayName),
             isGranted: {
-                let isTrusted = self.refreshAccessibilityPermissionState()
-                wasUntrusted = wasUntrusted || !isTrusted
-                return isTrusted && wasUntrusted
+                self.refreshAccessibilityPermissionState()
+                let isAllowed = TypingAccess.current == .allowed
+                wasMissing = wasMissing || !isAllowed
+                return isAllowed && wasMissing
             },
             onEnd: {
                 self.finishAccessibilityPermissionFlow()

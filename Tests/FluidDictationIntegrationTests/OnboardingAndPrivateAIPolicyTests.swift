@@ -354,6 +354,34 @@ final class OnboardingAndPrivateAIPolicyTests: XCTestCase {
         XCTAssertEqual(OnboardingStep(rawValue: settings.onboardingCurrentStep), OnboardingStep.allCases.last)
     }
 
+    @MainActor
+    func testExistingCleanupKeepsAnotherProviderButNotOnboardingModels() {
+        let settings = SettingsStore.shared
+        let saved = (settings.selectedProviderID, settings.selectedModelByProvider, settings.verifiedProviderFingerprints, settings.dictationPromptSelection)
+        defer {
+            settings.selectedProviderID = saved.0
+            settings.selectedModelByProvider = saved.1
+            settings.verifiedProviderFingerprints = saved.2
+            settings.setDictationPromptSelection(saved.3)
+        }
+        settings.selectedProviderID = "ollama"
+        settings.selectedModelByProvider["ollama"] = "test-model"
+        settings.verifiedProviderFingerprints["ollama"] = DictationAIPostProcessingGate.providerFingerprint(
+            baseURL: ModelRepository.shared.defaultBaseURL(for: "ollama"),
+            apiKey: settings.providerAPIKeys["ollama"] ?? ""
+        )
+        settings.setDictationPromptSelection(.default)
+        XCTAssertEqual(OnboardingExistingCleanup.current(in: settings)?.promptSelection, .default)
+
+        settings.setDictationPromptSelection(.off)
+        XCTAssertNil(OnboardingExistingCleanup.current(in: settings))
+        XCTAssertFalse(DictationAIPostProcessingGate.isConfigured(for: .primary), "None stops text from reaching the provider")
+
+        settings.setDictationPromptSelection(.default)
+        settings.verifiedProviderFingerprints["ollama"] = nil
+        XCTAssertNil(OnboardingExistingCleanup.current(in: settings), "An unverified provider isn't cleaning anything up")
+    }
+
     func testAdvancedActionCoversBothPicks() {
         typealias Action = OnboardingModelChoiceAction
         typealias Status = OnboardingModelChoiceStatus
@@ -384,7 +412,8 @@ final class OnboardingAndPrivateAIPolicyTests: XCTestCase {
 
     @MainActor
     func testModelSetupEnablesCleanupOnlyAfterTheVoiceModelIsReady() async {
-        let setup = OnboardingModelSetup()
+        var pending = false
+        let setup = OnboardingModelSetup(setPending: { pending = $0 })
         var continuation: CheckedContinuation<Void, Never>?
         var preparations = 0
         var cleanups = 0
@@ -403,23 +432,28 @@ final class OnboardingAndPrivateAIPolicyTests: XCTestCase {
         XCTAssertEqual(setup.voiceModel, .preparing)
         XCTAssertEqual(preparations, 1, "A second start joins the running setup")
         XCTAssertEqual(cleanups, 0)
+        XCTAssertTrue(pending, "Quitting now continues setup at the next launch")
         continuation?.resume()
         await self.waitUntil { setup.voiceModel == .ready }
         XCTAssertEqual(cleanups, 1)
+        XCTAssertFalse(pending)
     }
 
     @MainActor
     func testModelSetupCanBeRetriedAfterFailureAndCancellation() async {
-        let setup = OnboardingModelSetup()
+        var pending = false
+        let setup = OnboardingModelSetup(setPending: { pending = $0 })
         var cleanups = 0
         setup.start(prepareVoiceModel: { throw SimulatedError.simulated }, enableCleanup: { cleanups += 1 })
         await self.waitUntil { if case .failed = setup.voiceModel { true } else { false } }
+        XCTAssertTrue(pending, "A failed download is tried again at the next launch")
         await Task.yield()
 
         setup.start(prepareVoiceModel: { try await Task.sleep(for: .seconds(60)) }, enableCleanup: { cleanups += 1 })
         XCTAssertEqual(setup.voiceModel, .preparing)
         setup.cancel()
         await self.waitUntil { setup.voiceModel == .notStarted }
+        XCTAssertFalse(pending, "A cancelled download isn't started again later")
         XCTAssertEqual(cleanups, 0)
         await Task.yield()
 
