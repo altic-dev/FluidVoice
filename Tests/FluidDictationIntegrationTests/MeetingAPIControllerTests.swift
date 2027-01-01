@@ -650,14 +650,16 @@ final class LocalAPIServerTests: XCTestCase {
             var request = URLRequest(url: url, timeoutInterval: 2)
             let (body, response) = try await self.waitUntilReady(session: session, request: request)
             XCTAssertEqual(response.statusCode, 200)
-            XCTAssertEqual(response.value(forHTTPHeaderField: "Connection"), "close")
+            XCTAssertNil(response.value(forHTTPHeaderField: "Connection"))
             let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: String])
             XCTAssertEqual(json["status"], "ok")
             XCTAssertFalse(try XCTUnwrap(json["version"]).isEmpty)
 
             request.setValue("https://example.com", forHTTPHeaderField: "Origin")
             let (_, rejected) = try await session.data(for: request)
-            XCTAssertEqual((rejected as? HTTPURLResponse)?.statusCode, 403)
+            let rejectedHTTP = try XCTUnwrap(rejected as? HTTPURLResponse)
+            XCTAssertEqual(rejectedHTTP.statusCode, 403)
+            XCTAssertEqual(rejectedHTTP.value(forHTTPHeaderField: "Connection"), "close")
         }
 
         let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/v1/postprocess"))
@@ -666,7 +668,9 @@ final class LocalAPIServerTests: XCTestCase {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = Data(#"{"text":42}"#.utf8)
         let (body, response) = try await session.data(for: request)
-        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 400)
+        let badRequestHTTP = try XCTUnwrap(response as? HTTPURLResponse)
+        XCTAssertEqual(badRequestHTTP.statusCode, 400)
+        XCTAssertNil(badRequestHTTP.value(forHTTPHeaderField: "Connection"))
         let error = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: String])
         XCTAssertEqual(error["error"], "Invalid JSON text payload.")
 
@@ -675,6 +679,7 @@ final class LocalAPIServerTests: XCTestCase {
             port: port
         )
         XCTAssertTrue(rejected.hasPrefix("HTTP/1.1 403 "), rejected)
+        XCTAssertTrue(rejected.lowercased().contains("connection: close\r\n"), rejected)
         XCTAssertTrue(rejected.contains("Host not allowed."), rejected)
 
         // An oversized Content-Length must get a response without sending the body.
@@ -683,20 +688,179 @@ final class LocalAPIServerTests: XCTestCase {
             port: port
         )
         XCTAssertTrue(oversized.hasPrefix("HTTP/1.1 413 "), oversized)
+        XCTAssertTrue(oversized.lowercased().contains("connection: close\r\n"), oversized)
         XCTAssertTrue(oversized.contains("Request too large."), oversized)
 
         server.stop()
-        for _ in 0..<40 {
-            do {
-                _ = try await session.data(for: request)
-            } catch let error as URLError where error.code == .cannotConnectToHost {
-                return
-            } catch let error as URLError where error.code == .networkConnectionLost {
-                // Shutdown is asynchronous and can drop an accepted connection.
-            }
-            try await Task.sleep(for: .milliseconds(50))
+        try await self.waitUntilStopped(session: session, request: request)
+    }
+
+    func testReusesConnectionAcrossSequentialHTTP11Requests() async throws {
+        let port = try Self.availablePort()
+        let server = LocalAPIServer()
+        server.start(configuration: .init(enabled: true, port: port))
+        defer { server.stop() }
+
+        let connection = try await RawHTTPConnection.connect(port: port)
+        defer { connection.close() }
+
+        let first = try await connection.sendAndRead(
+            "GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n"
+        )
+        XCTAssertEqual(first.statusCode, 200)
+        XCTAssertNil(first.headers["connection"])
+
+        let payload = #"{"text":42}"#
+        let second = try await connection.sendAndRead(
+            "POST /v1/postprocess HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nContent-Type: application/json\r\nContent-Length: \(payload.utf8.count)\r\n\r\n\(payload)"
+        )
+        XCTAssertEqual(second.statusCode, 400)
+        XCTAssertNil(second.headers["connection"])
+
+        let third = try await connection.sendAndRead(
+            "GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n"
+        )
+        XCTAssertEqual(third.statusCode, 200)
+        XCTAssertNil(third.headers["connection"])
+    }
+
+    func testClosesIdleKeepAliveConnectionAfterIdleTimeout() async throws {
+        let port = try Self.availablePort()
+        let server = LocalAPIServer(idleTimeout: .milliseconds(250))
+        server.start(configuration: .init(enabled: true, port: port))
+        defer { server.stop() }
+
+        let connection = try await RawHTTPConnection.connect(port: port)
+        defer { connection.close() }
+
+        let first = try await connection.sendAndRead(
+            "GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n"
+        )
+        XCTAssertEqual(first.statusCode, 200)
+        XCTAssertNil(first.headers["connection"])
+
+        // Before the idle timeout elapses, the connection stays open for another request.
+        try await Task.sleep(for: .milliseconds(60))
+        let second = try await connection.sendAndRead(
+            "GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n"
+        )
+        XCTAssertEqual(second.statusCode, 200)
+
+        let closed = try await connection.waitForEOF(timeoutSeconds: 2)
+        XCTAssertTrue(closed, "Idle keep-alive connection was not closed after idleTimeout")
+    }
+
+    func testEarlyRejectionsWithUnreadBodiesSendConnectionCloseAndCloseImmediately() async throws {
+        let port = try Self.availablePort()
+        let server = LocalAPIServer()
+        server.start(configuration: .init(enabled: true, port: port))
+        defer { server.stop() }
+
+        let cases: [(name: String, request: String, status: Int)] = [
+            (
+                "disallowed Host",
+                "POST /v1/transcribe HTTP/1.1\r\nHost: example.com:\(port)\r\nContent-Length: 1048576\r\n\r\n",
+                403
+            ),
+            (
+                "browser Origin",
+                "POST /v1/transcribe HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nOrigin: https://example.com\r\nContent-Length: 1048576\r\n\r\n",
+                403
+            ),
+            (
+                "unknown route",
+                "POST /v1/does-not-exist HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nContent-Length: 1048576\r\n\r\n",
+                404
+            ),
+            (
+                "method not allowed",
+                "POST /v1/health HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nContent-Length: 1048576\r\n\r\n",
+                405
+            ),
+            (
+                "oversized Content-Length",
+                "POST /v1/transcribe HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nContent-Length: \(LocalAPI.maxRequestBytes + 1)\r\n\r\n",
+                413
+            ),
+        ]
+
+        for testCase in cases {
+            let connection = try await RawHTTPConnection.connect(port: port)
+            defer { connection.close() }
+            let response = try await connection.sendAndRead(testCase.request)
+            XCTAssertEqual(response.statusCode, testCase.status, testCase.name)
+            XCTAssertEqual(response.headers["connection"], "close", testCase.name)
+            let closed = try await connection.waitForEOF(timeoutSeconds: 2)
+            XCTAssertTrue(closed, "\(testCase.name) should close the socket without waiting for the unread body")
         }
-        XCTFail("Local API still accepts connections after stop()")
+    }
+
+    func testLargeResponsesDeliverInFullOverKeepAliveAndConnectionClose() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("LocalAPILargeResponse-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = MeetingSessionStore(rootDirectory: root)
+        let session = Self.makeLargeMeetingSession()
+        try await store.create(session)
+        let expected = Data(MeetingTranscriptExporter.text(for: session).utf8)
+        XCTAssertGreaterThan(expected.count, 400 * 1024)
+
+        let port = try Self.availablePort()
+        let server = LocalAPIServer(meetingStore: store)
+        server.start(configuration: .init(enabled: true, port: port))
+        defer { server.stop() }
+
+        let path = "/v1/meetings/transcript?id=\(session.id.uuidString)&format=text"
+
+        // Keep-alive: large body delivers in full and leaves the socket reusable.
+        let keepAlive = try await RawHTTPConnection.connect(port: port)
+        defer { keepAlive.close() }
+        let first = try await keepAlive.sendAndRead(
+            "GET \(path) HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n"
+        )
+        XCTAssertEqual(first.statusCode, 200)
+        XCTAssertNil(first.headers["connection"])
+        XCTAssertEqual(first.body, expected)
+
+        let followUp = try await keepAlive.sendAndRead(
+            "GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n"
+        )
+        XCTAssertEqual(followUp.statusCode, 200)
+
+        // Connection: close: large body delivers in full before the socket closes.
+        let closing = try await RawHTTPConnection.connect(port: port)
+        defer { closing.close() }
+        let second = try await closing.sendAndRead(
+            "GET \(path) HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nConnection: close\r\n\r\n"
+        )
+        XCTAssertEqual(second.statusCode, 200)
+        XCTAssertEqual(second.headers["connection"], "close")
+        XCTAssertEqual(second.body, expected)
+        let closed = try await closing.waitForEOF(timeoutSeconds: 2)
+        XCTAssertTrue(closed)
+    }
+
+    func testStopClosesIdleKeepAliveConnectionsAndReleasesPortPromptly() async throws {
+        let port = try Self.availablePort()
+        let server = LocalAPIServer(idleTimeout: .seconds(30))
+        server.start(configuration: .init(enabled: true, port: port))
+        defer { server.stop() }
+
+        let connection = try await RawHTTPConnection.connect(port: port)
+        defer { connection.close() }
+        let response = try await connection.sendAndRead(
+            "GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n"
+        )
+        XCTAssertEqual(response.statusCode, 200)
+
+        server.stop()
+
+        let closed = try await connection.waitForEOF(timeoutSeconds: 2)
+        XCTAssertTrue(closed, "stop() did not close an open idle keep-alive connection promptly")
+
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/v1/health"))
+        try await self.waitUntilStopped(session: session, request: URLRequest(url: url, timeoutInterval: 2))
     }
 
     func testRecoversWhenAnOccupiedPortIsReleased() async throws {
@@ -771,6 +935,72 @@ final class LocalAPIServerTests: XCTestCase {
         throw URLError(.cannotConnectToHost)
     }
 
+    private func waitUntilStopped(session: URLSession, request: URLRequest) async throws {
+        for _ in 0..<40 {
+            do {
+                _ = try await session.data(for: request)
+            } catch let error as URLError where error.code == .cannotConnectToHost {
+                return
+            } catch let error as URLError where error.code == .networkConnectionLost {
+                // Shutdown is asynchronous and can drop an accepted connection.
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTFail("Local API still accepts connections after stop()")
+    }
+
+    private static func makeLargeMeetingSession() -> MeetingSession {
+        let startedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let configuration = MeetingCaptureConfiguration(
+            mode: .inRoom,
+            title: "Large transcript",
+            microphone: MeetingMicrophoneIdentity(captureDeviceID: "mic", displayName: "Mic")
+        )
+        var session = MeetingSession(
+            configuration: configuration,
+            startedAt: startedAt,
+            timebase: MeetingTimebaseMetadata(
+                startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil
+            )
+        )
+        session.state = .completed
+        session.endedAt = startedAt.addingTimeInterval(60)
+        session.transcriptIsComplete = true
+        let trackID = UUID()
+        let speakerID = UUID()
+        session.audioTracks = [MeetingAudioTrack(
+            id: trackID,
+            kind: .microphone,
+            sourceIdentifier: "mic",
+            sourceDisplayName: "Mic",
+            format: nil,
+            timebase: session.timebase,
+            health: .waiting,
+            chunks: []
+        )]
+        session.speakers = [MeetingSessionSpeaker(
+            id: speakerID,
+            displayName: "Maya",
+            diarizationClusterID: nil,
+            trackKind: .microphone,
+            isLocalUser: false,
+            identityCandidates: []
+        )]
+        session.transcriptSegments = [MeetingTranscriptSegment(
+            id: UUID(),
+            start: MeetingMediaTime(value: 1000, timescale: 1000),
+            end: MeetingMediaTime(value: 2000, timescale: 1000),
+            sourceTrackID: trackID,
+            speakerID: speakerID,
+            text: String(repeating: "Large keep-alive transcript line.\n", count: 14_000),
+            revision: 1,
+            status: .final,
+            overlap: .none,
+            completeness: .complete
+        )]
+        return session
+    }
+
     private static func availablePort() throws -> UInt16 {
         let socket = try Self.bindLoopbackSocket()
         socket.release()
@@ -815,6 +1045,177 @@ final class LocalAPIServerTests: XCTestCase {
             guard self.isOpen else { return }
             self.isOpen = false
             close(self.descriptor)
+        }
+    }
+
+    private nonisolated struct RawHTTPResponse {
+        let statusCode: Int
+        let headers: [String: String]
+        let body: Data
+    }
+
+    private final nonisolated class RawHTTPConnection: @unchecked Sendable {
+        private var descriptor: Int32
+        private var buffer = Data()
+
+        private init(descriptor: Int32) {
+            self.descriptor = descriptor
+        }
+
+        deinit {
+            self.close()
+        }
+
+        static func connect(port: UInt16) async throws -> RawHTTPConnection {
+            for _ in 0..<40 {
+                let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+                guard descriptor >= 0 else { throw POSIXError(.EIO) }
+
+                var noSigPipe: Int32 = 1
+                setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+
+                var address = sockaddr_in()
+                address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+                address.sin_family = sa_family_t(AF_INET)
+                address.sin_port = port.bigEndian
+                address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+                let connected = withUnsafePointer(to: &address) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                        Darwin.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
+                    }
+                }
+                if connected {
+                    let connection = RawHTTPConnection(descriptor: descriptor)
+                    connection.setTimeout(seconds: 5)
+                    return connection
+                }
+                let errorCode = errno
+                Darwin.close(descriptor)
+                if errorCode == ECONNREFUSED {
+                    try await Task.sleep(for: .milliseconds(50))
+                    continue
+                }
+                throw POSIXError(POSIXErrorCode(rawValue: errorCode) ?? .EIO)
+            }
+            throw URLError(.cannotConnectToHost)
+        }
+
+        func close() {
+            guard self.descriptor >= 0 else { return }
+            Darwin.close(self.descriptor)
+            self.descriptor = -1
+        }
+
+        func sendAndRead(_ request: String) async throws -> RawHTTPResponse {
+            try await Task.detached {
+                try self.sendAll(Data(request.utf8))
+                return try self.readResponse()
+            }.value
+        }
+
+        func waitForEOF(timeoutSeconds: Int) async throws -> Bool {
+            try await Task.detached {
+                self.setTimeout(seconds: timeoutSeconds)
+                if !self.buffer.isEmpty {
+                    return false
+                }
+                var byte: UInt8 = 0
+                let count = recv(self.descriptor, &byte, 1, 0)
+                if count == 0 {
+                    return true
+                }
+                if count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    return false
+                }
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }.value
+        }
+
+        private func setTimeout(seconds: Int) {
+            var timeout = timeval(tv_sec: seconds, tv_usec: 0)
+            setsockopt(self.descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+            setsockopt(self.descriptor, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        }
+
+        private func sendAll(_ data: Data) throws {
+            try data.withUnsafeBytes { rawBuffer in
+                guard let base = rawBuffer.baseAddress else { return }
+                var sent = 0
+                while sent < rawBuffer.count {
+                    let count = Darwin.send(self.descriptor, base.advanced(by: sent), rawBuffer.count - sent, 0)
+                    if count < 0 {
+                        if errno == EINTR { continue }
+                        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    }
+                    sent += count
+                }
+            }
+        }
+
+        private func readResponse() throws -> RawHTTPResponse {
+            let delimiter = Data("\r\n\r\n".utf8)
+            while self.buffer.range(of: delimiter) == nil {
+                guard try self.readChunk() > 0 else {
+                    throw URLError(.networkConnectionLost)
+                }
+            }
+            guard let headerEnd = self.buffer.range(of: delimiter) else {
+                throw URLError(.cannotParseResponse)
+            }
+            let headerData = self.buffer.subdata(in: self.buffer.startIndex..<headerEnd.lowerBound)
+            self.buffer.removeSubrange(self.buffer.startIndex..<headerEnd.upperBound)
+
+            guard let headerText = String(data: headerData, encoding: .utf8) else {
+                throw URLError(.cannotParseResponse)
+            }
+            let lines = headerText.components(separatedBy: "\r\n")
+            guard let statusLine = lines.first else {
+                throw URLError(.cannotParseResponse)
+            }
+            let parts = statusLine.split(separator: " ")
+            guard parts.count >= 2, let statusCode = Int(parts[1]) else {
+                throw URLError(.cannotParseResponse)
+            }
+            var headers: [String: String] = [:]
+            for line in lines.dropFirst() {
+                guard let colon = line.firstIndex(of: ":") else { continue }
+                let name = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+                let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                headers[name] = value
+            }
+
+            let body: Data
+            if let lengthValue = headers["content-length"], let contentLength = Int(lengthValue) {
+                while self.buffer.count < contentLength {
+                    guard try self.readChunk() > 0 else {
+                        throw URLError(.networkConnectionLost)
+                    }
+                }
+                body = self.buffer.prefix(contentLength)
+                self.buffer.removeFirst(contentLength)
+            } else if statusCode == 204 || statusCode == 304 {
+                body = Data()
+            } else {
+                while try self.readChunk() > 0 {}
+                body = self.buffer
+                self.buffer.removeAll()
+            }
+            return RawHTTPResponse(statusCode: statusCode, headers: headers, body: body)
+        }
+
+        private func readChunk() throws -> Int {
+            var chunk = [UInt8](repeating: 0, count: 65_536)
+            while true {
+                let count = recv(self.descriptor, &chunk, chunk.count, 0)
+                if count < 0 {
+                    if errno == EINTR { continue }
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+                if count > 0 {
+                    self.buffer.append(contentsOf: chunk.prefix(count))
+                }
+                return count
+            }
         }
     }
 }

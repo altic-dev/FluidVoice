@@ -56,26 +56,29 @@ nonisolated struct LocalAPIRouter: HTTPResponder {
         // The HTTP/1 codec moves the Host header into :authority.
         let host = request.head.authority
         if request.headers.contains(where: { $0.name.canonicalName == "host" }) {
-            return Self.makeResponse(LocalAPI.error("Host not allowed.", status: 403))
+            return Self.makeResponse(LocalAPI.error("Host not allowed.", status: 403), closeConnection: true)
         }
         if let rejection = LocalAPI.untrustedRequestRejection(
             host: host,
             hasOrigin: request.headers.contains(.origin),
             port: self.port
         ) {
-            return Self.makeResponse(rejection)
+            return Self.makeResponse(rejection, closeConnection: true)
         }
 
         // Preserve the original URL decoding and exact path matching.
         let target = "http://127.0.0.1" + (request.head.path ?? "/")
         guard let components = URLComponents(string: target), self.paths.contains(components.path) else {
-            return Self.makeResponse(LocalAPI.error("Route not found.", status: 404))
+            return Self.makeResponse(LocalAPI.error("Route not found.", status: 404), closeConnection: true)
         }
         var head = request.head
         head.path = components.path + (components.percentEncodedQuery.map { "?" + $0 } ?? "")
         var response = try await self.responder.respond(to: Request(head: head, body: request.body), context: context)
         if context.endpointPath == "NotFound" {
-            response = Self.makeResponse(LocalAPI.error("Method not allowed.", status: 405))
+            response = Self.makeResponse(LocalAPI.error("Method not allowed.", status: 405), closeConnection: true)
+        }
+        if request.headers.containsConnectionClose {
+            response.headers[.connection] = "close"
         }
         if components.path == "/v1/meetings/live" || components.path == Self.liveStreamPath {
             response.headers[.cacheControl] = "no-store"
@@ -87,14 +90,14 @@ nonisolated struct LocalAPIRouter: HTTPResponder {
         if let length = request.headers[.contentLength], let count = UInt64(length),
            count > LocalAPI.maxRequestBytes
         {
-            return self.makeResponse(LocalAPI.error("Request too large.", status: 413))
+            return self.makeResponse(LocalAPI.error("Request too large.", status: 413), closeConnection: true)
         }
 
         let body: ByteBuffer
         do {
             body = try await request.body.collect(upTo: LocalAPI.maxRequestBytes)
         } catch is NIOTooManyBytesError {
-            return Self.makeResponse(LocalAPI.error("Request too large.", status: 413))
+            return Self.makeResponse(LocalAPI.error("Request too large.", status: 413), closeConnection: true)
         }
 
         var headers: [String: String] = [:]
@@ -144,7 +147,7 @@ nonisolated struct LocalAPIRouter: HTTPResponder {
         )
     }
 
-    private static func makeResponse(_ local: LocalAPI.Response) -> Response {
+    private static func makeResponse(_ local: LocalAPI.Response, closeConnection: Bool = false) -> Response {
         var headers = HTTPFields()
         for (name, value) in local.headers {
             if let field = HTTPField.Name(name) {
@@ -156,12 +159,23 @@ nonisolated struct LocalAPIRouter: HTTPResponder {
             headers: headers,
             body: .init(byteBuffer: ByteBuffer(bytes: local.body))
         )
-        response.headers[.connection] = "close"
+        if closeConnection {
+            response.headers[.connection] = "close"
+        }
         // Hummingbird inserts Content-Length for known-size bodies, including zero.
         if local.status == 204 || local.status == 304 {
             response.headers[.contentLength] = nil
         }
         return response
+    }
+}
+
+extension HTTPFields {
+    nonisolated var containsConnectionClose: Bool {
+        guard let value = self[.connection] else { return false }
+        return value.split(separator: ",").contains {
+            $0.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare("close") == .orderedSame
+        }
     }
 }
 

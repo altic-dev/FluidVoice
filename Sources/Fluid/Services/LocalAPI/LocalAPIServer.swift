@@ -1,4 +1,5 @@
 import Darwin
+import HTTPTypes
 import Hummingbird
 import Logging
 import NIOCore
@@ -8,10 +9,24 @@ import ServiceLifecycle
 @MainActor
 final class LocalAPIServer {
     static let shared = LocalAPIServer()
+    static let defaultIdleTimeout: Duration = .seconds(30)
 
+    private let idleTimeout: Duration
+    private let meetingStore: any MeetingSessionStoring
+    private let liveTranscript: any MeetingLiveTranscriptProviding
     private var serverTask: Task<Void, Never>?
     private var serviceGroup: ServiceGroup?
     private var isStopping = false
+
+    init(
+        idleTimeout: Duration = LocalAPIServer.defaultIdleTimeout,
+        meetingStore: any MeetingSessionStoring = MeetingSessionStore.shared,
+        liveTranscript: any MeetingLiveTranscriptProviding = MeetingCoordinatorLiveTranscriptProvider()
+    ) {
+        self.idleTimeout = idleTimeout
+        self.meetingStore = meetingStore
+        self.liveTranscript = liveTranscript
+    }
 
     func start(configuration config: LocalAPI.Configuration = .current) {
         guard self.serverTask == nil else { return }
@@ -37,7 +52,11 @@ final class LocalAPIServer {
     }
 
     private func run(port: UInt16) async {
-        let router = LocalAPIRouter(port: port)
+        let router = LocalAPIRouter(
+            port: port,
+            meetingStore: self.meetingStore,
+            liveTranscript: self.liveTranscript
+        )
         let clock = ContinuousClock()
         var deadline: ContinuousClock.Instant?
         var delay = Duration.milliseconds(250)
@@ -75,10 +94,14 @@ final class LocalAPIServer {
     }
 
     private func runOnce(router: LocalAPIRouter, port: UInt16) async throws {
+        let idleTimeout = TimeAmount(self.idleTimeout)
         let services = ["127.0.0.1", "::1"].map { host in
             let application = Application(
                 responder: router,
-                server: .http1(configuration: .init(additionalChannelHandlers: [CloseAfterResponse()])),
+                server: .http1(configuration: .init(
+                    additionalChannelHandlers: [CloseAfterResponse()],
+                    idleTimeout: idleTimeout
+                )),
                 configuration: .init(address: .hostname(host, port: Int(port))),
                 onServerRunning: { _ in
                     let address = host == "::1" ? "[::1]" : host
@@ -101,17 +124,34 @@ final class LocalAPIServer {
     }
 }
 
-/// Preserve one request per connection, including rejections that leave the request body unread.
+/// Close the channel after flushing responses that explicitly signal `Connection: close`,
+/// so early rejections with unread request bodies don't stall Hummingbird's body-drain loop.
 private final nonisolated class CloseAfterResponse: ChannelOutboundHandler, RemovableChannelHandler {
     typealias OutboundIn = HTTPResponsePart
     typealias OutboundOut = HTTPResponsePart
 
+    private var shouldClose = false
+
     func write(context: ChannelHandlerContext, data: NIOAny, promise: EventLoopPromise<Void>?) {
-        if case .end = self.unwrapOutboundIn(data) {
-            context.writeAndFlush(data, promise: promise)
-            context.close(promise: nil)
-        } else {
+        switch self.unwrapOutboundIn(data) {
+        case let .head(head):
+            self.shouldClose = head.headerFields.containsConnectionClose
             context.write(data, promise: promise)
+        case .body:
+            context.write(data, promise: promise)
+        case .end:
+            let shouldClose = self.shouldClose
+            self.shouldClose = false
+            guard shouldClose else {
+                context.write(data, promise: promise)
+                return
+            }
+            let writePromise = promise ?? context.eventLoop.makePromise(of: Void.self)
+            let channel = context.channel
+            writePromise.futureResult.whenComplete { _ in
+                channel.close(promise: nil)
+            }
+            context.writeAndFlush(data, promise: writePromise)
         }
     }
 }
