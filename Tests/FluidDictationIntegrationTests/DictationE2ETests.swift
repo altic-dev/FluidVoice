@@ -121,6 +121,99 @@ final class DictationE2ETests: XCTestCase {
         XCTAssertNil(entry.clipboardText)
     }
 
+    func testHistorySpeechModelIDsResolveToSpeechModelDisplayNames() throws {
+        // History stores `SettingsStore.SpeechModel.rawValue` (see `currentTranscriptionModelInfo()`).
+        XCTAssertEqual(SettingsStore.SpeechModel(rawValue: "whisper-base")?.displayName, "Whisper Base")
+        XCTAssertEqual(SettingsStore.SpeechModel(rawValue: "whisper-large-turbo")?.displayName, "Whisper Large Turbo")
+        XCTAssertEqual(SettingsStore.SpeechModel(rawValue: "apple-speech-analyzer")?.displayName, "Apple Speech - macOS 26+")
+        XCTAssertNil(SettingsStore.SpeechModel(rawValue: "custom/unknown-model"))
+        for model in SettingsStore.SpeechModel.allCases {
+            XCTAssertEqual(SettingsStore.SpeechModel(rawValue: model.rawValue), model)
+        }
+
+        // A legacy entry has no `speechModel`; its model is only known from the audio metadata.
+        let legacy = TranscriptionHistoryEntry(
+            rawText: "raw",
+            processedText: "final",
+            appName: "Notes",
+            windowTitle: "Draft",
+            wasAIProcessed: false,
+            audio: DictationAudioMetadata(
+                fileName: "legacy.wav",
+                durationMilliseconds: 1000,
+                byteCount: 32000,
+                sampleRate: 16000,
+                channels: 1,
+                model: "whisper-base"
+            )
+        )
+        XCTAssertNil(legacy.speechModel)
+        let recordedID = try XCTUnwrap(legacy.recordedSpeechModelID)
+        XCTAssertEqual(SettingsStore.SpeechModel(rawValue: recordedID)?.displayName, "Whisper Base")
+    }
+
+    func testTranscriptionHistoryEntrySpeechModelDecodeCompatibility() throws {
+        let recordedAudio = DictationAudioMetadata(
+            fileName: "saved.wav",
+            durationMilliseconds: 10_300,
+            byteCount: 331_000,
+            sampleRate: 16_000,
+            channels: 1,
+            model: "whisper-base"
+        )
+        let recorded = TranscriptionHistoryEntry(
+            rawText: "raw",
+            processedText: "final",
+            appName: "Notes",
+            windowTitle: "",
+            wasAIProcessed: false,
+            speechModel: "whisper-small",
+            audio: recordedAudio
+        )
+        let encodedRecorded = try JSONEncoder().encode(recorded)
+        let recordedRoundTrip = try JSONDecoder().decode(TranscriptionHistoryEntry.self, from: encodedRecorded)
+        XCTAssertEqual(recordedRoundTrip.speechModel, "whisper-small")
+        XCTAssertEqual(recorded.recordedSpeechModelID, "whisper-small")
+
+        // A legacy entry is the same JSON without the `speechModel` key.
+        var legacyJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: encodedRecorded) as? [String: Any])
+        XCTAssertNotNil(legacyJSON.removeValue(forKey: "speechModel"))
+        let legacyData = try JSONSerialization.data(withJSONObject: legacyJSON)
+        let legacy = try JSONDecoder().decode(TranscriptionHistoryEntry.self, from: legacyData)
+        XCTAssertNil(legacy.speechModel)
+        XCTAssertEqual(legacy.rawText, "raw")
+        XCTAssertEqual(legacy.recordedSpeechModelID, "whisper-base")
+
+        let unrecorded = TranscriptionHistoryEntry(
+            rawText: "raw",
+            processedText: "final",
+            appName: "Notes",
+            windowTitle: "",
+            wasAIProcessed: false
+        )
+        XCTAssertNil(unrecorded.recordedSpeechModelID)
+
+        let blank = TranscriptionHistoryEntry(
+            rawText: "raw",
+            processedText: "final",
+            appName: "Notes",
+            windowTitle: "",
+            wasAIProcessed: false,
+            speechModel: "  "
+        )
+        XCTAssertNil(blank.recordedSpeechModelID)
+
+        let paddedModel = TranscriptionHistoryEntry(
+            rawText: "raw",
+            processedText: "final",
+            appName: "Notes",
+            windowTitle: "",
+            wasAIProcessed: false,
+            speechModel: " whisper-small\n"
+        )
+        XCTAssertEqual(paddedModel.recordedSpeechModelID, "whisper-small")
+    }
+
     func testTranscriptionHistoryEntryRoundTripPreservesProcessingTimes() throws {
         let entry = TranscriptionHistoryEntry(
             rawText: "raw",
