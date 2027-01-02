@@ -386,9 +386,9 @@ final class FileTranscriptionService: ObservableObject {
                 )
             }
 
-            // Transcribe using chunked processing for long files
-            // This reads audio in ~20 minute segments to avoid memory overflow on 3+ hour files
-            let chunkDurationSeconds: Double = 20 * 60 // 20 minutes per chunk (well under 24min model limit)
+            // Transcribe using chunked processing for long files.
+            // Each provider declares the longest window it can take safely.
+            let chunkDurationSeconds = provider.maxFileChunkSeconds
             let sampleRate: Double = 16_000 // Target sample rate for ASR
             let samplesPerChunk = Int(chunkDurationSeconds * sampleRate)
 
@@ -664,7 +664,7 @@ final class FileTranscriptionService: ObservableObject {
     ) async throws -> SpeakerTurnTranscription {
         // Bound memory for unusually long single-speaker stretches. Providers remain free to
         // apply their own model-specific, energy-aware chunking within each request.
-        let maxChunkSeconds: Double = 20 * 60
+        let maxChunkSeconds = provider.maxFileChunkSeconds
 
         var ranges: [SpeakerTranscriptGap] = []
         if turn.endSeconds - turn.startSeconds > maxChunkSeconds {

@@ -4172,7 +4172,10 @@ final class ASRService: ObservableObject {
 
         (provider as? FluidAudioProvider)?.resetStreamingPreviewCache()
         guard provider.prefersNativeFileTranscription else {
-            let reader = try LocalAPIAudioDecoder.ChunkReader(fileURL: fileURL)
+            let reader = try LocalAPIAudioDecoder.ChunkReader(
+                fileURL: fileURL,
+                chunkDurationSeconds: provider.maxFileChunkSeconds
+            )
             let (combinedText, confidence, processedSampleCount) = try await transcriptionExecutor.run { [provider] in
                 var textParts: [String] = []
                 var weightedConfidence = 0.0

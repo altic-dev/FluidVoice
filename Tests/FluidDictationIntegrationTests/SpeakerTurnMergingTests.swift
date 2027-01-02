@@ -145,6 +145,16 @@ final class SpeakerTurnMergingTests: XCTestCase {
             XCTAssertLessThanOrEqual(segment.durationSeconds, 20 * 60 + 60)
         }
     }
+
+    func testOverlappingTurnsWhoseUnionExceedsThirtySecondsStillMerge() {
+        let merged = SpeakerDiarizationService.mergeAdjacentTurns([
+            self.turn("Speaker 1", 0, 20),
+            self.turn("Speaker 1", 15, 35),
+        ])
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged[0].startSeconds, 0)
+        XCTAssertEqual(merged[0].endSeconds, 35)
+    }
 }
 
 final class SpeakerTranscriptSegmentTests: XCTestCase {

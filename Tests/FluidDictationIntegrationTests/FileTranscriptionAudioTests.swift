@@ -4,18 +4,28 @@ import XCTest
 
 @MainActor
 final class FileTranscriptionAudioTests: XCTestCase {
-    private final class RecordingProvider: TranscriptionProvider {
+    private final class RecordingProvider: TranscriptionProvider, @unchecked Sendable {
         let name = "Buffered file test provider"
         let isAvailable = true
         let isReady = true
-        private(set) var inputs: [[Float]] = []
+        var maxFileChunkSeconds: Double = 20 * 60
+        private let lock = NSLock()
+        private var recordedInputs: [[Float]] = []
+
+        var inputs: [[Float]] {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            return self.recordedInputs
+        }
 
         func prepare(progressHandler: ((ModelPreparationProgress) -> Void)?) async throws {
             XCTFail("An already-ready provider must not prepare models")
         }
 
         func transcribe(_ samples: [Float]) async throws -> ASRTranscriptionResult {
-            self.inputs.append(samples)
+            self.lock.lock()
+            self.recordedInputs.append(samples)
+            self.lock.unlock()
             // Observe the real file path without adding synthetic text to shared history.
             return ASRTranscriptionResult(text: "", confidence: 0)
         }
@@ -57,6 +67,89 @@ final class FileTranscriptionAudioTests: XCTestCase {
                 Array(repeating: 0.25, count: 4000) + Array(repeating: 0, count: 12_000)
             )
             XCTAssertEqual(result.duration, 1200.25, accuracy: 0.0001)
+        }
+    }
+
+    func testFileTranscriptionUsesTheProviderChunkLimit() async throws {
+        let chunkFrames = 30 * 16_000
+        try await self.withTranscription(
+            frameCount: chunkFrames * 2 + 4000,
+            model: .qwen3Asr17B,
+            maxFileChunkSeconds: 30
+        ) { result, provider in
+            XCTAssertEqual(provider.inputs.count, 3)
+            guard provider.inputs.count == 3 else { return }
+            XCTAssertEqual(provider.inputs[0].count, chunkFrames)
+            XCTAssertEqual(provider.inputs[1].count, chunkFrames)
+            XCTAssertEqual(
+                provider.inputs[2],
+                Array(repeating: 0.25, count: 4000) + Array(repeating: 0, count: 12_000)
+            )
+            XCTAssertTrue(provider.inputs.allSatisfy { $0.count <= chunkFrames })
+            XCTAssertEqual(result.duration, 60.25, accuracy: 0.0001)
+        }
+    }
+
+    func testFileTranscriptionFollowsProviderLimitWhenSettingsDiffer() async throws {
+        let chunkFrames = 30 * 16_000
+        try await self.withTranscription(
+            frameCount: chunkFrames + 4000,
+            model: .whisperTiny,
+            maxFileChunkSeconds: 30
+        ) { result, provider in
+            XCTAssertEqual(provider.inputs.count, 2)
+            XCTAssertEqual(provider.inputs.first?.count, chunkFrames)
+            XCTAssertEqual(result.duration, 30.25, accuracy: 0.0001)
+        }
+    }
+
+    func testLocalAPIFileTranscriptionUsesTheProviderChunkLimit() async throws {
+        let chunkFrames = 30 * 16_000
+        let defaults = UserDefaults.standard
+        let keys = ["SelectedSpeechModel", "FileTranscriptionSpeakerLabelsEnabled"]
+        let savedValues = keys.map { defaults.object(forKey: $0) }
+        let settings = SettingsStore.shared
+        settings.selectedSpeechModel = .qwen3Asr17B
+        let activeModel = settings.selectedSpeechModel
+        settings.fileTranscriptionSpeakerLabelsEnabled = false
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LocalAPIFileChunk-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            for (key, value) in zip(keys, savedValues) {
+                if let value {
+                    defaults.set(value, forKey: key)
+                } else {
+                    defaults.removeObject(forKey: key)
+                }
+            }
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let fileURL = directory.appendingPathComponent("synthetic.wav")
+        try Self.writeAudio(to: fileURL, frameCount: chunkFrames * 2 + 4000, sample: 0.25)
+
+        let provider = RecordingProvider()
+        provider.maxFileChunkSeconds = 30
+        let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
+        asr.modelProvidersForTesting[activeModel] = provider
+        asr.isAsrReady = true
+        do {
+            _ = try await asr.transcribeFileForAPI(fileURL)
+            let inputs = provider.inputs
+            XCTAssertEqual(inputs.count, 3)
+            if inputs.count == 3 {
+                XCTAssertEqual(inputs[0].count, chunkFrames)
+                XCTAssertEqual(inputs[1].count, chunkFrames)
+                XCTAssertEqual(
+                    inputs[2],
+                    Array(repeating: 0.25, count: 4000) + Array(repeating: 0, count: 12_000)
+                )
+            }
+            XCTAssertTrue(inputs.allSatisfy { $0.count <= chunkFrames })
+            await asr.shutdownForTermination()
+        } catch {
+            await asr.shutdownForTermination()
+            throw error
         }
     }
 
@@ -150,13 +243,16 @@ final class FileTranscriptionAudioTests: XCTestCase {
     private func withTranscription(
         frameCount: Int,
         sample: Float = 0.25,
+        model: SettingsStore.SpeechModel = .whisperTiny,
+        maxFileChunkSeconds: Double = 20 * 60,
         check: (TranscriptionResult, RecordingProvider) throws -> Void
     ) async throws {
         let defaults = UserDefaults.standard
         let keys = ["SelectedSpeechModel", "FileTranscriptionSpeakerLabelsEnabled"]
         let savedValues = keys.map { defaults.object(forKey: $0) }
         let settings = SettingsStore.shared
-        settings.selectedSpeechModel = .whisperTiny
+        settings.selectedSpeechModel = model
+        let activeModel = settings.selectedSpeechModel
         settings.fileTranscriptionSpeakerLabelsEnabled = false
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("FileTranscriptionAudio-\(UUID().uuidString)", isDirectory: true)
@@ -175,8 +271,9 @@ final class FileTranscriptionAudioTests: XCTestCase {
         try Self.writeAudio(to: fileURL, frameCount: frameCount, sample: sample)
 
         let provider = RecordingProvider()
+        provider.maxFileChunkSeconds = maxFileChunkSeconds
         let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
-        asr.modelProvidersForTesting[.whisperTiny] = provider
+        asr.modelProvidersForTesting[activeModel] = provider
         asr.isAsrReady = true
         let service = FileTranscriptionService(asrService: asr)
         do {
