@@ -15,7 +15,11 @@ nonisolated enum DictationQuantityFormatter {
     private static let minorMoney = regex(boundary + "(" + number + ")[ \\t]+(euro cents?|US cents?|pence|penny)" + ending)
     private static let parameters = regex(boundary + "(" + number + ")[ \\t]*(b|m)?[ \\t]+parameters?" + ending)
     private static let tokens = regex(boundary + "(" + number + ")[ \\t]+tokens?(?:[ \\t]+per[ \\t]+second|[ \\t]*/[ \\t]*(?:second|sec|s))" + ending)
-    private static let precedingNumber = regex("\\b(?:" + DictationNumberParser.tokenPattern.replacingOccurrences(of: "|and", with: "") + "|trillion|quadrillion|quintillion|minus|negative|plus)[ \\t-]+$")
+    private static let precedingNumber = regex(
+        "\\b(?:" + DictationNumberParser.tokenPattern.replacingOccurrences(of: "|and", with: "")
+            + "|(?:hundred|thousand|million|billion|trillion|quadrillion|quintillion)[ \\t-]+and"
+            + "|trillion|quadrillion|quintillion|minus|negative|plus)[ \\t-]+$"
+    )
 
     static func format(_ text: String) -> String {
         guard !text.isEmpty, text.utf8.count <= 65_536 else { return text }
