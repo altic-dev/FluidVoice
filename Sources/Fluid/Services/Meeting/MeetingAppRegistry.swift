@@ -8,18 +8,34 @@ nonisolated enum MeetingDetectionTier: Equatable {
 }
 
 /// Static, data-driven table of the apps the auto-detector watches. Every ambiguity resolves to
-/// "not in the registry" — Slack, Discord, FaceTime and generic browsers-without-a-known-meeting-URL
-/// are deliberately absent (see Phase A plan: dropped from v1).
+/// "not in the registry" — desktop Slack, Discord, WhatsApp, and generic browsers-without-a-known-meeting-URL
+/// remain absent because they lack a call-only Tier 1 signal.
 nonisolated enum MeetingAppRegistry {
-    /// Bundle identifiers for native meeting apps (Tier 1). Includes legacy Teams alongside the
-    /// current "new Teams" bundle since both ship in the wild.
+    /// Bundle identifiers for native meeting & call apps (Tier 1). Includes legacy Teams alongside
+    /// the current "new Teams" bundle, plus FaceTime and macOS Continuity Phone (verified via
+    /// system call audio daemons).
     static let nativeBundleIdentifiers: Set<String> = [
         "us.zoom.xos",
         "com.microsoft.teams2",
         "com.microsoft.teams",
         "com.cisco.webexmeetingsapp",
         "Cisco-Systems.Spark",
+        "com.apple.FaceTime",
+        "com.apple.Phone",
+        "com.apple.mobilephone",
     ]
+
+    /// Call apps whose real-time audio is routed through macOS system daemons (`avconferenced` /
+    /// `callservicesd`) rather than inside `<App>.app/Contents/`.
+    static let systemDaemonCallAppBundleIdentifiers: Set<String> = [
+        "com.apple.FaceTime",
+        "com.apple.Phone",
+        "com.apple.mobilephone",
+    ]
+
+    static func usesSystemCallAudioDaemon(bundleIdentifier: String) -> Bool {
+        self.systemDaemonCallAppBundleIdentifiers.contains(bundleIdentifier)
+    }
 
     /// Bundle identifiers for browsers eligible for Tier 2 URL reading. Google Meet's "app" is a
     /// Chrome/Edge PWA, not a separate bundle — it is matched via `pwaBundlePrefixes` instead.
@@ -27,6 +43,7 @@ nonisolated enum MeetingAppRegistry {
         "com.google.Chrome",
         "com.apple.Safari",
         "company.thebrowser.Browser",
+        "company.thebrowser.dia",
         "com.microsoft.edgemac",
         "com.brave.Browser",
         "net.imput.helium",
@@ -73,7 +90,6 @@ nonisolated enum MeetingAppRegistry {
     /// Call apps people record by hand that detection does not cover. They only shape the order
     /// of the source pickers; nothing here is detected or prompted for.
     static let otherCallAppBundleIdentifiers: [String] = [
-        "com.apple.FaceTime",
         "com.apple.MobileSMS",
         "com.apple.iChat",
         "com.tinyspeck.slackmacgap",
@@ -90,12 +106,16 @@ nonisolated enum MeetingAppRegistry {
         "com.microsoft.teams",
         "com.cisco.webexmeetingsapp",
         "Cisco-Systems.Spark",
+        "com.apple.FaceTime",
+        "com.apple.Phone",
+        "com.apple.mobilephone",
     ]
 
     private static let pickerBrowserOrder: [String] = [
         "com.google.Chrome",
         "com.apple.Safari",
         "company.thebrowser.Browser",
+        "company.thebrowser.dia",
         "com.microsoft.edgemac",
         "com.brave.Browser",
         "net.imput.helium",
@@ -178,6 +198,8 @@ nonisolated enum MeetingInCallURLMatcher {
             return self.matchesRoomPath(path, excluding: Self.wherebyReservedPaths)
         case host == "meet.jit.si":
             return self.matchesRoomPath(path, excluding: Self.jitsiReservedPaths)
+        case host == "app.slack.com" || host.hasSuffix(".slack.com"):
+            return self.matchesSlackHuddlePath(path)
         default:
             return false
         }
@@ -201,6 +223,11 @@ nonisolated enum MeetingInCallURLMatcher {
     private static func matchesTeamsPath(_ path: String) -> Bool {
         let lowered = path.lowercased()
         return lowered.contains("meetup-join") || lowered.contains("prejoin") || lowered.contains("pre-join")
+    }
+
+    private static func matchesSlackHuddlePath(_ path: String) -> Bool {
+        let lowered = path.lowercased()
+        return lowered.hasPrefix("/huddle/") || lowered.contains("/huddle/")
     }
 
     private static let wherebyReservedPaths: Set<String> = ["", "login", "signup", "pricing", "help", "download", "about"]
