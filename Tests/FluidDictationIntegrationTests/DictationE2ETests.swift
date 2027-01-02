@@ -237,6 +237,46 @@ final class DictationE2ETests: XCTestCase {
         XCTAssertFalse(json.contains("\"aliases\""))
     }
 
+    func testPhoneDictionary_carriesVoiceLearnedWordsWithoutCTCBoostTerms() {
+        let document = DictionaryTransferService.phoneDocument(
+            entries: [
+                SettingsStore.CustomDictionaryEntry(triggers: ["fluid boys"], replacement: "FluidVoice"),
+                SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Barath"),
+            ]
+        )
+
+        XCTAssertEqual(document.replacements, [DictionaryTransferReplacement(from: ["fluid boys"], to: "FluidVoice")])
+        XCTAssertEqual(document.customWords, [
+            DictionaryTransferCustomWord(text: "Barath", weight: nil),
+        ])
+    }
+
+    func testPhoneDictionary_writesIntoUniqueSubfoldersAndCleansStaleShares() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("FluidVoicePhoneShareTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let first = try DictionaryTransferService.shared.writePhoneDictionary(in: root)
+        let second = try DictionaryTransferService.shared.writePhoneDictionary(in: root)
+
+        XCTAssertEqual(first.lastPathComponent, "FluidVoice Dictionary.fluiddictionary")
+        XCTAssertEqual(second.lastPathComponent, "FluidVoice Dictionary.fluiddictionary")
+        XCTAssertNotEqual(first.deletingLastPathComponent(), second.deletingLastPathComponent())
+        XCTAssertEqual(first.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL, root.standardizedFileURL)
+        _ = try DictionaryTransferService.shared.decode(Data(contentsOf: first))
+
+        let now = Date()
+        let staleFolder = first.deletingLastPathComponent()
+        let freshFolder = second.deletingLastPathComponent()
+        try fm.setAttributes([.modificationDate: now.addingTimeInterval(-7200)], ofItemAtPath: staleFolder.path)
+        try fm.setAttributes([.modificationDate: now.addingTimeInterval(-60)], ofItemAtPath: freshFolder.path)
+
+        DictionaryTransferService.cleanupStalePhoneShares(in: root, olderThan: 3600, now: now)
+
+        XCTAssertFalse(fm.fileExists(atPath: staleFolder.path))
+        XCTAssertTrue(fm.fileExists(atPath: freshFolder.path))
+    }
+
     func testDictionaryTransferImport_replaceMapsSimpleFormatToStores() throws {
         let document = DictionaryTransferDocument(
             replacements: [

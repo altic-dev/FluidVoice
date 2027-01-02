@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 struct DictionaryTransferReplacement: Codable, Equatable {
@@ -224,28 +225,150 @@ struct DictionaryTransferSummary {
 
 enum DictionaryTransferServiceError: LocalizedError {
     case invalidJSON
+    case airDropUnavailable
 
     var errorDescription: String? {
         switch self {
         case .invalidJSON:
             return "The selected file is not a valid FluidVoice dictionary file."
+        case .airDropUnavailable:
+            return "Turn on Wi-Fi and Bluetooth, then try again."
         }
     }
 }
 
 @MainActor
-final class DictionaryTransferService {
+final class DictionaryTransferService: NSObject, NSSharingServiceDelegate {
     static let shared = DictionaryTransferService()
+
+    nonisolated static var phoneShareDirectory: URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("FluidVoiceDictionaryShares", isDirectory: true)
+    }
 
     private static let importedCustomWordWeight: Float = 10.0
     private static let maxCustomWords = 256
+    private static let phoneDictionaryFilename = "FluidVoice Dictionary.fluiddictionary"
+    private static let completedShareCleanupDelay: Duration = .seconds(60)
+    private nonisolated static let staleShareMaxAge: TimeInterval = 3600
 
-    private init() {}
+    private struct ActivePhoneShare {
+        let service: NSSharingService
+        let folder: URL
+    }
+
+    private var activePhoneShares: [ObjectIdentifier: ActivePhoneShare] = [:]
+
+    override private init() {
+        super.init()
+    }
 
     func makeExportDocument() throws -> DictionaryTransferDocument {
         try DictionaryTransferDocument(
             replacements: SettingsStore.shared.customDictionaryEntries.compactMap(Self.exportReplacement(from:)),
             customWordEntries: Self.exportCustomWords(from: ParakeetVocabularyStore.shared.loadUserBoostTerms())
+        )
+    }
+
+    /// The iPhone app claims this file extension, so AirDrop opens the file there.
+    func writePhoneDictionary(
+        in rootDirectory: URL = DictionaryTransferService.phoneShareDirectory
+    ) throws -> URL {
+        let document = Self.phoneDocument(
+            entries: SettingsStore.shared.customDictionaryEntries
+        )
+        let fm = FileManager.default
+        try fm.createDirectory(
+            at: rootDirectory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        let shareFolder = rootDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(
+            at: shareFolder,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        let file = shareFolder.appendingPathComponent(Self.phoneDictionaryFilename)
+        do {
+            try self.encode(document).write(to: file, options: .atomic)
+        } catch {
+            try? fm.removeItem(at: shareFolder)
+            throw error
+        }
+        return file
+    }
+
+    func sendPhoneDictionary() throws {
+        let file = try self.writePhoneDictionary()
+        let folder = file.deletingLastPathComponent()
+        guard let airDrop = NSSharingService(named: .sendViaAirDrop),
+              airDrop.canPerform(withItems: [file])
+        else {
+            try? FileManager.default.removeItem(at: folder)
+            throw DictionaryTransferServiceError.airDropUnavailable
+        }
+        airDrop.delegate = self
+        self.activePhoneShares[ObjectIdentifier(airDrop)] = ActivePhoneShare(service: airDrop, folder: folder)
+        airDrop.perform(withItems: [file])
+    }
+
+    func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error) {
+        self.finishPhoneShare(for: sharingService, delay: nil)
+    }
+
+    func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) {
+        // macOS can invoke didShareItems before AirDrop finishes copying the file (rdar://63030288).
+        self.finishPhoneShare(for: sharingService, delay: Self.completedShareCleanupDelay)
+    }
+
+    nonisolated static func cleanupStalePhoneShares(
+        in rootDirectory: URL = DictionaryTransferService.phoneShareDirectory,
+        olderThan maxAge: TimeInterval = DictionaryTransferService.staleShareMaxAge,
+        now: Date = Date()
+    ) {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(
+            at: rootDirectory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return
+        }
+
+        for item in items {
+            let modifiedAt = (try? item.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            let age = modifiedAt.map { now.timeIntervalSince($0) } ?? .infinity
+            guard age >= maxAge else { continue }
+            try? fm.removeItem(at: item)
+        }
+    }
+
+    private func finishPhoneShare(for sharingService: NSSharingService, delay: Duration?) {
+        guard let share = self.activePhoneShares.removeValue(forKey: ObjectIdentifier(sharingService)) else { return }
+        sharingService.delegate = nil
+        let folder = share.folder
+        guard let delay else {
+            try? FileManager.default.removeItem(at: folder)
+            return
+        }
+        Task.detached(priority: .utility) {
+            try? await Task.sleep(for: delay)
+            try? FileManager.default.removeItem(at: folder)
+        }
+    }
+
+    /// Words learned only from the user's voice have no spellings to replace, so they travel as custom words.
+    /// Parakeet CTC boost terms are omitted so word boosting can stay 1:1 across apps separately.
+    static func phoneDocument(
+        entries: [SettingsStore.CustomDictionaryEntry]
+    ) -> DictionaryTransferDocument {
+        let voiceLearnedWords = entries.filter(\.triggers.isEmpty).map {
+            DictionaryTransferCustomWord(text: $0.replacement, weight: nil)
+        }
+        return DictionaryTransferDocument(
+            replacements: entries.compactMap(self.exportReplacement(from:)),
+            customWordEntries: self.exportCustomWords(from: voiceLearnedWords)
         )
     }
 

@@ -130,6 +130,7 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
         let unexpected = { XCTFail("Resizing the dictionary triggered an action") }
         let page = DictionaryHomeList(
             entries: [.init(triggers: ["long alternative spelling", "another alternate spelling", "alternative"], replacement: "Example correction", caseSensitive: true)],
+            customWordCount: 0,
             notice: nil,
             actions: .init(
                 addWord: unexpected,
@@ -137,6 +138,7 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
                 delete: { _ in unexpected() },
                 importDictionary: unexpected,
                 exportDictionary: unexpected,
+                sendToPhone: unexpected,
                 openCustomWords: unexpected
             ),
             isCustomWordsPresented: .constant(false),
@@ -162,6 +164,46 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
             XCTAssertEqual(bounds.width, width, accuracy: 1)
             XCTAssertEqual(bounds.midX, width / 2, accuracy: 1)
         }
+    }
+
+    func testDictionaryHomeList_enablesExportWithCustomWordsOnly() {
+        let actions = DictionaryHomeActions(
+            addWord: {},
+            edit: { _ in },
+            delete: { _ in },
+            importDictionary: {},
+            exportDictionary: {},
+            sendToPhone: {},
+            openCustomWords: {}
+        )
+        let empty = DictionaryHomeList(
+            entries: [],
+            customWordCount: 0,
+            notice: nil,
+            actions: actions,
+            isCustomWordsPresented: .constant(false),
+            customWords: { EmptyView() }
+        )
+        let customWordsOnly = DictionaryHomeList(
+            entries: [],
+            customWordCount: 2,
+            notice: nil,
+            actions: actions,
+            isCustomWordsPresented: .constant(false),
+            customWords: { EmptyView() }
+        )
+        let entriesOnly = DictionaryHomeList(
+            entries: [.init(triggers: ["fluid boys"], replacement: "FluidVoice")],
+            customWordCount: 0,
+            notice: nil,
+            actions: actions,
+            isCustomWordsPresented: .constant(false),
+            customWords: { EmptyView() }
+        )
+
+        XCTAssertFalse(empty.hasExportableContent)
+        XCTAssertTrue(customWordsOnly.hasExportableContent)
+        XCTAssertTrue(entriesOnly.hasExportableContent)
     }
 
     func testTrainingPauseAndVisibleSpellingsRenderWithoutInvokingActions() async {

@@ -286,6 +286,8 @@ struct CustomDictionaryView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .parakeetVocabularyDidChange)) { _ in
             self.reloadTracker.needsReload = true
+            guard !self.formattingOnly else { return }
+            self.loadBoostTerms()
         }
         .onReceive(NotificationCenter.default.publisher(for: .dictionaryReplacementsDidChange)) { _ in
             self.reloadTracker.needsReload = true
@@ -347,6 +349,7 @@ struct CustomDictionaryView: View {
     private var dictionaryHome: some View {
         DictionaryHomeList(
             entries: self.entries,
+            customWordCount: self.boostTerms.count,
             notice: self.pronunciationRevisionNotice,
             actions: DictionaryHomeActions(
                 addWord: self.openAddWord,
@@ -354,6 +357,7 @@ struct CustomDictionaryView: View {
                 delete: self.deleteEntry,
                 importDictionary: self.importDictionary,
                 exportDictionary: self.exportDictionary,
+                sendToPhone: self.sendDictionaryToPhone,
                 openCustomWords: self.presentCustomWords
             ),
             isCustomWordsPresented: self.$isCustomWordsPresented
@@ -1817,6 +1821,19 @@ struct CustomDictionaryView: View {
             )
         } catch {
             self.presentErrorAlert(title: "Dictionary Export Failed", message: error.localizedDescription)
+        }
+    }
+
+    private func sendDictionaryToPhone() {
+        do {
+            try DictionaryTransferService.shared.sendPhoneDictionary()
+        } catch DictionaryTransferServiceError.airDropUnavailable {
+            self.presentErrorAlert(
+                title: "AirDrop Unavailable",
+                message: DictionaryTransferServiceError.airDropUnavailable.localizedDescription
+            )
+        } catch {
+            self.presentErrorAlert(title: "Couldn't Send Dictionary", message: error.localizedDescription)
         }
     }
 

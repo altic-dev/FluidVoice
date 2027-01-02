@@ -6,12 +6,14 @@ struct DictionaryHomeActions {
     let delete: (SettingsStore.CustomDictionaryEntry) -> Void
     let importDictionary: () -> Void
     let exportDictionary: () -> Void
+    let sendToPhone: () -> Void
     let openCustomWords: () -> Void
 }
 
 /// The dictionary landing page: saved words at a glance, with adding a word one click away.
 struct DictionaryHomeList<CustomWords: View>: View {
     let entries: [SettingsStore.CustomDictionaryEntry]
+    let customWordCount: Int
     let notice: String?
     let actions: DictionaryHomeActions
     @Binding var isCustomWordsPresented: Bool
@@ -22,6 +24,10 @@ struct DictionaryHomeList<CustomWords: View>: View {
     @State private var isMoreMenuPresented = false
 
     @Environment(\.theme) private var theme
+
+    var hasExportableContent: Bool {
+        !self.entries.isEmpty || self.customWordCount > 0
+    }
 
     /// Row highlights extend past the text so it lines up with the header.
     private var rowOutset: CGFloat {
@@ -135,6 +141,10 @@ struct DictionaryHomeList<CustomWords: View>: View {
             }
             FluidMenuItem(title: "Export…", systemImage: "square.and.arrow.up") {
                 self.runFromMoreMenu(self.actions.exportDictionary)
+            }
+            .disabled(!self.hasExportableContent)
+            FluidMenuItem(title: "Send to iPhone…", systemImage: "iphone") {
+                self.runFromMoreMenu(self.actions.sendToPhone)
             }
             .disabled(self.entries.isEmpty)
             FluidMenuDivider()
