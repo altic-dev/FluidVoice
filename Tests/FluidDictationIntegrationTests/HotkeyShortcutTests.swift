@@ -5,6 +5,7 @@ import Combine
 import CoreAudio
 @testable import FluidVoice_Debug
 import Foundation
+import IOKit.hidsystem
 import SwiftUI
 import XCTest
 
@@ -5572,6 +5573,150 @@ extension HotkeyShortcutTests {
             for _ in 0..<10 { await Task.yield() }
             XCTAssertEqual(starts, 2, "Next modifier-only press must succeed after reconciliation")
         }
+    }
+
+    @MainActor
+    func testReconcileActiveHoldReleasePreservesLegacyGenericOptionHeldOnRightOption() async throws {
+        let rightOptionBit = NSEvent.ModifierFlags(rawValue: UInt(NX_DEVICERALTKEYMASK))
+        let leftOptionBit = NSEvent.ModifierFlags(rawValue: UInt(NX_DEVICELALTKEYMASK))
+
+        // 1. Legacy generic `.option` (stored as keyCode 58 with no side bit) started via Right Option (61).
+        do {
+            let asr = ASRService()
+            defer { asr.isRunning = false }
+            var starts = 0
+            var stops = 0
+            var pressedKeys: Set<CGKeyCode> = [61]
+            let liveFlags: NSEvent.ModifierFlags = [.option, rightOptionBit]
+            let manager = self.makePrimaryReleaseTestManager(
+                asr: asr,
+                onStart: { starts += 1; asr.isRunning = true },
+                onStop: { stops += 1; asr.isRunning = false }
+            )
+            manager.holdToMuteChecksPhysicalKeyState = false
+            manager.isKeyPhysicallyPressed = { pressedKeys.contains($0) }
+            manager.currentModifierFlags = { liveFlags }
+            manager.updatePrimaryShortcuts([HotkeyShortcut(keyCode: 58, modifierFlags: .option)])
+            manager.setHotkeyMode(.hold)
+
+            let rightOptionFlags = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | UInt64(NX_DEVICERALTKEYMASK))
+            _ = try manager.handleKeyEvent(
+                type: .flagsChanged,
+                event: self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 61, modifiers: rightOptionFlags)
+            )
+            for _ in 0..<10 { await Task.yield() }
+            XCTAssertEqual(starts, 1)
+            XCTAssertTrue(asr.isRunning)
+
+            // Unrelated key-up timed out while Right Option (61) is still held (Left Option 58 is NOT pressed).
+            manager.reconcileActiveHoldReleaseIfNeeded()
+            for _ in 0..<10 { await Task.yield() }
+            XCTAssertEqual(stops, 0, "Legacy generic Option hold started with Right Option must stay active while Right Option is pressed")
+            XCTAssertTrue(asr.isRunning)
+
+            // Neither Option key is physically pressed -> hold stops even if flags are stale.
+            pressedKeys = []
+            manager.reconcileActiveHoldReleaseIfNeeded()
+            for _ in 0..<10 { await Task.yield() }
+            XCTAssertEqual(stops, 1, "Legacy generic Option hold must stop once neither Option key is pressed")
+            XCTAssertFalse(asr.isRunning)
+        }
+
+        // 2. Explicit side-specific Left Option (`modifierFlags` carries `NX_DEVICELALTKEYMASK`) still checks keyCode 58.
+        do {
+            let asr = ASRService()
+            defer { asr.isRunning = false }
+            var starts = 0
+            var stops = 0
+            let pressedKeys: Set<CGKeyCode> = [61]
+            let liveFlags: NSEvent.ModifierFlags = [.option, rightOptionBit]
+            let manager = self.makePrimaryReleaseTestManager(
+                asr: asr,
+                onStart: { starts += 1; asr.isRunning = true },
+                onStop: { stops += 1; asr.isRunning = false }
+            )
+            manager.holdToMuteChecksPhysicalKeyState = false
+            manager.isKeyPhysicallyPressed = { pressedKeys.contains($0) }
+            manager.currentModifierFlags = { liveFlags }
+            manager.updatePrimaryShortcuts([HotkeyShortcut(keyCode: 58, modifierFlags: [.option, leftOptionBit])])
+            manager.setHotkeyMode(.hold)
+
+            let rightOptionFlags = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | UInt64(NX_DEVICERALTKEYMASK))
+            _ = try manager.handleKeyEvent(
+                type: .flagsChanged,
+                event: self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 61, modifiers: rightOptionFlags)
+            )
+            for _ in 0..<10 { await Task.yield() }
+            XCTAssertEqual(starts, 1)
+            XCTAssertTrue(asr.isRunning)
+
+            manager.reconcileActiveHoldReleaseIfNeeded()
+            for _ in 0..<10 { await Task.yield() }
+            XCTAssertEqual(stops, 1, "Explicit Left Option shortcut must still require keyCode 58 during reconciliation")
+            XCTAssertFalse(asr.isRunning)
+        }
+    }
+
+    @MainActor
+    func testCircuitCooldownUpdatesListenerStatusAndRecoversToReady() async throws {
+        let clockLock = NSLock()
+        nonisolated(unsafe) var currentTime: TimeInterval = 0
+        let dispatcher = KeyboardEventTapDispatcher(
+            timeoutDisableThreshold: 3,
+            timeoutWindow: 10,
+            baseCooldown: 0.05,
+            maxCooldown: 0.1,
+            stableWindow: 30,
+            now: { clockLock.withLock { currentTime } }
+        )
+        let manager = GlobalHotkeyManager(
+            asrService: ASRService(),
+            primaryShortcuts: [],
+            promptModeShortcut: HotkeyShortcut(keyCode: 60, modifierFlags: []),
+            commandModeShortcut: nil,
+            rewriteModeShortcut: HotkeyShortcut(keyCode: 58, modifierFlags: []),
+            promptModeShortcutEnabled: false,
+            commandModeShortcutEnabled: false,
+            rewriteModeShortcutEnabled: false,
+            isSessionLockedProvider: { false },
+            tapDispatcher: dispatcher
+        )
+        manager.holdToMuteChecksPhysicalKeyState = false
+        manager.reenableExistingTapOverride = { true }
+        defer { manager.shutdownForTermination() }
+
+        func waitForListenerStatus(_ expected: GlobalHotkeyManager.ListenerStatus) async {
+            let deadline = ContinuousClock.now + .seconds(1)
+            while manager.listenerStatus != expected, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+
+        // First timeout storm trips the circuit breaker and marks listener unavailable.
+        for offset in 0..<3 {
+            clockLock.withLock { currentTime = TimeInterval(offset) }
+            manager.handleTapDisableEventOffMain(type: .tapDisabledByTimeout)
+        }
+        XCTAssertEqual(manager.listenerStatus, .unavailable, "Circuit cooldown must surface .unavailable instead of remaining .starting/.ready")
+
+        // Cooldown expires and tap re-enable succeeds -> status recovers to .ready.
+        clockLock.withLock { currentTime = 3 }
+        await waitForListenerStatus(.ready)
+        XCTAssertEqual(manager.listenerStatus, .ready, "Successful recovery after cooldown must restore listenerStatus to .ready")
+
+        // Second storm starting from .ready must leave .ready during cooldown and recover back to .ready.
+        for offset in 4..<6 {
+            clockLock.withLock { currentTime = TimeInterval(offset) }
+            manager.handleTapDisableEventOffMain(type: .tapDisabledByTimeout)
+            XCTAssertEqual(manager.listenerStatus, .ready)
+        }
+        clockLock.withLock { currentTime = 6 }
+        manager.handleTapDisableEventOffMain(type: .tapDisabledByTimeout)
+        XCTAssertEqual(manager.listenerStatus, .unavailable, "Circuit cooldown must transition listenerStatus out of .ready")
+
+        clockLock.withLock { currentTime = 7 }
+        await waitForListenerStatus(.ready)
+        XCTAssertEqual(manager.listenerStatus, .ready, "Recovery after second cooldown must restore listenerStatus to .ready")
     }
 
     @MainActor

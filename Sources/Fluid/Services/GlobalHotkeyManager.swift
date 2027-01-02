@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import IOKit.hidsystem
 
 nonisolated enum HotkeyHoldModeType: Hashable {
     case transcription
@@ -609,7 +610,7 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
     }
 
     private nonisolated(unsafe) var state = HotkeyState()
-    let tapDispatcher = KeyboardEventTapDispatcher()
+    let tapDispatcher: KeyboardEventTapDispatcher
     private nonisolated(unsafe) var eventTap: CFMachPort?
     private nonisolated(unsafe) var eventTapGeneration: UInt64 = 0
     private nonisolated(unsafe) var runLoopSource: CFRunLoopSource?
@@ -673,6 +674,7 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
     var currentModifierFlags: () -> NSEvent.ModifierFlags = {
         GlobalHotkeyManager.modifierFlags(from: CGEventSource.flagsState(.combinedSessionState))
     }
+    var reenableExistingTapOverride: (() -> Bool?)?
     private var currentInputTiming: HotkeyInputTiming?
     private var modifierPressReceivedAt: TimeInterval?
     private var currentStopPressReceivedAt: TimeInterval?
@@ -903,8 +905,10 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
         isRewriteRecordingProvider: (() -> Bool)? = nil,
         isShortcutCaptureActiveProvider: (() -> Bool)? = nil,
         shortcutCaptureHandler: ((NSEvent) -> NSEvent?)? = nil,
-        isSessionLockedProvider: @escaping () -> Bool = { GlobalHotkeyManager.currentSessionIsLocked() }
+        isSessionLockedProvider: @escaping () -> Bool = { GlobalHotkeyManager.currentSessionIsLocked() },
+        tapDispatcher: KeyboardEventTapDispatcher = KeyboardEventTapDispatcher()
     ) {
+        self.tapDispatcher = tapDispatcher
         self.asrService = asrService
         self.primaryShortcuts = primaryShortcuts
         self.promptModeShortcut = promptModeShortcut
@@ -3232,10 +3236,21 @@ extension GlobalHotkeyManager {
         case .skipShuttingDown, .deferUntilMainRecovers, .circuitOpen:
             return
         case let .circuitTripped(cooldown, _):
+            if self.listenerStatus != .unavailable {
+                self.listenerStatus = .unavailable
+            }
             self.scheduleTapRecovery(after: cooldown)
         case .reenableNow:
-            guard shouldRecreate,
-                  self.tapDispatcher.shouldAllowTapActivation(),
+            if !shouldRecreate {
+                if !self.tapDispatcher.isShuttingDown,
+                   self.isEventTapEnabled(),
+                   self.listenerStatus != .ready
+                {
+                    self.listenerStatus = .ready
+                }
+                return
+            }
+            guard self.tapDispatcher.shouldAllowTapActivation(),
                   let failedTapGeneration,
                   self.state.withLock({ self.eventTapGeneration == failedTapGeneration })
             else { return }
@@ -3323,24 +3338,66 @@ extension GlobalHotkeyManager {
             if !keyCodes.isEmpty {
                 return keyCodes.allSatisfy { self.isKeyPhysicallyPressed(CGKeyCode($0)) }
             }
-            return self.isKeyPhysicallyPressed(CGKeyCode(shortcut.keyCode))
+            guard let expected = shortcut.expectedModifierFlags else {
+                return self.isKeyPhysicallyPressed(CGKeyCode(shortcut.keyCode))
+            }
+            return Self.expectedModifierKeyGroups(for: shortcut, expected: expected).allSatisfy { candidates in
+                candidates.contains { self.isKeyPhysicallyPressed(CGKeyCode($0)) }
+            }
         }
         // Regular key shortcuts may release their modifier before the letter key.
         return self.isKeyPhysicallyPressed(CGKeyCode(shortcut.keyCode))
     }
 
+    private static func expectedModifierKeyGroups(
+        for shortcut: HotkeyShortcut,
+        expected: NSEvent.ModifierFlags
+    ) -> [[UInt16]] {
+        let modifierDefinitions: [(flag: NSEvent.ModifierFlags, sides: [(keyCode: UInt16, mask: UInt)])] = [
+            (.function, [(63, 0)]),
+            (.command, [(55, UInt(NX_DEVICELCMDKEYMASK)), (54, UInt(NX_DEVICERCMDKEYMASK))]),
+            (.option, [(58, UInt(NX_DEVICELALTKEYMASK)), (61, UInt(NX_DEVICERALTKEYMASK))]),
+            (.control, [(59, UInt(NX_DEVICELCTLKEYMASK)), (62, UInt(NX_DEVICERCTLKEYMASK))]),
+            (.shift, [(56, UInt(NX_DEVICELSHIFTKEYMASK)), (60, UInt(NX_DEVICERSHIFTKEYMASK))]),
+        ]
+        var groups: [[UInt16]] = []
+        for definition in modifierDefinitions where expected.contains(definition.flag) {
+            let explicitSides = shortcut.modifierFlags.contains(definition.flag)
+                ? definition.sides.filter { $0.mask != 0 && shortcut.modifierFlags.rawValue & $0.mask != 0 }
+                : []
+            if explicitSides.isEmpty {
+                groups.append(definition.sides.map(\.keyCode))
+            } else {
+                for side in explicitSides {
+                    groups.append([side.keyCode])
+                }
+            }
+        }
+        return groups
+    }
+
     private func attemptTapRecoveryAfterCooldown() {
         guard self.tapDispatcher.tryBeginRecovery() else { return }
-        if let tap = self.state.withLock({ self.eventTap }) {
-            CGEvent.tapEnable(tap: tap, enable: true)
-            if Self.isTapEnabled(tap) {
-                self.keyDownsObservedSince = ProcessInfo.processInfo.systemUptime
-                DebugLogger.shared.info("Event tap re-enabled after main thread recovery", source: "GlobalHotkeyManager")
-                return
+        guard let reenabled = self.reenableExistingTapForRecovery() else { return }
+        if reenabled {
+            self.keyDownsObservedSince = ProcessInfo.processInfo.systemUptime
+            if self.listenerStatus != .ready {
+                self.listenerStatus = .ready
             }
-            DebugLogger.shared.warning("Event tap re-enable failed after recovery — recreating tap", source: "GlobalHotkeyManager")
-            self.reinitialize()
+            DebugLogger.shared.info("Event tap re-enabled after main thread recovery", source: "GlobalHotkeyManager")
+            return
         }
+        DebugLogger.shared.warning("Event tap re-enable failed after recovery — recreating tap", source: "GlobalHotkeyManager")
+        self.reinitialize()
+    }
+
+    private func reenableExistingTapForRecovery() -> Bool? {
+        if let override = self.reenableExistingTapOverride {
+            return override()
+        }
+        guard let tap = self.state.withLock({ self.eventTap }) else { return nil }
+        CGEvent.tapEnable(tap: tap, enable: true)
+        return Self.isTapEnabled(tap)
     }
 
     @objc private func holdSpaceSettingChanged() {
