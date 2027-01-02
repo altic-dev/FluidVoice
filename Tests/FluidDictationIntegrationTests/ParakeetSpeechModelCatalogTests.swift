@@ -249,7 +249,6 @@ final class ParakeetSpeechModelCatalogTests: XCTestCase {
         XCTAssertEqual(english.first?.model, .parakeetTDTv2)
         for route in english where route.model == .fluidParakeetMini || route.model == .fluidParakeetPico {
             XCTAssertEqual(route.binding, .automatic)
-            XCTAssertNotNil(route.badgeText)
         }
         for language in VoiceEngineLanguageCatalog.allLanguages(availableModels: models) where language.id != "en" {
             let routes = VoiceEngineLanguageCatalog.routes(for: language, availableModels: models)

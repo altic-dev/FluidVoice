@@ -173,9 +173,10 @@ final class AnalyticsService {
         }
     }
 
-    func skipOnboardingTryout(origin: AnalyticsOnboardingOrigin) {
+    /// Skips the tryout and completes its step together, because separate events can be saved in either order.
+    func skipOnboardingTryout(origin: AnalyticsOnboardingOrigin, completesFlow: Bool) {
         self.submit { core, context in
-            await core.skipOnboardingTryout(origin: origin, context: context)
+            await core.skipOnboardingTryout(origin: origin, completesFlow: completesFlow, context: context)
         }
     }
 
@@ -437,9 +438,10 @@ actor AnalyticsCore {
         }
     }
 
-    func skipOnboardingTryout(origin: AnalyticsOnboardingOrigin, context: AnalyticsContext) async {
+    func skipOnboardingTryout(origin: AnalyticsOnboardingOrigin, completesFlow: Bool, context: AnalyticsContext) async {
         await self.write(context: context) { database, date in
             try database.skipOnboardingTryout(origin: origin, at: date)
+            try database.recordOnboardingStepCompleted(.playground, outcome: .skipped, origin: origin, completesFlow: completesFlow, at: date)
         }
     }
 

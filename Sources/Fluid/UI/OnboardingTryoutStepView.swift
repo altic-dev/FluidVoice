@@ -1,45 +1,44 @@
 import SwiftUI
 
-struct OnboardingTryoutStepView: View {
-    @Binding var finalText: String
+/// The last practice dictation, before and after cleanup.
+struct OnboardingTryout: Equatable {
+    enum Cleanup: Equatable {
+        case notRun
+        case running
+        case finished(String)
+        case failed
+    }
 
+    var raw = ""
+    var cleanup = Cleanup.notRun
+}
+
+/// Whether a model can be used yet. Setup may still be downloading it.
+enum OnboardingModelState: Equatable {
+    case preparing(status: String, fraction: Double?)
+    case failed(String)
+    case ready
+}
+
+struct OnboardingTryoutStepView: View {
+    let tryout: OnboardingTryout
     let language: VoiceEngineLanguage
     let shortcuts: [String]
-    let isReady: Bool
+    let voiceModel: OnboardingModelState
+    /// Nil when cleanup isn't used, which leaves one box.
+    let cleanupModel: OnboardingModelState?
     let isRunning: Bool
     let isRecordingShortcut: Bool
     let shortcutRecordingMessage: String?
-    let footerHint: String?
+    let onRetryVoiceModel: () -> Void
+    let onRetryCleanup: () -> Void
     let onToggleShortcut: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.theme) private var theme
-    @FocusState private var isEditorFocused: Bool
     @State private var isShortcutKeyPressed = false
     @State private var isShortcutGlowActive = false
     @State private var shortcutAnimationRevision = 0
-
-    init(
-        finalText: Binding<String>,
-        language: VoiceEngineLanguage,
-        shortcuts: [String],
-        isReady: Bool,
-        isRunning: Bool,
-        isRecordingShortcut: Bool,
-        shortcutRecordingMessage: String?,
-        footerHint: String? = nil,
-        onToggleShortcut: @escaping () -> Void
-    ) {
-        self._finalText = finalText
-        self.language = language
-        self.shortcuts = shortcuts
-        self.isReady = isReady
-        self.isRunning = isRunning
-        self.isRecordingShortcut = isRecordingShortcut
-        self.shortcutRecordingMessage = shortcutRecordingMessage
-        self.footerHint = footerHint
-        self.onToggleShortcut = onToggleShortcut
-    }
 
     private static let languageExamples: [String: [String]] = [
         "ar": [
@@ -112,184 +111,148 @@ struct OnboardingTryoutStepView: View {
         ],
     ]
 
-    private var exampleTexts: [String] {
-        Self.languageExamples[self.language.id] ?? []
-    }
-
-    private var promptText: String {
-        if self.exampleTexts.isEmpty {
-            return "Say anything you'd want to dictate in \(self.language.displayName)."
+    private var placeholder: String {
+        guard let example = Self.languageExamples[self.language.id]?.first else {
+            return "Say anything in \(self.language.displayName)."
         }
-        return "Try this, or say anything you'd want to dictate."
-    }
-
-    private var hasText: Bool {
-        !self.finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var shouldShowPlaceholder: Bool {
-        !self.hasText && !self.isEditorFocused
-    }
-
-    private var placeholderText: String {
-        if self.isReady {
-            return "Click here to test FluidVoice"
-        }
-        return self.isRunning ? "Listening..." : "Your dictation will appear here..."
+        return "Try saying: \(example)"
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            self.keyboardCard
-
-            Text(self.footerHint ?? "Feels slow or inaccurate? Go back and try another model for \(self.language.displayName).")
-                .font(self.theme.typography.captionStrong)
-                .foregroundStyle(Color.white.opacity(0.44))
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-        }
-        .frame(width: 560)
-        .onAppear {
-            self.isShortcutGlowActive = self.isRunning
-        }
-        .onChange(of: self.isRunning) { _, newValue in
-            self.animateShortcutKeyToggle(to: newValue)
-        }
+        self.keyboardCard
+            .onAppear {
+                self.isShortcutGlowActive = self.isRunning
+            }
+            .onChange(of: self.isRunning) { _, newValue in
+                self.animateShortcutKeyToggle(to: newValue)
+            }
     }
 
     private var keyboardCard: some View {
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-
-        return VStack(spacing: 14) {
-            HStack {
-                Spacer()
-                self.changeShortcutButton
-            }
-
-            OnboardingShortcutKeycaps(
-                shortcuts: self.shortcuts,
-                isPressed: self.isShortcutKeyPressed,
-                isListening: self.isShortcutGlowActive
-            )
-
-            if !self.shortcuts.isEmpty {
-                self.actionHintRow
-            }
-
-            if let shortcutRecordingMessage,
-               self.isRecordingShortcut,
-               !shortcutRecordingMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            {
-                FluidWarningLabel(shortcutRecordingMessage)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.82)
-            }
-
-            self.editorPanel
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, 16)
-        .padding(.bottom, 18)
-        .background(
-            shape
-                .fill(Color.white.opacity(0.040))
-                .overlay(shape.stroke(Color.white.opacity(0.11), lineWidth: 1))
-                .overlay(
-                    shape.stroke(
-                        FluidOnboardingLandingColors.blue.opacity(self.isShortcutGlowActive ? 0.30 : 0.12),
-                        lineWidth: self.isShortcutGlowActive ? 1.3 : 1
-                    )
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                OnboardingShortcutKeycaps(
+                    shortcuts: self.shortcuts,
+                    isPressed: self.isShortcutKeyPressed,
+                    isListening: self.isShortcutGlowActive
                 )
-        )
-    }
-
-    private var changeShortcutButton: some View {
-        Button(self.isRecordingShortcut ? "Cancel" : "Change", action: self.onToggleShortcut)
-            .fluidAction()
-            .focusable(false)
-            .disabled(self.isRunning)
-    }
-
-    private var actionHintRow: some View {
-        Text("Press once to start. Press again to stop.")
-            .font(self.theme.typography.captionStrong)
-            .foregroundStyle(Color.white.opacity(0.62))
-            .multilineTextAlignment(.center)
-            .lineLimit(1)
-            .minimumScaleFactor(0.82)
-            .frame(maxWidth: .infinity)
-            .padding(.top, 2)
-    }
-
-    private var editorPanel: some View {
-        let examples = Array(self.exampleTexts.prefix(1))
-
-        return VStack(alignment: .leading, spacing: 10) {
-            if !examples.isEmpty {
-                Text(self.promptText)
-                    .font(self.theme.typography.captionStrong)
-                    .foregroundStyle(Color.white.opacity(0.58))
-
-                ForEach(examples, id: \.self) { example in
-                    self.examplePill(example)
-                }
-            } else {
-                self.examplePill("Say anything in \(self.language.displayName).")
+                self.shortcutHint
+                Spacer(minLength: 0)
+                Button(self.isRecordingShortcut ? "Cancel" : "Change", action: self.onToggleShortcut)
+                    .fluidAction()
+                    .focusable(false)
+                    .disabled(self.isRunning)
             }
 
-            ZStack(alignment: .topLeading) {
-                TextEditor(text: self.$finalText)
-                    .fluidSmallScrollbars()
-                    .font(self.theme.typography.bodyStrong)
-                    .foregroundStyle(.white)
-                    .frame(height: 108)
-                    .padding(10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.white.opacity(self.isRunning ? 0.075 : 0.045))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke(
-                                        self.isRunning ? FluidOnboardingLandingColors.blue.opacity(0.46) : Color.white.opacity(0.08),
-                                        lineWidth: self.isRunning ? 1.4 : 1
-                                    )
-                            )
-                    )
-                    .scrollContentBackground(.hidden)
-                    .focused(self.$isEditorFocused)
-
-                if self.shouldShowPlaceholder {
-                    Text(self.placeholderText)
-                        .font(self.theme.typography.bodySmallStrong)
-                        .foregroundStyle(Color.white.opacity(0.38))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 17)
-                        .allowsHitTesting(false)
+            HStack(alignment: .top, spacing: 12) {
+                self.box(title: self.cleanupModel == nil ? nil : "Raw dictation", isActive: self.isRunning) {
+                    switch self.voiceModel {
+                    case .ready:
+                        self.result(self.tryout.raw, placeholder: self.placeholder)
+                    case let .preparing(status, fraction):
+                        self.preparing(status, fraction: fraction, note: "You can skip this step. Setup continues in the background.")
+                    case let .failed(message):
+                        self.failure(message, retry: self.onRetryVoiceModel)
+                    }
+                }
+                if let cleanupModel {
+                    self.box(title: "Cleaned up", isActive: false) {
+                        switch cleanupModel {
+                        case .ready:
+                            self.cleanedUp
+                        case let .preparing(status, fraction):
+                            self.preparing(status, fraction: fraction)
+                        case let .failed(message):
+                            self.failure(message, retry: self.onRetryCleanup)
+                        }
+                    }
                 }
             }
         }
-        .padding(.horizontal, 2)
-        .padding(.top, 4)
+        .padding(FluidSettingsLayout.rowInset)
+        .fluidLit(self.theme.look.card, in: RoundedRectangle(cornerRadius: FluidSettingsLayout.cornerRadius, style: .continuous))
     }
 
-    private func examplePill(_ text: String) -> some View {
-        Text(text)
-            .font(self.theme.typography.captionStrong)
-            .foregroundStyle(Color.white.opacity(0.72))
-            .lineLimit(2)
-            .minimumScaleFactor(0.82)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(FluidOnboardingLandingColors.blue.opacity(0.08))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .stroke(FluidOnboardingLandingColors.blue.opacity(0.16), lineWidth: 1)
-                    )
-            )
+    @ViewBuilder
+    private var shortcutHint: some View {
+        if self.isRecordingShortcut, let shortcutRecordingMessage, !shortcutRecordingMessage.isEmpty {
+            FluidWarningLabel(shortcutRecordingMessage)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+        } else if !self.shortcuts.isEmpty {
+            Text("Press once to start, again to stop.")
+                .fluidText(.body)
+                .foregroundStyle(self.theme.look.secondaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+        }
+    }
+
+    @ViewBuilder
+    private var cleanedUp: some View {
+        switch self.tryout.cleanup {
+        case .notRun:
+            // The model can become ready after the last dictation.
+            self.result("", placeholder: self.tryout.raw.isEmpty ? "" : "Dictate again to see it cleaned up")
+        case .running:
+            self.preparing("Cleaning up…", fraction: nil)
+        case let .finished(text):
+            self.result(text, placeholder: "")
+        case .failed:
+            FluidWarningLabel("Couldn't clean this up. Dictate again to retry.")
+                .padding(16)
+        }
+    }
+
+    private func box(title: String?, isActive: Bool, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title {
+                Text(title)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
+            }
+            content()
+                .frame(maxWidth: .infinity, minHeight: 144, maxHeight: 144, alignment: .topLeading)
+                .fluidFieldChrome(isFocused: isActive, padding: 0)
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func result(_ text: String, placeholder: String) -> some View {
+        FluidScrollView {
+            Text(text.isEmpty ? placeholder : text)
+                .fluidText(text.isEmpty ? .body : .rowTitle)
+                .foregroundStyle(text.isEmpty ? self.theme.look.tertiaryText : self.theme.look.text)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+        }
+    }
+
+    private func preparing(_ status: String, fraction: Double?, note: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(status)
+                .fluidText(.body)
+                .fluidMonospacedDigit()
+                .foregroundStyle(self.theme.look.text)
+            FluidProgressBar(fraction: fraction)
+            if let note {
+                Text(note)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
+            }
+        }
+        .padding(16)
+    }
+
+    private func failure(_ message: String, retry: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            FluidWarningLabel(message)
+            Button("Try again", action: retry)
+                .fluidAction()
+        }
+        .padding(16)
     }
 
     private func animateShortcutKeyToggle(to isListening: Bool) {

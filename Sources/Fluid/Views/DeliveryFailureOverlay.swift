@@ -34,7 +34,7 @@ final class DeliveryFailureOverlayController {
             case .noEditableTarget: "No text field focused"
             case .pasteNotLanded, .deliveryFailed: "Text wasn't inserted"
             case .pasteUnverified: "Couldn’t verify insertion"
-            case .accessibilityNotTrusted: "Enable Accessibility to insert text"
+            case .accessibilityNotTrusted: "Turn on typing access to insert text"
             }
         }
 
@@ -42,8 +42,6 @@ final class DeliveryFailureOverlayController {
             self == .accessibilityNotTrusted
         }
     }
-
-    static let accessibilitySettingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
 
     private static let displayDuration: TimeInterval = 10
     private var panel: NSPanel?
@@ -233,7 +231,7 @@ private struct DeliveryFailureOverlayView: View {
                 if self.kind.offersAccessibilitySettings {
                     Button("Open Settings", systemImage: "gear", action: self.openAccessibilitySettings)
                         .fluidAction()
-                        .help("Open Accessibility settings")
+                        .help("Open System Settings")
                 }
 
                 Button(action: self.copy) {
@@ -268,8 +266,12 @@ private struct DeliveryFailureOverlayView: View {
     }
 
     private func openAccessibilitySettings() {
-        guard let url = DeliveryFailureOverlayController.accessibilitySettingsURL else { return }
-        NSWorkspace.shared.open(url)
+        let pane = TypingAccessPane.current
+        pane.requestListing()
+        PermissionGuideController.shared.present(
+            pane.guide(for: .needed, appName: Bundle.main.fluidAppDisplayName),
+            isGranted: { TypingAccess.current != .needed }
+        )
         self.onDismiss()
     }
 

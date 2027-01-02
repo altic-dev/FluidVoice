@@ -7,9 +7,8 @@ enum MainWindowChrome {
     static let cornerRadius: CGFloat = 12
 }
 
-/// Continues the solid sidebar color through the title bar outside onboarding.
+/// Continues the page's solid background color through the title bar.
 struct MainWindowChromeConfigurator: NSViewRepresentable {
-    let enabled: Bool
     let backgroundColor: NSColor
 
     func makeNSView(context: Context) -> MainWindowChromeConfiguratorView {
@@ -19,19 +18,11 @@ struct MainWindowChromeConfigurator: NSViewRepresentable {
     }
 
     func updateNSView(_ view: MainWindowChromeConfiguratorView, context _: Context) {
-        view.enabled = self.enabled
         view.chromeColor = self.backgroundColor
     }
 }
 
 final class MainWindowChromeConfiguratorView: NSView {
-    var enabled = false {
-        didSet {
-            guard self.enabled != oldValue else { return }
-            self.scheduleApply()
-        }
-    }
-
     var chromeColor = NSColor.windowBackgroundColor {
         didSet {
             guard self.chromeColor != oldValue else { return }
@@ -59,25 +50,16 @@ final class MainWindowChromeConfiguratorView: NSView {
 
     private func apply() {
         guard let window else { return }
-        if self.enabled {
-            window.styleMask.insert(.fullSizeContentView)
-            window.titlebarAppearsTransparent = true
-            window.titlebarSeparatorStyle = .none
-            // The title bar and toolbar move the window. The page doesn't, so a slider, drag or text selection in it
-            // never drags the window instead.
-            window.isMovableByWindowBackground = false
-            window.isOpaque = true
-            window.backgroundColor = self.chromeColor
-            window.contentView?.wantsLayer = true
-            window.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
-        } else {
-            window.styleMask.remove(.fullSizeContentView)
-            window.titlebarAppearsTransparent = false
-            window.titlebarSeparatorStyle = .automatic
-            window.isOpaque = true
-            window.backgroundColor = .windowBackgroundColor
-            window.isMovableByWindowBackground = false
-        }
+        window.styleMask.insert(.fullSizeContentView)
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        // The title bar and toolbar move the window. The page doesn't, so a slider, drag or text selection in it
+        // never drags the window instead.
+        window.isMovableByWindowBackground = false
+        window.isOpaque = true
+        window.backgroundColor = self.chromeColor
+        window.contentView?.wantsLayer = true
+        window.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
     }
 }
 

@@ -261,6 +261,7 @@ struct ContentView: View {
     @State private var pendingModifierKeyCode: UInt16?
     @State private var pendingModifierOnly = false
     @State private var shortcutRecordingMessage: String? = nil
+    @State private var onboardingTryout = OnboardingTryout()
     @State private var shortcutCaptureMonitor: Any?
     @FocusState private var isTranscriptionFocused: Bool
 
@@ -326,9 +327,6 @@ struct ContentView: View {
     private let accessibilityRestartFlagKey = "FluidVoice_AccessibilityRestartPending"
     private let hasAutoRestartedForAccessibilityKey = "FluidVoice_HasAutoRestartedForAccessibility"
     @State private var accessibilityPollingTask: Task<Void, Never>?
-    @State private var accessibilityGuidePanel: NSPanel?
-    @State private var accessibilityGuideMonitorTask: Task<Void, Never>?
-    @State private var accessibilityGuideRequestID: UUID?
     @State private var prewarmDictationTask: Task<Void, Never>?
     @State private var partialPrefillTask: Task<Void, Never>?
     @State private var lastPartialPrefillText: String = ""
@@ -472,8 +470,7 @@ struct ContentView: View {
         }
         let sized = nav.fluidWindowSizing(self.windowSizing)
             .background(MainWindowChromeConfigurator(
-                enabled: !self.settings.shouldShowOnboarding,
-                backgroundColor: NSColor(self.theme.palette.sidebarBackground)
+                backgroundColor: NSColor(self.settings.shouldShowOnboarding ? self.theme.look.canvas : self.theme.palette.sidebarBackground)
             ))
 
         let observed = self.applyShortcutStateChanges(to: sized)
@@ -746,6 +743,7 @@ struct ContentView: View {
     private func handleContentAppear() {
         self.appear = true
         self.refreshAccessibilityPermissionState()
+        DebugLogger.shared.info("Typing access at launch: \(TypingAccess.current)", source: "ContentView")
 
         Task {
             await AudioStartupGate.shared.scheduleOpenAfterInitialUISettled()
@@ -1970,13 +1968,6 @@ struct ContentView: View {
             ),
             accessibilityEnabled: self.accessibilityEnabled,
             accessibilitySetupInProgress: self.didOpenAccessibilityPane,
-            markAISkipped: {
-                self.settings.onboardingAISkipped = true
-                self.settings.setDictationPromptSelection(.off)
-            },
-            finishOnboarding: {
-                self.completeOnboardingIfPossible()
-            },
             finishOnboardingAtGettingStarted: {
                 self.completeOnboardingIfPossible(selecting: .welcome)
             },
@@ -1985,12 +1976,10 @@ struct ContentView: View {
             menuBarManager: self.menuBarManager,
             activeShortcutRecordingTarget: self.$activeShortcutRecordingTarget,
             shortcutRecordingMessage: self.$shortcutRecordingMessage,
+            tryout: self.$onboardingTryout,
             theme: self.theme
         )
         .environmentObject(self.appServices)
-        // The backdrop is dark whatever the theme, so the controls on it are too.
-        .appTheme(AppTheme.adaptive(accent: self.theme.palette.accent, colorScheme: .dark))
-        .environment(\.colorScheme, .dark)
         .ignoresSafeArea(.container, edges: .top)
     }
 
@@ -2040,6 +2029,8 @@ struct ContentView: View {
     private func applyMainWindowToolbar<Content: View>(to content: Content) -> some View {
         if self.settings.shouldShowOnboarding {
             content
+                .toolbar(removing: .title)
+                .toolbarBackground(.hidden, for: .windowToolbar)
         } else {
             content
                 .toolbar {
@@ -2114,9 +2105,7 @@ struct ContentView: View {
                 startRecording: { _ = self.startRecording() },
                 refreshDevices: self.refreshDevices,
                 openAccessibilitySettings: self.openAccessibilitySettings,
-                restartApp: self.restartApp,
-                revealAppInFinder: self.revealAppInFinder,
-                openApplicationsFolder: self.openApplicationsFolder
+                restartApp: self.restartApp
             )
         }
     }
@@ -3234,12 +3223,15 @@ struct ContentView: View {
         var sendsExistingDraft = spokenSendParse.shouldSend &&
             normalizedTranscribedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
-        let practiceModelID = route == .onboardingSandbox && self.settings.onboardingCurrentStep == 5
+        let practiceModelID = isOnboardingTryout && self.settings.dictationPromptSelection == .privateAI
             ? PrivateAIProviderPromptFormat.verifiedModelID(settings: self.settings) : nil
         let shouldUseAI = !sendsExistingDraft && (practiceModelID != nil || (stopSnapshot?.usesAI ?? DictationAIPostProcessingGate.isConfigured(
             for: activeDictationSlot ?? .primary,
             appBundleID: appInfo.bundleId
         )))
+        if isOnboardingTryout, shouldUseAI {
+            self.onboardingTryout = OnboardingTryout(raw: transcribedText, cleanup: .running)
+        }
         let transcriptionModelInfo = self.currentTranscriptionModelInfo()
         let postProcessingModelInfo = stopSnapshot.map { (provider: Optional($0.route.providerKey), model: Optional($0.route.model)) }
             ?? self.currentDictationAIModelInfo(
@@ -3344,6 +3336,15 @@ struct ContentView: View {
             finalText = ASRService.applyGAAVFormatting(punctuationFormattedText)
         }
         if outputRoute.publishesEditorResult, self.cancelledOutputLifecycleID != expectedOverlayLifecycleID { self.asr.finalText = finalText }
+        if isOnboardingTryout {
+            if self.cancelledOutputLifecycleID == expectedOverlayLifecycleID {
+                self.onboardingTryout = OnboardingTryout()
+            } else if shouldUseAI {
+                self.onboardingTryout.cleanup = aiFallbackReason == nil ? .finished(finalText) : .failed
+            } else {
+                self.onboardingTryout = OnboardingTryout(raw: finalText)
+            }
+        }
         if route == .onboardingSandbox,
            self.cancelledOutputLifecycleID != expectedOverlayLifecycleID,
            self.isOnboardingVoicePlaygroundStepActive,
@@ -4138,22 +4139,15 @@ struct ContentView: View {
     }
 
     private var isOnboardingVoicePlaygroundStepActive: Bool {
-        let onboardingPlaygroundStep = 4
-        return !self.settings.onboardingCompleted &&
-            self.settings.onboardingCurrentStep == onboardingPlaygroundStep
-    }
-
-    private var isOnboardingSandboxRouteActive: Bool {
-        let onboardingAIEnhancementStep = 5
-        return self.isOnboardingVoicePlaygroundStepActive ||
-            (!self.settings.onboardingCompleted && self.settings.onboardingCurrentStep == onboardingAIEnhancementStep)
+        !self.settings.onboardingCompleted &&
+            self.settings.onboardingCurrentStep == OnboardingStep.playground.rawValue
     }
 
     private func currentDictationOutputRouteForHotkeyStop() -> DictationOutputRoute {
         let isDictationMode = self.activeRecordingMode == .dictate || self.activeRecordingMode == .promptMode
 
         if OnboardingDictationOutputPolicy.usesSandbox(
-            onboardingPracticeActive: self.isOnboardingSandboxRouteActive,
+            onboardingPracticeActive: self.isOnboardingVoicePlaygroundStepActive,
             isDictation: isDictationMode,
             targetProcessID: NotchContentState.shared.recordingTargetPID,
             fluidVoiceProcessID: ProcessInfo.processInfo.processIdentifier
@@ -5714,6 +5708,7 @@ extension ContentView {
         self.appBench("begin_recording slot=\(slot.rawValue) mode=\(mode.rawValue)")
         if !switchesOwnedCapture, self.isOnboardingVoicePlaygroundStepActive {
             self.asr.finalText = ""
+            self.onboardingTryout = OnboardingTryout()
             self.settings.onboardingPlaygroundValidated = false
             self.settings.onboardingPlaygroundSkipped = false
             self.settings.playgroundUsed = false
@@ -5850,7 +5845,8 @@ extension ContentView {
     }
 
     private var onboardingVoiceModelReady: Bool {
-        self.asr.isAsrReady
+        // Setup keeps downloading after onboarding closes.
+        self.asr.isAsrReady || OnboardingModelSetup.live.voiceModel == .preparing
     }
 
     private var onboardingMicrophoneReady: Bool {
@@ -5858,25 +5854,11 @@ extension ContentView {
     }
 
     private var onboardingAccessibilityReady: Bool {
-        self.accessibilityEnabled
-    }
-
-    private var onboardingAIReady: Bool {
-        self.settings.onboardingAISkipped || DictationAIPostProcessingGate.isOnboardingChoiceConfigured()
+        TypingAccess.current == .allowed
     }
 
     private var onboardingPlaygroundReady: Bool {
         self.settings.onboardingPlaygroundValidated || self.settings.onboardingPlaygroundSkipped
-    }
-
-    @MainActor
-    private func revealAppInFinder() {
-        let appPath = Bundle.main.bundlePath
-        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: appPath)])
-    }
-
-    private func openApplicationsFolder() {
-        NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications"))
     }
 }
 
@@ -5908,10 +5890,7 @@ extension ContentView {
             missing.append("microphone access")
         }
         if !self.onboardingAccessibilityReady {
-            missing.append("Accessibility access")
-        }
-        if !self.onboardingAIReady {
-            missing.append("AI choice")
+            missing.append("typing access")
         }
         if !self.onboardingPlaygroundReady {
             missing.append("test or skip")
@@ -5956,266 +5935,38 @@ extension ContentView {
     }
 
     func openAccessibilitySettings() {
-        let requestID = UUID()
-        self.accessibilityGuideRequestID = requestID
+        let pane = TypingAccessPane.current
+        let access = TypingAccess.current
+        pane.requestListing()
 
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
-        }
         self.didOpenAccessibilityPane = true
         UserDefaults.standard.set(true, forKey: self.accessibilityRestartFlagKey)
+        UserDefaults.standard.set(false, forKey: self.hasAutoRestartedForAccessibilityKey)
         self.startAccessibilityPolling()
-        self.positionWindowBesideSystemSettings(requestID: requestID)
-        self.showAccessibilityGuidePanel(requestID: requestID)
-        self.activateSystemSettingsSoon(requestID: requestID)
-    }
 
-    private func positionWindowBesideSystemSettings(requestID: UUID) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-            guard self.accessibilityGuideRequestID == requestID else { return }
-            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.title == "FluidVoice" }) ?? NSApp.keyWindow else {
-                return
-            }
-
-            let screen = self.systemSettingsWindowFrame()
-                .flatMap { settingsFrame in
-                    NSScreen.screens.first { $0.frame.intersects(settingsFrame) }
-                } ?? window.screen ?? NSScreen.main
-            guard let screen else { return }
-
-            let visibleFrame = screen.visibleFrame
-            let currentSize = window.frame.size
-            let guideWidth = min(currentSize.width, max(640, visibleFrame.width * 0.42))
-            let guideHeight = min(currentSize.height, visibleFrame.height - 56)
-            let targetSize = NSSize(width: guideWidth, height: guideHeight)
-
-            let settingsFrame = self.systemSettingsWindowFrame()
-            let gap: CGFloat = 20
-            let targetX: CGFloat
-            if let settingsFrame, settingsFrame.maxX + gap + targetSize.width <= visibleFrame.maxX {
-                targetX = settingsFrame.maxX + gap
-            } else if let settingsFrame, settingsFrame.minX - gap - targetSize.width >= visibleFrame.minX {
-                targetX = settingsFrame.minX - gap - targetSize.width
-            } else {
-                targetX = visibleFrame.maxX - targetSize.width - 24
-            }
-
-            let targetY: CGFloat
-            if let settingsFrame {
-                targetY = min(
-                    visibleFrame.maxY - targetSize.height - 16,
-                    max(visibleFrame.minY + 16, settingsFrame.maxY - targetSize.height)
-                )
-            } else {
-                targetY = visibleFrame.midY - (targetSize.height / 2)
-            }
-
-            window.setFrame(
-                NSRect(origin: NSPoint(x: targetX, y: targetY), size: targetSize),
-                display: true,
-                animate: true
-            )
-            window.orderBack(nil)
-        }
-    }
-
-    private func systemSettingsWindowFrame() -> NSRect? {
-        guard let windowList = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] else {
-            return nil
-        }
-
-        for info in windowList {
-            guard (info[kCGWindowOwnerName as String] as? String) == "System Settings",
-                  let bounds = info[kCGWindowBounds as String] as? [String: Any],
-                  let x = bounds["X"] as? CGFloat,
-                  let y = bounds["Y"] as? CGFloat,
-                  let width = bounds["Width"] as? CGFloat,
-                  let height = bounds["Height"] as? CGFloat,
-                  width > 0,
-                  height > 0
-            else {
-                continue
-            }
-
-            for screen in NSScreen.screens {
-                let convertedFrame = NSRect(
-                    x: x,
-                    y: screen.frame.maxY - y - height,
-                    width: width,
-                    height: height
-                )
-                if screen.frame.intersects(convertedFrame) {
-                    return convertedFrame
-                }
-            }
-
-            let convertedY = (NSScreen.main?.frame.maxY ?? 0) - y - height
-            return NSRect(x: x, y: convertedY, width: width, height: height)
-        }
-
-        return nil
-    }
-
-    private func showAccessibilityGuidePanel(requestID: UUID) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
-            guard self.accessibilityGuideRequestID == requestID else { return }
-            guard !self.refreshAccessibilityPermissionState() else {
+        // Opened again with access already allowed, the guide waits for it to be removed and added back.
+        var wasMissing = access != .allowed
+        PermissionGuideController.shared.present(
+            pane.guide(for: access, appName: Bundle.main.fluidAppDisplayName),
+            isGranted: {
+                self.refreshAccessibilityPermissionState()
+                let isAllowed = TypingAccess.current == .allowed
+                wasMissing = wasMissing || !isAllowed
+                return isAllowed && wasMissing
+            },
+            onEnd: {
                 self.finishAccessibilityPermissionFlow()
-                return
+                // Access can still be granted after the guide is closed.
+                self.startAccessibilityPolling()
             }
-
-            let settingsFrame = self.systemSettingsWindowFrame()
-            let screen = settingsFrame
-                .flatMap { frame in NSScreen.screens.first { $0.frame.intersects(frame) } } ?? NSScreen.main
-            guard let screen else { return }
-
-            let visibleFrame = screen.visibleFrame
-            let panelWidth = min(max((settingsFrame?.width ?? visibleFrame.width * 0.48) * 0.86, 520), 760)
-            let panelHeight: CGFloat = 132
-            let gap: CGFloat = 14
-
-            let panelX: CGFloat
-            let panelY: CGFloat
-            if let settingsFrame {
-                panelX = min(
-                    visibleFrame.maxX - panelWidth - 16,
-                    max(visibleFrame.minX + 16, settingsFrame.midX - (panelWidth / 2))
-                )
-                panelY = max(visibleFrame.minY + 16, settingsFrame.minY - panelHeight - gap)
-            } else {
-                panelX = visibleFrame.midX - (panelWidth / 2)
-                panelY = visibleFrame.minY + 120
-            }
-
-            let frame = NSRect(x: panelX, y: panelY, width: panelWidth, height: panelHeight)
-            let panel = self.accessibilityGuidePanel ?? NSPanel(
-                contentRect: frame,
-                styleMask: [.borderless, .nonactivatingPanel],
-                backing: .buffered,
-                defer: false
-            )
-
-            panel.level = .floating
-            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            panel.isOpaque = false
-            panel.backgroundColor = .clear
-            panel.hasShadow = true
-            panel.hidesOnDeactivate = false
-            panel.contentView = NSHostingView(
-                rootView: AccessibilitySettingsFloatingGuideView(
-                    appURL: self.draggableAccessibilityAppURL,
-                    appName: self.accessibilityAppDisplayName,
-                    onReturnToApp: {
-                        self.cancelAccessibilityPermissionFlow()
-                    },
-                    onClose: {
-                        self.cancelAccessibilityPermissionFlow()
-                    }
-                )
-            )
-            panel.setFrame(frame, display: true, animate: self.accessibilityGuidePanel != nil)
-            panel.orderFrontRegardless()
-            self.accessibilityGuidePanel = panel
-            self.startAccessibilityGuidePanelMonitor()
-            self.activateSystemSettingsSoon(requestID: requestID)
-        }
-    }
-
-    private func activateSystemSettingsSoon(requestID: UUID) {
-        for delay in [0.25, 0.85, 1.45] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                guard self.accessibilityGuideRequestID == requestID else { return }
-                self.activateSystemSettings()
-            }
-        }
-    }
-
-    private func activateSystemSettings() {
-        if let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.apple.SystemSettings" }) ??
-            NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.apple.systempreferences" }) ??
-            NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == "System Settings" })
-        {
-            app.activate(options: [])
-        }
-    }
-
-    private func cancelAccessibilityPermissionFlow() {
-        self.finishAccessibilityPermissionFlow()
-        NSApp.activate(ignoringOtherApps: true)
-        (NSApp.windows.first { $0.isVisible && $0.title == "FluidVoice" } ?? NSApp.keyWindow)?
-            .makeKeyAndOrderFront(nil)
+        )
     }
 
     private func finishAccessibilityPermissionFlow() {
-        self.accessibilityGuideRequestID = nil
         self.didOpenAccessibilityPane = false
         self.showRestartPrompt = false
         UserDefaults.standard.set(false, forKey: self.accessibilityRestartFlagKey)
-        self.closeAccessibilityGuidePanel()
         self.stopAccessibilityPolling()
-    }
-
-    private func closeAccessibilityGuidePanel() {
-        self.accessibilityGuideMonitorTask?.cancel()
-        self.accessibilityGuideMonitorTask = nil
-        self.accessibilityGuidePanel?.close()
-        self.accessibilityGuidePanel = nil
-    }
-
-    private func startAccessibilityGuidePanelMonitor() {
-        self.accessibilityGuideMonitorTask?.cancel()
-        self.accessibilityGuideMonitorTask = Task {
-            var missingSettingsCount = 0
-
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 900_000_000)
-
-                let isTrusted = AXIsProcessTrusted()
-                let settingsFrame = await MainActor.run {
-                    self.systemSettingsWindowFrame()
-                }
-
-                if isTrusted {
-                    await MainActor.run {
-                        self.refreshAccessibilityPermissionState()
-                        self.finishAccessibilityPermissionFlow()
-                    }
-                    return
-                }
-
-                if settingsFrame == nil {
-                    missingSettingsCount += 1
-                } else {
-                    missingSettingsCount = 0
-                }
-
-                if missingSettingsCount >= 3 {
-                    await MainActor.run {
-                        self.cancelAccessibilityPermissionFlow()
-                    }
-                    return
-                }
-            }
-        }
-    }
-
-    private var draggableAccessibilityAppURL: URL {
-        let runningAppURL = Bundle.main.bundleURL
-        if runningAppURL.pathExtension == "app",
-           FileManager.default.fileExists(atPath: runningAppURL.path)
-        {
-            return runningAppURL
-        }
-
-        let installedURL = URL(fileURLWithPath: "/Applications/FluidVoice.app")
-        if FileManager.default.fileExists(atPath: installedURL.path) {
-            return installedURL
-        }
-        return Bundle.main.bundleURL
-    }
-
-    private var accessibilityAppDisplayName: String {
-        Bundle.main.fluidAppDisplayName
     }
 
     func restartApp() {
@@ -6291,112 +6042,6 @@ private struct SidebarOptionHoverModifier: ViewModifier {
 
     private var backgroundColor: Color {
         FluidInteractionVisuals.fill(self.theme.palette, isSelected: self.isSelected, isHovered: self.isHovered)
-    }
-}
-
-private struct AccessibilitySettingsFloatingGuideView: View {
-    let appURL: URL
-    let appName: String
-    let onReturnToApp: () -> Void
-    let onClose: () -> Void
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isArrowRaised = false
-    @State private var isTokenHovered = false
-
-    private var appIcon: NSImage {
-        NSWorkspace.shared.icon(forFile: self.appURL.path)
-    }
-
-    var body: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 12) {
-                Image(systemName: "arrow.up")
-                    .font(.fluidSystem(size: 30, weight: .bold))
-                    .foregroundStyle(FluidOnboardingLandingColors.blue)
-                    .offset(y: self.reduceMotion ? 0 : (self.isArrowRaised ? -8 : 4))
-                    .animation(
-                        self.reduceMotion ? nil : .easeInOut(duration: 0.85).repeatForever(autoreverses: true),
-                        value: self.isArrowRaised
-                    )
-
-                Text("Drag \(self.appName) into the Accessibility apps list as shown")
-                    .font(.fluidSystem(size: 15, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.78))
-                    .lineLimit(1)
-
-                Spacer()
-
-                FluidCloseButton(title: "Close guide") { self.onClose() }
-                    .focusable(false)
-            }
-
-            HStack(spacing: 12) {
-                Button {
-                    self.onReturnToApp()
-                } label: {
-                    Image(systemName: "chevron.left")
-                }
-                .fluidAction(size: .icon, quiet: true)
-                .focusable(false)
-                .help("Return to \(self.appName)")
-
-                Image(nsImage: self.appIcon)
-                    .resizable()
-                    .frame(width: 34, height: 34)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                Text(self.appName)
-                    .font(.fluidSystem(size: 16, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
-
-                Spacer()
-
-                Image(systemName: "line.3.horizontal")
-                    .font(.fluidSystem(size: 14, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.38))
-            }
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity)
-            .frame(height: 56)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.white.opacity(self.isTokenHovered ? 0.095 : 0.055))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(Color.white.opacity(self.isTokenHovered ? 0.16 : 0.08), lineWidth: 1)
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .onHover { isHovered in
-                if self.reduceMotion {
-                    self.isTokenHovered = isHovered
-                } else {
-                    withAnimation(.easeOut(duration: 0.14)) {
-                        self.isTokenHovered = isHovered
-                    }
-                }
-            }
-            .onDrag {
-                NSItemProvider(object: self.appURL as NSURL)
-            }
-            .accessibilityLabel("Drag \(self.appName) to the Accessibility list")
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color(red: 0.11, green: 0.11, blue: 0.13).opacity(0.96))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(Color.white.opacity(0.14), lineWidth: 1)
-                )
-        )
-        .onAppear {
-            guard !self.reduceMotion else { return }
-            self.isArrowRaised = true
-        }
     }
 }
 

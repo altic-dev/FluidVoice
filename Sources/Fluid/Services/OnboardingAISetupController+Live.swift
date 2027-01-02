@@ -3,22 +3,13 @@ import Foundation
 extension OnboardingAISetupController {
     static let live: OnboardingAISetupController = .init(dependencies: Dependencies(
         recommend: {
-            guard PrivateFeatures.privateAIProvider else { throw PrivateAIUnavailableError() }
-            let hardware = await PrivateAIMacHardware.current()
-            guard CPUArchitecture.isAppleSilicon, PrivateAIProviderFeature.shared.isAvailable,
-                  let modelID = PrivateAIModelRegistry.recommendedModelID(for: .dictation, on: hardware),
-                  let model = PrivateAIModelRegistry.model(id: modelID), model.isEnabled,
-                  hardware.memoryBytes >= UInt64(max(0, model.recommendedMemoryGB ?? 8)) * 1024 * 1024 * 1024
-            else {
-                throw PrivateAIUnavailableError()
-            }
-            let installed = await Task.detached(priority: .utility) {
-                PrivateAIIntegrationService.isModelInstalled(model)
-            }.value
-            guard installed || model.canDownload else { throw PrivateAIUnavailableError() }
-            DebugLogger.shared.info("Recommended model=\(model.id) installed=\(installed)", source: "OnboardingAI")
-            return Model(id: model.id, name: model.displayName, byteCount: model.artifact.byteCount, installed: installed)
+            let models = await OnboardingAISetupController.availableModels()
+            let chosenID = SettingsStore.shared.onboardingCleanupModelID
+            guard let model = models.first(where: { $0.id == chosenID }) ?? models.first else { throw PrivateAIUnavailableError() }
+            DebugLogger.shared.info("Setup model=\(model.id) installed=\(model.installed)", source: "OnboardingAI")
+            return model
         },
+        choices: { await OnboardingAISetupController.availableModels() },
         prepare: { model, report in
             DebugLogger.shared.info("Transfer starting model=\(model.id)", source: "OnboardingAI")
             guard let registered = PrivateAIModelRegistry.model(id: model.id) else { throw PrivateAIUnavailableError() }
@@ -51,10 +42,57 @@ extension OnboardingAISetupController {
         }
     ))
 
+    private static func availableModels() async -> [Model] {
+        guard PrivateFeatures.privateAIProvider, CPUArchitecture.isAppleSilicon else { return [] }
+        let hardware = await PrivateAIMacHardware.current()
+        let recommendedID = PrivateAIModelRegistry.recommendedModelID(for: .dictation, on: hardware)
+        let languageID = SettingsStore.shared.onboardingSelectedLanguageID
+        let runnable = PrivateAIModelRegistry.modelIDs(for: .dictation)
+            .compactMap(PrivateAIModelRegistry.model(id:))
+            .filter { $0.isEnabled && hardware.memoryBytes >= UInt64(max(0, $0.recommendedMemoryGB ?? 8)) * 1024 * 1024 * 1024 }
+        let listed = CleanupModelPickerContent(
+            languageID: languageID,
+            languageName: VoiceEngineLanguageCatalog.displayName(forLanguageID: languageID),
+            models: runnable,
+            recommendedModelID: recommendedID
+        ).listed
+        let ordered = listed.filter { $0.id == recommendedID } + listed.filter { $0.id != recommendedID }
+        let files = await PrivateAISettingsController.readModelFiles(ordered)
+        return ordered.compactMap { model in
+            let installed = files[model.id]?.installed == true
+            guard installed || model.canDownload else { return nil }
+            return Model(id: model.id, name: model.displayName, byteCount: model.artifact.byteCount, installed: installed)
+        }
+    }
+
+    func enableRecommendedForDictation() {
+        self.enableRecommended { model in
+            guard let registered = PrivateAIModelRegistry.model(id: model.id) else { throw PrivateAIUnavailableError() }
+            SettingsStore.shared.useForDictationCleanup(registered)
+        }
+    }
+
     private struct SetupError: LocalizedError {
         let message: String
         var errorDescription: String? {
             self.message
         }
+    }
+}
+
+extension SettingsStore {
+    /// Makes a downloaded Fluid Intelligence model the one that cleans up dictation.
+    func useForDictationCleanup(_ model: PrivateAIRegisteredModel) {
+        let providerKey = DictationAIPostProcessingGate.providerKey(for: PrivateAIProviderFeature.shared.providerID)
+        let fingerprint = PrivateAIProviderFeature.verificationFingerprint(for: model.id)
+        self.availableModelsByProvider[providerKey] = PrivateAIModelRegistry.modelIDs()
+        self.selectedModelByProvider[providerKey] = model.id
+        self.verifiedProviderFingerprints[providerKey] = fingerprint
+        self.verifiedPrivateAIModelFingerprints[model.id] = fingerprint
+
+        // Smart dictation selects FI independently of the global Edit/Command provider.
+        self.setDictationPromptSelection(.privateAI)
+        self.isOnboardingCleanupPending = false
+        UserDefaults.standard.set(model.id, forKey: PrivateAIIntegrationService.selectedModelDefaultsKey)
     }
 }

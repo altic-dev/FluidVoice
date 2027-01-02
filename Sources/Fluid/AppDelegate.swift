@@ -105,7 +105,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
                 SettingsStore.shared.addDefaultWebsites()
             }
         }
-        OnboardingAISetupController.live.resumePendingDownload()
+        let settings = SettingsStore.shared
+        if settings.onboardingCompleted, settings.isOnboardingVoiceModelPending || settings.isOnboardingCleanupPending {
+            Task {
+                await AudioStartupGate.shared.waitUntilOpen()
+                OnboardingModelSetup.live.resume()
+            }
+        } else {
+            OnboardingAISetupController.live.resumePendingDownload()
+        }
         LocalAPIServer.shared.start()
         MeetingLiveSocketServer.shared.start()
         if let tool = FluidServeSkillInstaller.bundledToolURL() {

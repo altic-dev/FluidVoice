@@ -745,6 +745,20 @@ final class AnalyticsDatabaseTests: XCTestCase {
         XCTAssertNil(tryout.properties["start_method"])
     }
 
+    func testSkippingTheLastStepStaysInOneFlow() async throws {
+        let identity = try AnalyticsIdentityStore(defaults: self.makeDefaults())
+        let url = self.temporaryDirectory.appendingPathComponent("skip.sqlite3")
+        let context = try self.context(id: XCTUnwrap(identity.installID))
+        let core = AnalyticsCore(identity: identity, storageURL: url)
+        await core.recordOnboardingStepViewed(.playground, origin: .firstRun, context: context)
+        await core.skipOnboardingTryout(origin: .firstRun, completesFlow: true, context: context)
+
+        let events = try self.events(in: self.makeDatabase(url: url))
+        let expected: [AnalyticsEvent] = [.onboardingStepViewed, .onboardingTryoutFinished, .onboardingStepCompleted, .onboardingCompleted]
+        XCTAssertEqual(Set(events.map(\.name)), Set(expected.map(\.rawValue)))
+        XCTAssertEqual(Set(events.compactMap { $0.properties["flow_id"] as? String }).count, 1)
+    }
+
     func testOnboardingTryoutDurationUsesGranularSubThirtySecondBuckets() throws {
         let cases: [(duration: TimeInterval, bucket: String)] = [
             (0, "500ms"),
@@ -1248,8 +1262,13 @@ private nonisolated class PendingAnalyticsUpload: URLProtocol {
     static let started = Notification.Name("PendingAnalyticsUploadStarted")
     static let cancelled = Notification.Name("PendingAnalyticsUploadCancelled")
 
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override class func canInit(with request: URLRequest) -> Bool {
+        true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
 
     override func startLoading() {
         NotificationCenter.default.post(name: Self.started, object: nil)

@@ -31,30 +31,27 @@ struct FluidIntelligenceDemoView: View {
         let expected: String
     }
 
-    private static let examples: [Example] = {
-        let practice = OnboardingPolishPractice.examples
-        return [
-            Example(
-                title: "Corrections",
-                summary: "Keeps the fix when you change your mind",
-                spoken: practice[0].spoken,
-                expected: practice[0].expected
-            ),
-            Example(title: "Lists", summary: "Turns spoken items into a list", spoken: practice[1].spoken, expected: practice[1].expected),
-            Example(
-                title: "Paragraphs",
-                summary: "Splits long thoughts into paragraphs",
-                spoken: practice[2].spoken,
-                expected: practice[2].expected
-            ),
-            Example(
-                title: "Repetitions",
-                summary: "Drops repeats and filler words",
-                spoken: "I think we should, we should review the plan tomorrow, um, before the meeting.",
-                expected: "I think we should review the plan tomorrow before the meeting."
-            ),
-        ]
-    }()
+    private static let examples: [Example] = [
+        Example(
+            title: "Corrections",
+            summary: "Keeps the fix when you change your mind",
+            spoken: "I'm free at 7:30 tomorrow morning. Would you be available for a quick call? Sorry, I meant 9:30 am.",
+            expected: "I'm free at 9:30 am tomorrow morning. Would you be available for a quick call?"
+        ),
+        Example(title: "Lists", summary: "Turns spoken items into a list", spoken: "Grocery list. First one is apples, second one is milk, third one is egg.", expected: "Grocery list\n\n1. Apples\n2. Milk\n3. Egg"),
+        Example(
+            title: "Paragraphs",
+            summary: "Splits long thoughts into paragraphs",
+            spoken: "I think I'm gonna meet you tomorrow at 3 p.m. Let me know if the time works. If not, we can figure out some other time. Also, I think you need to fix the bug. Please let me know if you need some help there.",
+            expected: "I think I'm gonna meet you tomorrow at 3 p.m. Let me know if the time works. If not, we can figure out some other time.\n\nAlso, I think you need to fix the bug. Please let me know if you need some help there."
+        ),
+        Example(
+            title: "Repetitions",
+            summary: "Drops repeats and filler words",
+            spoken: "I think we should, we should review the plan tomorrow, um, before the meeting.",
+            expected: "I think we should review the plan tomorrow before the meeting."
+        ),
+    ]
 
     private static let listWidth: CGFloat = 250
 

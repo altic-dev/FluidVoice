@@ -200,54 +200,6 @@ struct AppTheme {
             )
         }
 
-        struct OnboardingSurface {
-            struct Landing {
-                let contentWidth: CGFloat
-                let heroPadding: CGFloat
-                let heroIconSize: CGFloat
-                let heroIconFrame: CGFloat
-                let tileSpacing: CGFloat
-                let sectionSpacing: CGFloat
-                let heroCornerRadius: CGFloat
-            }
-
-            let normalFillOpacity: Double
-            let selectedFillOpacity: Double
-            let normalBorderOpacity: Double
-            let selectedBorderOpacity: Double
-            let editorBorderOpacity: Double
-            let editorPadding: CGFloat
-            let optionPadding: CGFloat
-            let compactOptionPadding: CGFloat
-            let optionCornerRadius: CGFloat
-            let compactOptionCornerRadius: CGFloat
-            let editorCornerRadius: CGFloat
-            let landing: Landing
-
-            static let standard = OnboardingSurface(
-                normalFillOpacity: 0.55,
-                selectedFillOpacity: 0.82,
-                normalBorderOpacity: 0.32,
-                selectedBorderOpacity: 0.45,
-                editorBorderOpacity: 0.6,
-                editorPadding: 10,
-                optionPadding: 12,
-                compactOptionPadding: 10,
-                optionCornerRadius: 12,
-                compactOptionCornerRadius: 10,
-                editorCornerRadius: 8,
-                landing: Landing(
-                    contentWidth: 820,
-                    heroPadding: 28,
-                    heroIconSize: 48,
-                    heroIconFrame: 68,
-                    tileSpacing: 12,
-                    sectionSpacing: 16,
-                    heroCornerRadius: 18
-                )
-            )
-        }
-
         struct Window {
             let mainMinWidth: CGFloat
             let mainMinHeight: CGFloat
@@ -267,7 +219,6 @@ struct AppTheme {
         let formRow: FormRow
         let pickerControl: PickerControl
         let cardSurface: CardSurface
-        let onboardingSurface: OnboardingSurface
         let window: Window
         let cardShadow: Shadow
         let elevatedCardShadow: Shadow
@@ -326,7 +277,6 @@ struct AppTheme {
                 formRow: .standard,
                 pickerControl: .standard,
                 cardSurface: .defaults,
-                onboardingSurface: .standard,
                 window: .standard,
                 cardShadow: .flat,
                 elevatedCardShadow: .flat
@@ -370,7 +320,6 @@ struct AppTheme {
                 formRow: .standard,
                 pickerControl: .standard,
                 cardSurface: .defaults,
-                onboardingSurface: .standard,
                 window: .standard,
                 cardShadow: .flat,
                 elevatedCardShadow: .flat

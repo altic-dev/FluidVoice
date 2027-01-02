@@ -75,8 +75,6 @@ struct SettingsView: View {
     let refreshDevices: () -> Void
     let openAccessibilitySettings: () -> Void
     let restartApp: () -> Void
-    let revealAppInFinder: () -> Void
-    let openApplicationsFolder: () -> Void
 
     private func isRecording(_ target: ShortcutRecordingTarget) -> Bool {
         self.activeShortcutRecordingTarget == target
@@ -2115,25 +2113,11 @@ private extension SettingsView {
     private var accessibilityAccessGroup: some View {
         FluidSettingsGroup {
             FluidSettingsRow(
-                title: "Accessibility access is off",
-                description: "FluidVoice needs it for keyboard shortcuts."
+                title: "Typing access is off",
+                description: "FluidVoice needs it for keyboard shortcuts and typing in other apps."
             ) {
-                Button("Open Accessibility Settings") { self.openAccessibilitySettings() }
+                Button("Open System Settings") { self.openAccessibilitySettings() }
                     .fluidAction(.primary)
-            }
-            self.accessSteps([
-                "Click **Open Accessibility Settings** above",
-                "In the Accessibility window, click the **+ button**",
-                "Select **\(self.appDisplayName)**; use **Reveal in Finder** below if needed",
-                "Click **Open**, then turn **\(self.appDisplayName)** on in the list",
-            ])
-            FluidSettingsBlock {
-                HStack(spacing: self.theme.metrics.spacing.sm) {
-                    Button("Reveal in Finder") { self.revealAppInFinder() }
-                        .fluidAction()
-                    Button("Open Applications") { self.openApplicationsFolder() }
-                        .fluidAction()
-                }
             }
         }
         .settingsSearchTarget(.accessibilityPermission)
@@ -2800,7 +2784,7 @@ private struct ShortcutListenerStatusRow: View {
                 Text("Starting shortcuts…").fluidText(.body)
             }
         case .unavailable:
-            FluidSettingsRow(title: "Keyboard shortcuts are unavailable", description: "Check FluidVoice in macOS Accessibility settings, then try again.") {
+            FluidSettingsRow(title: "Keyboard shortcuts are unavailable", description: "Check FluidVoice under \(TypingAccessPane.current.title) in System Settings, then try again.") {
                 Button("Try again") { self.manager.reinitialize() }.fluidAction()
             }
         }

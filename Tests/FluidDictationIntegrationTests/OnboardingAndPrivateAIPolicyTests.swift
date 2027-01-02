@@ -141,14 +141,10 @@ final class OnboardingAndPrivateAIPolicyTests: XCTestCase {
         await fresh.progressCallback?(.init(fraction: 0.1, status: "stale", bytes: nil))
         XCTAssertEqual(controller.phase, .ready)
         XCTAssertNil(controller.progress)
-        controller.introductionFinished = true
         controller.cancel()
         controller.refresh()
         XCTAssertEqual(controller.phase, .ready)
-        XCTAssertTrue(controller.introductionFinished)
         XCTAssertEqual(fresh.readCount, 1)
-        controller.introductionFinished = false
-        XCTAssertEqual(controller.phase, .ready)
         XCTAssertEqual(fresh.loads, 1)
         XCTAssertEqual(fresh.commits, 1)
     }
@@ -163,10 +159,8 @@ final class OnboardingAndPrivateAIPolicyTests: XCTestCase {
         await self.waitUntil { prefetched.downloadContinuation != nil }
         XCTAssertEqual(prefetchedController.phase, .downloading)
         XCTAssertTrue(prefetchedController.canEnable)
-        XCTAssertFalse(prefetchedController.showsPreparationProgress)
         prefetchedController.enable { _ in prefetched.commits += 1 }
         XCTAssertFalse(prefetchedController.canEnable)
-        XCTAssertTrue(prefetchedController.showsPreparationProgress)
         prefetchedController.enable { _ in XCTFail("Duplicate activation") }
         prefetched.downloadContinuation?.resume()
         await self.waitUntil { prefetchedController.phase == .ready }
@@ -205,9 +199,8 @@ final class OnboardingAndPrivateAIPolicyTests: XCTestCase {
         deferred.pauseDownload = true
         var deferredController: OnboardingAISetupController? = deferred.controller()
         weak let retainedDownload = deferredController
-        deferredController?.setUpLater()
+        deferredController?.prefetch()
         await self.waitUntil { deferred.downloadContinuation != nil }
-        deferredController?.leavePage()
         deferredController = nil
         XCTAssertNotNil(retainedDownload, "Download survives onboarding dismissal")
         deferred.downloadContinuation?.resume()
@@ -295,39 +288,213 @@ final class OnboardingAndPrivateAIPolicyTests: XCTestCase {
         XCTAssertEqual(unavailable.commits, 0)
     }
 
-    func testOnboardingPolishPracticeProgression() {
-        var practice = OnboardingPolishPractice()
-        practice.receive("Stale result from earlier onboarding")
-        XCTAssertNil(practice.result)
-        XCTAssertFalse(practice.advance(isBusy: false))
-        practice.beginAttempt()
-        practice.receive(" \n ")
-        XCTAssertNil(practice.result)
-        XCTAssertFalse(practice.advance(isBusy: false))
-        practice.receive("Hey John,\nHow are you doing today?")
-        XCTAssertNotNil(practice.result)
-        XCTAssertFalse(practice.advance(isBusy: true))
-        XCTAssertEqual(practice.index, 0)
-        XCTAssertTrue(practice.advance(isBusy: false))
-        XCTAssertFalse(practice.advance(isBusy: false))
-        practice.receive("Late duplicate")
-        XCTAssertNil(practice.result)
-        XCTAssertEqual(practice.results.count, 1)
-        practice.beginAttempt()
-        practice.receive("Correction result")
-        practice.beginAttempt()
-        XCTAssertNil(practice.result)
-        XCTAssertNotNil(practice.results[0])
-        practice.receive("")
-        XCTAssertFalse(practice.advance(isBusy: false))
-        practice.receive("Retried correction")
-        XCTAssertTrue(practice.advance(isBusy: false))
-        practice.beginAttempt()
-        practice.receive("Grocery list:\n- banana\n- apple\n- orange")
-        XCTAssertTrue(practice.isLast)
-        XCTAssertEqual(practice.results.count, 3)
-        XCTAssertFalse(practice.advance(isBusy: false))
-        XCTAssertEqual(practice.index, 2)
+    @MainActor
+    func testTurningCleanupOffWhileItDownloadsNeverEnablesIt() async {
+        let harness = OnboardingHarness()
+        harness.pauseDownload = true
+        let controller = harness.controller()
+        controller.enableRecommended { _ in harness.commits += 1 }
+        await self.waitUntil { harness.downloadContinuation != nil }
+        controller.cancel()
+        harness.downloadContinuation?.resume()
+        await self.waitUntil { controller.phase == .offered }
+        XCTAssertEqual(harness.commits, 0)
+        XCTAssertFalse(harness.pendingDownload, "It isn't downloaded again later")
+
+        harness.pauseDownload = false
+        controller.enableRecommended { _ in harness.commits += 1 }
+        await self.waitUntil { controller.phase == .ready }
+        XCTAssertEqual(harness.commits, 1, "It can be turned back on")
+    }
+
+    @MainActor
+    func testPickingAnotherCleanupModelSetsUpOnlyThatOne() async {
+        let harness = OnboardingHarness()
+        let controller = harness.controller()
+        controller.enableRecommended { _ in harness.commits += 1 }
+        await self.waitUntil { controller.phase == .ready }
+
+        harness.modelID = "fluid-1.1-splash"
+        harness.pauseDownload = true
+        controller.forgetModel()
+        controller.enableRecommended { model in
+            XCTAssertEqual(model.id, "fluid-1.1-splash")
+            harness.commits += 1
+        }
+        await self.waitUntil { harness.downloadContinuation != nil }
+        XCTAssertEqual(harness.commits, 1)
+        controller.forgetModel()
+        XCTAssertEqual(controller.phase, .downloading, "A running download is kept until it's cancelled")
+        harness.downloadContinuation?.resume()
+        await self.waitUntil { controller.phase == .ready }
+        XCTAssertEqual(harness.commits, 2)
+        XCTAssertEqual(harness.lastID, "fluid-1.1-splash")
+    }
+
+    @MainActor
+    func testForgettingAModelIgnoresItsUnfinishedCheck() async {
+        let harness = OnboardingHarness()
+        let controller = harness.controller()
+        controller.refresh()
+        controller.forgetModel()
+        harness.modelID = "fluid-1.1-splash"
+        controller.enableRecommended { _ in harness.commits += 1 }
+        await self.waitUntil { controller.phase == .ready }
+        XCTAssertEqual(controller.model?.id, "fluid-1.1-splash")
+        XCTAssertEqual(harness.commits, 1)
+        XCTAssertEqual(harness.downloads, 1)
+    }
+
+    @MainActor
+    func testStoredCleanupStepResumesOnTheLastStep() {
+        let settings = SettingsStore.shared
+        let saved = settings.onboardingCurrentStep
+        defer { settings.onboardingCurrentStep = saved }
+        settings.onboardingCurrentStep = 5
+        XCTAssertEqual(OnboardingStep(rawValue: settings.onboardingCurrentStep), OnboardingStep.allCases.last)
+    }
+
+    @MainActor
+    func testExistingCleanupKeepsAnotherProviderButNotOnboardingModels() {
+        let settings = SettingsStore.shared
+        let saved = (settings.selectedProviderID, settings.selectedModelByProvider, settings.verifiedProviderFingerprints, settings.dictationPromptSelection)
+        defer {
+            settings.selectedProviderID = saved.0
+            settings.selectedModelByProvider = saved.1
+            settings.verifiedProviderFingerprints = saved.2
+            settings.setDictationPromptSelection(saved.3)
+        }
+        settings.selectedProviderID = "ollama"
+        settings.selectedModelByProvider["ollama"] = "test-model"
+        settings.verifiedProviderFingerprints["ollama"] = DictationAIPostProcessingGate.providerFingerprint(
+            baseURL: ModelRepository.shared.defaultBaseURL(for: "ollama"),
+            apiKey: settings.providerAPIKeys["ollama"] ?? ""
+        )
+        settings.setDictationPromptSelection(.default)
+        XCTAssertEqual(OnboardingExistingCleanup.current(in: settings)?.promptSelection, .default)
+
+        settings.setDictationPromptSelection(.off)
+        XCTAssertNil(OnboardingExistingCleanup.current(in: settings))
+        XCTAssertFalse(DictationAIPostProcessingGate.isConfigured(for: .primary), "None stops text from reaching the provider")
+
+        settings.setDictationPromptSelection(.default)
+        settings.verifiedProviderFingerprints["ollama"] = nil
+        XCTAssertNil(OnboardingExistingCleanup.current(in: settings), "An unverified provider isn't cleaning anything up")
+    }
+
+    func testAdvancedActionCoversBothPicks() {
+        typealias Action = OnboardingModelChoiceAction
+        typealias Status = OnboardingModelChoiceStatus
+        let preparing = Status.settingUp(.preparing(status: "", fraction: 0.5))
+        let failed = Status.settingUp(.failed(""))
+        let available = Status.available(label: "")
+        let cases: [(voice: Status, cleanup: Status?, expected: Action)] = [
+            (.needsDownload(bytes: 100), .needsDownload(bytes: 50), .download(count: 2, bytes: 150)),
+            (.needsDownload(bytes: 100), .needsDownload(bytes: nil), .download(count: 2, bytes: nil)),
+            (.needsDownload(bytes: 100), .notNeeded, .download(count: 1, bytes: 100)),
+            (.needsDownload(bytes: 100), nil, .download(count: 1, bytes: 100)),
+            (available, .needsDownload(bytes: 50), .download(count: 1, bytes: 50)),
+            (preparing, .needsDownload(bytes: 50), .download(count: 1, bytes: 50)),
+            (preparing, preparing, .proceed),
+            (available, available, .proceed),
+            (.settingUp(.ready), .notNeeded, .proceed),
+            (preparing, failed, .proceed),
+            (failed, .settingUp(.ready), .wait),
+            (.cancelling, preparing, .wait),
+            (.settingUp(.ready), .cancelling, .wait),
+            (.checking, .needsDownload(bytes: 50), .wait),
+            (.needsDownload(bytes: 100), .checking, .wait),
+        ]
+        for (voice, cleanup, expected) in cases {
+            XCTAssertEqual(Action(voice: voice, cleanup: cleanup), expected, "\(voice), \(String(describing: cleanup))")
+        }
+    }
+
+    @MainActor
+    func testModelSetupEnablesCleanupOnlyAfterTheVoiceModelIsReady() async {
+        var pending = false
+        let setup = OnboardingModelSetup(setPending: { pending = $0 })
+        var continuation: CheckedContinuation<Void, Never>?
+        var preparations = 0
+        var cleanups = 0
+        let start = {
+            setup.start(
+                prepareVoiceModel: {
+                    preparations += 1
+                    await withCheckedContinuation { continuation = $0 }
+                },
+                enableCleanup: { cleanups += 1 }
+            )
+        }
+        start()
+        start()
+        await self.waitUntil { continuation != nil }
+        XCTAssertEqual(setup.voiceModel, .preparing)
+        XCTAssertEqual(preparations, 1, "A second start joins the running setup")
+        XCTAssertEqual(cleanups, 0)
+        XCTAssertTrue(pending, "Quitting now continues setup at the next launch")
+        continuation?.resume()
+        await self.waitUntil { setup.voiceModel == .ready }
+        XCTAssertEqual(cleanups, 1)
+        XCTAssertFalse(pending)
+    }
+
+    @MainActor
+    func testModelSetupCanBeRetriedAfterFailureAndCancellation() async {
+        var pending = false
+        let setup = OnboardingModelSetup(setPending: { pending = $0 })
+        var cleanups = 0
+        setup.start(prepareVoiceModel: { throw SimulatedError.simulated }, enableCleanup: { cleanups += 1 })
+        await self.waitUntil { if case .failed = setup.voiceModel { true } else { false } }
+        XCTAssertTrue(pending, "A failed download is tried again at the next launch")
+        await Task.yield()
+
+        setup.start(prepareVoiceModel: { try await Task.sleep(for: .seconds(60)) }, enableCleanup: { cleanups += 1 })
+        XCTAssertEqual(setup.voiceModel, .preparing)
+        setup.cancel()
+        await self.waitUntil { setup.voiceModel == .notStarted }
+        XCTAssertFalse(pending, "A cancelled download isn't started again later")
+        XCTAssertEqual(cleanups, 0)
+        await Task.yield()
+
+        setup.start(prepareVoiceModel: {}, enableCleanup: { cleanups += 1 })
+        await self.waitUntil { setup.voiceModel == .ready }
+        XCTAssertEqual(cleanups, 1)
+    }
+
+    @MainActor
+    func testEnableRecommendedCleanupFromAnyStartingState() async {
+        for installed in [false, true] {
+            for refreshFirst in [false, true] {
+                for joinsRefresh in [false, true] {
+                    let harness = OnboardingHarness()
+                    harness.installed = installed
+                    let controller = harness.controller()
+                    if refreshFirst {
+                        controller.refresh()
+                        if !joinsRefresh { await self.waitUntil { controller.phase == .offered } }
+                    }
+                    controller.enableRecommended { _ in harness.commits += 1 }
+                    await self.waitUntil { controller.phase == .ready }
+                    XCTAssertEqual(harness.commits, 1)
+                    XCTAssertEqual(harness.loads, 1)
+                    XCTAssertEqual(harness.downloads, installed ? 0 : 1)
+                }
+            }
+        }
+
+        let failed = OnboardingHarness()
+        failed.failDownload = true
+        let controller = failed.controller()
+        controller.enableRecommended { _ in failed.commits += 1 }
+        await self.waitUntil { controller.errorMessage != nil }
+        XCTAssertEqual(failed.commits, 0)
+        XCTAssertFalse(controller.activationRequested)
+
+        failed.failDownload = false
+        controller.resumePendingDownload()
+        await self.waitUntil { controller.phase == .ready }
+        XCTAssertEqual(failed.commits, 1, "A retried download still turns cleanup on")
     }
 
     func testOnboardingDictationOutputPolicyMatrix() {

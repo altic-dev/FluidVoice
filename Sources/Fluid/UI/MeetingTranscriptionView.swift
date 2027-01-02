@@ -1615,11 +1615,8 @@ struct MeetingTranscriptionView: View {
     }
 
     private func openScreenRecordingSettings() {
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
-        else { return }
-        PermissionDragGuideController.shared.present(
-            instruction: "Drag \(Bundle.main.fluidAppDisplayName) into the Screen & System Audio Recording list as shown",
-            settingsPaneURL: url,
+        PermissionGuideController.shared.present(
+            PermissionGuide(settingsAnchor: "Privacy_ScreenCapture", method: .dragIntoList(named: "Screen & System Audio Recording")),
             isGranted: { CGPreflightScreenCaptureAccess() },
             onGranted: { [self] in
                 self.refreshCachedReadiness()

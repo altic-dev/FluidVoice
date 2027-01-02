@@ -62,15 +62,6 @@ struct VoiceEngineLanguageRoute: Identifiable, Equatable {
     var id: String {
         "\(self.language.id)-\(self.model.rawValue)-\(self.binding.id)"
     }
-
-    var badgeText: String? {
-        switch self.model {
-        case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro:
-            return "Optimized for FluidVoice"
-        default:
-            return nil
-        }
-    }
 }
 
 struct AppleSpeechLocaleOption: Identifiable, Equatable {
