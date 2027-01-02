@@ -789,15 +789,23 @@ struct MeetingOverlayLevels: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-            MeetingRecordingLevelBars(
-                level: self.coordinator.isPaused
-                    ? 0
-                    : MeetingOverlayAudioLevel.current(in: self.coordinator.trackHealth, at: .now),
-                isPaused: self.coordinator.isPaused,
-                animated: !self.reduceMotion
-            )
+        // The overlay panels keep this view after they are ordered out, and a timeline
+        // ticks for as long as its view exists, so run it only while recording.
+        if self.coordinator.isRecording {
+            TimelineView(.periodic(from: .now, by: 0.25)) { _ in self.bars }
+        } else {
+            self.bars
         }
+    }
+
+    private var bars: some View {
+        MeetingRecordingLevelBars(
+            level: self.coordinator.isPaused
+                ? 0
+                : MeetingOverlayAudioLevel.current(in: self.coordinator.trackHealth, at: .now),
+            isPaused: self.coordinator.isPaused,
+            animated: !self.reduceMotion
+        )
     }
 }
 
