@@ -96,8 +96,23 @@ extension EnvironmentValues {
 final class FluidPageToolbarStore: ObservableObject {
     @Published private(set) var actions: [SidebarItem: AnyView] = [:]
 
-    func publish(_ actions: AnyView?, for page: SidebarItem) {
-        self.actions[page] = actions
+    private var owners: [SidebarItem: UUID] = [:]
+
+    func publish(_ actions: AnyView?, for page: SidebarItem, owner: UUID) {
+        self.owners[page] = actions == nil ? nil : owner
+        if actions != nil || self.actions[page] != nil {
+            self.actions[page] = actions
+        }
+    }
+
+    func scheduleRemoval(for page: SidebarItem, owner: UUID) {
+        // dismantleNSView runs inside GraphHost.invalidate(). Publishing there
+        // can reenter SwiftUI and abort the process with an exclusivity violation.
+        DispatchQueue.main.async { [weak self] in
+            // Reopening a page may already have installed a new anchor.
+            guard let self, self.owners[page] == owner else { return }
+            self.publish(nil, for: page, owner: owner)
+        }
     }
 }
 
@@ -110,7 +125,8 @@ struct FluidPageToolbarActions: View {
     }
 }
 
-private final class FluidPageToolbarAnchorView: NSView {
+final class FluidPageToolbarAnchorView: NSView {
+    private var owner = UUID()
     weak var store: FluidPageToolbarStore?
     var page: SidebarItem?
     var actions: AnyView?
@@ -118,6 +134,15 @@ private final class FluidPageToolbarAnchorView: NSView {
 
     override func hitTest(_: NSPoint) -> NSView? {
         nil
+    }
+
+    func detach() {
+        if let page { self.store?.scheduleRemoval(for: page, owner: self.owner) }
+        self.owner = UUID()
+        // A queued sync may still run while AppKit retains the old view.
+        self.store = nil
+        self.page = nil
+        self.actions = nil
     }
 
     /// Publishing during a SwiftUI update would mutate state that the toolbar is reading.
@@ -128,7 +153,7 @@ private final class FluidPageToolbarAnchorView: NSView {
             guard let self else { return }
             self.isSyncScheduled = false
             guard let page = self.page else { return }
-            self.store?.publish(self.actions, for: page)
+            self.store?.publish(self.actions, for: page, owner: self.owner)
         }
     }
 }
@@ -143,6 +168,9 @@ private struct FluidPageToolbarAnchor: NSViewRepresentable {
     }
 
     func updateNSView(_ view: FluidPageToolbarAnchorView, context _: Context) {
+        if view.page != self.page || view.store !== self.store {
+            view.detach()
+        }
         view.store = self.store
         view.page = self.page
         view.actions = self.actions
@@ -150,8 +178,7 @@ private struct FluidPageToolbarAnchor: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ view: FluidPageToolbarAnchorView, coordinator _: ()) {
-        guard let page = view.page else { return }
-        view.store?.publish(nil, for: page)
+        view.detach()
     }
 }
 
