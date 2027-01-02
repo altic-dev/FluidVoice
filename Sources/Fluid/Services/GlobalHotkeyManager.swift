@@ -232,6 +232,260 @@ struct ModifierOnlyShortcutFlagsDecision: Equatable {
     }
 }
 
+/// Bounds off-main keyboard event tap waits on the main queue and applies a
+/// sliding-window circuit breaker when macOS disables the tap due to timeouts.
+nonisolated final class KeyboardEventTapDispatcher: @unchecked Sendable {
+    enum TapDisableAction: Equatable {
+        case skipShuttingDown
+        case deferUntilMainRecovers
+        case circuitTripped(cooldown: TimeInterval, consecutiveTrips: Int)
+        case circuitOpen(cooldown: TimeInterval, consecutiveTrips: Int)
+        case reenableNow
+    }
+
+    enum DispatchResult<T> {
+        case completed(T)
+        case passedThrough
+    }
+
+    /// Guards `CGEventTapProxy` usage so a main-thread call cannot touch the proxy
+    /// after the owning tap callback has timed out and returned to CoreGraphics.
+    /// Uses its own lock so WindowServer IPC (`tapPostEvent`) never holds the
+    /// dispatcher's lock; `block` must not call back into `KeyboardEventTapDispatcher`
+    /// or `CallbackLifetime`.
+    final class CallbackLifetime: @unchecked Sendable {
+        private let lock = NSLock()
+        private var active = true
+
+        var isActive: Bool {
+            self.lock.withLock { self.active }
+        }
+
+        func invalidate() {
+            self.lock.withLock { self.active = false }
+        }
+
+        func withActiveCallback(_ block: () -> Void) {
+            self.lock.withLock {
+                guard self.active else { return }
+                block()
+            }
+        }
+    }
+
+    private enum DispatchPhase {
+        case pending
+        case claimedByMain
+        case timedOut
+        case completed
+    }
+
+    private final class DispatchState<T>: @unchecked Sendable {
+        var phase: DispatchPhase = .pending
+        var result: T?
+        let semaphore = DispatchSemaphore(value: 0)
+        let lifetime = CallbackLifetime()
+    }
+
+    private let lock = NSLock()
+    private let mainDispatchTimeout: TimeInterval
+    private let timeoutDisableThreshold: Int
+    private let timeoutWindow: TimeInterval
+    private let baseCooldown: TimeInterval
+    private let maxCooldown: TimeInterval
+    private let stableWindow: TimeInterval
+    private let now: @Sendable () -> TimeInterval
+
+    private var shuttingDown = false
+    private var isMainDispatchInFlight = false
+    private var circuitOpenUntil: TimeInterval?
+    private var consecutiveCircuitTrips = 0
+    private var timeoutTimestamps: [TimeInterval] = []
+    private var lastTimeoutAt: TimeInterval?
+    private var needsRecoveryAfterMainUnblocks = false
+
+    init(
+        mainDispatchTimeout: TimeInterval = 0.15,
+        timeoutDisableThreshold: Int = 3,
+        timeoutWindow: TimeInterval = 10.0,
+        baseCooldown: TimeInterval = 5.0,
+        maxCooldown: TimeInterval = 60.0,
+        stableWindow: TimeInterval = 30.0,
+        now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) {
+        self.mainDispatchTimeout = mainDispatchTimeout
+        self.timeoutDisableThreshold = timeoutDisableThreshold
+        self.timeoutWindow = timeoutWindow
+        self.baseCooldown = baseCooldown
+        self.maxCooldown = maxCooldown
+        self.stableWindow = stableWindow
+        self.now = now
+    }
+
+    var isShuttingDown: Bool {
+        self.lock.withLock { self.shuttingDown }
+    }
+
+    func markShuttingDown() {
+        self.lock.withLock {
+            self.shuttingDown = true
+            self.needsRecoveryAfterMainUnblocks = false
+        }
+    }
+
+    func shouldAllowTapActivation() -> Bool {
+        self.lock.withLock {
+            guard !self.shuttingDown, !self.isMainDispatchInFlight else { return false }
+            if let until = self.circuitOpenUntil, self.now() < until {
+                return false
+            }
+            return true
+        }
+    }
+
+    func tryBeginRecovery() -> Bool {
+        self.lock.withLock {
+            guard !self.shuttingDown, !self.isMainDispatchInFlight else { return false }
+            if let until = self.circuitOpenUntil, self.now() < until {
+                return false
+            }
+            self.circuitOpenUntil = nil
+            self.needsRecoveryAfterMainUnblocks = false
+            return true
+        }
+    }
+
+    func recordTapDisabled(type: CGEventType) -> TapDisableAction {
+        self.lock.withLock {
+            guard !self.shuttingDown else { return .skipShuttingDown }
+            guard !self.isMainDispatchInFlight else {
+                self.needsRecoveryAfterMainUnblocks = true
+                return .deferUntilMainRecovers
+            }
+
+            let currentTime = self.now()
+            if type == .tapDisabledByTimeout {
+                if let until = self.circuitOpenUntil, currentTime < until {
+                    self.lastTimeoutAt = currentTime
+                    return .circuitOpen(
+                        cooldown: until - currentTime,
+                        consecutiveTrips: self.consecutiveCircuitTrips
+                    )
+                }
+
+                if let lastTimeout = self.lastTimeoutAt, currentTime - lastTimeout >= self.stableWindow {
+                    self.consecutiveCircuitTrips = 0
+                }
+                self.lastTimeoutAt = currentTime
+                self.timeoutTimestamps.removeAll { currentTime - $0 > self.timeoutWindow }
+                self.timeoutTimestamps.append(currentTime)
+
+                if self.timeoutTimestamps.count >= self.timeoutDisableThreshold {
+                    self.consecutiveCircuitTrips += 1
+                    let exponent = Double(self.consecutiveCircuitTrips - 1)
+                    let cooldown = min(self.baseCooldown * pow(2.0, exponent), self.maxCooldown)
+                    self.circuitOpenUntil = currentTime + cooldown
+                    self.timeoutTimestamps.removeAll()
+                    return .circuitTripped(
+                        cooldown: cooldown,
+                        consecutiveTrips: self.consecutiveCircuitTrips
+                    )
+                }
+            } else if let until = self.circuitOpenUntil, currentTime < until {
+                return .circuitOpen(
+                    cooldown: until - currentTime,
+                    consecutiveTrips: self.consecutiveCircuitTrips
+                )
+            }
+
+            return .reenableNow
+        }
+    }
+
+    /// Dispatches `work` to the main queue with a bounded wait.
+    /// Must be called off the main thread when using the default main-queue schedule.
+    func dispatchToMain<T>(
+        timeout: TimeInterval? = nil,
+        schedule: ((@escaping @Sendable () -> Void) -> Void)? = nil,
+        onMainRecovered: @escaping @Sendable () -> Void = {},
+        work: @escaping (CallbackLifetime) -> T
+    ) -> DispatchResult<T> {
+        let usesDefaultSchedule = schedule == nil
+        if usesDefaultSchedule {
+            precondition(
+                !Thread.isMainThread,
+                "KeyboardEventTapDispatcher.dispatchToMain must be called off the main thread when using the default main-queue schedule"
+            )
+        }
+        let scheduleBlock: (@escaping @Sendable () -> Void) -> Void = schedule ?? { DispatchQueue.main.async(execute: $0) }
+
+        let canDispatch = self.lock.withLock { () -> Bool in
+            guard !self.shuttingDown, !self.isMainDispatchInFlight else { return false }
+            if let until = self.circuitOpenUntil, self.now() < until {
+                return false
+            }
+            self.isMainDispatchInFlight = true
+            return true
+        }
+        guard canDispatch else { return .passedThrough }
+
+        let dispatchState = DispatchState<T>()
+        nonisolated(unsafe) let capturedWork = work
+        let waitTimeout = max(0, timeout ?? self.mainDispatchTimeout)
+
+        scheduleBlock {
+            let (shouldExecute, shouldRecoverBeforeWork) = self.lock.withLock { () -> (Bool, Bool) in
+                guard dispatchState.phase == .pending, !self.shuttingDown else {
+                    dispatchState.phase = .timedOut
+                    self.isMainDispatchInFlight = false
+                    let recover = self.needsRecoveryAfterMainUnblocks && !self.shuttingDown
+                    if recover { self.needsRecoveryAfterMainUnblocks = false }
+                    return (false, recover)
+                }
+                dispatchState.phase = .claimedByMain
+                return (true, false)
+            }
+
+            guard shouldExecute else {
+                dispatchState.semaphore.signal()
+                if shouldRecoverBeforeWork {
+                    onMainRecovered()
+                }
+                return
+            }
+
+            let value = capturedWork(dispatchState.lifetime)
+            let wasTimedOut = !dispatchState.lifetime.isActive
+
+            let shouldRecoverAfterWork = self.lock.withLock { () -> Bool in
+                dispatchState.result = value
+                dispatchState.phase = .completed
+                self.isMainDispatchInFlight = false
+                guard wasTimedOut, self.needsRecoveryAfterMainUnblocks, !self.shuttingDown else { return false }
+                self.needsRecoveryAfterMainUnblocks = false
+                return true
+            }
+            dispatchState.semaphore.signal()
+            if shouldRecoverAfterWork {
+                onMainRecovered()
+            }
+        }
+
+        _ = dispatchState.semaphore.wait(timeout: .now() + waitTimeout)
+        dispatchState.lifetime.invalidate()
+
+        return self.lock.withLock { () -> DispatchResult<T> in
+            if dispatchState.phase == .completed, let value = dispatchState.result {
+                return .completed(value)
+            }
+            if dispatchState.phase == .pending {
+                dispatchState.phase = .timedOut
+            }
+            return .passedThrough
+        }
+    }
+}
+
 private final nonisolated class HotkeyState: @unchecked Sendable {
     private let lock = NSLock()
     var isKeyPressed = false
@@ -312,7 +566,9 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
     }
 
     private nonisolated(unsafe) var state = HotkeyState()
+    let tapDispatcher = KeyboardEventTapDispatcher()
     private nonisolated(unsafe) var eventTap: CFMachPort?
+    private nonisolated(unsafe) var eventTapGeneration: UInt64 = 0
     private nonisolated(unsafe) var runLoopSource: CFRunLoopSource?
     /// Keyboard tap events are serviced here, not on the main run loop, so main-thread
     /// work after a paste never holds the synthetic Cmd+V (or any keystroke) in our tap.
@@ -570,6 +826,7 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
 
     private var initializationTask: Task<Void, Never>?
     private var healthCheckTask: Task<Void, Never>?
+    private var tapRecoveryTask: Task<Void, Never>?
     private var keyDownsObservedSince: TimeInterval = .infinity
     private var healthCheckInterval: TimeInterval = 30.0
     private var activeShortcutLogScheduled = false
@@ -656,7 +913,7 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
     }
 
     func refreshMouseShortcutTapIfNeeded() {
-        guard self.eventTap != nil else { return }
+        guard self.state.withLock({ self.eventTap != nil }) else { return }
         let mouseButtons = self.configuredMouseButtons()
         guard mouseButtons != self.monitoredMouseButtons else { return }
         self.setupMouseShortcutTap(mouseButtons: mouseButtons, preservePrimaryPress: true)
@@ -732,77 +989,14 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
         self.scheduleActiveShortcutLog(reason: "shortcuts updated")
     }
 
-    @discardableResult
-    private func setupGlobalHotkey() -> Bool {
-        self.finishInterruptedMouseShortcutPress(reason: "hotkey tap reinitialized")
-        self.cleanupEventTap()
-
-        if !AXIsProcessTrusted() {
-            DebugLogger.shared.debug("Accessibility permissions not granted", source: "GlobalHotkeyManager")
-            return false
-        }
-
-        self.eventTap = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: Self.keyboardEventMask(),
-            callback: { proxy, type, event, refcon -> Unmanaged<CGEvent>? in
-                guard let refcon = refcon else { return Unmanaged.passUnretained(event) }
-                ClipboardAudit.recordShortcut(type: type, event: event)
-                if GlobalHotkeyManager.isSynthesizedTypingEvent(event) {
-                    return Unmanaged.passUnretained(event)
-                }
-                let manager = Unmanaged<GlobalHotkeyManager>.fromOpaque(refcon)
-                    .takeUnretainedValue()
-                if Thread.isMainThread {
-                    return MainActor.assumeIsolated {
-                        manager.handleKeyEvent(type: type, event: event, proxy: proxy)
-                    }
-                }
-                return DispatchQueue.main.sync {
-                    MainActor.assumeIsolated {
-                        manager.handleKeyEvent(type: type, event: event, proxy: proxy)
-                    }
-                }
-            },
-            userInfo: Unmanaged.passUnretained(self).toOpaque()
-        )
-
-        guard let tap = eventTap else {
-            DebugLogger.shared.error("Failed to create CGEvent tap", source: "GlobalHotkeyManager")
-            return false
-        }
-
-        self.runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        guard let source = runLoopSource else {
-            DebugLogger.shared.error("Failed to create CFRunLoopSource", source: "GlobalHotkeyManager")
-            return false
-        }
-
-        CFRunLoopAddSource(self.keyboardTapRunLoopStartingIfNeeded(), source, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
-
-        if !self.isEventTapEnabled() {
-            DebugLogger.shared.error("Event tap could not be enabled", source: "GlobalHotkeyManager")
-            self.cleanupEventTap()
-            return false
-        }
-
-        self.keyDownsObservedSince = ProcessInfo.processInfo.systemUptime
-        TypingService.keyDownsObservedSince = { [weak self] in
-            guard let self, self.isEventTapEnabled() else { return nil }
-            return self.keyDownsObservedSince
-        }
-        DebugLogger.shared.info("Event tap successfully created and enabled", source: "GlobalHotkeyManager")
-        self.logActiveShortcuts(reason: "event tap ready")
-        self.setupMouseTaps()
-        return true
-    }
-
     private nonisolated func cleanupEventTap() {
-        Self.tearDown(tap: self.eventTap, source: self.runLoopSource, runLoop: self.keyboardTapRunLoop ?? CFRunLoopGetMain())
-        self.eventTap = nil
+        let tap = self.state.withLock { () -> CFMachPort? in
+            let current = self.eventTap
+            self.eventTap = nil
+            self.eventTapGeneration &+= 1
+            return current
+        }
+        Self.tearDown(tap: tap, source: self.runLoopSource, runLoop: self.keyboardTapRunLoop ?? CFRunLoopGetMain())
         self.runLoopSource = nil
         self.clearPrimaryShortcutPressState()
         self.cleanupMouseTaps()
@@ -1057,6 +1251,7 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
     }
 
     private func recoverMouseTapsIfNeeded() {
+        guard !self.tapDispatcher.isShuttingDown else { return }
         if !Self.isTapEnabled(self.mouseObserverTap) {
             DebugLogger.shared.warning("Mouse observer tap not enabled, rebuilding", source: "GlobalHotkeyManager")
             self.setupMouseObserverTap()
@@ -1144,6 +1339,7 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
     }
 
     private func reenableMouseTap(_ tap: CFMachPort?, label: String, rebuild: @escaping @MainActor () -> Void) {
+        guard !self.tapDispatcher.isShuttingDown else { return }
         DebugLogger.shared.warning("\(label) tap disabled by macOS, re-enabling", source: "GlobalHotkeyManager")
         if let tap {
             CGEvent.tapEnable(tap: tap, enable: true)
@@ -1152,6 +1348,7 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
 
         DebugLogger.shared.warning("\(label) tap re-enable failed, rebuilding", source: "GlobalHotkeyManager")
         Task { @MainActor in
+            guard !self.tapDispatcher.isShuttingDown else { return }
             rebuild()
         }
     }
@@ -1254,8 +1451,18 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
         )
     }
 
-    func handleKeyEvent(type: CGEventType, event: CGEvent, proxy: CGEventTapProxy? = nil) -> Unmanaged<CGEvent>? {
-        let result = self.routeKeyEvent(type: type, event: event, proxy: proxy)
+    func handleKeyEvent(
+        type: CGEventType,
+        event: CGEvent,
+        proxy: CGEventTapProxy? = nil,
+        callbackLifetime: KeyboardEventTapDispatcher.CallbackLifetime? = nil
+    ) -> Unmanaged<CGEvent>? {
+        let result = self.routeKeyEvent(
+            type: type,
+            event: event,
+            proxy: proxy,
+            callbackLifetime: callbackLifetime
+        )
         // Every key press that was not consumed is about to reach the app.
         if type == .keyDown, result != nil, !Self.isSynthesizedTypingEvent(event) {
             TypingService.lastKeyDownPassedToAppAt = ProcessInfo.processInfo.systemUptime
@@ -1263,7 +1470,12 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
         return result
     }
 
-    private func routeKeyEvent(type: CGEventType, event: CGEvent, proxy: CGEventTapProxy?) -> Unmanaged<CGEvent>? {
+    private func routeKeyEvent(
+        type: CGEventType,
+        event: CGEvent,
+        proxy: CGEventTapProxy?,
+        callbackLifetime: KeyboardEventTapDispatcher.CallbackLifetime?
+    ) -> Unmanaged<CGEvent>? {
         self.installWindowActionsIfIdle()
         let previousInput = self.currentInputTiming
         self.currentInputTiming = HotkeyInputTiming(
@@ -1282,7 +1494,7 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
             return Unmanaged.passUnretained(event)
         }
 
-        if self.handleHoldToMute(type: type, event: event, proxy: proxy) {
+        if self.handleHoldToMute(type: type, event: event, proxy: proxy, callbackLifetime: callbackLifetime) {
             return nil
         }
 
@@ -2484,7 +2696,7 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
     }
 
     func isEventTapEnabled() -> Bool {
-        guard let tap = eventTap else { return false }
+        guard let tap = self.state.withLock({ self.eventTap }) else { return false }
         return CGEvent.tapIsEnabled(tap: tap)
     }
 
@@ -2493,6 +2705,7 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
     }
 
     func reinitialize() {
+        guard self.tapDispatcher.shouldAllowTapActivation() else { return }
         guard self.initializationTask == nil, !self.isEventTapEnabled() else { return }
         self.healthCheckTask?.cancel()
         self.resetModifierOnlyShortcutTracking(reason: .reinitialize)
@@ -2514,7 +2727,9 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
 
                 await MainActor.run { [weak self] in
                     guard let self else { return }
+                    guard !self.tapDispatcher.isShuttingDown else { return }
                     if !self.validateEventTapHealth() {
+                        guard self.tapDispatcher.tryBeginRecovery() else { return }
                         DebugLogger.shared.warning("Health check failed, attempting to recover", source: "GlobalHotkeyManager")
 
                         self.reinitialize()
@@ -2527,8 +2742,10 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
     }
 
     deinit {
+        tapDispatcher.markShuttingDown()
         initializationTask?.cancel()
         healthCheckTask?.cancel()
+        tapRecoveryTask?.cancel()
         muteReleaseRecoveryTask?.cancel()
         NotificationCenter.default.removeObserver(self)
         cleanupEventTap()
@@ -2724,34 +2941,256 @@ extension GlobalHotkeyManager {
 }
 
 extension GlobalHotkeyManager {
+    @discardableResult
+    private func setupGlobalHotkey() -> Bool {
+        guard self.tapDispatcher.shouldAllowTapActivation() else {
+            return false
+        }
+        self.finishInterruptedMouseShortcutPress(reason: "hotkey tap reinitialized")
+        self.cleanupEventTap()
+
+        if !AXIsProcessTrusted() {
+            DebugLogger.shared.debug("Accessibility permissions not granted", source: "GlobalHotkeyManager")
+            return false
+        }
+
+        let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: Self.keyboardEventMask(),
+            callback: { proxy, type, event, refcon -> Unmanaged<CGEvent>? in
+                guard let refcon = refcon else { return Unmanaged.passUnretained(event) }
+                let manager = Unmanaged<GlobalHotkeyManager>.fromOpaque(refcon)
+                    .takeUnretainedValue()
+                // Handle disable notifications directly on the tap thread so a stalled
+                // main queue cannot block recovery or trap typing in a sync wait.
+                if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                    manager.handleTapDisableEventOffMain(type: type)
+                    return Unmanaged.passUnretained(event)
+                }
+                ClipboardAudit.recordShortcut(type: type, event: event)
+                if GlobalHotkeyManager.isSynthesizedTypingEvent(event) {
+                    return Unmanaged.passUnretained(event)
+                }
+                if manager.tapDispatcher.isShuttingDown {
+                    return Unmanaged.passUnretained(event)
+                }
+                if Thread.isMainThread {
+                    return MainActor.assumeIsolated {
+                        manager.handleKeyEvent(type: type, event: event, proxy: proxy)
+                    }
+                }
+                nonisolated(unsafe) let eventRef = event
+                nonisolated(unsafe) let proxyRef = proxy
+                let result = manager.tapDispatcher.dispatchToMain(
+                    onMainRecovered: { [weak manager] in
+                        Task { @MainActor [weak manager] in
+                            manager?.handleMainThreadRecoveredAfterStall()
+                        }
+                    },
+                    work: { lifetime in
+                        MainActor.assumeIsolated {
+                            manager.handleKeyEvent(
+                                type: type,
+                                event: eventRef,
+                                proxy: proxyRef,
+                                callbackLifetime: lifetime
+                            )
+                        }
+                    }
+                )
+                switch result {
+                case let .completed(value):
+                    return value
+                case .passedThrough:
+                    return Unmanaged.passUnretained(event)
+                }
+            },
+            userInfo: Unmanaged.passUnretained(self).toOpaque()
+        )
+        self.state.withLock {
+            self.eventTap = tap
+            self.eventTapGeneration &+= 1
+        }
+
+        guard let tap else {
+            DebugLogger.shared.error("Failed to create CGEvent tap", source: "GlobalHotkeyManager")
+            return false
+        }
+
+        self.runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        guard let source = runLoopSource else {
+            DebugLogger.shared.error("Failed to create CFRunLoopSource", source: "GlobalHotkeyManager")
+            return false
+        }
+
+        CFRunLoopAddSource(self.keyboardTapRunLoopStartingIfNeeded(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+
+        if !self.isEventTapEnabled() {
+            DebugLogger.shared.error("Event tap could not be enabled", source: "GlobalHotkeyManager")
+            self.cleanupEventTap()
+            return false
+        }
+
+        self.keyDownsObservedSince = ProcessInfo.processInfo.systemUptime
+        TypingService.keyDownsObservedSince = { [weak self] in
+            guard let self, self.isEventTapEnabled() else { return nil }
+            return self.keyDownsObservedSince
+        }
+        DebugLogger.shared.info("Event tap successfully created and enabled", source: "GlobalHotkeyManager")
+        self.logActiveShortcuts(reason: "event tap ready")
+        self.setupMouseTaps()
+        return true
+    }
+
+    /// Permanently disables event taps during app termination so teardown waits
+    /// can never hold system-wide typing or re-enable a shutting-down tap.
+    func shutdownForTermination() {
+        self.tapDispatcher.markShuttingDown()
+        self.initializationTask?.cancel()
+        self.initializationTask = nil
+        self.healthCheckTask?.cancel()
+        self.healthCheckTask = nil
+        self.tapRecoveryTask?.cancel()
+        self.tapRecoveryTask = nil
+        self.muteReleaseRecoveryTask?.cancel()
+        self.muteReleaseRecoveryTask = nil
+        self.cleanupEventTap()
+        self.listenerStatus = .unavailable
+    }
+
     private func handleTapDisableEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-        // macOS can temporarily disable event taps (e.g. timeouts, user input protection).
-        // If we don't immediately re-enable here, hotkeys will silently stop working until our
-        // periodic health check kicks in, and the OS may handle the key (e.g. system dictation).
         guard type == .tapDisabledByTimeout || type == .tapDisabledByUserInput else {
             return nil
         }
+        self.handleTapDisableEventOffMain(type: type)
+        return Unmanaged.passUnretained(event)
+    }
 
-        self.holdToMuteSpaceTap.cancel()
+    /// Runs directly on the keyboard tap thread when macOS disables the tap so recovery
+    /// never waits on `DispatchQueue.main.sync` and stops re-enabling during timeout storms.
+    nonisolated func handleTapDisableEventOffMain(type: CGEventType) {
+        let action = self.tapDispatcher.recordTapDisabled(type: type)
         let reason = (type == .tapDisabledByTimeout) ? "timeout" : "user input"
-        DebugLogger.shared.warning("Event tap disabled by \(reason) — attempting immediate re-enable", source: "GlobalHotkeyManager")
+        var shouldRecreate = false
+        var failedTapGeneration: UInt64?
+
+        switch action {
+        case .skipShuttingDown:
+            DebugLogger.shared.debug("Event tap disabled by \(reason) during shutdown — skipping re-enable", source: "GlobalHotkeyManager")
+            return
+        case .deferUntilMainRecovers:
+            DebugLogger.shared.warning("Event tap disabled by \(reason) while main thread is busy — deferring re-enable", source: "GlobalHotkeyManager")
+        case let .circuitTripped(cooldown, consecutiveTrips):
+            DebugLogger.shared.warning(
+                "Event tap disabled by \(reason) repeatedly — pausing re-enable for \(Int(cooldown.rounded()))s (trip \(consecutiveTrips))",
+                source: "GlobalHotkeyManager"
+            )
+        case let .circuitOpen(cooldown, _):
+            DebugLogger.shared.debug(
+                "Event tap disabled by \(reason) while circuit breaker is open (\(Int(cooldown.rounded()))s remaining)",
+                source: "GlobalHotkeyManager"
+            )
+        case .reenableNow:
+            DebugLogger.shared.warning("Event tap disabled by \(reason) — attempting immediate re-enable", source: "GlobalHotkeyManager")
+            let snapshot = self.state.withLock { () -> (CFMachPort?, UInt64) in
+                (self.eventTap, self.eventTapGeneration)
+            }
+            if let tap = snapshot.0, !self.tapDispatcher.isShuttingDown {
+                CGEvent.tapEnable(tap: tap, enable: true)
+                let stillCurrent = !self.tapDispatcher.isShuttingDown && self.state.withLock {
+                    self.eventTap === tap && self.eventTapGeneration == snapshot.1
+                }
+                if stillCurrent, !Self.isTapEnabled(tap) {
+                    shouldRecreate = true
+                    failedTapGeneration = snapshot.1
+                    DebugLogger.shared.warning("Event tap re-enable failed — recreating tap", source: "GlobalHotkeyManager")
+                }
+            }
+        }
+
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                self.applyTapDisableSideEffectsOnMain(
+                    action: action,
+                    shouldRecreate: shouldRecreate,
+                    failedTapGeneration: failedTapGeneration
+                )
+            }
+        } else {
+            Task { @MainActor [weak self] in
+                self?.applyTapDisableSideEffectsOnMain(
+                    action: action,
+                    shouldRecreate: shouldRecreate,
+                    failedTapGeneration: failedTapGeneration
+                )
+            }
+        }
+    }
+
+    private func applyTapDisableSideEffectsOnMain(
+        action: KeyboardEventTapDispatcher.TapDisableAction,
+        shouldRecreate: Bool,
+        failedTapGeneration: UInt64?
+    ) {
+        self.holdToMuteSpaceTap.cancel()
         self.resetModifierOnlyShortcutTracking(reason: .tapDisabled)
         if self.holdToMuteChecksPhysicalKeyState {
             self.reconcileHoldToMute(isPhysicallyDown: CGEventSource.keyState(.hidSystemState, key: 49))
         }
-
-        if let tap = self.eventTap {
-            CGEvent.tapEnable(tap: tap, enable: true)
-        }
         // Key presses made while the tap was disabled were not seen.
         self.keyDownsObservedSince = ProcessInfo.processInfo.systemUptime
 
-        if !self.isEventTapEnabled() {
-            DebugLogger.shared.warning("Event tap re-enable failed — recreating tap", source: "GlobalHotkeyManager")
+        switch action {
+        case .skipShuttingDown, .deferUntilMainRecovers, .circuitOpen:
+            return
+        case let .circuitTripped(cooldown, _):
+            self.scheduleTapRecovery(after: cooldown)
+        case .reenableNow:
+            guard shouldRecreate,
+                  self.tapDispatcher.shouldAllowTapActivation(),
+                  let failedTapGeneration,
+                  self.state.withLock({ self.eventTapGeneration == failedTapGeneration })
+            else { return }
             self.reinitialize()
         }
+    }
 
-        return Unmanaged.passUnretained(event)
+    private func scheduleTapRecovery(after cooldown: TimeInterval) {
+        guard !self.tapDispatcher.isShuttingDown else { return }
+        self.tapRecoveryTask?.cancel()
+        self.tapRecoveryTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(max(0, cooldown)))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.tapRecoveryTask = nil
+            self.attemptTapRecoveryAfterCooldown()
+        }
+    }
+
+    private func handleMainThreadRecoveredAfterStall() {
+        guard !self.tapDispatcher.isShuttingDown else { return }
+        self.resetModifierOnlyShortcutTracking(reason: .tapDisabled)
+        self.attemptTapRecoveryAfterCooldown()
+    }
+
+    private func attemptTapRecoveryAfterCooldown() {
+        guard self.tapDispatcher.tryBeginRecovery() else { return }
+        if let tap = self.state.withLock({ self.eventTap }) {
+            CGEvent.tapEnable(tap: tap, enable: true)
+            if Self.isTapEnabled(tap) {
+                self.keyDownsObservedSince = ProcessInfo.processInfo.systemUptime
+                DebugLogger.shared.info("Event tap re-enabled after main thread recovery", source: "GlobalHotkeyManager")
+                return
+            }
+            DebugLogger.shared.warning("Event tap re-enable failed after recovery — recreating tap", source: "GlobalHotkeyManager")
+            self.reinitialize()
+        }
     }
 
     @objc private func holdSpaceSettingChanged() {
@@ -2795,7 +3234,15 @@ extension GlobalHotkeyManager {
             !self.isEditingShortcut
     }
 
-    private func handleHoldToMute(type: CGEventType, event: CGEvent, proxy: CGEventTapProxy?) -> Bool {
+    private func handleHoldToMute(
+        type: CGEventType,
+        event: CGEvent,
+        proxy: CGEventTapProxy?,
+        callbackLifetime: KeyboardEventTapDispatcher.CallbackLifetime? = nil
+    ) -> Bool {
+        let withActiveProxy: ((() -> Void) -> Void)? = callbackLifetime.map { lifetime in
+            { block in lifetime.withActiveCallback(block) }
+        }
         let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
         let modifiers = Self.modifierFlags(from: event.flags)
         guard keyCode == 49, type == .keyDown || type == .keyUp else {
@@ -2804,7 +3251,12 @@ extension GlobalHotkeyManager {
                 // letter, but never before navigation, shortcuts, or modifier changes.
                 let typing = type == .keyDown && HoldToMuteSpaceTap.isPlainTextKey(event) &&
                     !self.hasConfiguredShortcut(keyCode: keyCode, modifiers: modifiers)
-                self.holdToMuteSpaceTap.finish(at: event.timestamp, proxy: proxy, allowed: typing && self.canTypeMuteTap)
+                self.holdToMuteSpaceTap.finish(
+                    at: event.timestamp,
+                    proxy: proxy,
+                    allowed: typing && self.canTypeMuteTap,
+                    withActiveProxy: withActiveProxy
+                )
             }
             return false
         }
@@ -2847,7 +3299,12 @@ extension GlobalHotkeyManager {
         if beginTap {
             self.holdToMuteSpaceTap.begin(event)
         } else if type == .keyUp {
-            self.holdToMuteSpaceTap.finish(at: event.timestamp, proxy: proxy, allowed: finishTap)
+            self.holdToMuteSpaceTap.finish(
+                at: event.timestamp,
+                proxy: proxy,
+                allowed: finishTap,
+                withActiveProxy: withActiveProxy
+            )
         }
         return consumed
     }
@@ -2911,7 +3368,7 @@ extension GlobalHotkeyManager {
 
 extension GlobalHotkeyManager {
     private func initializeWithDelay(initialDelay: Duration = .milliseconds(1500)) {
-        guard self.initializationTask == nil else { return }
+        guard self.initializationTask == nil, self.tapDispatcher.shouldAllowTapActivation() else { return }
         self.listenerStatus = .starting
         self.initializationTask = Task { @MainActor [weak self] in
             do {

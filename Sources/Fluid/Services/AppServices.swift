@@ -27,7 +27,11 @@ final class AppServices: ObservableObject {
     static let shared = AppServices()
 
     /// Every main window, including the menu bar's reopened window, uses this listener.
-    lazy var hotkeyManager: GlobalHotkeyManager = {
+    private var _hotkeyManager: GlobalHotkeyManager?
+    var hotkeyManager: GlobalHotkeyManager {
+        if let existing = self._hotkeyManager {
+            return existing
+        }
         let settings = SettingsStore.shared
         let manager = GlobalHotkeyManager(
             asrService: self.asr,
@@ -42,8 +46,9 @@ final class AppServices: ObservableObject {
         )
         manager.setHotkeyMode(settings.hotkeyMode)
         manager.registerDebugToggleTriggerIfEnabled()
+        self._hotkeyManager = manager
         return manager
-    }()
+    }
 
     // MARK: - Startup Gate
 
@@ -507,7 +512,14 @@ final class AppServices: ObservableObject {
         DebugLogger.shared.info("✅ All services initialized", source: "AppServices")
     }
 
+    func shutdownEventTapsForTermination() {
+        self._hotkeyManager?.shutdownForTermination()
+    }
+
     func shutdownForTermination() async {
+        // Release global event taps before async teardown so a stalled exit
+        // sequence can never hold system-wide typing.
+        self.shutdownEventTapsForTermination()
         MeetingRecordingSourcePromptController.shared.cancel()
         self._meetingAutoDetector?.stop()
         self._meetingAutoDetector = nil

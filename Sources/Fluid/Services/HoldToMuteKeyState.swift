@@ -72,7 +72,12 @@ final class HoldToMuteSpaceTap {
         self.context = nil
     }
 
-    func finish(at timestamp: CGEventTimestamp, proxy: CGEventTapProxy?, allowed: Bool) {
+    func finish(
+        at timestamp: CGEventTimestamp,
+        proxy: CGEventTapProxy?,
+        allowed: Bool,
+        withActiveProxy: ((() -> Void) -> Void)? = nil
+    ) {
         defer { self.cancel() }
         guard allowed, let down = self.keyDown, let context = self.context,
               timestamp >= down.timestamp, timestamp - down.timestamp <= Self.maximumDuration,
@@ -83,8 +88,15 @@ final class HoldToMuteSpaceTap {
         down.timestamp = timestamp
         up.timestamp = timestamp
         up.type = .keyUp
-        self.postEvent(proxy, down)
-        self.postEvent(proxy, up)
+        let post = {
+            self.postEvent(proxy, down)
+            self.postEvent(proxy, up)
+        }
+        if let withActiveProxy {
+            withActiveProxy(post)
+        } else {
+            post()
+        }
     }
 
     static func isPlainTextKey(_ event: CGEvent) -> Bool {

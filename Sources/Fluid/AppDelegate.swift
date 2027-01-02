@@ -176,6 +176,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             }
         }
         DebugLogger.shared.info("Application will terminate", source: "AppDelegate")
+        // Disable the global keyboard/mouse event taps before any blocking shutdown waits.
+        AppServices.shared.shutdownEventTapsForTermination()
         if !Self.restartPrepared {
             self.shutdownPrivateAIRuntimeForTermination()
             self.shutdownASRRuntimeForTermination()
