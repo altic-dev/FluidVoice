@@ -63,11 +63,11 @@ nonisolated struct MeetingChunkAudioObserver: MeetingChunkAudioObserving {
             guard let asset = chunk.captureAnalysisAsset,
                   asset.presence == .ready,
                   asset.role == .captureAnalysis,
-                  asset.encoding == .linearPCMFloat32CAFV1,
+                  asset.encoding.isLosslessCaptureAnalysis,
                   asset.validationIssues().isEmpty,
                   let hash = asset.sha256, !hash.isEmpty
             else {
-                return .failed(.analysisAssetInvalid, detail: "A PCM-first chunk has no valid ready linear-PCM capture asset.")
+                return .failed(.analysisAssetInvalid, detail: "A capture chunk has no valid ready lossless capture asset.")
             }
             authority = (asset.relativeFilePath, asset.byteCount, hash, asset)
         } else {
@@ -145,13 +145,13 @@ nonisolated struct MeetingChunkAudioObserver: MeetingChunkAudioObserving {
             return .failed(.emptyAudio, detail: "Decoder reported 0 frames.")
         }
         if let asset {
-            guard asset.encoding == .linearPCMFloat32CAFV1,
+            guard asset.encoding.isLosslessCaptureAnalysis,
                   format.commonFormat == .pcmFormatFloat32,
                   format.sampleRate == asset.sampleRate,
                   Int(format.channelCount) == asset.channelCount,
                   frameCount == asset.frameCount
             else {
-                return .failed(.analysisAssetInvalid, detail: "PCM capture asset metadata does not match its CAF contents.")
+                return .failed(.analysisAssetInvalid, detail: "Capture asset metadata does not match its CAF contents.")
             }
         }
         return .observed(MeetingChunkObservedAudio(
@@ -162,9 +162,8 @@ nonisolated struct MeetingChunkAudioObserver: MeetingChunkAudioObserving {
                 channelCount: Int(format.channelCount),
                 frameCount: frameCount,
                 durationSeconds: Double(frameCount) / format.sampleRate,
-                codecPriming: asset == nil
-                    ? .unknown(.decoderDidNotReport)
-                    : .notApplicable(.linearPCMFloat32CAFV1),
+                codecPriming: asset.map { .notApplicable($0.encoding) }
+                    ?? .unknown(.decoderDidNotReport),
                 processingFormatDescription: "sampleRate=\(format.sampleRate);channels=\(format.channelCount);"
                     + "commonFormat=\(format.commonFormat.rawValue);interleaved=\(format.isInterleaved)"
             )

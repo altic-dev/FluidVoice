@@ -102,6 +102,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
                 chunkDuration: configuration.chunkDuration,
                 eventHandler: eventHandler,
                 pauseGate: pauseGate,
+                storageEncoding: .alac16kMonoCAFV1,
                 diagnosticSampleObserver: comparisonProbe.map { probe in
                     let stage: MeetingAudioComparisonProbe.Stage = track.kind == .microphone ? .microphoneOutput : .browser
                     return { sample, epoch in probe.offer(sample, stage: stage, producerEpoch: epoch) }

@@ -97,8 +97,8 @@ nonisolated enum MeetingCodecPriming: Codable, Equatable {
     var isKnown: Bool {
         switch self {
         case .measuredFrames: return true
-        case .notApplicable(.linearPCMFloat32CAFV1): return true
-        case .unknown, .notApplicable: return false
+        case let .notApplicable(encoding): return encoding.isLosslessCaptureAnalysis
+        case .unknown: return false
         }
     }
 }
@@ -579,7 +579,7 @@ nonisolated struct MeetingAnalysisChunkIdentity: Codable, Equatable, Hashable {
         if let asset = chunk.captureAnalysisAsset,
            asset.presence == .ready,
            asset.role == .captureAnalysis,
-           asset.encoding == .linearPCMFloat32CAFV1
+           asset.encoding.isLosslessCaptureAnalysis
         {
             self.relativeFilePath = asset.relativeFilePath
             self.storedByteCount = asset.byteCount
