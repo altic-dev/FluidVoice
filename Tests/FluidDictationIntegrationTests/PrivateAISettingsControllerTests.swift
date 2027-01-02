@@ -1,6 +1,8 @@
+import Combine
 @testable import FluidVoice_Debug
 import Foundation
 import os
+import SwiftUI
 import XCTest
 
 @MainActor
@@ -600,5 +602,262 @@ final class PrivateAISettingsControllerTests: XCTestCase {
         service.removalContinuation = nil
         await self.eventually { !controller.isBusy }
         XCTAssertEqual(host.resetCount, resetsBeforeSwitch)
+    }
+
+    // MARK: - Installed Model Cache & Picker Refresh (#1704)
+
+    private struct StubAvailableFeature: PrivateAIProviderFeatureProviding {
+        let isAvailable = true
+        let providerID = "fi-test"
+        let providerName = "FI Test"
+        let promptSelectionID = "fi-test"
+        let defaultModelID = "fluid-1.1-ripple"
+        let selectedModelDefaultsKey = "fi-test-selected-model"
+        let localModelPathDefaultsKey = "fi-test-local-path"
+        let prefixCacheDefaultsKey = "fi-test-prefix-cache"
+        let boostDefaultsKey = "fi-test-boost"
+        let modelDirectoryName = "FITest"
+
+        func modelIDs() -> [String] { ["fluid-1.1-ripple"] }
+        func model(id: String) -> PrivateAIRegisteredModel? {
+            id == "fluid-1.1-ripple" ? StubService.model(id: id) : nil
+        }
+
+        func canonicalModelID(for value: String) -> String? {
+            value == "fluid-1.1-ripple" ? value : nil
+        }
+
+        func isKnownModelID(_ value: String) -> Bool {
+            value == "fluid-1.1-ripple"
+        }
+    }
+
+    private final class LatchingInstallProvider: PrivateAIIntegrationProviding, @unchecked Sendable {
+        private struct State {
+            var installed: Bool
+            var latchNextCheck = false
+            var entered: DispatchSemaphore?
+            var release: DispatchSemaphore?
+        }
+
+        private let state: OSAllocatedUnfairLock<State>
+        let configuredModelID = "fluid-1.1-ripple"
+        let selectedModel = StubService.model(id: "fluid-1.1-ripple")
+        let configuredLocalModelPath: String? = nil
+        let modelDirectoryURL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("FluidVoiceCacheRaceTest", isDirectory: true)
+        let isLocalRuntimeConfigured = true
+
+        init(installed: Bool) {
+            self.state = OSAllocatedUnfairLock(initialState: State(installed: installed))
+        }
+
+        var installed: Bool {
+            get { self.state.withLock { $0.installed } }
+            set { self.state.withLock { $0.installed = newValue } }
+        }
+
+        func armNextCheckLatch() -> (entered: DispatchSemaphore, release: DispatchSemaphore) {
+            let entered = DispatchSemaphore(value: 0)
+            let release = DispatchSemaphore(value: 0)
+            self.state.withLock { state in
+                state.latchNextCheck = true
+                state.entered = entered
+                state.release = release
+            }
+            return (entered, release)
+        }
+
+        func expectedLocalModelURL(for model: PrivateAIRegisteredModel) -> URL {
+            self.modelDirectoryURL.appendingPathComponent(model.artifact.filename)
+        }
+
+        func localModelPath(for _: PrivateAIRegisteredModel) -> String? { nil }
+
+        func isModelInstalled(_: PrivateAIRegisteredModel) -> Bool {
+            let snapshot: (Bool, DispatchSemaphore?, DispatchSemaphore?) = self.state.withLock { state in
+                if state.latchNextCheck {
+                    state.latchNextCheck = false
+                    let entered = state.entered
+                    let release = state.release
+                    state.entered = nil
+                    state.release = nil
+                    return (state.installed, entered, release)
+                }
+                return (state.installed, nil, nil)
+            }
+            if let entered = snapshot.1, let release = snapshot.2 {
+                entered.signal()
+                _ = release.wait(timeout: .now() + .seconds(5))
+            }
+            return snapshot.0
+        }
+
+        func prepareModel(_: PrivateAIRegisteredModel, progressHandler _: PrivateAIModelDownloadProgressHandler?) async throws -> URL {
+            throw PrivateAIUnavailableError()
+        }
+
+        func shouldHandleDictation(model _: String) -> Bool { true }
+        func status(for _: PrivateAIIntegrationService.RuntimeConfiguration) async -> PrivateAIStatus {
+            PrivateAIStatus(state: .ready, message: nil)
+        }
+
+        func loadedModelState() async -> PrivateAIIntegrationService.LoadedModelState? { nil }
+        func loadModel(_: PrivateAIRegisteredModel) async throws -> PrivateAIStatus {
+            PrivateAIStatus(state: .ready, message: nil)
+        }
+
+        func unloadCachedRuntime(reason _: String) async {}
+
+        nonisolated func enhanceDictation(
+            _ inputText: String,
+            runtime _: PrivateAIIntegrationService.RuntimeConfiguration,
+            context _: PrivateAIIntegrationService.AppContext,
+            maxOutputTokens _: Int
+        ) async throws -> PrivateAIIntegrationService.EnhancementResult {
+            PrivateAIIntegrationService.EnhancementResult(outputText: inputText, backendKind: nil, latencyMilliseconds: nil)
+        }
+    }
+
+    private func withStubRegistryProvider(
+        installed: Bool,
+        body: (LatchingInstallProvider, PrivateAIRegisteredModel) async throws -> Void
+    ) async rethrows {
+        _ = PrivateAIProviderFeature.shared
+        let savedFeature = PrivateAIProviderRegistry.feature
+        let savedIntegration = PrivateAIProviderRegistry.integration
+        let provider = LatchingInstallProvider(installed: installed)
+        PrivateAIProviderRegistry.feature = StubAvailableFeature()
+        PrivateAIProviderRegistry.integration = provider
+        PrivateAIIntegrationService.invalidateInstalledModelCache()
+        defer {
+            PrivateAIProviderRegistry.feature = savedFeature
+            PrivateAIProviderRegistry.integration = savedIntegration
+            PrivateAIIntegrationService.invalidateInstalledModelCache()
+        }
+        try await body(provider, StubService.model(id: "fluid-1.1-ripple"))
+    }
+
+    func testStaleInFlightInstallCheckCannotPoisonCacheAfterInvalidation() async {
+        await self.withStubRegistryProvider(installed: false) { provider, ripple in
+            // 1. Install race: in-flight `false` check finishes after installation + invalidation.
+            let installLatch = provider.armNextCheckLatch()
+            let installCheckDone = expectation(description: "in-flight install check finished")
+            let installResult = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = PrivateAIIntegrationService.isModelInstalled(ripple, useCache: true)
+                installResult.withLock { $0 = result }
+                installCheckDone.fulfill()
+            }
+
+            XCTAssertEqual(installLatch.entered.wait(timeout: .now() + .seconds(5)), .success)
+            provider.installed = true
+            PrivateAIIntegrationService.invalidateInstalledModelCache()
+            installLatch.release.signal()
+            await self.fulfillment(of: [installCheckDone], timeout: 5)
+            XCTAssertEqual(installResult.withLock { $0 }, false)
+            XCTAssertTrue(
+                PrivateAIIntegrationService.isModelInstalled(ripple, useCache: true),
+                "Stale in-flight false check must not poison cache after invalidation"
+            )
+
+            // 2. Removal race: in-flight `true` check finishes after removal + invalidation.
+            PrivateAIIntegrationService.invalidateInstalledModelCache()
+            let removalLatch = provider.armNextCheckLatch()
+            let removalCheckDone = expectation(description: "in-flight removal check finished")
+            let removalResult = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = PrivateAIIntegrationService.isModelInstalled(ripple, useCache: true)
+                removalResult.withLock { $0 = result }
+                removalCheckDone.fulfill()
+            }
+
+            XCTAssertEqual(removalLatch.entered.wait(timeout: .now() + .seconds(5)), .success)
+            provider.installed = false
+            PrivateAIIntegrationService.invalidateInstalledModelCache()
+            removalLatch.release.signal()
+            await self.fulfillment(of: [removalCheckDone], timeout: 5)
+            XCTAssertEqual(removalResult.withLock { $0 }, true)
+            XCTAssertFalse(
+                PrivateAIIntegrationService.isModelInstalled(ripple, useCache: true),
+                "Stale in-flight true check must not poison cache after removal invalidation"
+            )
+        }
+    }
+
+    func testReadModelFilesBypassesStaleInstalledModelCache() async {
+        await self.withStubRegistryProvider(installed: false) { provider, ripple in
+            // Warm cache with `false`, then install without invalidating cache.
+            XCTAssertFalse(PrivateAIIntegrationService.isModelInstalled(ripple, useCache: true))
+            provider.installed = true
+
+            let files = await PrivateAISettingsController.readModelFiles([ripple])
+            XCTAssertEqual(
+                files[ripple.id]?.installed,
+                true,
+                "readModelFiles must bypass the short-lived cache so UI refreshes see real disk state"
+            )
+        }
+    }
+
+    func testControllerNotifiesObserversWhenInstalledModelsChangeNotificationFires() async {
+        let (_, service, controller) = self.makeFixture()
+        let beforeIdentity = CleanupModelPicker<EmptyView>.ReadIdentity(
+            selectedID: controller.privateAISelectedModelID,
+            busy: controller.isBusy,
+            revision: controller.modelFilesRevision
+        )
+        var changeCount = 0
+        let cancellable = controller.objectWillChange.sink { _ in
+            changeCount += 1
+        }
+        defer { withExtendedLifetime(cancellable) {} }
+
+        service.notificationCenter.post(name: PrivateAIIntegrationService.installedModelsDidChangeNotification, object: nil)
+        await self.eventually { changeCount > 0 && controller.modelFilesRevision > beforeIdentity.revision }
+        let afterIdentity = CleanupModelPicker<EmptyView>.ReadIdentity(
+            selectedID: controller.privateAISelectedModelID,
+            busy: controller.isBusy,
+            revision: controller.modelFilesRevision
+        )
+        XCTAssertGreaterThan(changeCount, 0)
+        XCTAssertEqual(beforeIdentity.selectedID, afterIdentity.selectedID)
+        XCTAssertEqual(beforeIdentity.busy, afterIdentity.busy)
+        XCTAssertNotEqual(beforeIdentity, afterIdentity)
+    }
+
+    func testFastSameModelActivationAdvancesReadIdentityEvenWhenSelectedIDAndBusyEndUnchanged() async {
+        let (host, service, controller) = self.makeFixture()
+        let model = StubService.model(id: "mini")
+        XCTAssertEqual(controller.privateAISelectedModelID, model.id)
+        XCTAssertFalse(controller.isBusy)
+        XCTAssertFalse(controller.isActive(model, installed: false))
+
+        let beforeIdentity = CleanupModelPicker<EmptyView>.ReadIdentity(
+            selectedID: controller.privateAISelectedModelID,
+            busy: controller.isBusy,
+            revision: controller.modelFilesRevision
+        )
+
+        var readyCalls = 0
+        controller.previewModel(model.id)
+        controller.usePreviewModel(isInstalled: false) { readyCalls += 1 }
+        await self.eventually { !controller.isBusy && readyCalls == 1 }
+        XCTAssertEqual(service.downloads, 1)
+
+        let afterIdentity = CleanupModelPicker<EmptyView>.ReadIdentity(
+            selectedID: controller.privateAISelectedModelID,
+            busy: controller.isBusy,
+            revision: controller.modelFilesRevision
+        )
+        XCTAssertEqual(afterIdentity.selectedID, beforeIdentity.selectedID)
+        XCTAssertEqual(afterIdentity.busy, beforeIdentity.busy)
+        XCTAssertNotEqual(
+            afterIdentity,
+            beforeIdentity,
+            "ReadIdentity must advance after a fast same-model activation even if SwiftUI coalesces busy false->true->false"
+        )
+        XCTAssertTrue(host.routesDictationThroughPrivateAI)
+        XCTAssertTrue(controller.isActive(model, installed: true))
     }
 }
