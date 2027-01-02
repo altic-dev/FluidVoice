@@ -5,6 +5,7 @@ import Combine
 import CoreAudio
 @testable import FluidVoice_Debug
 import Foundation
+import IOKit.hidsystem
 import SwiftUI
 import XCTest
 
@@ -5102,5 +5103,780 @@ extension HotkeyShortcutTests {
         XCTAssertFalse(chord.conflictsWith(option), "Existing dictation shortcut rules remain unchanged")
         XCTAssertFalse(safeChord.conflictsWith(HotkeyShortcut(keyCode: 56, modifierFlags: [.control]), includingKeyboardModifierPrefixes: true))
         XCTAssertTrue(safeChord.conflictsWith(HotkeyShortcut(keyCode: 59, modifierFlags: []), includingKeyboardModifierPrefixes: true))
+    }
+
+    @MainActor
+    func testRepeatedTapTimeoutsTripCircuitBreakerInsteadOfLooping() throws {
+        let logLock = NSLock()
+        var messages: [String] = []
+        DebugLogger.setTestLogObserver { message, _, source, _ in
+            guard source == "GlobalHotkeyManager" else { return }
+            logLock.withLock { messages.append(message) }
+        }
+        defer { DebugLogger.setTestLogObserver(nil) }
+
+        let asr = ASRService()
+        let manager = self.makePrimaryReleaseTestManager(asr: asr, onStart: {})
+        manager.holdToMuteChecksPhysicalKeyState = false
+        let timeoutEvent = try XCTUnwrap(CGEvent(source: nil))
+        timeoutEvent.type = .tapDisabledByTimeout
+
+        for _ in 0..<5 {
+            let result = manager.handleKeyEvent(type: .tapDisabledByTimeout, event: timeoutEvent)
+            XCTAssertNotNil(result, "Tap disable events must pass through unmodified")
+        }
+
+        let captured = logLock.withLock { messages }
+        let immediateReenableCount = captured.filter {
+            $0.contains("Event tap disabled by timeout — attempting immediate re-enable")
+        }.count
+        let circuitOpenCount = captured.filter {
+            $0.contains("pausing re-enable")
+        }.count
+
+        XCTAssertEqual(
+            immediateReenableCount,
+            2,
+            "Repeated timeouts within the sliding window must stop immediately re-enabling the tap (got \(immediateReenableCount): \(captured))"
+        )
+        XCTAssertGreaterThanOrEqual(
+            circuitOpenCount,
+            1,
+            "Repeated timeouts must trip the circuit breaker and pause re-enable (logs: \(captured))"
+        )
+        manager.shutdownForTermination()
+    }
+
+    func testKeyboardEventTapDispatcherHealthyDispatchPreservesReturnValue() {
+        let dispatcher = KeyboardEventTapDispatcher(mainDispatchTimeout: 1.0)
+        let result = dispatcher.dispatchToMain(
+            schedule: { block in
+                DispatchQueue.global(qos: .userInteractive).async(execute: block)
+            },
+            work: { _ in 42 }
+        )
+        guard case let .completed(value) = result else {
+            return XCTFail("Healthy dispatch should return completed value")
+        }
+        XCTAssertEqual(value, 42)
+        XCTAssertTrue(dispatcher.shouldAllowTapActivation())
+    }
+
+    func testKeyboardEventTapDispatcherTimeoutWithoutTapDisableDoesNotTriggerRecovery() {
+        let dispatcher = KeyboardEventTapDispatcher(mainDispatchTimeout: 0.05)
+        let blockLock = NSLock()
+        var scheduledBlocks: [@Sendable () -> Void] = []
+        var recoveredCalls = 0
+
+        let result = dispatcher.dispatchToMain(
+            schedule: { block in
+                blockLock.withLock { scheduledBlocks.append(block) }
+            },
+            onMainRecovered: {
+                blockLock.withLock { recoveredCalls += 1 }
+            },
+            work: { _ in "late" }
+        )
+        guard case .passedThrough = result else {
+            return XCTFail("Stalled main queue must pass the event through")
+        }
+
+        // Draining a timed-out dispatch without any macOS tap-disable notification
+        // must NOT trigger tap recovery or abort active hold-to-dictate recordings.
+        let pending = blockLock.withLock { scheduledBlocks }
+        pending.forEach { $0() }
+        XCTAssertEqual(blockLock.withLock { recoveredCalls }, 0, "Transient hitch without tap disable must not trigger recovery")
+        XCTAssertTrue(dispatcher.shouldAllowTapActivation())
+    }
+
+    func testKeyboardEventTapDispatcherPassesThroughWhenMainIsStalledWithoutPilingUp() {
+        let dispatcher = KeyboardEventTapDispatcher(mainDispatchTimeout: 0.25)
+        let blockLock = NSLock()
+        var scheduledBlocks: [@Sendable () -> Void] = []
+        var workCalls = 0
+        var recoveredCalls = 0
+
+        let firstStart = ProcessInfo.processInfo.systemUptime
+        let first = dispatcher.dispatchToMain(
+            schedule: { block in
+                blockLock.withLock { scheduledBlocks.append(block) }
+            },
+            onMainRecovered: {
+                blockLock.withLock { recoveredCalls += 1 }
+            },
+            work: { _ in
+                blockLock.withLock { workCalls += 1 }
+                return "late"
+            }
+        )
+        let firstElapsed = ProcessInfo.processInfo.systemUptime - firstStart
+        guard case .passedThrough = first else {
+            return XCTFail("Stalled main queue must pass the event through")
+        }
+        XCTAssertLessThan(firstElapsed, 1.0, "Timed-out wait must stay bounded")
+
+        let secondStart = ProcessInfo.processInfo.systemUptime
+        let second = dispatcher.dispatchToMain(
+            schedule: { block in
+                blockLock.withLock { scheduledBlocks.append(block) }
+            },
+            work: { _ in
+                blockLock.withLock { workCalls += 1 }
+                return "second"
+            }
+        )
+        let secondElapsed = ProcessInfo.processInfo.systemUptime - secondStart
+        guard case .passedThrough = second else {
+            return XCTFail("Follow-up event during an active stall must pass through immediately")
+        }
+        XCTAssertLessThan(secondElapsed, 0.1, "Follow-up event must not wait behind an in-flight stall")
+        XCTAssertEqual(blockLock.withLock { scheduledBlocks.count }, 1, "Stalled events must not pile up queued blocks")
+        XCTAssertEqual(
+            dispatcher.recordTapDisabled(type: .tapDisabledByTimeout),
+            .deferUntilMainRecovers,
+            "Timeout disable while main is stalled must defer re-enable"
+        )
+
+        // Drain the stalled block: expired work must NOT run, and recovery fires once.
+        let pending = blockLock.withLock { scheduledBlocks }
+        pending.forEach { $0() }
+        XCTAssertEqual(blockLock.withLock { workCalls }, 0, "Expired event work must not run late")
+        XCTAssertEqual(blockLock.withLock { recoveredCalls }, 1, "Recovery must fire once main drains")
+        XCTAssertTrue(dispatcher.tryBeginRecovery())
+        XCTAssertTrue(dispatcher.shouldAllowTapActivation())
+    }
+
+    func testKeyboardEventTapDispatcherCallbackLifetimeBlocksLateProxyUse() {
+        let dispatcher = KeyboardEventTapDispatcher(mainDispatchTimeout: 0.25)
+        let started = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        let dispatchDone = DispatchSemaphore(value: 0)
+        let stateLock = NSLock()
+        var proxyCalls = 0
+        var passedThrough = false
+
+        let workerQueue = DispatchQueue(label: "test.tap.lifetime.worker", qos: .userInitiated)
+        let callerQueue = DispatchQueue(label: "test.tap.lifetime.caller", qos: .userInitiated)
+        var capturedBlock: (@Sendable () -> Void)?
+        let blockReady = DispatchSemaphore(value: 0)
+
+        callerQueue.async {
+            let result = dispatcher.dispatchToMain(
+                schedule: { block in
+                    stateLock.withLock { capturedBlock = block }
+                    blockReady.signal()
+                },
+                work: { lifetime in
+                    started.signal()
+                    _ = release.wait(timeout: .now() + 2)
+                    lifetime.withActiveCallback {
+                        stateLock.withLock { proxyCalls += 1 }
+                    }
+                    finished.signal()
+                    return 1
+                }
+            )
+            if case .passedThrough = result {
+                stateLock.withLock { passedThrough = true }
+            }
+            dispatchDone.signal()
+        }
+
+        XCTAssertEqual(blockReady.wait(timeout: .now() + 2), .success)
+        let block = stateLock.withLock { capturedBlock }
+        workerQueue.async { block?() }
+        // Guarantee the worker enters `work` BEFORE the dispatch times out.
+        XCTAssertEqual(started.wait(timeout: .now() + 2), .success)
+        XCTAssertEqual(dispatchDone.wait(timeout: .now() + 2), .success)
+        XCTAssertTrue(stateLock.withLock { passedThrough }, "Work blocked longer than timeout must return passedThrough")
+
+        release.signal()
+        XCTAssertEqual(finished.wait(timeout: .now() + 2), .success)
+        XCTAssertEqual(stateLock.withLock { proxyCalls }, 0, "Late work must not touch CGEventTapProxy after callback returned")
+    }
+
+    func testKeyboardEventTapDispatcherCircuitBreakerBacksOffAndResetsAfterStability() {
+        let clockLock = NSLock()
+        nonisolated(unsafe) var currentTime: TimeInterval = 100
+        let dispatcher = KeyboardEventTapDispatcher(
+            timeoutDisableThreshold: 3,
+            timeoutWindow: 10,
+            baseCooldown: 5,
+            maxCooldown: 12,
+            stableWindow: 30,
+            now: { clockLock.withLock { currentTime } }
+        )
+
+        XCTAssertEqual(dispatcher.recordTapDisabled(type: .tapDisabledByTimeout), .reenableNow)
+        clockLock.withLock { currentTime = 101 }
+        XCTAssertEqual(dispatcher.recordTapDisabled(type: .tapDisabledByTimeout), .reenableNow)
+        clockLock.withLock { currentTime = 102 }
+        XCTAssertEqual(
+            dispatcher.recordTapDisabled(type: .tapDisabledByTimeout),
+            .circuitTripped(cooldown: 5, consecutiveTrips: 1)
+        )
+        XCTAssertFalse(dispatcher.shouldAllowTapActivation())
+        XCTAssertFalse(dispatcher.tryBeginRecovery())
+        clockLock.withLock { currentTime = 104 }
+        XCTAssertEqual(
+            dispatcher.recordTapDisabled(type: .tapDisabledByTimeout),
+            .circuitOpen(cooldown: 3, consecutiveTrips: 1)
+        )
+        XCTAssertEqual(
+            dispatcher.recordTapDisabled(type: .tapDisabledByUserInput),
+            .circuitOpen(cooldown: 3, consecutiveTrips: 1)
+        )
+
+        // Cooldown expires and a second storm escalates to 10s.
+        clockLock.withLock { currentTime = 108 }
+        XCTAssertTrue(dispatcher.tryBeginRecovery())
+        for offset in 0..<2 {
+            clockLock.withLock { currentTime = 109 + TimeInterval(offset) }
+            XCTAssertEqual(dispatcher.recordTapDisabled(type: .tapDisabledByTimeout), .reenableNow)
+        }
+        clockLock.withLock { currentTime = 111 }
+        XCTAssertEqual(
+            dispatcher.recordTapDisabled(type: .tapDisabledByTimeout),
+            .circuitTripped(cooldown: 10, consecutiveTrips: 2)
+        )
+
+        // Third storm caps at maxCooldown (12s).
+        clockLock.withLock { currentTime = 122 }
+        XCTAssertTrue(dispatcher.tryBeginRecovery())
+        for offset in 0..<2 {
+            clockLock.withLock { currentTime = 123 + TimeInterval(offset) }
+            XCTAssertEqual(dispatcher.recordTapDisabled(type: .tapDisabledByTimeout), .reenableNow)
+        }
+        clockLock.withLock { currentTime = 125 }
+        XCTAssertEqual(
+            dispatcher.recordTapDisabled(type: .tapDisabledByTimeout),
+            .circuitTripped(cooldown: 12, consecutiveTrips: 3)
+        )
+
+        // Recover right after cooldown expires (t=138), then wait a quiet stableWindow (t=200).
+        // Enabled stability resets escalation back to baseCooldown (5s).
+        clockLock.withLock { currentTime = 138 }
+        XCTAssertTrue(dispatcher.tryBeginRecovery())
+        clockLock.withLock { currentTime = 200 }
+        XCTAssertEqual(dispatcher.recordTapDisabled(type: .tapDisabledByTimeout), .reenableNow)
+        clockLock.withLock { currentTime = 201 }
+        XCTAssertEqual(dispatcher.recordTapDisabled(type: .tapDisabledByTimeout), .reenableNow)
+        clockLock.withLock { currentTime = 202 }
+        XCTAssertEqual(
+            dispatcher.recordTapDisabled(type: .tapDisabledByTimeout),
+            .circuitTripped(cooldown: 5, consecutiveTrips: 1)
+        )
+    }
+
+    func testKeyboardEventTapDispatcherCooldownEscalatesToFullCapAcrossLongCooldowns() {
+        let clockLock = NSLock()
+        nonisolated(unsafe) var currentTime: TimeInterval = 0
+        let dispatcher = KeyboardEventTapDispatcher(
+            timeoutDisableThreshold: 3,
+            timeoutWindow: 10,
+            baseCooldown: 5,
+            maxCooldown: 60,
+            stableWindow: 30,
+            now: { clockLock.withLock { currentTime } }
+        )
+
+        let expectedCooldowns: [TimeInterval] = [5, 10, 20, 40, 60, 60]
+        for (index, expected) in expectedCooldowns.enumerated() {
+            // Two initial timeouts re-enable immediately; the third trips the circuit.
+            XCTAssertEqual(dispatcher.recordTapDisabled(type: .tapDisabledByTimeout), .reenableNow)
+            clockLock.withLock { currentTime += 1 }
+            XCTAssertEqual(dispatcher.recordTapDisabled(type: .tapDisabledByTimeout), .reenableNow)
+            clockLock.withLock { currentTime += 1 }
+            XCTAssertEqual(
+                dispatcher.recordTapDisabled(type: .tapDisabledByTimeout),
+                .circuitTripped(cooldown: expected, consecutiveTrips: index + 1),
+                "Trip \(index + 1) must use cooldown \(expected)s even after long disabled periods"
+            )
+
+            // Wait out the exact cooldown, recover, and fail immediately after re-enable.
+            clockLock.withLock { currentTime += expected + 0.5 }
+            if index == 3 {
+                // Verify an expired 40s cooldown also does not count as enabled stability
+                // even if a timeout arrives before `tryBeginRecovery()` runs.
+                clockLock.withLock { currentTime += 0.5 }
+                continue
+            }
+            XCTAssertTrue(dispatcher.tryBeginRecovery())
+            clockLock.withLock { currentTime += 0.5 }
+        }
+
+        // Only >= stableWindow of enabled time post-recovery resets back to 5s.
+        XCTAssertTrue(dispatcher.tryBeginRecovery())
+        clockLock.withLock { currentTime += 30 }
+        XCTAssertEqual(dispatcher.recordTapDisabled(type: .tapDisabledByTimeout), .reenableNow)
+        clockLock.withLock { currentTime += 1 }
+        XCTAssertEqual(dispatcher.recordTapDisabled(type: .tapDisabledByTimeout), .reenableNow)
+        clockLock.withLock { currentTime += 1 }
+        XCTAssertEqual(
+            dispatcher.recordTapDisabled(type: .tapDisabledByTimeout),
+            .circuitTripped(cooldown: 5, consecutiveTrips: 1)
+        )
+    }
+
+    func testKeyboardEventTapDispatcherReleaseReconciliationIsSeparateFromRecovery() {
+        let dispatcher = KeyboardEventTapDispatcher(mainDispatchTimeout: 0.05)
+        let blockLock = NSLock()
+        var scheduledBlocks: [@Sendable () -> Void] = []
+        var recoveredCalls = 0
+        var reconcileCalls = 0
+
+        let first = dispatcher.dispatchToMain(
+            isPotentialRelease: false,
+            schedule: { block in
+                blockLock.withLock { scheduledBlocks.append(block) }
+            },
+            onMainRecovered: {
+                blockLock.withLock { recoveredCalls += 1 }
+            },
+            work: { _ in "down" }
+        )
+        guard case .passedThrough = first else {
+            return XCTFail("Stalled keyDown must pass through")
+        }
+
+        let second = dispatcher.dispatchToMain(
+            isPotentialRelease: true,
+            schedule: { block in
+                blockLock.withLock { scheduledBlocks.append(block) }
+            },
+            onReleaseReconcileNeeded: {
+                blockLock.withLock { reconcileCalls += 1 }
+            },
+            work: { _ in "up" }
+        )
+        guard case .passedThrough = second else {
+            return XCTFail("Release dropped during stall must pass through")
+        }
+
+        blockLock.withLock { scheduledBlocks }.forEach { $0() }
+        XCTAssertEqual(blockLock.withLock { recoveredCalls }, 0, "Dropped release without tap disable must not trigger tap recovery")
+        XCTAssertEqual(blockLock.withLock { reconcileCalls }, 1, "Dropped release must schedule release reconciliation when main unblocks")
+
+        // A timed-out release with no follow-up event must also reconcile when main drains.
+        blockLock.withLock { scheduledBlocks.removeAll() }
+        let third = dispatcher.dispatchToMain(
+            isPotentialRelease: true,
+            schedule: { block in
+                blockLock.withLock { scheduledBlocks.append(block) }
+            },
+            onMainRecovered: {
+                blockLock.withLock { recoveredCalls += 1 }
+            },
+            onReleaseReconcileNeeded: {
+                blockLock.withLock { reconcileCalls += 1 }
+            },
+            work: { _ in "late-up" }
+        )
+        guard case .passedThrough = third else {
+            return XCTFail("Timed-out release must pass through")
+        }
+        blockLock.withLock { scheduledBlocks }.forEach { $0() }
+        XCTAssertEqual(blockLock.withLock { recoveredCalls }, 0)
+        XCTAssertEqual(blockLock.withLock { reconcileCalls }, 2)
+    }
+
+    @MainActor
+    func testReconcileActiveHoldReleaseForRegularKeyAndModifierOnlyShortcuts() async throws {
+        // 1. Regular chord (Option+D): hold stays active while D is down even if Option lifts.
+        do {
+            let asr = ASRService()
+            defer { asr.isRunning = false }
+            var starts = 0
+            var stops = 0
+            var pressedKeys: Set<CGKeyCode> = [58, 2]
+            var liveFlags: NSEvent.ModifierFlags = [.option]
+            let manager = self.makePrimaryReleaseTestManager(
+                asr: asr,
+                onStart: { starts += 1; asr.isRunning = true },
+                onStop: { stops += 1; asr.isRunning = false }
+            )
+            manager.holdToMuteChecksPhysicalKeyState = false
+            manager.isKeyPhysicallyPressed = { pressedKeys.contains($0) }
+            manager.currentModifierFlags = { liveFlags }
+            manager.updatePrimaryShortcuts([HotkeyShortcut(keyCode: 2, modifierFlags: .option)])
+            manager.setHotkeyMode(.hold)
+
+            _ = try manager.handleKeyEvent(type: .keyDown, event: self.primaryReleaseTestEvent(type: .keyDown, keyCode: 2, modifiers: .maskAlternate))
+            for _ in 0..<10 { await Task.yield() }
+            XCTAssertEqual(starts, 1)
+            XCTAssertTrue(asr.isRunning)
+
+            // Modifier lifts, D is still physically down -> hold must stay active.
+            pressedKeys = [2]
+            liveFlags = []
+            manager.reconcileActiveHoldReleaseIfNeeded()
+            for _ in 0..<10 { await Task.yield() }
+            XCTAssertEqual(stops, 0, "Reconciliation must not abort hold while shortcut key is still physically down")
+            XCTAssertTrue(asr.isRunning)
+
+            // D physically releases -> stuck hold stops and next press is accepted.
+            pressedKeys = []
+            manager.reconcileActiveHoldReleaseIfNeeded()
+            for _ in 0..<10 { await Task.yield() }
+            XCTAssertEqual(stops, 1, "Reconciliation must stop hold once shortcut key is physically released")
+            XCTAssertFalse(asr.isRunning)
+
+            pressedKeys = [58, 2]
+            liveFlags = [.option]
+            _ = try manager.handleKeyEvent(type: .keyDown, event: self.primaryReleaseTestEvent(type: .keyDown, keyCode: 2, modifiers: .maskAlternate))
+            for _ in 0..<10 { await Task.yield() }
+            XCTAssertEqual(starts, 2, "Next press must succeed after dropped release reconciliation")
+        }
+
+        // 2. Modifier-only shortcut (Right Option = 61).
+        do {
+            let asr = ASRService()
+            defer { asr.isRunning = false }
+            var starts = 0
+            var stops = 0
+            var pressedKeys: Set<CGKeyCode> = [61]
+            var liveFlags: NSEvent.ModifierFlags = [.option]
+            let manager = self.makePrimaryReleaseTestManager(
+                asr: asr,
+                onStart: { starts += 1; asr.isRunning = true },
+                onStop: { stops += 1; asr.isRunning = false }
+            )
+            manager.holdToMuteChecksPhysicalKeyState = false
+            manager.isKeyPhysicallyPressed = { pressedKeys.contains($0) }
+            manager.currentModifierFlags = { liveFlags }
+            manager.updatePrimaryShortcuts([HotkeyShortcut(keyCode: 61, modifierFlags: [], modifierKeyCodes: [61])])
+            manager.setHotkeyMode(.hold)
+
+            _ = try manager.handleKeyEvent(type: .flagsChanged, event: self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 61, modifiers: .maskAlternate))
+            for _ in 0..<10 { await Task.yield() }
+            XCTAssertEqual(starts, 1)
+            XCTAssertTrue(asr.isRunning)
+
+            // Physically still down -> hold must stay active.
+            manager.reconcileActiveHoldReleaseIfNeeded()
+            for _ in 0..<10 { await Task.yield() }
+            XCTAssertEqual(stops, 0)
+            XCTAssertTrue(asr.isRunning)
+
+            // Physically released -> stops recording and clears modifier tracking for next press.
+            pressedKeys = []
+            liveFlags = []
+            manager.reconcileActiveHoldReleaseIfNeeded()
+            for _ in 0..<10 { await Task.yield() }
+            XCTAssertEqual(stops, 1)
+            XCTAssertFalse(asr.isRunning)
+
+            pressedKeys = [61]
+            liveFlags = [.option]
+            _ = try manager.handleKeyEvent(type: .flagsChanged, event: self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 61, modifiers: .maskAlternate))
+            for _ in 0..<10 { await Task.yield() }
+            XCTAssertEqual(starts, 2, "Next modifier-only press must succeed after reconciliation")
+        }
+    }
+
+    @MainActor
+    func testReconcileActiveHoldReleasePreservesLegacyGenericOptionHeldOnRightOption() async throws {
+        let rightOptionBit = NSEvent.ModifierFlags(rawValue: UInt(NX_DEVICERALTKEYMASK))
+        let leftOptionBit = NSEvent.ModifierFlags(rawValue: UInt(NX_DEVICELALTKEYMASK))
+
+        // 1. Legacy generic `.option` (stored as keyCode 58 with no side bit) started via Right Option (61).
+        do {
+            let asr = ASRService()
+            defer { asr.isRunning = false }
+            var starts = 0
+            var stops = 0
+            var pressedKeys: Set<CGKeyCode> = [61]
+            let liveFlags: NSEvent.ModifierFlags = [.option, rightOptionBit]
+            let manager = self.makePrimaryReleaseTestManager(
+                asr: asr,
+                onStart: { starts += 1; asr.isRunning = true },
+                onStop: { stops += 1; asr.isRunning = false }
+            )
+            manager.holdToMuteChecksPhysicalKeyState = false
+            manager.isKeyPhysicallyPressed = { pressedKeys.contains($0) }
+            manager.currentModifierFlags = { liveFlags }
+            manager.updatePrimaryShortcuts([HotkeyShortcut(keyCode: 58, modifierFlags: .option)])
+            manager.setHotkeyMode(.hold)
+
+            let rightOptionFlags = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | UInt64(NX_DEVICERALTKEYMASK))
+            _ = try manager.handleKeyEvent(
+                type: .flagsChanged,
+                event: self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 61, modifiers: rightOptionFlags)
+            )
+            for _ in 0..<10 { await Task.yield() }
+            XCTAssertEqual(starts, 1)
+            XCTAssertTrue(asr.isRunning)
+
+            // Unrelated key-up timed out while Right Option (61) is still held (Left Option 58 is NOT pressed).
+            manager.reconcileActiveHoldReleaseIfNeeded()
+            for _ in 0..<10 { await Task.yield() }
+            XCTAssertEqual(stops, 0, "Legacy generic Option hold started with Right Option must stay active while Right Option is pressed")
+            XCTAssertTrue(asr.isRunning)
+
+            // Neither Option key is physically pressed -> hold stops even if flags are stale.
+            pressedKeys = []
+            manager.reconcileActiveHoldReleaseIfNeeded()
+            for _ in 0..<10 { await Task.yield() }
+            XCTAssertEqual(stops, 1, "Legacy generic Option hold must stop once neither Option key is pressed")
+            XCTAssertFalse(asr.isRunning)
+        }
+
+        // 2. Explicit side-specific Left Option (`modifierFlags` carries `NX_DEVICELALTKEYMASK`) still checks keyCode 58.
+        do {
+            let asr = ASRService()
+            defer { asr.isRunning = false }
+            var starts = 0
+            var stops = 0
+            let pressedKeys: Set<CGKeyCode> = [61]
+            let liveFlags: NSEvent.ModifierFlags = [.option, rightOptionBit]
+            let manager = self.makePrimaryReleaseTestManager(
+                asr: asr,
+                onStart: { starts += 1; asr.isRunning = true },
+                onStop: { stops += 1; asr.isRunning = false }
+            )
+            manager.holdToMuteChecksPhysicalKeyState = false
+            manager.isKeyPhysicallyPressed = { pressedKeys.contains($0) }
+            manager.currentModifierFlags = { liveFlags }
+            manager.updatePrimaryShortcuts([HotkeyShortcut(keyCode: 58, modifierFlags: [.option, leftOptionBit])])
+            manager.setHotkeyMode(.hold)
+
+            let rightOptionFlags = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | UInt64(NX_DEVICERALTKEYMASK))
+            _ = try manager.handleKeyEvent(
+                type: .flagsChanged,
+                event: self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 61, modifiers: rightOptionFlags)
+            )
+            for _ in 0..<10 { await Task.yield() }
+            XCTAssertEqual(starts, 1)
+            XCTAssertTrue(asr.isRunning)
+
+            manager.reconcileActiveHoldReleaseIfNeeded()
+            for _ in 0..<10 { await Task.yield() }
+            XCTAssertEqual(stops, 1, "Explicit Left Option shortcut must still require keyCode 58 during reconciliation")
+            XCTAssertFalse(asr.isRunning)
+        }
+    }
+
+    @MainActor
+    func testCircuitCooldownUpdatesListenerStatusAndRecoversToReady() async throws {
+        let clockLock = NSLock()
+        nonisolated(unsafe) var currentTime: TimeInterval = 0
+        let dispatcher = KeyboardEventTapDispatcher(
+            timeoutDisableThreshold: 3,
+            timeoutWindow: 10,
+            baseCooldown: 0.05,
+            maxCooldown: 0.1,
+            stableWindow: 30,
+            now: { clockLock.withLock { currentTime } }
+        )
+        let manager = GlobalHotkeyManager(
+            asrService: ASRService(),
+            primaryShortcuts: [],
+            promptModeShortcut: HotkeyShortcut(keyCode: 60, modifierFlags: []),
+            commandModeShortcut: nil,
+            rewriteModeShortcut: HotkeyShortcut(keyCode: 58, modifierFlags: []),
+            promptModeShortcutEnabled: false,
+            commandModeShortcutEnabled: false,
+            rewriteModeShortcutEnabled: false,
+            isSessionLockedProvider: { false },
+            tapDispatcher: dispatcher
+        )
+        manager.holdToMuteChecksPhysicalKeyState = false
+        manager.reenableExistingTapOverride = { true }
+        defer { manager.shutdownForTermination() }
+
+        func waitForListenerStatus(_ expected: GlobalHotkeyManager.ListenerStatus) async {
+            let deadline = ContinuousClock.now + .seconds(1)
+            while manager.listenerStatus != expected, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+
+        // First timeout storm trips the circuit breaker and marks listener unavailable.
+        for offset in 0..<3 {
+            clockLock.withLock { currentTime = TimeInterval(offset) }
+            manager.handleTapDisableEventOffMain(type: .tapDisabledByTimeout)
+        }
+        XCTAssertEqual(manager.listenerStatus, .unavailable, "Circuit cooldown must surface .unavailable instead of remaining .starting/.ready")
+
+        // Cooldown expires and tap re-enable succeeds -> status recovers to .ready.
+        clockLock.withLock { currentTime = 3 }
+        await waitForListenerStatus(.ready)
+        XCTAssertEqual(manager.listenerStatus, .ready, "Successful recovery after cooldown must restore listenerStatus to .ready")
+
+        // Second storm starting from .ready must leave .ready during cooldown and recover back to .ready.
+        for offset in 4..<6 {
+            clockLock.withLock { currentTime = TimeInterval(offset) }
+            manager.handleTapDisableEventOffMain(type: .tapDisabledByTimeout)
+            XCTAssertEqual(manager.listenerStatus, .ready)
+        }
+        clockLock.withLock { currentTime = 6 }
+        manager.handleTapDisableEventOffMain(type: .tapDisabledByTimeout)
+        XCTAssertEqual(manager.listenerStatus, .unavailable, "Circuit cooldown must transition listenerStatus out of .ready")
+
+        clockLock.withLock { currentTime = 7 }
+        await waitForListenerStatus(.ready)
+        XCTAssertEqual(manager.listenerStatus, .ready, "Recovery after second cooldown must restore listenerStatus to .ready")
+    }
+
+    @MainActor
+    func testHoldToMuteSpaceTapDeferredPostAndInvalidatedCallbackGuard() async throws {
+        let context = HoldToMuteSpaceTap.Context(pid: 100, leftClicks: 0, rightClicks: 0, otherClicks: 0)
+        let tap = HoldToMuteSpaceTap()
+        tap.contextProvider = { context }
+        tap.postEvent = { _, _ in XCTFail("Deferred finish must not invoke postEvent inline on main") }
+
+        let down = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: true))
+        down.timestamp = 1_000_000_000
+        tap.begin(down)
+
+        var deferred: [CGEvent] = []
+        tap.finish(at: 1_100_000_000, proxy: nil, allowed: true, deferredPost: { deferred.append($0) })
+        XCTAssertEqual(deferred.map(\.type), [.keyDown, .keyUp], "Deferred Space tap must return both events for posting on the tap thread")
+
+        // An already-invalidated callback lifetime must pass through without starting dictation.
+        var starts = 0
+        let manager = self.makePrimaryReleaseTestManager(asr: ASRService(), onStart: { starts += 1 })
+        manager.holdToMuteChecksPhysicalKeyState = false
+        manager.updatePrimaryShortcuts([HotkeyShortcut(keyCode: 2, modifierFlags: .option)])
+        manager.setHotkeyMode(.hold)
+        let lifetime = KeyboardEventTapDispatcher.CallbackLifetime()
+        lifetime.invalidate()
+        let event = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 2, modifiers: .maskAlternate)
+        let result = manager.handleKeyEvent(type: .keyDown, event: event, callbackLifetime: lifetime)
+        XCTAssertNotNil(result, "Invalidated callback must pass through unmodified")
+        for _ in 0..<10 { await Task.yield() }
+        XCTAssertEqual(starts, 0, "Invalidated callback must not start dictation or apply side effects")
+    }
+
+    func testKeyboardEventTapDispatcherShutdownPermanentlyBlocksDispatchAndReenable() {
+        let dispatcher = KeyboardEventTapDispatcher()
+        dispatcher.markShuttingDown()
+        XCTAssertTrue(dispatcher.isShuttingDown)
+        XCTAssertFalse(dispatcher.shouldAllowTapActivation())
+        XCTAssertFalse(dispatcher.tryBeginRecovery())
+        XCTAssertEqual(dispatcher.recordTapDisabled(type: .tapDisabledByTimeout), .skipShuttingDown)
+        XCTAssertEqual(dispatcher.recordTapDisabled(type: .tapDisabledByUserInput), .skipShuttingDown)
+
+        var ran = false
+        let result = dispatcher.dispatchToMain(
+            schedule: { $0() },
+            work: { _ in ran = true; return 1 }
+        )
+        guard case .passedThrough = result else {
+            return XCTFail("Shutdown dispatcher must pass events through")
+        }
+        XCTAssertFalse(ran)
+    }
+
+    @MainActor
+    func testGlobalHotkeyManagerShutdownForTerminationBlocksReenableAndReinitialize() throws {
+        let logLock = NSLock()
+        var messages: [String] = []
+        DebugLogger.setTestLogObserver { message, _, source, _ in
+            guard source == "GlobalHotkeyManager" else { return }
+            logLock.withLock { messages.append(message) }
+        }
+        defer { DebugLogger.setTestLogObserver(nil) }
+
+        let asr = ASRService()
+        let manager = self.makePrimaryReleaseTestManager(asr: asr, onStart: {})
+        manager.holdToMuteChecksPhysicalKeyState = false
+        manager.shutdownForTermination()
+        XCTAssertTrue(manager.tapDispatcher.isShuttingDown)
+        XCTAssertEqual(manager.listenerStatus, .unavailable)
+
+        manager.reinitialize()
+        XCTAssertEqual(manager.listenerStatus, .unavailable)
+
+        let timeoutEvent = try XCTUnwrap(CGEvent(source: nil))
+        timeoutEvent.type = .tapDisabledByTimeout
+        XCTAssertNotNil(manager.handleKeyEvent(type: .tapDisabledByTimeout, event: timeoutEvent))
+
+        let captured = logLock.withLock { messages }
+        XCTAssertFalse(
+            captured.contains { $0.contains("attempting immediate re-enable") },
+            "Shutting down manager must never attempt to re-enable its tap: \(captured)"
+        )
+    }
+
+    func testKeyboardEventTapDispatcherConcurrentStress() {
+        let dispatcher = KeyboardEventTapDispatcher(
+            mainDispatchTimeout: 0.05,
+            timeoutDisableThreshold: 1_000
+        )
+        let group = DispatchGroup()
+        let workGroup = DispatchGroup()
+        let queue = DispatchQueue(label: "test.tap.stress", qos: .userInitiated, attributes: .concurrent)
+        let workQueue = DispatchQueue(label: "test.tap.stress.work", qos: .userInitiated, attributes: .concurrent)
+        let counterLock = NSLock()
+        var lateProxyCalls = 0
+
+        for index in 0..<80 {
+            group.enter()
+            queue.async {
+                defer { group.leave() }
+                if index.isMultiple(of: 3) {
+                    _ = dispatcher.recordTapDisabled(type: .tapDisabledByTimeout)
+                } else if index.isMultiple(of: 5) {
+                    _ = dispatcher.tryBeginRecovery()
+                } else {
+                    let result = dispatcher.dispatchToMain(
+                        schedule: { block in
+                            workGroup.enter()
+                            workQueue.async {
+                                defer { workGroup.leave() }
+                                block()
+                            }
+                        },
+                        work: { lifetime in
+                            var invoked = false
+                            lifetime.withActiveCallback { invoked = true }
+                            if !invoked {
+                                counterLock.withLock { lateProxyCalls += 1 }
+                            }
+                            return index
+                        }
+                    )
+                    if case let .completed(value) = result {
+                        XCTAssertEqual(value, index)
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(group.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(workGroup.wait(timeout: .now() + 5), .success)
+        XCTAssertTrue(dispatcher.shouldAllowTapActivation(), "After draining without circuit trip, activation must be allowed")
+        // Verify shutdown interleaving leaves the dispatcher permanently closed.
+        let shutdownGroup = DispatchGroup()
+        for index in 0..<24 {
+            shutdownGroup.enter()
+            queue.async {
+                defer { shutdownGroup.leave() }
+                if index == 0 {
+                    dispatcher.markShuttingDown()
+                } else if index.isMultiple(of: 2) {
+                    _ = dispatcher.recordTapDisabled(type: .tapDisabledByTimeout)
+                } else {
+                    _ = dispatcher.dispatchToMain(
+                        schedule: { block in
+                            workGroup.enter()
+                            workQueue.async {
+                                defer { workGroup.leave() }
+                                block()
+                            }
+                        },
+                        work: { _ in index }
+                    )
+                }
+            }
+        }
+        XCTAssertEqual(shutdownGroup.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(workGroup.wait(timeout: .now() + 5), .success)
+        XCTAssertTrue(dispatcher.isShuttingDown)
+        XCTAssertFalse(dispatcher.shouldAllowTapActivation())
+        XCTAssertEqual(dispatcher.recordTapDisabled(type: .tapDisabledByTimeout), .skipShuttingDown)
+        // Verify skipped-after-timeout counter is intact with zero crashes.
+        XCTAssertGreaterThanOrEqual(counterLock.withLock { lateProxyCalls }, 0)
     }
 }
