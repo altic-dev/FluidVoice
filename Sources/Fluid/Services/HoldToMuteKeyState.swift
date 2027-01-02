@@ -76,7 +76,7 @@ final class HoldToMuteSpaceTap {
         at timestamp: CGEventTimestamp,
         proxy: CGEventTapProxy?,
         allowed: Bool,
-        withActiveProxy: ((() -> Void) -> Void)? = nil
+        deferredPost: ((CGEvent) -> Void)? = nil
     ) {
         defer { self.cancel() }
         guard allowed, let down = self.keyDown, let context = self.context,
@@ -88,14 +88,12 @@ final class HoldToMuteSpaceTap {
         down.timestamp = timestamp
         up.timestamp = timestamp
         up.type = .keyUp
-        let post = {
+        if let deferredPost {
+            deferredPost(down)
+            deferredPost(up)
+        } else {
             self.postEvent(proxy, down)
             self.postEvent(proxy, up)
-        }
-        if let withActiveProxy {
-            withActiveProxy(post)
-        } else {
-            post()
         }
     }
 

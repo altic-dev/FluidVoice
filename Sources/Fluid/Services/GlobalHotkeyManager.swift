@@ -248,11 +248,11 @@ nonisolated final class KeyboardEventTapDispatcher: @unchecked Sendable {
         case passedThrough
     }
 
-    /// Guards `CGEventTapProxy` usage so a main-thread call cannot touch the proxy
-    /// after the owning tap callback has timed out and returned to CoreGraphics.
-    /// Uses its own lock so WindowServer IPC (`tapPostEvent`) never holds the
-    /// dispatcher's lock; `block` must not call back into `KeyboardEventTapDispatcher`
-    /// or `CallbackLifetime`.
+    /// Guards late main-thread work after the owning tap callback has timed out
+    /// and returned to CoreGraphics. `CGEventTapProxy` posts (`tapPostEvent`) must
+    /// be deferred back to the tap thread and never run inside `withActiveCallback`
+    /// so timeout invalidation cannot block on WindowServer IPC; `block` must not
+    /// call back into `KeyboardEventTapDispatcher` or `CallbackLifetime`.
     final class CallbackLifetime: @unchecked Sendable {
         private let lock = NSLock()
         private var active = true
@@ -302,7 +302,10 @@ nonisolated final class KeyboardEventTapDispatcher: @unchecked Sendable {
     private var consecutiveCircuitTrips = 0
     private var timeoutTimestamps: [TimeInterval] = []
     private var lastTimeoutAt: TimeInterval?
+    private var lastRecoveryAt: TimeInterval?
     private var needsRecoveryAfterMainUnblocks = false
+    private var needsReleaseReconcileAfterUnblock = false
+    private var pendingReleaseReconcile: (@Sendable () -> Void)?
 
     init(
         mainDispatchTimeout: TimeInterval = 0.15,
@@ -330,6 +333,8 @@ nonisolated final class KeyboardEventTapDispatcher: @unchecked Sendable {
         self.lock.withLock {
             self.shuttingDown = true
             self.needsRecoveryAfterMainUnblocks = false
+            self.needsReleaseReconcileAfterUnblock = false
+            self.pendingReleaseReconcile = nil
         }
     }
 
@@ -351,6 +356,7 @@ nonisolated final class KeyboardEventTapDispatcher: @unchecked Sendable {
             }
             self.circuitOpenUntil = nil
             self.needsRecoveryAfterMainUnblocks = false
+            self.lastRecoveryAt = self.now()
             return true
         }
     }
@@ -373,9 +379,13 @@ nonisolated final class KeyboardEventTapDispatcher: @unchecked Sendable {
                     )
                 }
 
-                if let lastTimeout = self.lastTimeoutAt, currentTime - lastTimeout >= self.stableWindow {
+                let stabilityAnchor = [self.lastTimeoutAt, self.lastRecoveryAt, self.circuitOpenUntil]
+                    .compactMap { $0 }
+                    .max()
+                if let stabilityAnchor, currentTime - stabilityAnchor >= self.stableWindow {
                     self.consecutiveCircuitTrips = 0
                 }
+                self.circuitOpenUntil = nil
                 self.lastTimeoutAt = currentTime
                 self.timeoutTimestamps.removeAll { currentTime - $0 > self.timeoutWindow }
                 self.timeoutTimestamps.append(currentTime)
@@ -406,8 +416,10 @@ nonisolated final class KeyboardEventTapDispatcher: @unchecked Sendable {
     /// Must be called off the main thread when using the default main-queue schedule.
     func dispatchToMain<T>(
         timeout: TimeInterval? = nil,
+        isPotentialRelease: Bool = false,
         schedule: ((@escaping @Sendable () -> Void) -> Void)? = nil,
         onMainRecovered: @escaping @Sendable () -> Void = {},
+        onReleaseReconcileNeeded: @escaping @Sendable () -> Void = {},
         work: @escaping (CallbackLifetime) -> T
     ) -> DispatchResult<T> {
         let usesDefaultSchedule = schedule == nil
@@ -420,7 +432,14 @@ nonisolated final class KeyboardEventTapDispatcher: @unchecked Sendable {
         let scheduleBlock: (@escaping @Sendable () -> Void) -> Void = schedule ?? { DispatchQueue.main.async(execute: $0) }
 
         let canDispatch = self.lock.withLock { () -> Bool in
-            guard !self.shuttingDown, !self.isMainDispatchInFlight else { return false }
+            guard !self.shuttingDown else { return false }
+            if self.isMainDispatchInFlight {
+                if isPotentialRelease {
+                    self.needsReleaseReconcileAfterUnblock = true
+                    self.pendingReleaseReconcile = onReleaseReconcileNeeded
+                }
+                return false
+            }
             if let until = self.circuitOpenUntil, self.now() < until {
                 return false
             }
@@ -434,16 +453,21 @@ nonisolated final class KeyboardEventTapDispatcher: @unchecked Sendable {
         let waitTimeout = max(0, timeout ?? self.mainDispatchTimeout)
 
         scheduleBlock {
-            let (shouldExecute, shouldRecoverBeforeWork) = self.lock.withLock { () -> (Bool, Bool) in
-                guard dispatchState.phase == .pending, !self.shuttingDown else {
+            let (shouldExecute, shouldRecoverBeforeWork, reconcileBeforeWork) = self.lock.withLock { () -> (Bool, Bool, (@Sendable () -> Void)?) in
+                guard dispatchState.phase == .pending, !self.shuttingDown, dispatchState.lifetime.isActive else {
                     dispatchState.phase = .timedOut
                     self.isMainDispatchInFlight = false
                     let recover = self.needsRecoveryAfterMainUnblocks && !self.shuttingDown
                     if recover { self.needsRecoveryAfterMainUnblocks = false }
-                    return (false, recover)
+                    let reconcile = self.needsReleaseReconcileAfterUnblock && !self.shuttingDown
+                        ? self.pendingReleaseReconcile
+                        : nil
+                    self.needsReleaseReconcileAfterUnblock = false
+                    self.pendingReleaseReconcile = nil
+                    return (false, recover, reconcile)
                 }
                 dispatchState.phase = .claimedByMain
-                return (true, false)
+                return (true, false, nil)
             }
 
             guard shouldExecute else {
@@ -451,38 +475,57 @@ nonisolated final class KeyboardEventTapDispatcher: @unchecked Sendable {
                 if shouldRecoverBeforeWork {
                     onMainRecovered()
                 }
+                reconcileBeforeWork?()
                 return
             }
 
             let value = capturedWork(dispatchState.lifetime)
             let wasTimedOut = !dispatchState.lifetime.isActive
 
-            let shouldRecoverAfterWork = self.lock.withLock { () -> Bool in
+            let (shouldRecoverAfterWork, reconcileAfterWork) = self.lock.withLock { () -> (Bool, (@Sendable () -> Void)?) in
                 dispatchState.result = value
                 dispatchState.phase = .completed
                 self.isMainDispatchInFlight = false
-                guard wasTimedOut, self.needsRecoveryAfterMainUnblocks, !self.shuttingDown else { return false }
+                let reconcile = self.needsReleaseReconcileAfterUnblock && !self.shuttingDown
+                    ? self.pendingReleaseReconcile
+                    : nil
+                self.needsReleaseReconcileAfterUnblock = false
+                self.pendingReleaseReconcile = nil
+                guard wasTimedOut, self.needsRecoveryAfterMainUnblocks, !self.shuttingDown else {
+                    return (false, reconcile)
+                }
                 self.needsRecoveryAfterMainUnblocks = false
-                return true
+                return (true, reconcile)
             }
             dispatchState.semaphore.signal()
             if shouldRecoverAfterWork {
                 onMainRecovered()
             }
+            reconcileAfterWork?()
         }
 
         _ = dispatchState.semaphore.wait(timeout: .now() + waitTimeout)
-        dispatchState.lifetime.invalidate()
 
-        return self.lock.withLock { () -> DispatchResult<T> in
+        let (result, reconcileImmediately) = self.lock.withLock { () -> (DispatchResult<T>, (@Sendable () -> Void)?) in
             if dispatchState.phase == .completed, let value = dispatchState.result {
-                return .completed(value)
+                return (.completed(value), nil)
             }
+            dispatchState.lifetime.invalidate()
             if dispatchState.phase == .pending {
                 dispatchState.phase = .timedOut
             }
-            return .passedThrough
+            if isPotentialRelease, !self.shuttingDown {
+                if self.isMainDispatchInFlight {
+                    self.needsReleaseReconcileAfterUnblock = true
+                    self.pendingReleaseReconcile = onReleaseReconcileNeeded
+                } else {
+                    return (.passedThrough, onReleaseReconcileNeeded)
+                }
+            }
+            return (.passedThrough, nil)
         }
+        reconcileImmediately?()
+        return result
     }
 }
 
@@ -624,6 +667,12 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
     private var muteReleaseRecoveryTask: Task<Void, Never>?
     // Event-replay tests opt out of consulting the real keyboard.
     var holdToMuteChecksPhysicalKeyState = true
+    var isKeyPhysicallyPressed: (CGKeyCode) -> Bool = { keyCode in
+        CGEventSource.keyState(.combinedSessionState, key: keyCode)
+    }
+    var currentModifierFlags: () -> NSEvent.ModifierFlags = {
+        GlobalHotkeyManager.modifierFlags(from: CGEventSource.flagsState(.combinedSessionState))
+    }
     private var currentInputTiming: HotkeyInputTiming?
     private var modifierPressReceivedAt: TimeInterval?
     private var currentStopPressReceivedAt: TimeInterval?
@@ -1451,17 +1500,26 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
         )
     }
 
+    private func isCallbackActive(_ lifetime: KeyboardEventTapDispatcher.CallbackLifetime?) -> Bool {
+        lifetime?.isActive ?? true
+    }
+
     func handleKeyEvent(
         type: CGEventType,
         event: CGEvent,
         proxy: CGEventTapProxy? = nil,
-        callbackLifetime: KeyboardEventTapDispatcher.CallbackLifetime? = nil
+        callbackLifetime: KeyboardEventTapDispatcher.CallbackLifetime? = nil,
+        deferredProxyPost: ((CGEvent) -> Void)? = nil
     ) -> Unmanaged<CGEvent>? {
+        guard self.isCallbackActive(callbackLifetime) else {
+            return Unmanaged.passUnretained(event)
+        }
         let result = self.routeKeyEvent(
             type: type,
             event: event,
             proxy: proxy,
-            callbackLifetime: callbackLifetime
+            callbackLifetime: callbackLifetime,
+            deferredProxyPost: deferredProxyPost
         )
         // Every key press that was not consumed is about to reach the app.
         if type == .keyDown, result != nil, !Self.isSynthesizedTypingEvent(event) {
@@ -1474,7 +1532,8 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
         type: CGEventType,
         event: CGEvent,
         proxy: CGEventTapProxy?,
-        callbackLifetime: KeyboardEventTapDispatcher.CallbackLifetime?
+        callbackLifetime: KeyboardEventTapDispatcher.CallbackLifetime?,
+        deferredProxyPost: ((CGEvent) -> Void)?
     ) -> Unmanaged<CGEvent>? {
         self.installWindowActionsIfIdle()
         let previousInput = self.currentInputTiming
@@ -1494,7 +1553,13 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
             return Unmanaged.passUnretained(event)
         }
 
-        if self.handleHoldToMute(type: type, event: event, proxy: proxy, callbackLifetime: callbackLifetime) {
+        if self.handleHoldToMute(
+            type: type,
+            event: event,
+            proxy: proxy,
+            callbackLifetime: callbackLifetime,
+            deferredProxyPost: deferredProxyPost
+        ) {
             return nil
         }
 
@@ -1510,6 +1575,10 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
 
         if self.handleMeetingRecordingShortcut(type: type, keyCode: keyCode, modifiers: eventModifiers, isAutorepeat: isAutorepeat) {
             return nil
+        }
+
+        guard self.isCallbackActive(callbackLifetime) else {
+            return Unmanaged.passUnretained(event)
         }
 
         switch type {
@@ -2984,25 +3053,41 @@ extension GlobalHotkeyManager {
                 nonisolated(unsafe) let eventRef = event
                 nonisolated(unsafe) let proxyRef = proxy
                 let result = manager.tapDispatcher.dispatchToMain(
+                    isPotentialRelease: type == .keyUp || type == .flagsChanged,
                     onMainRecovered: { [weak manager] in
                         Task { @MainActor [weak manager] in
                             manager?.handleMainThreadRecoveredAfterStall()
                         }
                     },
+                    onReleaseReconcileNeeded: { [weak manager] in
+                        Task { @MainActor [weak manager] in
+                            manager?.reconcileActiveHoldReleaseIfNeeded()
+                        }
+                    },
                     work: { lifetime in
                         MainActor.assumeIsolated {
-                            manager.handleKeyEvent(
+                            var deferredProxyEvents: [CGEvent] = []
+                            let eventResult = manager.handleKeyEvent(
                                 type: type,
                                 event: eventRef,
                                 proxy: proxyRef,
-                                callbackLifetime: lifetime
+                                callbackLifetime: lifetime,
+                                deferredProxyPost: { deferredEvent in
+                                    if lifetime.isActive {
+                                        deferredProxyEvents.append(deferredEvent)
+                                    }
+                                }
                             )
+                            return (eventResult, deferredProxyEvents)
                         }
                     }
                 )
                 switch result {
-                case let .completed(value):
-                    return value
+                case let .completed((eventResult, deferredProxyEvents)):
+                    for deferredEvent in deferredProxyEvents {
+                        deferredEvent.tapPostEvent(proxy)
+                    }
+                    return eventResult
                 case .passedThrough:
                     return Unmanaged.passUnretained(event)
                 }
@@ -3179,6 +3264,71 @@ extension GlobalHotkeyManager {
         self.attemptTapRecoveryAfterCooldown()
     }
 
+    /// Reconciles active hold tracking after a `keyUp` or `flagsChanged` event was
+    /// dropped during a stall without a macOS tap-disable notification.
+    func reconcileActiveHoldReleaseIfNeeded() {
+        guard !self.tapDispatcher.isShuttingDown else { return }
+
+        let liveFlags = self.currentModifierFlags().intersection(HotkeyShortcut.relevantModifierMask)
+        self.pressedModifierKeyCodes = self.pressedModifierKeyCodes.filter { keyCode in
+            guard let flag = HotkeyShortcut.modifierFlag(forKeyCode: keyCode) else { return false }
+            return liveFlags.contains(flag) && self.isKeyPhysicallyPressed(CGKeyCode(keyCode))
+        }
+
+        if self.holdToMuteChecksPhysicalKeyState, self.holdToMuteKeyState.ownsSpace {
+            self.reconcileHoldToMute(isPhysicallyDown: self.isKeyPhysicallyPressed(49))
+        }
+
+        if case let .keyboard(shortcut) = self.activePrimaryShortcutPress,
+           !self.isKeyboardShortcutPhysicallyPressed(shortcut)
+        {
+            self.discardShortcutPress(for: .transcription)
+        }
+
+        if let activeType = self.activeModifierOnlyType,
+           let activeShortcut = self.activeModifierOnlyShortcut,
+           !self.isKeyboardShortcutPhysicallyPressed(activeShortcut)
+        {
+            self.discardShortcutPress(for: activeType)
+        }
+
+        if self.isPromptModeKeyPressed, !self.isKeyboardShortcutPhysicallyPressed(self.promptModeShortcut) {
+            self.discardShortcutPress(for: .promptMode)
+        }
+        if self.isCommandModeKeyPressed,
+           let commandModeShortcut = self.commandModeShortcut,
+           !self.isKeyboardShortcutPhysicallyPressed(commandModeShortcut)
+        {
+            self.discardShortcutPress(for: .commandMode)
+        }
+        if self.isRewriteKeyPressed, !self.isKeyboardShortcutPhysicallyPressed(self.rewriteModeShortcut) {
+            self.discardShortcutPress(for: .rewriteMode)
+        }
+        if self.isPromptAssignmentKeyPressed,
+           let assignmentShortcut = self.activePromptAssignmentPress?.shortcut,
+           !self.isKeyboardShortcutPhysicallyPressed(assignmentShortcut)
+        {
+            self.discardShortcutPress(for: .promptAssignment)
+        }
+    }
+
+    private func isKeyboardShortcutPhysicallyPressed(_ shortcut: HotkeyShortcut) -> Bool {
+        if shortcut.isMouseShortcut { return true }
+        if shortcut.isModifierOnlyShortcut {
+            let liveFlags = self.currentModifierFlags().intersection(HotkeyShortcut.relevantModifierMask)
+            if let expected = shortcut.expectedModifierFlags, !expected.isSubset(of: liveFlags) {
+                return false
+            }
+            let keyCodes = shortcut.normalizedModifierKeyCodes
+            if !keyCodes.isEmpty {
+                return keyCodes.allSatisfy { self.isKeyPhysicallyPressed(CGKeyCode($0)) }
+            }
+            return self.isKeyPhysicallyPressed(CGKeyCode(shortcut.keyCode))
+        }
+        // Regular key shortcuts may release their modifier before the letter key.
+        return self.isKeyPhysicallyPressed(CGKeyCode(shortcut.keyCode))
+    }
+
     private func attemptTapRecoveryAfterCooldown() {
         guard self.tapDispatcher.tryBeginRecovery() else { return }
         if let tap = self.state.withLock({ self.eventTap }) {
@@ -3238,11 +3388,10 @@ extension GlobalHotkeyManager {
         type: CGEventType,
         event: CGEvent,
         proxy: CGEventTapProxy?,
-        callbackLifetime: KeyboardEventTapDispatcher.CallbackLifetime? = nil
+        callbackLifetime: KeyboardEventTapDispatcher.CallbackLifetime? = nil,
+        deferredProxyPost: ((CGEvent) -> Void)? = nil
     ) -> Bool {
-        let withActiveProxy: ((() -> Void) -> Void)? = callbackLifetime.map { lifetime in
-            { block in lifetime.withActiveCallback(block) }
-        }
+        guard callbackLifetime?.isActive ?? true else { return false }
         let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
         let modifiers = Self.modifierFlags(from: event.flags)
         guard keyCode == 49, type == .keyDown || type == .keyUp else {
@@ -3255,7 +3404,7 @@ extension GlobalHotkeyManager {
                     at: event.timestamp,
                     proxy: proxy,
                     allowed: typing && self.canTypeMuteTap,
-                    withActiveProxy: withActiveProxy
+                    deferredPost: deferredProxyPost
                 )
             }
             return false
@@ -3303,7 +3452,7 @@ extension GlobalHotkeyManager {
                 at: event.timestamp,
                 proxy: proxy,
                 allowed: finishTap,
-                withActiveProxy: withActiveProxy
+                deferredPost: deferredProxyPost
             )
         }
         return consumed
