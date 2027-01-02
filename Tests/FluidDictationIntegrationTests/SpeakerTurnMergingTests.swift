@@ -1736,14 +1736,114 @@ final class MeetingSessionModelTests: XCTestCase {
         }
     }
 
-    func testMergeSpeakersAcrossTracksThrows() throws {
+    func testMergeSpeakersAcrossTracksMovesSegmentsPreservesProvenanceAndValidates() throws {
         var session = MeetingModelFixture.makeSession()
-        let targetID = UUID()
-        session.speakers.append(MeetingModelFixture.speaker(id: targetID, name: "Mic speaker", trackKind: .microphone))
+        let appSpeakerID = MeetingModelFixture.speakerID
+        let micSpeakerID = UUID()
+        session.speakers.append(MeetingModelFixture.speaker(id: micSpeakerID, name: "Mic speaker", trackKind: .microphone))
+        let appSegmentID = session.transcriptSegments[0].id
+        let appOriginalRevision = session.transcriptSegments[0].revision
+        var micSegment = session.transcriptSegments[0]
+        micSegment.id = UUID()
+        micSegment.sourceTrackID = MeetingModelFixture.microphoneTrackID
+        micSegment.speakerID = micSpeakerID
+        micSegment.text = "Hello from microphone"
+        micSegment.revision = 2
+        session.transcriptSegments.append(micSegment)
 
-        XCTAssertThrowsError(try session.mergeSpeakers(MeetingModelFixture.speakerID, into: targetID)) {
+        try session.mergeSpeakers(appSpeakerID, into: micSpeakerID)
+        try session.validateForPersistence()
+
+        let movedAppSegment = try XCTUnwrap(session.transcriptSegments.first(where: { $0.id == appSegmentID }))
+        XCTAssertEqual(movedAppSegment.speakerID, micSpeakerID)
+        XCTAssertEqual(movedAppSegment.sourceTrackID, MeetingModelFixture.applicationTrackID)
+        XCTAssertEqual(movedAppSegment.revision, appOriginalRevision + 1)
+        let appSpeaker = try XCTUnwrap(session.speakers.first(where: { $0.id == appSpeakerID }))
+        XCTAssertEqual(appSpeaker.trackKind, .applicationAudio)
+        XCTAssertEqual(appSpeaker.mergedIntoSpeakerID, micSpeakerID)
+        XCTAssertEqual(session.activeSpeakers.map(\.id), [micSpeakerID])
+
+        // Reverse direction: microphone speaker merged into applicationAudio speaker.
+        var reverseSession = MeetingModelFixture.makeSession()
+        let reverseMicID = UUID()
+        reverseSession.speakers.append(MeetingModelFixture.speaker(id: reverseMicID, name: "Mic speaker", trackKind: .microphone))
+        var reverseMicSegment = reverseSession.transcriptSegments[0]
+        reverseMicSegment.id = UUID()
+        reverseMicSegment.sourceTrackID = MeetingModelFixture.microphoneTrackID
+        reverseMicSegment.speakerID = reverseMicID
+        reverseMicSegment.revision = 3
+        reverseSession.transcriptSegments.append(reverseMicSegment)
+
+        try reverseSession.mergeSpeakers(reverseMicID, into: MeetingModelFixture.speakerID)
+        try reverseSession.validateForPersistence()
+
+        let movedMicSegment = try XCTUnwrap(reverseSession.transcriptSegments.first(where: { $0.id == reverseMicSegment.id }))
+        XCTAssertEqual(movedMicSegment.speakerID, MeetingModelFixture.speakerID)
+        XCTAssertEqual(movedMicSegment.sourceTrackID, MeetingModelFixture.microphoneTrackID)
+        XCTAssertEqual(movedMicSegment.revision, 4)
+        let reverseMicSpeaker = try XCTUnwrap(reverseSession.speakers.first(where: { $0.id == reverseMicID }))
+        XCTAssertEqual(reverseMicSpeaker.trackKind, .microphone)
+        XCTAssertEqual(reverseMicSpeaker.mergedIntoSpeakerID, MeetingModelFixture.speakerID)
+        XCTAssertEqual(reverseSession.activeSpeakers.map(\.id), [MeetingModelFixture.speakerID])
+    }
+
+    func testMergeLocalUserSpeakerAcrossTracksThrows() throws {
+        var session = MeetingModelFixture.makeSession()
+        let localMicID = UUID()
+        let appSpeakerID = MeetingModelFixture.speakerID
+        session.speakers.append(MeetingModelFixture.speaker(id: localMicID, name: "You", trackKind: .microphone, isLocalUser: true))
+
+        XCTAssertThrowsError(try session.mergeSpeakers(localMicID, into: appSpeakerID)) {
             XCTAssertEqual($0 as? MeetingDomainError, .cannotMergeSpeakers)
         }
+        XCTAssertThrowsError(try session.mergeSpeakers(appSpeakerID, into: localMicID)) {
+            XCTAssertEqual($0 as? MeetingDomainError, .cannotMergeSpeakers)
+        }
+    }
+
+    func testMergeSpeakersAcrossTracksTransitivelyResolvesInExports() throws {
+        var session = MeetingModelFixture.makeSession()
+        let appSpeakerA = MeetingModelFixture.speakerID
+        let micSpeakerB = UUID()
+        let appSpeakerC = UUID()
+        session.speakers.append(MeetingModelFixture.speaker(id: micSpeakerB, name: "Speaker B", trackKind: .microphone))
+        session.speakers.append(MeetingModelFixture.speaker(id: appSpeakerC, name: "Canonical", trackKind: .applicationAudio))
+        let segmentID = session.transcriptSegments[0].id
+
+        try session.mergeSpeakers(appSpeakerA, into: micSpeakerB)
+        try session.mergeSpeakers(micSpeakerB, into: appSpeakerC)
+        try session.validateForPersistence()
+
+        let moved = try XCTUnwrap(session.transcriptSegments.first(where: { $0.id == segmentID }))
+        XCTAssertEqual(moved.speakerID, appSpeakerC)
+        XCTAssertEqual(session.activeSpeakers.map(\.id), [appSpeakerC])
+        XCTAssertTrue(MeetingTranscriptExporter.text(for: session).contains("Canonical:"))
+        XCTAssertTrue(MeetingTranscriptExporter.markdown(for: session).contains("Canonical"))
+
+        let jsonData = try MeetingTranscriptExporter.json(for: session)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: jsonData) as? [String: Any])
+        let exportedSpeakers = try XCTUnwrap(json["speakers"] as? [[String: Any]])
+        XCTAssertEqual(exportedSpeakers.compactMap { $0["id"] as? String }, [appSpeakerC.uuidString])
+        let exportedSegments = try XCTUnwrap(json["segments"] as? [[String: Any]])
+        XCTAssertEqual(exportedSegments.compactMap { $0["speakerID"] as? String }, [appSpeakerC.uuidString])
+
+        // Also confirm FluidServe resolves an un-repointed legacy alias chain across tracks.
+        let cliEncoder = JSONEncoder()
+        cliEncoder.dateEncodingStrategy = .iso8601
+        let cliData = try cliEncoder.encode(session)
+        let cliDecoder = JSONDecoder()
+        cliDecoder.dateDecodingStrategy = .iso8601
+        let cliMeeting = try cliDecoder.decode(FluidServeMeetings.Meeting.self, from: cliData)
+        XCTAssertEqual(cliMeeting.activeSpeakers.map(\.id), [appSpeakerC])
+        let staleSegment = FluidServeMeetings.Segment(
+            start: .init(value: 0, timescale: 1000),
+            end: .init(value: 1000, timescale: 1000),
+            speakerID: appSpeakerA,
+            text: "Legacy alias turn",
+            isLikelyEcho: false,
+            attributionState: "assigned"
+        )
+        XCTAssertEqual(FluidServeMeetings.speakerLabel(for: staleSegment, in: cliMeeting), "Canonical")
     }
 
     func testMergeLocalUserSpeakerThrows() throws {

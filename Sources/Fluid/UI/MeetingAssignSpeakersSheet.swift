@@ -57,6 +57,20 @@ nonisolated enum MeetingAssignSpeakersValidation {
         }
         return nil
     }
+
+    /// Speakers eligible as merge targets for `speaker`, including voices on the other track.
+    static func mergeTargets(
+        for speaker: MeetingSessionSpeaker,
+        in speakers: [MeetingSessionSpeaker],
+        merges: [SessionSpeakerID: SessionSpeakerID] = [:]
+    ) -> [MeetingSessionSpeaker] {
+        guard !speaker.isLocalUser, speaker.mergedIntoSpeakerID == nil else {
+            return []
+        }
+        return speakers.filter {
+            $0.id != speaker.id && !$0.isLocalUser && $0.mergedIntoSpeakerID == nil && merges[$0.id] == nil
+        }
+    }
 }
 
 struct MeetingAssignSpeakersSheet: View {
@@ -323,21 +337,15 @@ struct MeetingAssignSpeakersSheet: View {
                         .disabled(self.isSaving)
                 }
             } else if speaker.isLocalUser || targets.isEmpty {
-                Text(
-                    speaker.isLocalUser ? "Your microphone voice is kept separate" :
-                        (speaker.trackKind == .microphone ? "No other microphone speakers" : "No other meeting-audio speakers")
-                )
-                .fluidText(.label)
-                .foregroundStyle(self.theme.look.tertiaryText)
+                Text(speaker.isLocalUser ? "Your microphone voice is kept separate" : "No other speakers")
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.tertiaryText)
             }
         }
     }
 
     private func mergeTargets(for speaker: MeetingSessionSpeaker) -> [MeetingSessionSpeaker] {
-        self.speakers.filter {
-            $0.id != speaker.id && !$0.isLocalUser && $0.trackKind == speaker.trackKind
-                && self.edits.merges[$0.id] == nil
-        }
+        MeetingAssignSpeakersValidation.mergeTargets(for: speaker, in: self.speakers, merges: self.edits.merges)
     }
 
     private func speakerName(_ id: SessionSpeakerID) -> String {
