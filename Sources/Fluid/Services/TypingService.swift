@@ -180,7 +180,86 @@ final class TypingService {
         let appScriptSelectedRange: CFRange?
     }
 
-    private static let ghosttyBundleIdentifier = "com.mitchellh.ghostty"
+    private nonisolated static let ghosttyBundleIdentifier = "com.mitchellh.ghostty"
+    private nonisolated static let chromiumBrowserBundleIdentifiers: Set<String> = [
+        "ai.perplexity.comet",
+        "com.brave.browser",
+        "com.brave.browser.beta",
+        "com.brave.browser.nightly",
+        "com.google.chrome",
+        "com.google.chrome.beta",
+        "com.google.chrome.canary",
+        "com.google.chrome.dev",
+        "com.microsoft.edgemac",
+        "com.microsoft.edgemac.beta",
+        "com.microsoft.edgemac.canary",
+        "com.microsoft.edgemac.dev",
+        "com.operasoftware.opera",
+        "com.operasoftware.operagx",
+        "com.vivaldi.vivaldi",
+        "company.thebrowser.browser",
+        "company.thebrowser.dia",
+        "net.imput.helium",
+        "org.chromium.chromium",
+    ]
+    private nonisolated static let chromiumAppBundlePrefixes: [String] = [
+        "com.brave.browser.app.",
+        "com.google.chrome.app.",
+        "com.microsoft.edgemac.app.",
+    ]
+    private nonisolated static let chromiumFrameworkNames: [String] = [
+        "Arc Framework.framework",
+        "Brave Browser Framework.framework",
+        "Chromium Embedded Framework.framework",
+        "Chromium Framework.framework",
+        "Google Chrome Framework.framework",
+        "Microsoft Edge Framework.framework",
+        "Opera Framework.framework",
+        "Vivaldi Framework.framework",
+    ]
+
+    nonisolated static func containsLineBreak(_ text: String) -> Bool {
+        text.utf16.contains { $0 == 0x0a || $0 == 0x0d }
+    }
+
+    nonisolated static func isElectronOrChromiumApp(bundleIdentifier: String?, bundleURL: URL?) -> Bool {
+        if let normalizedBundleID = bundleIdentifier?.lowercased() {
+            if self.chromiumBrowserBundleIdentifiers.contains(normalizedBundleID) ||
+                self.chromiumAppBundlePrefixes.contains(where: { normalizedBundleID.hasPrefix($0) })
+            {
+                return true
+            }
+        }
+
+        guard let bundleURL else { return false }
+        if DictationAccessibilityPreparationWorker.isElectronApp(bundleURL: bundleURL) {
+            return true
+        }
+
+        let frameworksDirectory = bundleURL.appendingPathComponent("Contents/Frameworks", isDirectory: true)
+        return self.chromiumFrameworkNames.contains { frameworkName in
+            FileManager.default.fileExists(
+                atPath: frameworksDirectory.appendingPathComponent(frameworkName).path
+            )
+        }
+    }
+
+    /// Direct Paste (`CGEvent` unicode chunks) triggers a Blink `InputMethodController::CommitText`
+    /// selection-offset bug when multiline text is committed into Chromium/Electron rich-text editors
+    /// (issue #1717), scrambling text across chunks and stranding the caret. Fall back to transient
+    /// clipboard paste for multiline payloads targeting Electron/Chromium apps, as well as Ghostty.
+    nonisolated static func shouldUseClipboardForDirectPaste(
+        text: String,
+        bundleIdentifier: String?,
+        bundleURL: URL?
+    ) -> Bool {
+        if bundleIdentifier == self.ghosttyBundleIdentifier {
+            return true
+        }
+        guard self.containsLineBreak(text) else { return false }
+        return self.isElectronOrChromiumApp(bundleIdentifier: bundleIdentifier, bundleURL: bundleURL)
+    }
+
     private static let directInsertionQueue = DispatchQueue(
         label: "com.FluidApp.Fluid.direct-text-insertion",
         qos: .userInitiated
@@ -741,34 +820,30 @@ final class TypingService {
         return Self.isCurrentlyFocusedElement(element, expectedPID: context.pid)
     }
 
-    private func isGhosttyApplication(pid: pid_t) -> Bool {
-        guard pid > 0,
-              let app = NSRunningApplication(processIdentifier: pid)
-        else {
-            return false
-        }
-
-        return app.bundleIdentifier == Self.ghosttyBundleIdentifier
-    }
-
-    private func ghosttyTargetPID(preferredTargetPID: pid_t?) -> pid_t? {
-        if let preferredTargetPID, preferredTargetPID > 0 {
-            return self.isGhosttyApplication(pid: preferredTargetPID) ? preferredTargetPID : nil
-        }
-
-        if let focusedPID = self.getSystemFocusedElementAndPID()?.pid,
-           self.isGhosttyApplication(pid: focusedPID)
+    private func resolvedTargetApplication(
+        preferredTargetPID: pid_t?,
+        focusedPID: pid_t?,
+        frontmostApplication: NSRunningApplication?
+    ) -> NSRunningApplication? {
+        if let preferredTargetPID, preferredTargetPID > 0,
+           let app = NSRunningApplication(processIdentifier: preferredTargetPID)
         {
-            return focusedPID
+            return app
         }
 
-        if let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-           self.isGhosttyApplication(pid: frontmostPID)
+        if let focusedPID, focusedPID > 0,
+           let app = NSRunningApplication(processIdentifier: focusedPID)
         {
-            return frontmostPID
+            return app
         }
 
-        return nil
+        if let fallbackFocusedPID = self.getSystemFocusedElementAndPID()?.pid,
+           let app = NSRunningApplication(processIdentifier: fallbackFocusedPID)
+        {
+            return app
+        }
+
+        return frontmostApplication ?? NSWorkspace.shared.frontmostApplication
     }
 
     /// Recovery-only activation. Normal dictation must preserve the destination's focus.
@@ -904,8 +979,19 @@ final class TypingService {
             return result
         }
 
+        let targetApp = mode == .standard
+            ? self.resolvedTargetApplication(
+                preferredTargetPID: preferredTargetPID,
+                focusedPID: targetInfo.pid,
+                frontmostApplication: frontmost
+            )
+            : nil
         let usesClipboard = mode == .reliablePaste ||
-            self.ghosttyTargetPID(preferredTargetPID: preferredTargetPID) != nil
+            Self.shouldUseClipboardForDirectPaste(
+                text: text,
+                bundleIdentifier: targetApp?.bundleIdentifier,
+                bundleURL: targetApp?.bundleURL
+            )
         let shouldCaptureVerificationBaseline = verifiesLanding && SettingsStore.shared.showPasteCheckAlerts
         let baselineStrategy = PasteVerifier.deliveryCaptureStrategy(
             focusedElementPresent: targetInfo.element != nil,
