@@ -42,6 +42,16 @@ final class InferenceAPIController: LocalAPIRouteHandler {
         }
     }
 
+    /// 503 tells a client to retry the same request later; 400 means the request itself is wrong.
+    static func errorResponse(for error: Error) -> LocalAPI.Response {
+        switch error {
+        case ASRActivityError.activityInProgress, MeetingModelResidencyError.busy:
+            return LocalAPI.error(error.localizedDescription, status: 503)
+        default:
+            return LocalAPI.error(error.localizedDescription, status: 400)
+        }
+    }
+
     private func transcribe(_ request: LocalAPI.Request) async -> LocalAPI.Response {
         do {
             if let fileURL = try self.decodeFilePath(from: request) {
@@ -50,7 +60,7 @@ final class InferenceAPIController: LocalAPIRouteHandler {
 
             return try await self.transcribeTemporaryFile(self.decodeUploadedAudioFile(from: request))
         } catch {
-            return LocalAPI.error(error.localizedDescription, status: 400)
+            return Self.errorResponse(for: error)
         }
     }
 
@@ -92,7 +102,7 @@ final class InferenceAPIController: LocalAPIRouteHandler {
             )
             return try await self.transcribeTemporaryFile(fileURL)
         } catch {
-            return LocalAPI.error(error.localizedDescription, status: 400)
+            return Self.errorResponse(for: error)
         }
     }
 
@@ -144,7 +154,7 @@ final class InferenceAPIController: LocalAPIRouteHandler {
                 )
             )
         } catch {
-            return LocalAPI.error(error.localizedDescription, status: 400)
+            return Self.errorResponse(for: error)
         }
     }
 

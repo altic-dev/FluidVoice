@@ -73,7 +73,53 @@ final class LocalAPIOpenAITranscriptionTests: XCTestCase {
         }
     }
 
+    func testTranscriptionRoutesReturn503OnlyWhileBusy() async throws {
+        let controller = InferenceAPIController()
+        let missingFile = "/nonexistent/\(UUID().uuidString).wav"
+        let pathRequest = try LocalAPI.Request(
+            method: "POST",
+            path: "/v1/transcribe",
+            query: [:],
+            headers: ["content-type": "application/json"],
+            body: JSONSerialization.data(withJSONObject: ["path": missingFile])
+        )
+        let uploadRequest = LocalAPI.Request(
+            method: "POST",
+            path: "/v1/audio/transcriptions",
+            query: [:],
+            headers: ["content-type": self.contentType],
+            body: self.body([.file("a.wav", Data([1]))])
+        )
+
+        let asr = AppServices.shared.asr
+        let lease = try asr.acquireExclusiveActivity(.dictation)
+        defer { asr.releaseExclusiveActivity(lease) }
+        for request in [pathRequest, uploadRequest] {
+            let response = await controller.handle(request)
+            XCTAssertEqual(response.status, 503, request.path)
+            XCTAssertEqual(try self.errorMessage(response), "Wait for the active dictation to finish.")
+        }
+
+        // The same request is a client error once nothing else is running.
+        asr.releaseExclusiveActivity(lease)
+        let response = await controller.handle(pathRequest)
+        XCTAssertEqual(response.status, 400)
+        XCTAssertEqual(try self.errorMessage(response), "Audio file is not readable.")
+    }
+
+    func testBusyModelsMapTo503() throws {
+        let response = InferenceAPIController.errorResponse(for: MeetingModelResidencyError.busy)
+        XCTAssertEqual(response.status, 503)
+        XCTAssertEqual(try self.errorMessage(response), "Models are busy. Wait for the current model operation to finish.")
+        XCTAssertEqual(InferenceAPIController.errorResponse(for: MeetingModelResidencyError.terminating).status, 400)
+    }
+
     // MARK: - Helpers
+
+    private func errorMessage(_ response: LocalAPI.Response) throws -> String? {
+        let json = try JSONSerialization.jsonObject(with: response.body) as? [String: Any]
+        return json?["error"] as? String
+    }
 
     private enum FormPart {
         case field(String, String)
