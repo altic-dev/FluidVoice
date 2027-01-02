@@ -167,6 +167,9 @@ protocol TranscriptionProvider {
     /// Providers can use higher-quality passes (e.g., vocabulary rescoring) here.
     func transcribeFinal(_ samples: [Float]) async throws -> ASRTranscriptionResult
 
+    /// The final pass over a live recording the user dictated, as opposed to a file or a meeting.
+    func transcribeDictation(_ samples: [Float]) async throws -> ASRTranscriptionResult
+
     /// Transcribe audio captured while training dictionary replacements.
     /// Providers can bypass final-output transforms that would distort the saved phrase.
     func transcribeDictionaryTraining(_ samples: [Float]) async throws -> ASRTranscriptionResult
@@ -239,6 +242,10 @@ extension TranscriptionProvider {
 
     func transcribeFinal(_ samples: [Float]) async throws -> ASRTranscriptionResult {
         try await self.transcribe(samples)
+    }
+
+    func transcribeDictation(_ samples: [Float]) async throws -> ASRTranscriptionResult {
+        try await self.transcribeFinal(samples)
     }
 
     func transcribeDictionaryTraining(_ samples: [Float], capturePronunciation: Bool) async throws -> ASRTranscriptionResult {
