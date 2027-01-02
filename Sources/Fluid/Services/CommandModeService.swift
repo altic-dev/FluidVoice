@@ -102,6 +102,9 @@ final class CommandModeService: ObservableObject {
             let workingDirectory: String?
             let purpose: String? // Why this command is being run
             var imagePath: String? = nil
+            var thoughtSignature: String? = nil
+            var thoughtSignatureProviderID: String? = nil
+            var thoughtSignatureBaseURL: String? = nil
         }
 
         init(
@@ -588,7 +591,10 @@ final class CommandModeService: ObservableObject {
                         workingDirectory: tc
                             .workingDirectory,
                         purpose: tc.purpose,
-                        imagePath: tc.imagePath
+                        imagePath: tc.imagePath,
+                        thoughtSignature: tc.thoughtSignature,
+                        thoughtSignatureProviderID: tc.thoughtSignatureProviderID,
+                        thoughtSignatureBaseURL: tc.thoughtSignatureBaseURL
                     ),
                     stepType: stepType
                 ))
@@ -935,7 +941,37 @@ final class CommandModeService: ObservableObject {
             let workingDirectory: String?
             let purpose: String?
             var imagePath: String? = nil
+            var thoughtSignature: String? = nil
+            var thoughtSignatureProviderID: String? = nil
+            var thoughtSignatureBaseURL: String? = nil
         }
+    }
+
+    nonisolated static func replayThoughtSignature(
+        for toolCall: Message.ToolCall,
+        providerID: String,
+        baseURL: String
+    ) -> String? {
+        guard let signature = toolCall.thoughtSignature,
+              !signature.isEmpty,
+              let originProviderID = toolCall.thoughtSignatureProviderID,
+              originProviderID == providerID,
+              let originBaseURL = self.normalizedEndpointURL(toolCall.thoughtSignatureBaseURL),
+              let currentBaseURL = self.normalizedEndpointURL(baseURL),
+              originBaseURL == currentBaseURL
+        else { return nil }
+        return signature
+    }
+
+    private nonisolated static func normalizedEndpointURL(_ rawURL: String?) -> String? {
+        guard let rawURL else { return nil }
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let resolved = LLMClient.endpoint(for: trimmed, useResponsesAPI: false)
+        guard var components = URLComponents(string: resolved) else { return resolved }
+        components.scheme = components.scheme?.lowercased()
+        components.host = components.host?.lowercased()
+        return components.string ?? resolved
     }
 
     private func callLLM(isOutputValid: @escaping @MainActor () -> Bool) async throws -> LLMResponse {
@@ -1096,14 +1132,16 @@ final class CommandModeService: ObservableObject {
                     messages.append([
                         "role": "assistant",
                         "content": msg.content,
-                        "tool_calls": [[
-                            "id": tc.id,
-                            "type": "function",
-                            "function": [
-                                "name": "execute_terminal_command",
-                                "arguments": argsJSON,
-                            ],
-                        ]],
+                        "tool_calls": [LLMClient.ToolCall.chatCompletionsPayload(
+                            id: tc.id,
+                            name: "execute_terminal_command",
+                            argumentsJSON: argsJSON,
+                            thoughtSignature: Self.replayThoughtSignature(
+                                for: tc,
+                                providerID: providerID,
+                                baseURL: baseURL
+                            )
+                        )],
                     ])
                 } else {
                     messages.append(["role": "assistant", "content": msg.content])
@@ -1283,7 +1321,10 @@ final class CommandModeService: ObservableObject {
                     command: command,
                     workingDirectory: workDir,
                     purpose: purpose,
-                    imagePath: imagePath
+                    imagePath: imagePath,
+                    thoughtSignature: tc.thoughtSignature,
+                    thoughtSignatureProviderID: tc.thoughtSignature == nil ? nil : providerID,
+                    thoughtSignatureBaseURL: tc.thoughtSignature == nil ? nil : baseURL
                 )
             )
         }
