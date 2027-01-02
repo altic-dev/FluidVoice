@@ -319,6 +319,8 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     private var incrementalSharedFeatures = false
     private var incrementalSharedEvidence: [Int: [(Range<Int>, DictionaryAcousticEvidence)]] = [:]
     private var temporalModels: AsrModels?
+    private var unknownTokenDecoder: ParakeetUnknownTokenDecoder?
+
     /// Reuse prepared word recordings when switching models or changing boost terms.
     private static var sharedTemporalReferenceCaches: [String: TemporalReferenceCache] = [:]
     private var temporalReferenceCache: TemporalReferenceCache {
@@ -638,6 +640,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         )
 
         self.temporalModels = models
+        self.unknownTokenDecoder = ParakeetUnknownTokenDecoder(vocabulary: models.vocabulary)
         // Streaming manager: lightweight, no vocab boosting → avoids CTC/ANE contention
         // that causes intermittent SIGTRAP crashes during streaming inference.
         let streamingManager = AsrManager(config: ASRConfig.default)
@@ -715,6 +718,11 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         )
     }
 
+    private func decoded(_ result: ASRResult) async -> ASRResult {
+        guard let decoder = self.unknownTokenDecoder, result.text.contains(ParakeetUnknownTokenDecoder.unknown) else { return result }
+        return await decoder.decode(result)
+    }
+
     func transcribe(_ samples: [Float]) async throws -> ASRTranscriptionResult {
         try await self.transcribeFinal(samples)
     }
@@ -742,13 +750,13 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         let generation = self.recordingGeneration
         try await self.refreshAutomaticPronunciationProfiles()
         let startedAt = Date().timeIntervalSince1970
-        let result: ASRResult
+        let raw: ASRResult
         if self.usesIncrementalDictation,
            samples.count > Self.incrementalChunkingThresholdSamples,
            let incrementalManager = self.finalAsrManager ?? self.streamingAsrManager
         {
             do {
-                result = try await self.transcribeIncrementalPreview(
+                raw = try await self.transcribeIncrementalPreview(
                     samples,
                     manager: incrementalManager
                 )
@@ -762,7 +770,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                     "FluidAudioProvider: Incremental preview failed (\(error.localizedDescription)); using full preview",
                     source: "FluidAudioProvider"
                 )
-                result = try await fullPreviewManager.transcribe(samples, source: AudioSource.microphone)
+                raw = try await fullPreviewManager.transcribe(samples, source: AudioSource.microphone)
             }
         } else {
             if !self.usesIncrementalDictation
@@ -770,8 +778,9 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             {
                 self.resetIncrementalSession()
             }
-            result = try await fullPreviewManager.transcribe(samples, source: AudioSource.microphone)
+            raw = try await fullPreviewManager.transcribe(samples, source: AudioSource.microphone)
         }
+        let result = await self.decoded(raw)
         try self.requireCurrentRecording(generation)
         let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
         self.latestStreamingPreviewText = text
@@ -841,7 +850,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             try await session.append(newSamples)
             try self.requireCurrentRecording(generation)
             self.incrementalAcceptedSampleCount = totalSampleCount
-            let result = try await session.preview()
+            let result = try await self.decoded(session.preview())
             try self.requireCurrentRecording(generation)
             let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
             self.latestStreamingPreviewText = text
@@ -896,9 +905,10 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         let shouldCapture = capturePronunciation && DictionaryMatcherExperiment.sharedFeaturesEnabled
         await manager.setPronunciationCustomizationEnabled(shouldCapture)
         do {
-            let result = try await manager.transcribe(samples, source: AudioSource.microphone)
+            let raw = try await manager.transcribe(samples, source: AudioSource.microphone)
             let features = await manager.consumePronunciationEncoderFeatures()
             await manager.setPronunciationCustomizationEnabled(false)
+            let result = await self.decoded(raw)
             let captureIsCurrent = shouldCapture && DictionaryMatcherExperiment.sharedFeaturesEnabled
                 && DictionaryMatcherExperiment.generation == pronunciationGeneration
             var capture = captureIsCurrent ? self.makeEnrollment(result: result, features: features, samples: samples) : nil
@@ -1035,10 +1045,11 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             try await self.appendIncrementalSamples(samples, to: session)
         }
         let appendFinishedAt = ProcessInfo.processInfo.systemUptime
-        let result = try await session.finish(finalAudioSamples: samples)
+        let raw = try await session.finish(finalAudioSamples: samples)
         try self.requireCurrentRecording(generation)
         var matches = await session.pronunciationMatches
-        let originalText = await session.unboostedText
+        let unboosted = await session.unboostedText == raw.text
+        let result = await self.decoded(raw)
         try self.requireCurrentRecording(generation)
         let eligibleIDs = Set(Self.matchingProfiles(
             profiles,
@@ -1075,12 +1086,12 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                     ))
                 }
             }
-        } else if let manager = self.finalAsrManager ?? self.streamingAsrManager, originalText == result.text {
+        } else if let manager = self.finalAsrManager ?? self.streamingAsrManager, unboosted {
             matches = try await self.refineEdgeMatches(matches, profiles: profiles, samples: samples, manager: manager, transcript: result.text, timings: result.tokenTimings ?? [], evidence: &acousticEvidence, temporalMatches: &temporalMatches)
         }
         try self.requireCurrentRecording(generation)
         var voiceSpellings: [DictionaryVoiceSpelling] = []
-        let text = self.effectivePronunciationMatchingEnabled && originalText == result.text
+        let text = self.effectivePronunciationMatchingEnabled && unboosted
             ? Self.applyPronunciationMatches(
                 result: result,
                 matches: matches,
@@ -1365,14 +1376,15 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         let textMayBeCorrected = self.isWordBoostingActive || !profiles.isEmpty
         await manager.setPronunciationCustomizationEnabled(!profiles.isEmpty)
         do {
-            let result: ASRResult
+            let raw: ASRResult
             if leadIn, Self.usesFinalLeadIn(sampleCount: samples.count, hasPronunciationProfiles: !profiles.isEmpty) {
-                result = try await Self.removingLeadIn(from: manager.transcribe(Self.withLeadIn(samples), source: AudioSource.microphone))
+                raw = try await Self.removingLeadIn(from: manager.transcribe(Self.withLeadIn(samples), source: AudioSource.microphone))
             } else {
-                result = try await manager.transcribe(samples, source: AudioSource.microphone)
+                raw = try await manager.transcribe(samples, source: AudioSource.microphone)
             }
             let features = await manager.consumePronunciationEncoderFeatures()
             await manager.setPronunciationCustomizationEnabled(false)
+            let result = await self.decoded(raw)
             guard DictionaryMatcherExperiment.sharedFeaturesEnabled, let features, !profiles.isEmpty else {
                 return (
                     ASRTranscriptionResult(
@@ -2022,6 +2034,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         self.streamingAsrManager = nil
         self.finalAsrManager = nil
         self.temporalModels = nil
+        self.unknownTokenDecoder = nil
         self.pronunciationProfilesToWarm = []
         self.edgeReferenceCache.removeAll()
         self.temporalReferenceCache.removeAll()
