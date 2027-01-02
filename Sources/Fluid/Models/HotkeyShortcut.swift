@@ -179,6 +179,12 @@ extension HotkeyShortcut {
         UInt(NX_DEVICELCTLKEYMASK | NX_DEVICERCTLKEYMASK),
         UInt(NX_DEVICELSHIFTKEYMASK | NX_DEVICERSHIFTKEYMASK),
     ]
+    private static let modifierFlagGroups: [(flag: NSEvent.ModifierFlags, sideMask: UInt)] = [
+        (.command, UInt(NX_DEVICELCMDKEYMASK | NX_DEVICERCMDKEYMASK)),
+        (.option, UInt(NX_DEVICELALTKEYMASK | NX_DEVICERALTKEYMASK)),
+        (.control, UInt(NX_DEVICELCTLKEYMASK | NX_DEVICERCTLKEYMASK)),
+        (.shift, UInt(NX_DEVICELSHIFTKEYMASK | NX_DEVICERSHIFTKEYMASK)),
+    ]
     static let shortcutModifierMask = relevantModifierMask.union(NSEvent.ModifierFlags(rawValue: modifierSideGroups.reduce(0, |)))
 
     private var modifierSideBits: UInt {
@@ -334,6 +340,21 @@ extension HotkeyShortcut {
         return self.relevantModifierFlags.union(triggerFlag)
     }
 
+    var heldTriggerModifierFlags: NSEvent.ModifierFlags {
+        if self.isModifierOnlyShortcut {
+            var flags = self.expectedModifierFlags ?? []
+            flags.formUnion(NSEvent.ModifierFlags(rawValue: self.modifierSideBits))
+            for keyCode in self.normalizedModifierKeyCodes {
+                if let side = Self.modifierSides.first(where: { $0.keyCode == keyCode }) {
+                    flags.formUnion(NSEvent.ModifierFlags(rawValue: side.mask))
+                }
+            }
+            return flags
+        }
+
+        return self.relevantModifierFlags.union(NSEvent.ModifierFlags(rawValue: self.modifierSideBits))
+    }
+
     /// Physical letter/digit and editing keys need a modifier; punctuation and modifier-only keys remain available.
     var requiresModifierForRecording: Bool {
         guard !self.isMouseShortcut, !self.isModifierOnlyShortcut, self.relevantModifierFlags.isEmpty else { return false }
@@ -358,6 +379,49 @@ extension HotkeyShortcut {
     func matches(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
         guard !self.isMouseShortcut else { return false }
         return keyCode == self.keyCode && modifiers.intersection(Self.relevantModifierMask) == self.relevantModifierFlags && self.matchesModifierSides(modifiers)
+    }
+
+    func matches(
+        keyCode: UInt16,
+        modifiers: NSEvent.ModifierFlags,
+        ignoringHeldModifiers heldModifiers: NSEvent.ModifierFlags
+    ) -> Bool {
+        guard !self.isMouseShortcut, keyCode == self.keyCode else { return false }
+        if self.relevantModifierFlags.contains(.function) {
+            guard modifiers.contains(.function) else { return false }
+        } else if modifiers.contains(.function) {
+            guard heldModifiers.contains(.function) else { return false }
+        }
+
+        for (flag, sideMask) in Self.modifierFlagGroups {
+            let eventHasFlag = modifiers.contains(flag)
+            let requiredHasFlag = self.relevantModifierFlags.contains(flag)
+            guard eventHasFlag else {
+                if requiredHasFlag { return false }
+                continue
+            }
+
+            let heldHasFlag = heldModifiers.contains(flag)
+            let eventSides = modifiers.rawValue & sideMask
+            let heldSides = heldHasFlag ? heldModifiers.rawValue & sideMask : 0
+
+            if requiredHasFlag {
+                let requiredSides = self.modifierSideBits & sideMask
+                guard requiredSides != 0 else { continue }
+                guard eventSides & requiredSides == requiredSides else { return false }
+                let extraSides = eventSides & ~requiredSides
+                if extraSides != 0 {
+                    guard heldHasFlag, heldSides == 0 || extraSides & ~heldSides == 0 else { return false }
+                }
+            } else {
+                guard heldHasFlag else { return false }
+                if heldSides != 0, eventSides != 0, eventSides & ~heldSides != 0 {
+                    return false
+                }
+            }
+        }
+
+        return true
     }
 
     func matchesMouse(button: Int, modifiers: NSEvent.ModifierFlags) -> Bool {

@@ -5,6 +5,7 @@ import Combine
 import CoreAudio
 @testable import FluidVoice_Debug
 import Foundation
+import IOKit.hidsystem
 import SwiftUI
 import XCTest
 
@@ -2515,6 +2516,962 @@ final class HotkeyShortcutTests: XCTestCase {
         let event = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [])
         let result = manager.handleKeyEvent(type: .keyDown, event: event)
         withExtendedLifetime(event) { XCTAssertNotNil(result) }
+    }
+
+    @MainActor
+    func testDefaultEscapeCancelsHeldModifierOnlyRecordingAndConsumesEvent() async throws {
+        let settings = SettingsStore.shared
+        let previous = settings.cancelRecordingHotkeyShortcut
+        defer { settings.cancelRecordingHotkeyShortcut = previous }
+        settings.cancelRecordingHotkeyShortcut = HotkeyShortcut(keyCode: 53, modifierFlags: [])
+
+        let cases: [(keyCode: UInt16, flags: CGEventFlags, mode: HotkeyActivationMode)] = [
+            (61, .maskAlternate, .hold),
+            (61, .maskAlternate, .automatic),
+            (63, .maskSecondaryFn, .hold),
+        ]
+
+        for testCase in cases {
+            let asr = ASRService()
+            defer { asr.isRunning = false }
+            var starts = 0
+            var stops = 0
+            var cancels = 0
+            let manager = self.makePrimaryReleaseTestManager(
+                asr: asr,
+                onStart: {
+                    starts += 1
+                    asr.isRunning = true
+                },
+                onStop: {
+                    stops += 1
+                    asr.isRunning = false
+                }
+            )
+            manager.setHotkeyMode(testCase.mode)
+            manager.updatePrimaryShortcuts([
+                HotkeyShortcut(keyCode: testCase.keyCode, modifierFlags: [], modifierKeyCodes: [testCase.keyCode]),
+            ])
+            manager.setCancelCallback {
+                cancels += 1
+                asr.isRunning = false
+                return .cancelled
+            }
+
+            let down = try self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: testCase.keyCode, modifiers: testCase.flags)
+            _ = manager.handleKeyEvent(type: .flagsChanged, event: down)
+            for _ in 0..<20 {
+                await Task.yield()
+            }
+            XCTAssertTrue(asr.isRunning, "Recording should be active while holding keyCode \(testCase.keyCode) in \(testCase.mode)")
+
+            let escape = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: testCase.flags)
+            XCTAssertNil(
+                manager.handleKeyEvent(type: .keyDown, event: escape),
+                "Default Escape must cancel and consume the event while holding keyCode \(testCase.keyCode) in \(testCase.mode)"
+            )
+            XCTAssertEqual(cancels, 1)
+            XCTAssertFalse(asr.isRunning)
+
+            let up = try self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: testCase.keyCode, modifiers: [])
+            _ = manager.handleKeyEvent(type: .flagsChanged, event: up)
+            for _ in 0..<20 {
+                await Task.yield()
+            }
+            XCTAssertEqual(starts, 1)
+            XCTAssertEqual(stops, 0, "Releasing the held trigger after cancel must not trigger stop-and-transcribe")
+        }
+    }
+
+    @MainActor
+    func testDefaultEscapeCancelsHeldKeyedChordRecordingAndConsumesEvent() async throws {
+        let settings = SettingsStore.shared
+        let previous = settings.cancelRecordingHotkeyShortcut
+        defer { settings.cancelRecordingHotkeyShortcut = previous }
+        settings.cancelRecordingHotkeyShortcut = HotkeyShortcut(keyCode: 53, modifierFlags: [])
+
+        let asr = ASRService()
+        defer { asr.isRunning = false }
+        var starts = 0
+        var stops = 0
+        var cancels = 0
+        let manager = self.makePrimaryReleaseTestManager(
+            asr: asr,
+            onStart: {
+                starts += 1
+                asr.isRunning = true
+            },
+            onStop: {
+                stops += 1
+                asr.isRunning = false
+            }
+        )
+        manager.setHotkeyMode(.hold)
+        manager.setCancelCallback {
+            cancels += 1
+            asr.isRunning = false
+            return .cancelled
+        }
+
+        _ = try manager.handleKeyEvent(type: .keyDown, event: self.primaryReleaseTestEvent(type: .keyDown))
+        for _ in 0..<20 {
+            await Task.yield()
+        }
+        XCTAssertTrue(asr.isRunning)
+
+        let escape = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [.maskControl, .maskCommand])
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: escape))
+        XCTAssertEqual(cancels, 1)
+        XCTAssertFalse(asr.isRunning)
+
+        _ = try manager.handleKeyEvent(type: .keyUp, event: self.primaryReleaseTestEvent(type: .keyUp))
+        for _ in 0..<20 {
+            await Task.yield()
+        }
+        XCTAssertEqual(starts, 1)
+        XCTAssertEqual(stops, 0)
+    }
+
+    @MainActor
+    func testDefaultEscapeCancelsHeldModeShortcutRecording() async throws {
+        let settings = SettingsStore.shared
+        let previous = settings.cancelRecordingHotkeyShortcut
+        defer { settings.cancelRecordingHotkeyShortcut = previous }
+        settings.cancelRecordingHotkeyShortcut = HotkeyShortcut(keyCode: 53, modifierFlags: [])
+
+        let asr = ASRService()
+        defer { asr.isRunning = false }
+        var starts = 0
+        var stops = 0
+        var cancels = 0
+        let shortcut = HotkeyShortcut(keyCode: 2, modifierFlags: [.control, .command])
+        let manager = GlobalHotkeyManager(
+            asrService: asr,
+            primaryShortcuts: [],
+            promptModeShortcut: shortcut,
+            commandModeShortcut: shortcut,
+            rewriteModeShortcut: shortcut,
+            promptShortcutAssignments: [],
+            promptModeShortcutEnabled: false,
+            commandModeShortcutEnabled: true,
+            rewriteModeShortcutEnabled: false,
+            stopAndProcessCallback: { _ in
+                stops += 1
+                asr.isRunning = false
+            },
+            commandModeCallback: {
+                starts += 1
+                asr.isRunning = true
+            },
+            isSessionLockedProvider: { false }
+        )
+        manager.setHotkeyMode(.hold)
+        manager.setCancelCallback {
+            cancels += 1
+            asr.isRunning = false
+            return .cancelled
+        }
+
+        _ = try manager.handleKeyEvent(type: .keyDown, event: self.primaryReleaseTestEvent(type: .keyDown))
+        for _ in 0..<20 {
+            await Task.yield()
+        }
+        XCTAssertTrue(asr.isRunning)
+
+        let escape = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [.maskControl, .maskCommand])
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: escape))
+        XCTAssertEqual(cancels, 1)
+        XCTAssertFalse(asr.isRunning)
+
+        _ = try manager.handleKeyEvent(type: .keyUp, event: self.primaryReleaseTestEvent(type: .keyUp))
+        for _ in 0..<20 {
+            await Task.yield()
+        }
+        XCTAssertEqual(starts, 1)
+        XCTAssertEqual(stops, 0)
+    }
+
+    @MainActor
+    func testDefaultEscapeDoesNotMatchUnrelatedModifiersWhenHeldOrIdle() async throws {
+        let settings = SettingsStore.shared
+        let previous = settings.cancelRecordingHotkeyShortcut
+        defer { settings.cancelRecordingHotkeyShortcut = previous }
+        settings.cancelRecordingHotkeyShortcut = HotkeyShortcut(keyCode: 53, modifierFlags: [])
+
+        let asr = ASRService()
+        defer { asr.isRunning = false }
+        var cancels = 0
+        let manager = self.makePrimaryReleaseTestManager(
+            asr: asr,
+            onStart: { asr.isRunning = true },
+            onStop: { asr.isRunning = false }
+        )
+        manager.setHotkeyMode(.hold)
+        manager.updatePrimaryShortcuts([
+            HotkeyShortcut(keyCode: 61, modifierFlags: [], modifierKeyCodes: [61]),
+        ])
+        manager.setCancelCallback {
+            cancels += 1
+            asr.isRunning = false
+            return .cancelled
+        }
+
+        // Idle: Option+Escape must not match default Escape.
+        let idleOptionEscape = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: .maskAlternate)
+        let idleResult = manager.handleKeyEvent(type: .keyDown, event: idleOptionEscape)
+        withExtendedLifetime(idleOptionEscape) { XCTAssertNotNil(idleResult) }
+        XCTAssertEqual(cancels, 0)
+
+        // Holding Right Option: unrelated extra Command modifier (Cmd+Opt+Esc) must not match default Escape.
+        let down = try self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 61, modifiers: .maskAlternate)
+        _ = manager.handleKeyEvent(type: .flagsChanged, event: down)
+        for _ in 0..<20 {
+            await Task.yield()
+        }
+        XCTAssertTrue(asr.isRunning)
+
+        let forceQuit = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [.maskCommand, .maskAlternate])
+        let forceQuitResult = manager.handleKeyEvent(type: .keyDown, event: forceQuit)
+        withExtendedLifetime(forceQuit) { XCTAssertNotNil(forceQuitResult) }
+        XCTAssertEqual(cancels, 0)
+        XCTAssertTrue(asr.isRunning)
+
+        // Custom cancel shortcut (Shift+Escape) while holding Right Option:
+        // missing Shift must not match, while Shift+Option+Escape must match and cancel.
+        settings.cancelRecordingHotkeyShortcut = HotkeyShortcut(keyCode: 53, modifierFlags: .shift)
+        let missingShift = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: .maskAlternate)
+        let missingShiftResult = manager.handleKeyEvent(type: .keyDown, event: missingShift)
+        withExtendedLifetime(missingShift) { XCTAssertNotNil(missingShiftResult) }
+        XCTAssertEqual(cancels, 0)
+
+        let withShift = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [.maskShift, .maskAlternate])
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: withShift))
+        XCTAssertEqual(cancels, 1)
+        XCTAssertFalse(asr.isRunning)
+    }
+
+    @MainActor
+    func testEscapeKeyedRecordingTriggerDoesNotSelfCancelOnAutorepeat() async throws {
+        let settings = SettingsStore.shared
+        let previous = settings.cancelRecordingHotkeyShortcut
+        defer { settings.cancelRecordingHotkeyShortcut = previous }
+        settings.cancelRecordingHotkeyShortcut = HotkeyShortcut(keyCode: 53, modifierFlags: [])
+
+        for mode: HotkeyActivationMode in [.hold, .toggle, .automatic] {
+            let asr = ASRService()
+            defer { asr.isRunning = false }
+            var starts = 0
+            var stops = 0
+            var cancels = 0
+            let manager = self.makePrimaryReleaseTestManager(
+                asr: asr,
+                onStart: {
+                    starts += 1
+                    asr.isRunning = true
+                },
+                onStop: {
+                    stops += 1
+                    asr.isRunning = false
+                }
+            )
+            manager.setHotkeyMode(mode)
+            manager.updatePrimaryShortcuts([
+                HotkeyShortcut(keyCode: 53, modifierFlags: .option),
+            ])
+            manager.setCancelCallback {
+                cancels += 1
+                asr.isRunning = false
+                return .cancelled
+            }
+
+            let down = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: .maskAlternate)
+            down.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+            XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: down))
+            for _ in 0..<20 {
+                await Task.yield()
+            }
+            if mode == .toggle {
+                XCTAssertEqual(starts, 0, "Toggle mode waits for keyUp before starting")
+                XCTAssertFalse(asr.isRunning)
+            } else {
+                XCTAssertEqual(starts, 1, "Option+Escape should start recording in \(mode)")
+                XCTAssertTrue(asr.isRunning)
+            }
+            XCTAssertEqual(cancels, 0)
+
+            let repeatDown = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: .maskAlternate)
+            repeatDown.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+            for _ in 0..<5 {
+                XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: repeatDown))
+            }
+            for _ in 0..<10 {
+                await Task.yield()
+            }
+            XCTAssertEqual(cancels, 0, "Holding Option+Escape must not self-cancel on autorepeat in \(mode)")
+            if mode != .toggle {
+                XCTAssertTrue(asr.isRunning)
+            }
+
+            // Releasing Option before Escape can emit bare Escape autorepeats; those must not self-cancel either.
+            let bareRepeat = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [])
+            bareRepeat.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+            _ = manager.handleKeyEvent(type: .keyDown, event: bareRepeat)
+            XCTAssertEqual(cancels, 0, "Bare Escape autorepeat while holding Option+Escape must not self-cancel in \(mode)")
+            if mode != .toggle {
+                XCTAssertTrue(asr.isRunning)
+            }
+
+            let up = try self.primaryReleaseTestEvent(type: .keyUp, keyCode: 53, modifiers: .maskAlternate)
+            _ = manager.handleKeyEvent(type: .keyUp, event: up)
+            for _ in 0..<20 {
+                await Task.yield()
+            }
+            XCTAssertEqual(starts, 1, "Option+Escape should have started recording once in \(mode)")
+            XCTAssertEqual(cancels, 0)
+            XCTAssertEqual(stops, mode == .hold ? 1 : 0)
+            XCTAssertEqual(asr.isRunning, mode != .hold)
+        }
+
+        // Shared non-Escape keyCode across recording trigger (Cmd+Shift+X) and cancel shortcut (Cmd+X).
+        settings.cancelRecordingHotkeyShortcut = HotkeyShortcut(keyCode: 7, modifierFlags: .command)
+        let asr = ASRService()
+        defer { asr.isRunning = false }
+        var cancels = 0
+        let commandShortcut = HotkeyShortcut(keyCode: 7, modifierFlags: [.command, .shift])
+        let manager = GlobalHotkeyManager(
+            asrService: asr,
+            primaryShortcuts: [],
+            promptModeShortcut: commandShortcut,
+            commandModeShortcut: commandShortcut,
+            rewriteModeShortcut: commandShortcut,
+            promptShortcutAssignments: [],
+            promptModeShortcutEnabled: false,
+            commandModeShortcutEnabled: true,
+            rewriteModeShortcutEnabled: false,
+            stopAndProcessCallback: { _ in asr.isRunning = false },
+            commandModeCallback: { asr.isRunning = true },
+            isSessionLockedProvider: { false }
+        )
+        manager.setHotkeyMode(.hold)
+        manager.setCancelCallback {
+            cancels += 1
+            asr.isRunning = false
+            return .cancelled
+        }
+
+        let cmdShiftX = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 7, modifiers: [.maskCommand, .maskShift])
+        cmdShiftX.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: cmdShiftX))
+        for _ in 0..<20 {
+            await Task.yield()
+        }
+        XCTAssertTrue(asr.isRunning)
+
+        let repeatCmdShiftX = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 7, modifiers: [.maskCommand, .maskShift])
+        repeatCmdShiftX.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: repeatCmdShiftX))
+        XCTAssertEqual(cancels, 0, "Autorepeat of Cmd+Shift+X must not match Cmd+X cancel")
+        XCTAssertTrue(asr.isRunning)
+
+        // Even a non-autorepeat Cmd+Shift+X while Cmd+Shift+X is already held must not authorize Cmd+X cancel.
+        let duplicateCmdShiftX = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 7, modifiers: [.maskCommand, .maskShift])
+        duplicateCmdShiftX.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: duplicateCmdShiftX))
+        XCTAssertEqual(cancels, 0, "Active Cmd+Shift+X trigger must not authorize its own modifiers for Cmd+X cancel")
+        XCTAssertTrue(asr.isRunning)
+    }
+
+    @MainActor
+    func testCancelShortcutRespectsModifierSidesWhileHoldingRecordingTrigger() async throws {
+        let rightOptionFlags = NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.option.rawValue | UInt(NX_DEVICERALTKEYMASK))
+        let leftOptionFlags = NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.option.rawValue | UInt(NX_DEVICELALTKEYMASK))
+        let bothOptionFlags = NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.option.rawValue | UInt(NX_DEVICERALTKEYMASK) | UInt(NX_DEVICELALTKEYMASK))
+
+        let defaultEscape = HotkeyShortcut(keyCode: 53, modifierFlags: [])
+        let leftOptionEscape = HotkeyShortcut(keyCode: 53, modifierFlags: leftOptionFlags)
+
+        // Unit checks on side-aware ignoringHeldModifiers matching.
+        XCTAssertTrue(defaultEscape.matches(keyCode: 53, modifiers: rightOptionFlags, ignoringHeldModifiers: rightOptionFlags))
+        XCTAssertFalse(
+            defaultEscape.matches(keyCode: 53, modifiers: bothOptionFlags, ignoringHeldModifiers: rightOptionFlags),
+            "Adding Left Option while Right Option is held must not match default Escape"
+        )
+        XCTAssertTrue(
+            leftOptionEscape.matches(keyCode: 53, modifiers: bothOptionFlags, ignoringHeldModifiers: rightOptionFlags),
+            "Custom Left Option+Escape must match while Right Option is held"
+        )
+        XCTAssertFalse(
+            leftOptionEscape.matches(keyCode: 53, modifiers: rightOptionFlags, ignoringHeldModifiers: rightOptionFlags),
+            "Right Option+Escape alone must not match custom Left Option+Escape"
+        )
+        // Side-agnostic held trigger (.option without side bits) still allows either side.
+        XCTAssertTrue(defaultEscape.matches(keyCode: 53, modifiers: leftOptionFlags, ignoringHeldModifiers: .option))
+        XCTAssertTrue(defaultEscape.matches(keyCode: 53, modifiers: rightOptionFlags, ignoringHeldModifiers: .option))
+        XCTAssertTrue(leftOptionEscape.matches(keyCode: 53, modifiers: bothOptionFlags, ignoringHeldModifiers: .option))
+        XCTAssertFalse(leftOptionEscape.matches(keyCode: 53, modifiers: rightOptionFlags, ignoringHeldModifiers: .option))
+
+        // End-to-end GlobalHotkeyManager checks with Right Option as the held recording trigger.
+        let settings = SettingsStore.shared
+        let previous = settings.cancelRecordingHotkeyShortcut
+        defer { settings.cancelRecordingHotkeyShortcut = previous }
+        settings.cancelRecordingHotkeyShortcut = defaultEscape
+
+        let asr = ASRService()
+        defer { asr.isRunning = false }
+        var cancels = 0
+        let manager = self.makePrimaryReleaseTestManager(
+            asr: asr,
+            onStart: { asr.isRunning = true },
+            onStop: { asr.isRunning = false }
+        )
+        manager.setHotkeyMode(.hold)
+        manager.updatePrimaryShortcuts([
+            HotkeyShortcut(keyCode: 61, modifierFlags: [], modifierKeyCodes: [61]),
+        ])
+        manager.setCancelCallback {
+            cancels += 1
+            asr.isRunning = false
+            return .cancelled
+        }
+
+        let cgRightOption = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | UInt64(NX_DEVICERALTKEYMASK))
+        let cgBothOptions = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | UInt64(NX_DEVICERALTKEYMASK) | UInt64(NX_DEVICELALTKEYMASK))
+
+        // Hold Right Option to start recording.
+        let down = try self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 61, modifiers: cgRightOption)
+        _ = manager.handleKeyEvent(type: .flagsChanged, event: down)
+        for _ in 0..<20 {
+            await Task.yield()
+        }
+        XCTAssertTrue(asr.isRunning)
+
+        // Adding Left Option + Escape must NOT cancel default Escape while Right Option is held.
+        let bothOptionEscape = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: cgBothOptions)
+        let bothResult = manager.handleKeyEvent(type: .keyDown, event: bothOptionEscape)
+        withExtendedLifetime(bothOptionEscape) { XCTAssertNotNil(bothResult) }
+        XCTAssertEqual(cancels, 0)
+        XCTAssertTrue(asr.isRunning)
+
+        // Right Option + Escape DOES cancel default Escape.
+        let rightOptionEscape = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: cgRightOption)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: rightOptionEscape))
+        XCTAssertEqual(cancels, 1)
+        XCTAssertFalse(asr.isRunning)
+
+        // Release Right Option, then switch cancel shortcut to Left Option+Escape and re-hold Right Option.
+        _ = try manager.handleKeyEvent(type: .flagsChanged, event: self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 61, modifiers: []))
+        settings.cancelRecordingHotkeyShortcut = leftOptionEscape
+
+        _ = try manager.handleKeyEvent(type: .flagsChanged, event: self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 61, modifiers: cgRightOption))
+        for _ in 0..<20 {
+            await Task.yield()
+        }
+        XCTAssertTrue(asr.isRunning)
+
+        // Right Option + Escape alone must NOT match Left Option+Escape.
+        let wrongSideEscape = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: cgRightOption)
+        let wrongSideResult = manager.handleKeyEvent(type: .keyDown, event: wrongSideEscape)
+        withExtendedLifetime(wrongSideEscape) { XCTAssertNotNil(wrongSideResult) }
+        XCTAssertEqual(cancels, 1)
+        XCTAssertTrue(asr.isRunning)
+
+        // Holding Right Option + pressing Left Option+Escape MUST match and cancel.
+        let matchingLeftOptionEscape = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: cgBothOptions)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: matchingLeftOptionEscape))
+        XCTAssertEqual(cancels, 2)
+        XCTAssertFalse(asr.isRunning)
+    }
+
+    @MainActor
+    func testLegacyFlagOnlyModifierShortcutCancelsOnEitherSideWhilePhysicalSingleKeyCodeStaysSidePinned() async throws {
+        let rightOptionFlags = NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.option.rawValue | UInt(NX_DEVICERALTKEYMASK))
+        let leftOptionFlags = NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.option.rawValue | UInt(NX_DEVICELALTKEYMASK))
+
+        // Legacy flag-only binding activates on either side, so its held trigger flags must stay side-agnostic.
+        let legacyOption = HotkeyShortcut(keyCode: 58, modifierFlags: .option)
+        XCTAssertEqual(legacyOption.heldTriggerModifierFlags, .option)
+        XCTAssertEqual(legacyOption.heldTriggerModifierFlags.rawValue & UInt(NX_DEVICELALTKEYMASK | NX_DEVICERALTKEYMASK), 0)
+
+        // Single-keyCode physical modifier-only binding (no modifierFlags, no modifierKeyCodes) pins to Right Option.
+        let physicalRightOption = HotkeyShortcut(keyCode: 61, modifierFlags: [])
+        XCTAssertEqual(physicalRightOption.heldTriggerModifierFlags, rightOptionFlags)
+        XCTAssertNotEqual(physicalRightOption.heldTriggerModifierFlags, leftOptionFlags)
+
+        let settings = SettingsStore.shared
+        let previous = settings.cancelRecordingHotkeyShortcut
+        defer { settings.cancelRecordingHotkeyShortcut = previous }
+        settings.cancelRecordingHotkeyShortcut = HotkeyShortcut(keyCode: 53, modifierFlags: [])
+
+        let cgLeftOption = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | UInt64(NX_DEVICELALTKEYMASK))
+        let cgRightOption = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | UInt64(NX_DEVICERALTKEYMASK))
+        let cgBothOptions = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | UInt64(NX_DEVICERALTKEYMASK) | UInt64(NX_DEVICELALTKEYMASK))
+
+        // End-to-end: legacy flag-only Option started on Right Option or Left Option cancels cleanly on Escape.
+        for (keyCode, eventFlags, label) in [
+            (UInt16(61), cgRightOption, "Right Option"),
+            (UInt16(58), cgLeftOption, "Left Option"),
+        ] {
+            let asr = ASRService()
+            defer { asr.isRunning = false }
+            var cancels = 0
+            let manager = self.makePrimaryReleaseTestManager(
+                asr: asr,
+                onStart: { asr.isRunning = true },
+                onStop: { asr.isRunning = false }
+            )
+            manager.setHotkeyMode(.hold)
+            manager.updatePrimaryShortcuts([legacyOption])
+            manager.setCancelCallback {
+                cancels += 1
+                asr.isRunning = false
+                return .cancelled
+            }
+
+            let down = try self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: keyCode, modifiers: eventFlags)
+            _ = manager.handleKeyEvent(type: .flagsChanged, event: down)
+            for _ in 0..<20 {
+                await Task.yield()
+            }
+            XCTAssertTrue(asr.isRunning, "Legacy flag-only Option should start recording on \(label)")
+
+            let escape = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: eventFlags)
+            XCTAssertNil(
+                manager.handleKeyEvent(type: .keyDown, event: escape),
+                "Escape should cancel legacy flag-only Option recording started with \(label)"
+            )
+            XCTAssertEqual(cancels, 1, "Expected 1 cancel for \(label)")
+            XCTAssertFalse(asr.isRunning)
+        }
+
+        // End-to-end: single-keyCode physical Right Option (modifierFlags: [], modifierKeyCodes: [])
+        // starts only on Right Option and keeps side-pinned Escape matching.
+        let asr = ASRService()
+        defer { asr.isRunning = false }
+        var cancels = 0
+        let manager = self.makePrimaryReleaseTestManager(
+            asr: asr,
+            onStart: { asr.isRunning = true },
+            onStop: { asr.isRunning = false }
+        )
+        manager.setHotkeyMode(.hold)
+        manager.updatePrimaryShortcuts([physicalRightOption])
+        manager.setCancelCallback {
+            cancels += 1
+            asr.isRunning = false
+            return .cancelled
+        }
+
+        // Left Option must NOT start a physical Right Option binding.
+        let leftDown = try self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 58, modifiers: cgLeftOption)
+        _ = manager.handleKeyEvent(type: .flagsChanged, event: leftDown)
+        for _ in 0..<20 {
+            await Task.yield()
+        }
+        XCTAssertFalse(asr.isRunning, "Left Option must not start physical Right Option binding")
+        _ = try manager.handleKeyEvent(type: .flagsChanged, event: self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 58, modifiers: []))
+
+        // Right Option starts recording.
+        let rightDown = try self.primaryReleaseTestEvent(type: .flagsChanged, keyCode: 61, modifiers: cgRightOption)
+        _ = manager.handleKeyEvent(type: .flagsChanged, event: rightDown)
+        for _ in 0..<20 {
+            await Task.yield()
+        }
+        XCTAssertTrue(asr.isRunning)
+
+        // Adding Left Option + Escape must NOT cancel default Escape while physical Right Option is held.
+        let bothEscape = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: cgBothOptions)
+        let bothResult = manager.handleKeyEvent(type: .keyDown, event: bothEscape)
+        withExtendedLifetime(bothEscape) { XCTAssertNotNil(bothResult) }
+        XCTAssertEqual(cancels, 0)
+        XCTAssertTrue(asr.isRunning)
+
+        // Right Option + Escape cancels cleanly.
+        let rightEscape = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: cgRightOption)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: rightEscape))
+        XCTAssertEqual(cancels, 1)
+        XCTAssertFalse(asr.isRunning)
+    }
+
+    @MainActor
+    func testCancelShortcutConsumesAutorepeatsWithoutReinvokingCancelAndRestoresIdlePassthrough() async throws {
+        let settings = SettingsStore.shared
+        let previous = settings.cancelRecordingHotkeyShortcut
+        defer { settings.cancelRecordingHotkeyShortcut = previous }
+        settings.cancelRecordingHotkeyShortcut = HotkeyShortcut(keyCode: 53, modifierFlags: [])
+
+        let asr = ASRService()
+        defer { asr.isRunning = false }
+        var cancels = 0
+        let manager = self.makePrimaryReleaseTestManager(
+            asr: asr,
+            onStart: { asr.isRunning = true },
+            onStop: { asr.isRunning = false }
+        )
+        manager.setHotkeyMode(.toggle)
+        manager.setCancelCallback {
+            guard asr.isRunning else { return .unhandled }
+            cancels += 1
+            asr.isRunning = false
+            return .cancelled
+        }
+
+        asr.isRunning = true
+
+        // Initial Escape keyDown cancels recording and is consumed.
+        let cancelDown = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [])
+        cancelDown.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: cancelDown))
+        XCTAssertEqual(cancels, 1)
+        XCTAssertFalse(asr.isRunning)
+
+        // Holding Escape emits autorepeats that must stay consumed without invoking cancel again.
+        let cancelRepeat = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [])
+        cancelRepeat.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        for _ in 0..<3 {
+            XCTAssertNil(
+                manager.handleKeyEvent(type: .keyDown, event: cancelRepeat),
+                "Autorepeat after a consumed cancel press must stay consumed"
+            )
+        }
+        XCTAssertEqual(cancels, 1, "Cancel autorepeats must not invoke cancelCallback again")
+
+        // Releasing Escape clears the consumed cancel key state.
+        let cancelUp = try self.primaryReleaseTestEvent(type: .keyUp, keyCode: 53, modifiers: [])
+        XCTAssertNil(manager.handleKeyEvent(type: .keyUp, event: cancelUp))
+
+        // While idle (.unhandled), a fresh Escape press and its autorepeats must pass through to the focused app.
+        let idleDown = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [])
+        idleDown.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        let idleDownResult = manager.handleKeyEvent(type: .keyDown, event: idleDown)
+        withExtendedLifetime(idleDown) { XCTAssertNotNil(idleDownResult) }
+
+        let idleRepeat = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [])
+        idleRepeat.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        let idleRepeatResult = manager.handleKeyEvent(type: .keyDown, event: idleRepeat)
+        withExtendedLifetime(idleRepeat) { XCTAssertNotNil(idleRepeatResult) }
+
+        let idleUp = try self.primaryReleaseTestEvent(type: .keyUp, keyCode: 53, modifiers: [])
+        let idleUpResult = manager.handleKeyEvent(type: .keyUp, event: idleUp)
+        withExtendedLifetime(idleUp) { XCTAssertNotNil(idleUpResult) }
+        XCTAssertEqual(cancels, 1)
+    }
+
+    @MainActor
+    func testDismissedOverlayConsumesAutorepeatsUntilReleaseThenNextPressCancels() async throws {
+        let settings = SettingsStore.shared
+        let previous = settings.cancelRecordingHotkeyShortcut
+        defer { settings.cancelRecordingHotkeyShortcut = previous }
+        settings.cancelRecordingHotkeyShortcut = HotkeyShortcut(keyCode: 53, modifierFlags: [])
+
+        let asr = ASRService()
+        defer { asr.isRunning = false }
+        var overlayOpen = true
+        var callbackCount = 0
+        let manager = self.makePrimaryReleaseTestManager(
+            asr: asr,
+            onStart: { asr.isRunning = true },
+            onStop: { asr.isRunning = false }
+        )
+        manager.setHotkeyMode(.toggle)
+        manager.setCancelCallback {
+            callbackCount += 1
+            if overlayOpen {
+                overlayOpen = false
+                return .dismissedOverlay
+            }
+            guard asr.isRunning else { return .unhandled }
+            asr.isRunning = false
+            return .cancelled
+        }
+
+        asr.isRunning = true
+
+        // First Escape dismisses the overlay while keeping recording active.
+        let firstDown = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [])
+        firstDown.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: firstDown))
+        XCTAssertEqual(callbackCount, 1)
+        XCTAssertTrue(asr.isRunning)
+
+        // Holding Escape must swallow autorepeats without re-invoking cancelCallback.
+        let repeatDown = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [])
+        repeatDown.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        for _ in 0..<3 {
+            XCTAssertNil(
+                manager.handleKeyEvent(type: .keyDown, event: repeatDown),
+                "Autorepeat after overlay dismissal must stay consumed"
+            )
+        }
+        XCTAssertEqual(callbackCount, 1)
+        XCTAssertTrue(asr.isRunning)
+
+        // Release Escape, then press Escape again to cancel the recording.
+        let firstUp = try self.primaryReleaseTestEvent(type: .keyUp, keyCode: 53, modifiers: [])
+        XCTAssertNil(manager.handleKeyEvent(type: .keyUp, event: firstUp))
+
+        let secondDown = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [])
+        secondDown.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: secondDown))
+        XCTAssertEqual(callbackCount, 2)
+        XCTAssertFalse(asr.isRunning)
+
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: repeatDown))
+        XCTAssertEqual(callbackCount, 2)
+    }
+
+    @MainActor
+    func testOtherKeyWhileCancelKeyIsHeldKeepsCancelAutorepeatAndKeyUpConsumed() async throws {
+        let settings = SettingsStore.shared
+        let previous = settings.cancelRecordingHotkeyShortcut
+        defer { settings.cancelRecordingHotkeyShortcut = previous }
+        settings.cancelRecordingHotkeyShortcut = HotkeyShortcut(keyCode: 53, modifierFlags: [])
+
+        let asr = ASRService()
+        defer { asr.isRunning = false }
+        var cancels = 0
+        let manager = self.makePrimaryReleaseTestManager(
+            asr: asr,
+            onStart: { asr.isRunning = true },
+            onStop: { asr.isRunning = false }
+        )
+        manager.setHotkeyMode(.toggle)
+        manager.setCancelCallback {
+            guard asr.isRunning else { return .unhandled }
+            cancels += 1
+            asr.isRunning = false
+            return .cancelled
+        }
+
+        asr.isRunning = true
+
+        // Cancel recording with Escape.
+        let cancelDown = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [])
+        cancelDown.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: cancelDown))
+        XCTAssertEqual(cancels, 1)
+        XCTAssertFalse(asr.isRunning)
+
+        // While Escape is still held, pressing another key (A) must pass through without clearing Escape ownership.
+        let otherDown = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 0, modifiers: [])
+        otherDown.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        let otherDownResult = manager.handleKeyEvent(type: .keyDown, event: otherDown)
+        withExtendedLifetime(otherDown) { XCTAssertNotNil(otherDownResult) }
+
+        let otherUp = try self.primaryReleaseTestEvent(type: .keyUp, keyCode: 0, modifiers: [])
+        let otherUpResult = manager.handleKeyEvent(type: .keyUp, event: otherUp)
+        withExtendedLifetime(otherUp) { XCTAssertNotNil(otherUpResult) }
+
+        // Escape autorepeat and Escape keyUp must still be consumed.
+        let cancelRepeat = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [])
+        cancelRepeat.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        XCTAssertNil(
+            manager.handleKeyEvent(type: .keyDown, event: cancelRepeat),
+            "Escape autorepeat must stay consumed after pressing another key while Escape is held"
+        )
+        XCTAssertEqual(cancels, 1)
+
+        let cancelUp = try self.primaryReleaseTestEvent(type: .keyUp, keyCode: 53, modifiers: [])
+        XCTAssertNil(
+            manager.handleKeyEvent(type: .keyUp, event: cancelUp),
+            "Escape keyUp must stay consumed after pressing another key while Escape is held"
+        )
+
+        // After Escape keyUp, a fresh idle Escape press passes through.
+        let idleDown = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [])
+        idleDown.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        let idleDownResult = manager.handleKeyEvent(type: .keyDown, event: idleDown)
+        withExtendedLifetime(idleDown) { XCTAssertNotNil(idleDownResult) }
+
+        let idleUp = try self.primaryReleaseTestEvent(type: .keyUp, keyCode: 53, modifiers: [])
+        let idleUpResult = manager.handleKeyEvent(type: .keyUp, event: idleUp)
+        withExtendedLifetime(idleUp) { XCTAssertNotNil(idleUpResult) }
+
+        // Missed Escape keyUp: a fresh non-autorepeat Escape press while idle must clear stale state and pass through.
+        asr.isRunning = true
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: cancelDown))
+        XCTAssertEqual(cancels, 2)
+        XCTAssertFalse(asr.isRunning)
+
+        let freshIdleDownResult = manager.handleKeyEvent(type: .keyDown, event: idleDown)
+        withExtendedLifetime(idleDown) { XCTAssertNotNil(freshIdleDownResult) }
+        let freshIdleRepeatResult = manager.handleKeyEvent(type: .keyDown, event: cancelRepeat)
+        withExtendedLifetime(cancelRepeat) { XCTAssertNotNil(freshIdleRepeatResult) }
+        let freshIdleUpResult = manager.handleKeyEvent(type: .keyUp, event: idleUp)
+        withExtendedLifetime(idleUp) { XCTAssertNotNil(freshIdleUpResult) }
+        XCTAssertEqual(cancels, 2)
+    }
+
+    @MainActor
+    func testCancelShortcutTakesPrecedenceOverMeetingShortcutWhileHoldingRecordingTrigger() async throws {
+        let defaults = UserDefaults.standard
+        let oldCancel = defaults.object(forKey: "CancelRecordingHotkeyShortcut")
+        let oldMeeting = defaults.object(forKey: "MeetingRecordingHotkeyShortcut")
+        let oldFluidMeetEnabled = defaults.object(forKey: "FluidMeetEnabled")
+        defer {
+            defaults.set(oldCancel, forKey: "CancelRecordingHotkeyShortcut")
+            defaults.set(oldMeeting, forKey: "MeetingRecordingHotkeyShortcut")
+            defaults.set(oldFluidMeetEnabled, forKey: "FluidMeetEnabled")
+        }
+
+        let settings = SettingsStore.shared
+        settings.cancelRecordingHotkeyShortcut = HotkeyShortcut(keyCode: 53, modifierFlags: [])
+        settings.fluidMeetEnabled = true
+        settings.meetingRecordingHotkeyShortcut = HotkeyShortcut(keyCode: 53, modifierFlags: .command)
+
+        let asr = ASRService()
+        defer { asr.isRunning = false }
+        var cancels = 0
+        var meetingTriggers = 0
+        let manager = self.makePrimaryReleaseTestManager(
+            asr: asr,
+            onStart: { asr.isRunning = true },
+            onStop: { asr.isRunning = false }
+        )
+        manager.updatePrimaryShortcuts([HotkeyShortcut(keyCode: 2, modifierFlags: .command)])
+        manager.setHotkeyMode(.hold)
+        manager.setCancelCallback {
+            guard asr.isRunning else { return .unhandled }
+            cancels += 1
+            asr.isRunning = false
+            return .cancelled
+        }
+        manager.setMeetingRecordingCallback {
+            meetingTriggers += 1
+        }
+
+        // Hold Command+D to start dictation.
+        let triggerDown = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 2, modifiers: .maskCommand)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: triggerDown))
+        for _ in 0..<10 {
+            await Task.yield()
+        }
+        XCTAssertTrue(asr.isRunning)
+
+        // Pressing Escape while holding Command+D must cancel dictation, not trigger the Command+Escape meeting shortcut.
+        let cancelDown = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: .maskCommand)
+        cancelDown.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: cancelDown))
+        XCTAssertEqual(cancels, 1, "Cancel must take precedence over meeting shortcut while recording trigger is held")
+        XCTAssertEqual(meetingTriggers, 0, "Meeting shortcut must not trigger when cancel handles the press")
+        XCTAssertFalse(asr.isRunning)
+
+        let cancelRepeat = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: .maskCommand)
+        cancelRepeat.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: cancelRepeat))
+        XCTAssertEqual(cancels, 1)
+        XCTAssertEqual(meetingTriggers, 0)
+
+        let cancelUp = try self.primaryReleaseTestEvent(type: .keyUp, keyCode: 53, modifiers: .maskCommand)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyUp, event: cancelUp))
+
+        let triggerUp = try self.primaryReleaseTestEvent(type: .keyUp, keyCode: 2, modifiers: [])
+        _ = manager.handleKeyEvent(type: .keyUp, event: triggerUp)
+
+        // While dictation is idle, Command+Escape must still trigger the meeting shortcut normally.
+        let meetingDown = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: .maskCommand)
+        meetingDown.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: meetingDown))
+        XCTAssertEqual(meetingTriggers, 1, "Meeting shortcut must still work when dictation is idle")
+        XCTAssertEqual(cancels, 1)
+
+        let meetingUp = try self.primaryReleaseTestEvent(type: .keyUp, keyCode: 53, modifiers: [])
+        XCTAssertNil(manager.handleKeyEvent(type: .keyUp, event: meetingUp))
+    }
+
+    @MainActor
+    func testTogglePendingPressDoesNotBlockMeetingShortcutWhenDictationIsIdle() async throws {
+        let defaults = UserDefaults.standard
+        let oldCancel = defaults.object(forKey: "CancelRecordingHotkeyShortcut")
+        let oldMeeting = defaults.object(forKey: "MeetingRecordingHotkeyShortcut")
+        let oldFluidMeetEnabled = defaults.object(forKey: "FluidMeetEnabled")
+        defer {
+            defaults.set(oldCancel, forKey: "CancelRecordingHotkeyShortcut")
+            defaults.set(oldMeeting, forKey: "MeetingRecordingHotkeyShortcut")
+            defaults.set(oldFluidMeetEnabled, forKey: "FluidMeetEnabled")
+        }
+
+        let settings = SettingsStore.shared
+        settings.cancelRecordingHotkeyShortcut = HotkeyShortcut(keyCode: 53, modifierFlags: [])
+        settings.fluidMeetEnabled = true
+        settings.meetingRecordingHotkeyShortcut = HotkeyShortcut(keyCode: 53, modifierFlags: .command)
+
+        let asr = ASRService()
+        defer { asr.isRunning = false }
+        var starts = 0
+        var cancels = 0
+        var meetingTriggers = 0
+        let manager = self.makePrimaryReleaseTestManager(
+            asr: asr,
+            onStart: {
+                starts += 1
+                asr.isRunning = true
+            },
+            onStop: { asr.isRunning = false }
+        )
+        manager.updatePrimaryShortcuts([HotkeyShortcut(keyCode: 2, modifierFlags: .command)])
+        manager.setHotkeyMode(.toggle)
+        manager.setCancelCallback {
+            guard asr.isRunning else { return .unhandled }
+            cancels += 1
+            asr.isRunning = false
+            return .cancelled
+        }
+        manager.setMeetingRecordingCallback {
+            meetingTriggers += 1
+        }
+
+        // In Toggle mode, pressing Command+D records a pending press without starting dictation yet.
+        let triggerDown = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 2, modifiers: .maskCommand)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: triggerDown))
+        XCTAssertFalse(asr.isRunning)
+
+        // Pressing Command+Escape while D is held and dictation is idle must invoke the meeting shortcut.
+        let meetingDown = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: .maskCommand)
+        meetingDown.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: meetingDown))
+        XCTAssertEqual(meetingTriggers, 1, "Meeting shortcut must fire in Toggle mode when dictation has not started")
+        XCTAssertEqual(cancels, 0)
+
+        let meetingRepeat = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: .maskCommand)
+        meetingRepeat.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: meetingRepeat))
+        XCTAssertEqual(meetingTriggers, 1)
+        XCTAssertEqual(cancels, 0)
+
+        let meetingUp = try self.primaryReleaseTestEvent(type: .keyUp, keyCode: 53, modifiers: .maskCommand)
+        XCTAssertNil(manager.handleKeyEvent(type: .keyUp, event: meetingUp))
+
+        // Releasing D after the meeting shortcut ran must not accidentally start dictation.
+        let triggerUp = try self.primaryReleaseTestEvent(type: .keyUp, keyCode: 2, modifiers: [])
+        _ = manager.handleKeyEvent(type: .keyUp, event: triggerUp)
+        for _ in 0..<10 {
+            await Task.yield()
+        }
+        XCTAssertEqual(starts, 0, "Releasing D after Command+Escape triggered meeting shortcut must not start dictation")
+        XCTAssertFalse(asr.isRunning)
+
+        // When dictation IS active in Toggle mode, pressing Command+Escape while holding Command+D must cancel dictation.
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: triggerDown))
+        XCTAssertNil(manager.handleKeyEvent(type: .keyUp, event: triggerUp))
+        for _ in 0..<10 {
+            await Task.yield()
+        }
+        XCTAssertEqual(starts, 1)
+        XCTAssertTrue(asr.isRunning)
+
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: triggerDown))
+        XCTAssertNil(manager.handleKeyEvent(type: .keyDown, event: meetingDown))
+        XCTAssertEqual(cancels, 1, "Cancel must still take precedence over meeting shortcut when dictation is active in Toggle mode")
+        XCTAssertEqual(meetingTriggers, 1, "Meeting shortcut must not fire when cancel handles active dictation")
+        XCTAssertFalse(asr.isRunning)
+
+        XCTAssertNil(manager.handleKeyEvent(type: .keyUp, event: meetingUp))
+        _ = manager.handleKeyEvent(type: .keyUp, event: triggerUp)
+        for _ in 0..<10 {
+            await Task.yield()
+        }
+        XCTAssertEqual(starts, 1)
+        XCTAssertFalse(asr.isRunning)
     }
 
     @MainActor

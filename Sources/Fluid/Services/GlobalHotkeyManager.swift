@@ -252,6 +252,7 @@ private final nonisolated class HotkeyState: @unchecked Sendable {
     var automaticPressWasTargetActive: [HotkeyHoldModeType: Bool] = [:]
     var automaticPressStartedTypes: Set<HotkeyHoldModeType> = []
     var activePrimaryShortcutPress: ActivePrimaryShortcutPress?
+    var activeConsumedCancelKeyCode: UInt16?
     var consumedPasteMouseButton: Int?
 
     func withLock<T>(_ block: () -> T) -> T {
@@ -1167,6 +1168,9 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
     private nonisolated func clearPrimaryShortcutPressState(mouseOnly: Bool = false) {
         let task = self.state.withLock { () -> Task<Void, Never>? in
             self.state.consumedPasteMouseButton = nil
+            if !mouseOnly {
+                self.state.activeConsumedCancelKeyCode = nil
+            }
             if mouseOnly {
                 guard case .mouse? = self.state.activePrimaryShortcutPress else { return nil }
             } else {
@@ -1296,10 +1300,6 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
         let eventModifiers = Self.modifierFlags(from: event.flags)
         let isAutorepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
 
-        if self.handleMeetingRecordingShortcut(type: type, keyCode: keyCode, modifiers: eventModifiers, isAutorepeat: isAutorepeat) {
-            return nil
-        }
-
         switch type {
         case .keyDown:
             // A fresh down proves the previous same-key release was missed. Do not let its
@@ -1308,26 +1308,11 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
                !isAutorepeat,
                self.activePrimaryShortcutPress?.keyboardKeyCode == keyCode
             { self.activePrimaryShortcutPress = nil }
-            // The application owns cancellation output; fallback managers only discard capture.
-            if SettingsStore.shared.cancelRecordingHotkeyShortcut?.matches(keyCode: keyCode, modifiers: eventModifiers) == true {
-                let result = self.cancelCallback?() ?? .unhandled
-                // Closing a suggestion must preserve the held shortcut and capture.
-                if result == .dismissedOverlay {
-                    self.markOtherInputDuringModifierOnly()
-                    return nil
-                }
-                var handled = result == .cancelled
-                if !handled, self.asrService.isRunningOrStarting {
-                    Task { @MainActor in await self.asrService.stopWithoutTranscription() }
-                    handled = true
-                }
-                let hasPendingPress = self.state.withLock {
-                    self.state.activePrimaryShortcutPress != nil || self.state.activeModifierOnlyType != nil
-                }
-                if handled || hasPendingPress || self.pendingRecordingActionCounts.values.contains(where: { $0 > 0 }) {
-                    self.resetModifierOnlyShortcutTracking(reason: .cancel)
-                    return nil
-                }
+            if self.handleCancelKeyDown(keyCode: keyCode, modifiers: eventModifiers, isAutorepeat: isAutorepeat) {
+                return nil
+            }
+            if self.handleMeetingRecordingShortcut(type: type, keyCode: keyCode, modifiers: eventModifiers, isAutorepeat: isAutorepeat) {
+                return nil
             }
 
             self.markOtherInputDuringModifierOnly()
@@ -1513,6 +1498,11 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
             }
 
         case .keyUp:
+            if self.handleCancelKeyUp(keyCode: keyCode) { return nil }
+            if self.handleMeetingRecordingShortcut(type: type, keyCode: keyCode, modifiers: eventModifiers, isAutorepeat: isAutorepeat) {
+                return nil
+            }
+
             // Prompt mode key up (press and hold mode)
             if self.handlePromptModeKeyUp(keyCode: keyCode) { return nil }
 
@@ -1996,6 +1986,7 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
         self.activePromptAssignmentPress = nil
         self.activeModifierOnlyShortcut = nil
         self.activePrimaryShortcutPress = nil
+        self.activeConsumedCancelKeyCode = nil
 
         if shouldStopActiveHold {
             switch reason {
@@ -2762,6 +2753,115 @@ extension GlobalHotkeyManager {
         }
     }
 
+    private func activeHeldRecordingModifiers(excludingKeyCode cancelKeyCode: UInt16) -> NSEvent.ModifierFlags {
+        let promptAssignmentShortcut = self.activePromptAssignmentPress?.shortcut
+        let promptModeShortcut = self.promptModeShortcut
+        let commandModeShortcut = self.commandModeShortcut
+        let rewriteModeShortcut = self.rewriteModeShortcut
+
+        return self.state.withLock {
+            var modifiers: NSEvent.ModifierFlags = []
+            if let shortcut = self.state.activeModifierOnlyShortcut {
+                modifiers.formUnion(shortcut.heldTriggerModifierFlags)
+            }
+            if let shortcut = self.state.activePrimaryShortcutPress?.shortcut,
+               shortcut.isMouseShortcut || shortcut.isModifierOnlyShortcut || shortcut.keyCode != cancelKeyCode
+            {
+                modifiers.formUnion(shortcut.heldTriggerModifierFlags)
+            }
+            if self.state.isPromptAssignmentKeyPressed,
+               let shortcut = promptAssignmentShortcut,
+               shortcut.isMouseShortcut || shortcut.isModifierOnlyShortcut || shortcut.keyCode != cancelKeyCode
+            {
+                modifiers.formUnion(shortcut.heldTriggerModifierFlags)
+            }
+            if self.state.isPromptModeKeyPressed,
+               !promptModeShortcut.isModifierOnlyShortcut,
+               promptModeShortcut.isMouseShortcut || promptModeShortcut.keyCode != cancelKeyCode
+            {
+                modifiers.formUnion(promptModeShortcut.heldTriggerModifierFlags)
+            }
+            if self.state.isCommandModeKeyPressed,
+               let shortcut = commandModeShortcut,
+               !shortcut.isModifierOnlyShortcut,
+               shortcut.isMouseShortcut || shortcut.keyCode != cancelKeyCode
+            {
+                modifiers.formUnion(shortcut.heldTriggerModifierFlags)
+            }
+            if self.state.isRewriteKeyPressed,
+               !rewriteModeShortcut.isModifierOnlyShortcut,
+               rewriteModeShortcut.isMouseShortcut || rewriteModeShortcut.keyCode != cancelKeyCode
+            {
+                modifiers.formUnion(rewriteModeShortcut.heldTriggerModifierFlags)
+            }
+            return modifiers
+        }
+    }
+
+    private nonisolated var activeConsumedCancelKeyCode: UInt16? {
+        get { self.state.withLock { self.state.activeConsumedCancelKeyCode } }
+        set { self.state.withLock { self.state.activeConsumedCancelKeyCode = newValue } }
+    }
+
+    private func handleCancelKeyDown(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, isAutorepeat: Bool) -> Bool {
+        if isAutorepeat {
+            return self.activeConsumedCancelKeyCode == keyCode
+        }
+        if self.activeConsumedCancelKeyCode == keyCode {
+            self.activeConsumedCancelKeyCode = nil
+        }
+        // The application owns cancellation output; fallback managers only discard capture.
+        guard self.matchesCancelShortcut(keyCode: keyCode, modifiers: modifiers) else { return false }
+        let result = self.cancelCallback?() ?? .unhandled
+        // Closing a suggestion must preserve the held shortcut and capture.
+        if result == .dismissedOverlay {
+            self.activeConsumedCancelKeyCode = keyCode
+            self.markOtherInputDuringModifierOnly()
+            return true
+        }
+        var handled = result == .cancelled
+        if !handled, self.asrService.isRunningOrStarting {
+            Task { @MainActor in await self.asrService.stopWithoutTranscription() }
+            handled = true
+        }
+        let hasPendingRecordingAction = self.pendingRecordingActionCounts.values.contains(where: { $0 > 0 })
+        if !handled, !hasPendingRecordingAction, self.matchesMeetingRecordingShortcut(keyCode: keyCode, modifiers: modifiers) {
+            if self.hotkeyMode == .toggle {
+                self.activePrimaryShortcutPress = nil
+            }
+            return false
+        }
+        let hasPendingPress = self.state.withLock {
+            self.state.activePrimaryShortcutPress != nil || self.state.activeModifierOnlyType != nil
+                || self.state.isPromptModeKeyPressed || self.state.isCommandModeKeyPressed
+                || self.state.isRewriteKeyPressed || self.state.isPromptAssignmentKeyPressed
+        }
+        if handled || hasPendingPress || hasPendingRecordingAction {
+            self.resetModifierOnlyShortcutTracking(reason: .cancel)
+            self.activeConsumedCancelKeyCode = keyCode
+            return true
+        }
+        return false
+    }
+
+    private func handleCancelKeyUp(keyCode: UInt16) -> Bool {
+        guard self.activeConsumedCancelKeyCode == keyCode else { return false }
+        self.activeConsumedCancelKeyCode = nil
+        return true
+    }
+
+    private func matchesCancelShortcut(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard let shortcut = SettingsStore.shared.cancelRecordingHotkeyShortcut,
+              !shortcut.isMouseShortcut,
+              keyCode == shortcut.keyCode
+        else { return false }
+        return shortcut.matches(
+            keyCode: keyCode,
+            modifiers: modifiers,
+            ignoringHeldModifiers: self.activeHeldRecordingModifiers(excludingKeyCode: shortcut.keyCode)
+        )
+    }
+
     private func hasConfiguredShortcut(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
         var shortcuts = self.primaryShortcuts + self.promptShortcutAssignments.map(\.shortcut)
         if self.promptModeShortcutEnabled {
@@ -2891,15 +2991,23 @@ extension GlobalHotkeyManager {
         self.meetingRecordingCallback = callback
     }
 
+    private func matchesMeetingRecordingShortcut(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard SettingsStore.shared.fluidMeetEnabled,
+              let shortcut = SettingsStore.shared.meetingRecordingHotkeyShortcut,
+              shortcut.matches(keyCode: keyCode, modifiers: modifiers),
+              !self.isSessionLockedProvider()
+        else { return false }
+        return true
+    }
+
     private func handleMeetingRecordingShortcut(type: CGEventType, keyCode: UInt16, modifiers: NSEvent.ModifierFlags, isAutorepeat: Bool) -> Bool {
         if type == .keyUp, self.meetingShortcutPressedKey == keyCode {
             self.meetingShortcutPressedKey = nil
             return true
         }
-        guard type == .keyDown, SettingsStore.shared.fluidMeetEnabled,
-              let shortcut = SettingsStore.shared.meetingRecordingHotkeyShortcut,
-              shortcut.matches(keyCode: keyCode, modifiers: modifiers),
-              !self.isSessionLockedProvider() else { return false }
+        guard type == .keyDown, self.matchesMeetingRecordingShortcut(keyCode: keyCode, modifiers: modifiers) else {
+            return false
+        }
         self.markOtherInputDuringModifierOnly()
         if !isAutorepeat {
             self.meetingShortcutPressedKey = keyCode
