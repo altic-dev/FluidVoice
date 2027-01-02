@@ -91,6 +91,31 @@ final class MeetingRecordingSourceTests: XCTestCase {
         XCTAssertTrue(MeetingTranscriptionSetupDraft(defaults: defaults, autoDetectEnabled: true, browserDetectionEnabled: true).usesAutomaticApplication)
     }
 
+    func testMeetingPageUsesTheMicrophoneSavedInSettings() {
+        let macbook = MeetingMicrophoneIdentity(captureDeviceID: "macbook", coreAudioUID: "macbook", displayName: "MacBook Pro Microphone")
+        let studio = MeetingMicrophoneIdentity(captureDeviceID: "studio", coreAudioUID: "studio", displayName: "Studio Display Microphone")
+        // The Settings editor and the meeting page each hold their own draft. Save stores the editor's pick.
+        var saved = MeetingRecordingDefaults.unconfigured
+        saved.isConfigured = true
+        saved.microphoneCaptureDeviceID = studio.captureDeviceID
+        saved.microphoneCoreAudioUID = studio.coreAudioUID
+        let page = MeetingTranscriptionSetupDraft(defaults: saved, autoDetectEnabled: true, browserDetectionEnabled: true)
+        XCTAssertNil(page.selectedMicrophoneID)
+
+        func initial(_ identities: [MeetingMicrophoneIdentity], afterSave: Bool) -> String? {
+            MeetingTranscriptionSetupDraft.initialMicrophoneID(
+                identities: identities,
+                defaults: saved,
+                prefersSavedMicrophone: afterSave,
+                systemDefaultUID: macbook.coreAudioUID,
+                preferredInputUID: nil
+            )
+        }
+        XCTAssertEqual(initial([macbook, studio], afterSave: true), "studio", "After Save the page records from the saved microphone")
+        XCTAssertEqual(initial([macbook, studio], afterSave: false), "macbook", "Without a Save this session, the system input still comes first")
+        XCTAssertEqual(initial([macbook], afterSave: true), "macbook", "A disconnected saved microphone falls back to the system input")
+    }
+
     func testAutomaticDoesNotChooseADetectedOrForegroundApp() {
         let target = MeetingAutoDetector.ResolvedTarget(bundleIdentifier: "zoom", pid: 42, windowID: 7)
         XCTAssertNil(MeetingRecordingSourceSnapshot.suggestedApplication(defaults: .unconfigured, target: target, foreground: self.browser, applications: [self.zoom, self.browser]))

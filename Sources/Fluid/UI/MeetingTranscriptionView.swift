@@ -75,6 +75,28 @@ struct MeetingTranscriptionSetupDraft: Equatable {
         self.selectedMicrophoneID = nil
     }
 
+    /// The microphone a draft starts with when it has none. Default preselection follows the
+    /// system's current input. After Settings saves a microphone, the saved one wins while it
+    /// is connected: Settings edits its own draft, so the meeting page never saw the pick.
+    static func initialMicrophoneID(
+        identities: [MeetingMicrophoneIdentity],
+        defaults: MeetingRecordingDefaults,
+        prefersSavedMicrophone: Bool,
+        systemDefaultUID: String?,
+        preferredInputUID: String?
+    ) -> String? {
+        let savedMicrophone = defaults.savedMicrophone(in: identities)
+        if prefersSavedMicrophone, let savedMicrophone { return savedMicrophone.captureDeviceID }
+        return MeetingMicrophonePreselection.select(
+            identities: identities,
+            savedDeviceID: savedMicrophone?.captureDeviceID,
+            savedRole: defaults.microphoneRole,
+            systemDefaultUID: systemDefaultUID,
+            preferredInputUID: preferredInputUID,
+            systemDefaultCaptureID: nil
+        ).deviceID
+    }
+
     static func defaultTitle(mode: MeetingCaptureMode, applicationDisplayName: String?) -> String {
         if mode == .inRoom { return "In-room meeting" }
         if mode == .systemAudio { return "Meeting" }
@@ -266,6 +288,9 @@ struct MeetingTranscriptionView: View {
     @State private var didLoadSettingsSources = false
     @State private var pendingBackupSetupRefresh = false
     @State private var pendingSourceChoiceRefresh = false
+    /// Shared by the meeting page and the Settings editor, which are separate views:
+    /// set by Save, cleared by a backup restore, and kept until the app quits.
+    private static var prefersSavedMicrophone = false
     @State private var cachedSystemDefaultMicrophoneUID: String?
     @State private var applications: [MeetingApplicationOption] = []
     @State private var microphones: [MeetingMicrophoneOption] = []
@@ -405,6 +430,7 @@ struct MeetingTranscriptionView: View {
             self.regenerateDefaultTitleIfNeeded()
         }
         .onReceive(NotificationCenter.default.publisher(for: .settingsBackupDidRestore)) { _ in
+            Self.prefersSavedMicrophone = false
             self.pendingBackupSetupRefresh = true
             self.applyPendingBackupSetupRefresh()
         }
@@ -854,19 +880,13 @@ struct MeetingTranscriptionView: View {
             return
         }
 
-        let defaults = SettingsStore.shared.meetingRecordingDefaults
-        let savedMicrophone = defaults.savedMicrophone(in: identities)
-        let preferredInputUID = SettingsStore.shared.preferredInputDeviceUID
-        // Default preselection follows the system's current input, not the remembered device.
-        let selection = MeetingMicrophonePreselection.select(
+        self.setupDraft.selectedMicrophoneID = MeetingTranscriptionSetupDraft.initialMicrophoneID(
             identities: identities,
-            savedDeviceID: savedMicrophone?.captureDeviceID,
-            savedRole: defaults.microphoneRole,
+            defaults: SettingsStore.shared.meetingRecordingDefaults,
+            prefersSavedMicrophone: Self.prefersSavedMicrophone,
             systemDefaultUID: systemDefaultUID,
-            preferredInputUID: preferredInputUID,
-            systemDefaultCaptureID: nil
+            preferredInputUID: SettingsStore.shared.preferredInputDeviceUID
         )
-        self.setupDraft.selectedMicrophoneID = selection.deviceID
     }
 
     private func selectPreferredApplication(from identities: [MeetingApplicationIdentity]) {
@@ -1473,6 +1493,7 @@ struct MeetingTranscriptionView: View {
             Task { await self.refreshSources(requestPermissions: false) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .settingsBackupDidRestore)) { _ in
+            Self.prefersSavedMicrophone = false
             self.pendingBackupSetupRefresh = true
         }
     }
@@ -1551,6 +1572,7 @@ struct MeetingTranscriptionView: View {
             ? (self.setupDraft.usesAutomaticApplication ? nil : application?.identity)
             : settings.meetingRecentApplication
         settings.saveMeetingRecordingSource(defaults, recentApplication: recentApplication)
+        Self.prefersSavedMicrophone = true
 
         let previousRetentionPolicy = settings.meetingAudioRetentionPolicy
         // A detection prompt can change these preferences while Settings is open.
