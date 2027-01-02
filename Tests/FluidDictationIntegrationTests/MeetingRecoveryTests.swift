@@ -4911,6 +4911,66 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertFalse(coordinator.canUndoCorrection(sessionID: session.id), "one editor save is one correction")
     }
 
+    func testSpeakerEditorMergesAcrossTracksPersistsReloadsAndUndoesOnce() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let micTrack = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        let appTrack = MeetingAudioTrack(
+            id: UUID(),
+            kind: .applicationAudio,
+            sourceIdentifier: "system-audio",
+            sourceDisplayName: "Computer audio",
+            format: nil,
+            timebase: self.makeTimebase(),
+            health: .waiting,
+            chunks: [self.makeFinalizedChunk()]
+        )
+        let configuration = MeetingCaptureConfiguration(
+            mode: .systemAudio,
+            title: "System Audio Test",
+            languageCode: "en",
+            microphone: MeetingMicrophoneIdentity(captureDeviceID: "mic-1", displayName: "Mic", role: .unknown)
+        )
+        var session = MeetingSession(configuration: configuration, startedAt: Date(timeIntervalSinceNow: -3600), timebase: self.makeTimebase())
+        session.state = .completed
+        session.endedAt = Date()
+        session.audioTracks = [appTrack, micTrack]
+        let micSpeaker = self.makeSpeaker(name: "Speaker 1", trackKind: .microphone)
+        let appSpeaker = self.makeSpeaker(name: "Speaker 2", trackKind: .applicationAudio)
+        var micSegment = self.makeTranscriptSegment(sourceTrackID: micTrack.id, speakerID: micSpeaker.id)
+        micSegment.text = "Local echo copy"
+        var appSegment = self.makeTranscriptSegment(sourceTrackID: appTrack.id, speakerID: appSpeaker.id)
+        appSegment.text = "System audio line"
+        session.speakers = [micSpeaker, appSpeaker]
+        session.transcriptSegments = [micSegment, appSegment]
+        try await store.create(session)
+
+        let coordinator = MeetingSessionCoordinator(
+            store: store, capture: StubCaptureController(), processing: StubProcessingController(), audioArbiter: StubArbiter()
+        )
+        let edits = MeetingSpeakerEdits(
+            names: [micSpeaker.id: "Speaker 1", appSpeaker.id: "Carlton"],
+            merges: [micSpeaker.id: appSpeaker.id]
+        )
+        let saved = try await coordinator.editSpeakers(sessionID: session.id, edits: edits)
+        XCTAssertEqual(saved.activeSpeakers.map(\.displayName), ["Carlton"])
+        XCTAssertEqual(saved.transcriptSegments.map(\.speakerID), [appSpeaker.id, appSpeaker.id])
+        XCTAssertEqual(saved.transcriptSegments.map(\.sourceTrackID), [micTrack.id, appTrack.id])
+        XCTAssertEqual(saved.speakers.first(where: { $0.id == micSpeaker.id })?.trackKind, .microphone)
+
+        let loaded = try await store.load(id: session.id)
+        let reloaded = try XCTUnwrap(loaded)
+        try reloaded.validateForPersistence()
+        XCTAssertEqual(reloaded.speakers.first(where: { $0.id == micSpeaker.id })?.mergedIntoSpeakerID, appSpeaker.id)
+        XCTAssertEqual(reloaded.activeSpeakers.map(\.id), [appSpeaker.id])
+
+        let undone = try await coordinator.undoTranscriptCorrection(sessionID: session.id)
+        XCTAssertEqual(undone.speakers, session.speakers)
+        XCTAssertEqual(undone.transcriptSegments, session.transcriptSegments)
+        XCTAssertFalse(coordinator.canUndoCorrection(sessionID: session.id))
+    }
+
     func testSpeakerEditorInvalidMergeDoesNotSaveNamesOrTouchAudio() async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -4990,6 +5050,41 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(
             MeetingAssignSpeakersValidation.duplicateName(current: current, drafts: [second.id: "  erik "]),
             "erik"
+        )
+    }
+
+    // MARK: - MeetingAssignSpeakersValidation.mergeTargets
+
+    func testMergeTargetsIncludesCrossTrackSpeakersAndExcludesInvalidTargets() {
+        let micOnly = self.makeSpeaker(name: "Speaker 1", trackKind: .microphone)
+        let appA = self.makeSpeaker(name: "Speaker 2", trackKind: .applicationAudio)
+        let appB = self.makeSpeaker(name: "Speaker 3", trackKind: .applicationAudio)
+        let localMic = self.makeSpeaker(name: "You", trackKind: .microphone, isLocalUser: true)
+        var alreadyMerged = self.makeSpeaker(name: "Merged", trackKind: .applicationAudio)
+        alreadyMerged.mergedIntoSpeakerID = appA.id
+        let speakers = [micOnly, appA, appB, localMic, alreadyMerged]
+
+        // A lone non-local microphone speaker can merge into application-audio speakers, never self, local user, or merged speakers.
+        XCTAssertEqual(
+            MeetingAssignSpeakersValidation.mergeTargets(for: micOnly, in: speakers).map(\.id),
+            [appA.id, appB.id]
+        )
+        // Application-audio speakers can merge into the microphone speaker as well as each other.
+        XCTAssertEqual(
+            MeetingAssignSpeakersValidation.mergeTargets(for: appA, in: speakers).map(\.id),
+            [micOnly.id, appB.id]
+        )
+        // Local-user and already-merged speakers never expose merge targets even when passed directly.
+        XCTAssertTrue(MeetingAssignSpeakersValidation.mergeTargets(for: localMic, in: speakers).isEmpty)
+        XCTAssertTrue(MeetingAssignSpeakersValidation.mergeTargets(for: alreadyMerged, in: speakers).isEmpty)
+        // Speakers already marked as merge sources in the draft are excluded from targets.
+        XCTAssertEqual(
+            MeetingAssignSpeakersValidation.mergeTargets(for: appA, in: speakers, merges: [appB.id: micOnly.id]).map(\.id),
+            [micOnly.id]
+        )
+        // When the only remaining speaker is local-user, no merge targets are offered.
+        XCTAssertTrue(
+            MeetingAssignSpeakersValidation.mergeTargets(for: micOnly, in: [micOnly, localMic]).isEmpty
         )
     }
 
