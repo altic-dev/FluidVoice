@@ -7671,7 +7671,7 @@ final class ASRService: ObservableObject {
         self.dictionaryCacheNeedsRebuild = false
     }
 
-    /// Apply defaults only outside user-defined phrases and completed user replacements.
+    /// Apply defaults only outside links, email addresses, code, user-defined phrases and completed user replacements.
     /// Match against one immutable string so built-in edits cannot move protected ranges.
     private static func applyBuiltInDictionary(
         to text: String,
@@ -7687,9 +7687,10 @@ final class ASRService: ObservableObject {
             if $0.match.range.location != $1.match.range.location { return $0.match.range.location < $1.match.range.location }
             return $0.match.range.length > $1.match.range.length
         }
-        let protected = self.cachedUserDictionaryProtections.flatMap {
+        let userRanges = self.cachedUserDictionaryProtections.flatMap {
             $0.matches(in: text, range: fullRange).map(\.range)
-        }.sorted { $0.location < $1.location }
+        }
+        let protected = (userRanges + TextNormalizationProtection.ranges(in: text)).sorted { $0.location < $1.location }
         var protectedIndex = 0
         var previousEnd = 0
         var accepted: [(pattern: CachedDictionaryPattern, match: NSTextCheckingResult)] = []
